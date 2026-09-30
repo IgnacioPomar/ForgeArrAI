@@ -33,7 +33,7 @@
          // Artificial Intelligence
         "anthropic.claude-code",
         "openai.chatgpt",
-        "Google.geminicodeassist"
+        "Google.google-antigravity"
       ],
       "settings": {
         "go.useLanguageServer": true,

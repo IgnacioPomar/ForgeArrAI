@@ -15,6 +15,7 @@ services:
       - /workspace/shared/claude/forgearrai:/home/vscode/.claude/projects:rw
       - /workspace/shared/openai/codex:/home/vscode/.codex:rw
       - /workspace/shared/gemini:/home/vscode/.config/gemini:rw
+      - /workspace/shared/antigravity:/home/vscode/.gemini:rw
       
       - ${HOME}/.ssh/ssh-agent.sock:/ssh-agent
       - ${HOME}/.ssh/known_hosts:/home/vscode/.ssh/known_hosts:rw
