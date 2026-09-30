@@ -5,10 +5,10 @@ services:
       dockerfile: .devcontainer/Dockerfile
     command: sleep infinity
     volumes:
-      - ..:/workspaces/platform:cached
+      - ..:/workspaces/ForgeArrAI:cached
       - go-mod-cache:/go/pkg/mod
       - go-build-cache:/home/vscode/.cache/go-build
-      - node-modules:/workspaces/platform/web/node_modules
+      - node-modules:/workspaces/ForgeArrAI/web/node_modules
 
       - /workspace/shared/claude/dir:/home/vscode/.claude:rw
       # Shadow the conversations: license/settings stay shared, transcripts stay per-workspace.

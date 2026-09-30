@@ -2,7 +2,13 @@
   "name": "ForgeArrAI",
   "dockerComposeFile": "docker-compose.yml",
   "service": "app",
-  "workspaceFolder": "/workspaces/platform",
+  "features": {
+    "ghcr.io/devcontainers/features/common-utils:2": {
+      "username": "vscode",
+      "upgradePackages": false
+    }
+  },
+  "workspaceFolder": "/workspaces/ForgeArrAI",
   "shutdownAction": "stopCompose",
   "remoteUser": "vscode",
   "postStartCommand": "bash .devcontainer/post-start.sh",
@@ -28,7 +34,6 @@
 
         // Herramientas complementarias de soporte
         "usernamehw.errorlens",
-        "eamodio.gitlens",
 
          // Artificial Intelligence
         "anthropic.claude-code",
