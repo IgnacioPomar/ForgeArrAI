@@ -1,0 +1,55 @@
+{
+  "name": "ForgeArrAI",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/platform",
+  "shutdownAction": "stopCompose",
+  "remoteUser": "vscode",
+  "forwardPorts": [8080, 5173, 5432],
+  "portsAttributes": {
+    "8080": { "label": "API Go", "onAutoForward": "notify" },
+    "5173": { "label": "Frontend Vite", "onAutoForward": "notify" },
+    "5432": { "label": "PostgreSQL", "onAutoForward": "silent" }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "Vue.volar",
+        "ms-azuretools.vscode-docker",
+        "mtxr.sqltools",
+        "mtxr.sqltools-driver-pg",
+        "esbenp.prettier-vscode",
+        "editorconfig.editorconfig",
+
+        // Linter avanzado multipropósito en tiempo real
+        "golangci.golangci-lint",
+
+        // Herramientas complementarias de soporte
+        "usernamehw.errorlens",
+        "eamodio.gitlens",
+
+         // Artificial Intelligence
+        "anthropic.claude-code",
+        "openai.chatgpt",
+        "Google.geminicodeassist"
+      ],
+      "settings": {
+        "go.useLanguageServer": true,
+        "[go]": { 
+          "editor.defaultFormatter": "golang.go",
+          "editor.formatOnSave": true,
+          "editor.codeActionsOnSave": {
+            "source.organizeImports": "always"
+          },
+          "go.lintOnSave": "package",
+          "go.lintTool": "golangci-lint"
+        },
+        
+        // Claude Code: start new conversations in Plan mode; other modes
+        // (Auto, etc.) stay switchable from the mode picker.
+        "claudeCode.initialPermissionMode": "plan"
+      }
+    }
+  }
+}
