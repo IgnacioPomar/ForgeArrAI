@@ -17,7 +17,6 @@ services:
       - /workspace/shared/gemini:/home/vscode/.config/gemini:rw
       
       - ${HOME}/.ssh/ssh-agent.sock:/ssh-agent
-      - ${HOME}/.ssh/id_ed25519_forgejo.pub:/home/vscode/.ssh/id_ed25519_forgejo.pub:ro
       - ${HOME}/.ssh/known_hosts:/home/vscode/.ssh/known_hosts:rw
       - ${HOME}/.gitconfig:/home/vscode/.gitconfig:ro
       - ${HOME}/.gitconfig-forgejo:/home/vscode/.gitconfig-forgejo:ro
