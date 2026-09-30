@@ -17,7 +17,8 @@ RUN go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest \
 
 RUN useradd --create-home --shell /bin/bash vscode \
     && echo 'vscode ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/vscode \
-    && chmod 0440 /etc/sudoers.d/vscode
+    && chmod 0440 /etc/sudoers.d/vscode \
+    && install -d -o vscode -g vscode /home/vscode/.cache /home/vscode/.config
 
 RUN npm install -g @google/gemini-cli
 

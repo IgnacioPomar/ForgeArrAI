@@ -5,6 +5,7 @@
   "workspaceFolder": "/workspaces/platform",
   "shutdownAction": "stopCompose",
   "remoteUser": "vscode",
+  "postStartCommand": "bash .devcontainer/post-start.sh",
   "forwardPorts": [8080, 5173, 5432],
   "portsAttributes": {
     "8080": { "label": "API Go", "onAutoForward": "notify" },
