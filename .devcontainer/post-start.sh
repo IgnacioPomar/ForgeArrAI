@@ -10,6 +10,7 @@ for dir in \
   /home/vscode/.config /home/vscode/.config/gemini \
   /home/vscode/.vscode-server \
   /home/vscode/.claude/projects \
+  /home/vscode/.codex \
   /home/vscode/.ssh \
   /workspaces/ForgeArrAI/web/node_modules; do
   if [[ -d "$dir" && "$(stat -c %U "$dir")" != vscode ]]; then

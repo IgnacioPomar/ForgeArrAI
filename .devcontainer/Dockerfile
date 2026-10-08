@@ -30,6 +30,10 @@ RUN install -d -o vscode -g vscode \
 
 RUN npm install -g @google/gemini-cli
 
+# CLIs de agentes usados por el runner: Claude Code (modo plan, planificador)
+# y Codex (revisión adversaria). Credenciales: volúmenes ~/.claude y ~/.codex.
+RUN npm install -g @anthropic-ai/claude-code @openai/codex
+
 # Herramientas de desarrollo, debugging y linting para Go
 RUN go install golang.org/x/tools/gopls@latest \
     && go install github.com/go-delve/delve/cmd/dlv@latest \
