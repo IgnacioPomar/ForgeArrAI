@@ -1,0 +1,248 @@
+// Package runner implements the worker: it pulls leased actions from the
+// control plane, runs agents and tools in per-task worktrees, keeps leases
+// alive and publishes results. It also streams its output to viewers.
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"time"
+
+	"dor/pkg/client"
+	"dor/pkg/contracts"
+)
+
+type Config struct {
+	RunnerID     string
+	Workdir      string
+	ClaudeBin    string
+	ClaudeArgs   []string // extra arguments for every Claude Code run
+	PollInterval time.Duration
+	// SocketPath is where viewers connect; empty disables the viewer socket.
+	SocketPath string
+}
+
+// DefaultSocketPath is the viewer socket inside a runner workdir.
+func DefaultSocketPath(workdir string) string {
+	return filepath.Join(workdir, "runner.sock")
+}
+
+type Worker struct {
+	cfg Config
+	api *client.Runner
+	hub *Hub
+	log *slog.Logger
+}
+
+func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = time.Second
+	}
+	if cfg.ClaudeBin == "" {
+		cfg.ClaudeBin = "claude"
+	}
+	return &Worker{cfg: cfg, api: api, hub: NewHub(), log: log}
+}
+
+// Hub exposes the worker output, e.g. for tests.
+func (w *Worker) Hub() *Hub { return w.hub }
+
+// Run pulls and executes actions one at a time until ctx ends. Server errors
+// are retried with backoff: the worker outlives server restarts.
+func (w *Worker) Run(ctx context.Context) error {
+	if w.cfg.SocketPath != "" {
+		go func() {
+			if err := w.hub.Serve(ctx, w.cfg.SocketPath); err != nil {
+				w.log.Error("viewer socket failed", "error", err)
+			}
+		}()
+	}
+	w.hub.UpdateStatus(func(s *Status) { *s = Status{State: "esperando trabajo"} })
+	backoff := w.cfg.PollInterval
+	for ctx.Err() == nil {
+		action, err := w.api.NextAction(ctx, w.cfg.RunnerID)
+		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			w.log.Warn("next-action failed", "error", err, "retry_in", backoff)
+			w.hub.UpdateStatus(func(s *Status) { s.State = "servidor no disponible" })
+			sleep(ctx, backoff)
+			backoff = min(backoff*2, 15*time.Second)
+			continue
+		}
+		backoff = w.cfg.PollInterval
+		if action == nil {
+			sleep(ctx, w.cfg.PollInterval)
+			continue
+		}
+		w.handle(ctx, action)
+	}
+	w.log.Info("worker stopped")
+	return nil
+}
+
+func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
+	log := w.log.With("work_item_id", action.ID, "attempt", action.Attempt, "task_id", action.TaskID, "step", action.StepID)
+	log.Info("action leased", "kind", action.Kind, "lease_expires_at", action.LeaseExpiresAt)
+	w.hub.UpdateStatus(func(s *Status) {
+		s.TaskID, s.StepID, s.Round, s.MaxCorrections = action.TaskID, action.StepID, action.Round, action.MaxCorrections
+		if action.Agent != nil {
+			s.SessionID = action.Agent.SessionID
+			s.State = "agente trabajando"
+			s.AgentState = "trabajando"
+		} else {
+			s.State = "ejecutando herramienta"
+			s.ToolState = "ejecutando"
+			if s.AgentState != "" {
+				s.AgentState = "esperando pruebas"
+			}
+		}
+	})
+
+	execCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	lost := make(chan struct{})
+	go w.keepLease(execCtx, cancel, action, lost, log)
+
+	var (
+		output any
+		err    error
+	)
+	switch {
+	case action.Kind == "tool" && action.Tool != nil && len(action.Tool.Command) > 0:
+		out := w.runTool(execCtx, action)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			s.ToolState = out.Outcome
+			s.State = "herramienta terminada: " + out.Outcome
+		})
+		if out.Outcome == contracts.OutcomeExecutionError && out.Classification == "cancelled" {
+			err = context.Canceled
+		}
+	case action.Kind == "agent" && action.Agent != nil:
+		var out contracts.AgentOutput
+		out, err = w.runAgent(execCtx, action)
+		output = out
+		if err == nil {
+			w.hub.UpdateStatus(func(s *Status) {
+				s.SessionID = out.SessionID
+				s.AgentState = "entregado " + short(out.Commit) + ", sesión en espera"
+				s.State = "entrega publicada"
+			})
+		} else {
+			w.hub.UpdateStatus(func(s *Status) { s.AgentState = "fallo: " + err.Error() })
+		}
+	default:
+		err = &deliveryError{"unsupported_action", fmt.Sprintf("kind %q without a matching spec", action.Kind)}
+	}
+
+	select {
+	case <-lost:
+		log.Warn("lease lost; result discarded")
+		w.hub.UpdateStatus(func(s *Status) { s.State = "lease perdido" })
+		return
+	default:
+	}
+
+	var dErr *deliveryError
+	switch {
+	case err == nil:
+		raw, _ := json.Marshal(output)
+		w.publishResult(action, raw, log)
+	case errors.As(err, &dErr):
+		log.Error("action failed", "error_kind", dErr.kind, "error", dErr.msg)
+		w.publishFailure(action, dErr.kind, false, dErr.msg, log)
+	case ctx.Err() != nil:
+		// The worker is stopping: the attempt can be retried later.
+		w.publishFailure(action, "cancelled", true, "runner stopped", log)
+	default:
+		w.publishFailure(action, "runner_error", true, err.Error(), log)
+	}
+	w.hub.UpdateStatus(func(s *Status) { s.State = "esperando trabajo" })
+}
+
+// keepLease renews the lease while the action runs. If the server says the
+// lease is gone, the execution is cancelled and lost is closed.
+func (w *Worker) keepLease(ctx context.Context, cancel context.CancelFunc, action *contracts.RunnerAction, lost chan struct{}, log *slog.Logger) {
+	interval := max(time.Until(action.LeaseExpiresAt)/3, time.Second)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		_, err := w.api.Heartbeat(ctx, contracts.HeartbeatRequest{RunnerID: w.cfg.RunnerID, WorkItemID: action.ID, Attempt: action.Attempt})
+		var apiErr *client.APIError
+		if errors.As(err, &apiErr) && apiErr.Permanent() {
+			log.Error("lease lost", "code", apiErr.Code)
+			close(lost)
+			cancel()
+			return
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Warn("heartbeat failed", "error", err)
+		}
+	}
+}
+
+// publishResult retries transient errors; the idempotency key makes a
+// repeated publication return the original receipt.
+func (w *Worker) publishResult(action *contracts.RunnerAction, output json.RawMessage, log *slog.Logger) {
+	req := contracts.ResultRequest{RunnerID: w.cfg.RunnerID, WorkItemID: action.ID, Attempt: action.Attempt, InputGitCommit: action.InputGitCommit, Output: output}
+	err := retry(func(ctx context.Context) error {
+		receipt, err := w.api.Result(ctx, req)
+		if err == nil {
+			log.Info("result published", "version", receipt.ResultVersion, "replayed", receipt.Replayed)
+		}
+		return err
+	})
+	if err != nil {
+		log.Error("result not published", "error", err)
+		w.hub.UpdateStatus(func(s *Status) { s.State = "publicación fallida: " + err.Error() })
+	}
+}
+
+func (w *Worker) publishFailure(action *contracts.RunnerAction, kind string, retryable bool, msg string, log *slog.Logger) {
+	req := contracts.FailureRequest{RunnerID: w.cfg.RunnerID, WorkItemID: action.ID, Attempt: action.Attempt, ErrorKind: kind, Retryable: retryable, Message: tail(msg, 8192)}
+	if err := retry(func(ctx context.Context) error { return w.api.Failure(ctx, req) }); err != nil {
+		log.Error("failure not published", "error", err)
+	}
+	panel := PanelAgent
+	if action.Kind == "tool" {
+		panel = PanelTools
+	}
+	w.hub.Line(panel, "✖ fallo "+kind+": "+tail(msg, 2048))
+}
+
+// retry runs fn with its own timeout so a publication completes even while
+// the worker is stopping. Permanent API errors are not retried.
+func retry(fn func(context.Context) error) error {
+	var err error
+	delay := 500 * time.Millisecond
+	for range 6 {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err = fn(ctx)
+		cancel()
+		var apiErr *client.APIError
+		if err == nil || (errors.As(err, &apiErr) && apiErr.Permanent()) {
+			return err
+		}
+		time.Sleep(delay)
+		delay *= 2
+	}
+	return err
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}

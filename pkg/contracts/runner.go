@@ -22,12 +22,14 @@ type RunnerAction struct {
 	InputGitCommit string    `json:"input_git_commit"`
 	Attempt        int       `json:"attempt"`
 
-	TaskID    string     `json:"task_id,omitempty"`
-	StepID    string     `json:"step_id,omitempty"` // implement | fix | tests
-	Round     int        `json:"round,omitempty"`   // correction round, 0 for the first implementation
-	Workspace *Workspace `json:"workspace,omitempty"`
-	Tool      *ToolSpec  `json:"tool,omitempty"`
-	Agent     *AgentSpec `json:"agent,omitempty"`
+	TaskID string `json:"task_id,omitempty"`
+	StepID string `json:"step_id,omitempty"` // implement | fix | tests
+	Round  int    `json:"round,omitempty"`   // correction round, 0 for the first implementation
+	// MaxCorrections is the visible correction limit of the task.
+	MaxCorrections int        `json:"max_corrections,omitempty"`
+	Workspace      *Workspace `json:"workspace,omitempty"`
+	Tool           *ToolSpec  `json:"tool,omitempty"`
+	Agent          *AgentSpec `json:"agent,omitempty"`
 }
 
 // Workspace locates the code the action works on. The runner keeps one
@@ -64,6 +66,8 @@ type AgentSpec struct {
 	PreviousHandoff json.RawMessage `json:"previous_handoff,omitempty"`
 	TestedCommit    string          `json:"tested_commit,omitempty"`
 	Diagnostics     string          `json:"diagnostics,omitempty"`
+	// TestCommand is what the platform will run on the delivered commit.
+	TestCommand []string `json:"test_command,omitempty"`
 }
 
 // Tool outcomes. A failed test is a valid tool result, not a runner failure.

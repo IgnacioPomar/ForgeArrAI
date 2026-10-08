@@ -1,0 +1,294 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"dor/pkg/contracts"
+)
+
+// deliveryError is a typed reason why an agent intervention did not produce
+// a valid delivery. It is reported as a non-retryable failure.
+type deliveryError struct {
+	kind string
+	msg  string
+}
+
+func (e *deliveryError) Error() string { return e.kind + ": " + e.msg }
+
+// handoff is the structured delivery the agent writes. Extra fields are kept.
+type handoff struct {
+	Summary      string   `json:"summary"`
+	Commit       string   `json:"commit"`
+	FilesChanged []string `json:"files_changed"`
+	Notes        string   `json:"notes"`
+}
+
+// runAgent runs one agent intervention (implementation or correction) and
+// validates its delivery: a new commit on the task branch, a clean worktree
+// and a handoff whose commit is HEAD. Output on stdout is never parsed to
+// detect a delivery.
+func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction) (contracts.AgentOutput, error) {
+	spec := action.Agent
+	dir, err := ensureWorktree(ctx, w.cfg.Workdir, action.TaskID, action.Workspace)
+	if err != nil {
+		return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
+	}
+	before, err := headCommit(ctx, dir)
+	if err != nil {
+		return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
+	}
+	if spec.Resume && spec.TestedCommit != "" && !sameCommit(before, spec.TestedCommit) {
+		return contracts.AgentOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the tested commit %s", before, spec.TestedCommit)}
+	}
+
+	handoffPath := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, fmt.Sprintf("handoff-r%d-a%d.json", action.Round, action.Attempt))
+	_ = os.Remove(handoffPath)
+	prompt := implementPrompt(action, handoffPath)
+	if spec.Resume {
+		prompt = fixPrompt(action, handoffPath)
+	}
+	// A retried first attempt continues the session it already created.
+	resume := spec.Resume || action.Attempt > 1
+
+	logPath := filepath.Join(w.cfg.Workdir, "logs", fmt.Sprintf("%s-a%d.agent.jsonl", action.ID, action.Attempt))
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		return contracts.AgentOutput{}, err
+	}
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		return contracts.AgentOutput{}, err
+	}
+	defer logFile.Close()
+
+	verb := "implementación"
+	if spec.Resume {
+		verb = "corrección"
+	}
+	w.hub.Line(PanelAgent, "")
+	w.hub.Line(PanelAgent, fmt.Sprintf("━━ %s · ronda %d · sesión %s", verb, action.Round, short(spec.SessionID)))
+
+	sessionID, err := w.runClaude(ctx, dir, spec.SessionID, resume, prompt, handoffPath, logFile)
+	if err != nil {
+		if ctx.Err() != nil {
+			return contracts.AgentOutput{}, ctx.Err()
+		}
+		return contracts.AgentOutput{}, &deliveryError{"agent_failed", err.Error()}
+	}
+	if sessionID == "" {
+		sessionID = spec.SessionID
+	}
+
+	after, err := headCommit(ctx, dir)
+	if err != nil {
+		return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
+	}
+	if after == before {
+		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", "the agent did not create a new commit"}
+	}
+	if dirty, err := dirtyFiles(ctx, dir); err != nil || dirty != "" {
+		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", "worktree has uncommitted changes after delivery:\n" + dirty}
+	}
+	raw, err := os.ReadFile(handoffPath)
+	if err != nil {
+		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", "handoff not written to " + handoffPath}
+	}
+	var h handoff
+	var obj map[string]any
+	if json.Unmarshal(raw, &h) != nil || json.Unmarshal(raw, &obj) != nil || obj == nil {
+		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", "handoff is not a JSON object"}
+	}
+	if strings.TrimSpace(h.Summary) == "" || !sameCommit(after, h.Commit) {
+		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", fmt.Sprintf("handoff needs a summary and commit %s (got %q)", after, h.Commit)}
+	}
+	obj["commit"] = after
+	normalized, _ := json.Marshal(obj)
+
+	w.hub.Line(PanelAgent, fmt.Sprintf("✔ entrega: commit %s — %s", short(after), h.Summary))
+	return contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath}, nil
+}
+
+// runClaude runs Claude Code headless in dir and streams its progress to the
+// agent panel. It returns the session id reported by the CLI.
+func (w *Worker) runClaude(ctx context.Context, dir, sessionID string, resume bool, prompt, handoffPath string, log *os.File) (string, error) {
+	args := []string{"-p", prompt, "--output-format", "stream-json", "--verbose"}
+	if resume {
+		args = append(args, "--resume", sessionID)
+	} else {
+		args = append(args, "--session-id", sessionID)
+	}
+	args = append(args, w.cfg.ClaudeArgs...)
+
+	cmd := exec.CommandContext(ctx, w.cfg.ClaudeBin, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "FORGE_HANDOFF_PATH="+handoffPath)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = 15 * time.Second
+
+	stream := &claudeStream{hub: w.hub}
+	stdout := &lineWriter{hub: w.hub, panel: PanelAgent, file: log, transform: stream.render}
+	var stderr strings.Builder
+	cmd.Stdout = stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	stdout.Flush()
+	if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		for _, line := range strings.Split(tail(msg, 4096), "\n") {
+			w.hub.Line(PanelAgent, "stderr: "+line)
+		}
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return stream.sessionID, fmt.Errorf("claude exited with code %d: %s %s", exitErr.ExitCode(), stream.lastError, tail(stderr.String(), 2048))
+		}
+		return stream.sessionID, err
+	}
+	if stream.isError {
+		return stream.sessionID, fmt.Errorf("claude reported an error: %s", stream.lastError)
+	}
+	return stream.sessionID, nil
+}
+
+// claudeStream renders `--output-format stream-json` events for the panel.
+type claudeStream struct {
+	hub       *Hub
+	sessionID string
+	isError   bool
+	lastError string
+}
+
+type claudeEvent struct {
+	Type      string  `json:"type"`
+	Subtype   string  `json:"subtype"`
+	SessionID string  `json:"session_id"`
+	Model     string  `json:"model"`
+	IsError   bool    `json:"is_error"`
+	Result    string  `json:"result"`
+	NumTurns  int     `json:"num_turns"`
+	CostUSD   float64 `json:"total_cost_usd"`
+	Message   struct {
+		Content []struct {
+			Type    string          `json:"type"`
+			Text    string          `json:"text"`
+			Name    string          `json:"name"`
+			Input   json.RawMessage `json:"input"`
+			IsError bool            `json:"is_error"`
+		} `json:"content"`
+	} `json:"message"`
+}
+
+func (s *claudeStream) render(line string) (string, bool) {
+	var ev claudeEvent
+	if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &ev) != nil {
+		return line, strings.TrimSpace(line) != ""
+	}
+	if ev.SessionID != "" {
+		s.sessionID = ev.SessionID
+	}
+	var parts []string
+	switch ev.Type {
+	case "system":
+		if ev.Subtype == "init" {
+			parts = append(parts, fmt.Sprintf("· sesión %s · modelo %s", ev.SessionID, ev.Model))
+		}
+	case "assistant":
+		for _, c := range ev.Message.Content {
+			switch c.Type {
+			case "text":
+				if t := strings.TrimSpace(c.Text); t != "" {
+					parts = append(parts, t)
+				}
+			case "tool_use":
+				parts = append(parts, "▶ "+c.Name+" "+toolSummary(c.Input))
+			}
+		}
+	case "user":
+		for _, c := range ev.Message.Content {
+			if c.Type == "tool_result" && c.IsError {
+				parts = append(parts, "  ⚠ la herramienta devolvió un error")
+			}
+		}
+	case "result":
+		s.isError = ev.IsError || ev.Subtype != "success"
+		if s.isError {
+			s.lastError = ev.Subtype + " " + ev.Result
+		}
+		parts = append(parts, fmt.Sprintf("■ fin de turno (%s, %d turnos, $%.4f)", ev.Subtype, ev.NumTurns, ev.CostUSD))
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	// Multi-line text is emitted line by line so the panel can wrap it.
+	lines := strings.Split(strings.Join(parts, "\n"), "\n")
+	for _, l := range lines[:len(lines)-1] {
+		s.hub.Line(PanelAgent, l)
+	}
+	return lines[len(lines)-1], true
+}
+
+func toolSummary(input json.RawMessage) string {
+	var in map[string]any
+	if json.Unmarshal(input, &in) != nil {
+		return ""
+	}
+	for _, key := range []string{"command", "file_path", "path", "pattern", "description"} {
+		if v, ok := in[key].(string); ok {
+			v = strings.ReplaceAll(v, "\n", " ")
+			if len(v) > 120 {
+				v = v[:120] + "…"
+			}
+			return v
+		}
+	}
+	return ""
+}
+
+func implementPrompt(action *contracts.RunnerAction, handoffPath string) string {
+	var b strings.Builder
+	b.WriteString("You are the implementer agent of the ForgeArrAI platform, working in a git worktree on branch ")
+	b.WriteString(action.Workspace.Branch)
+	b.WriteString(".\n\n## Specification\n\n")
+	b.WriteString(action.Agent.Spec)
+	b.WriteString("\n\n")
+	b.WriteString(deliveryRules(action, handoffPath))
+	return b.String()
+}
+
+func fixPrompt(action *contracts.RunnerAction, handoffPath string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "The platform ran the tests on your delivered commit %s and they FAILED. This is correction round %d of %d.\n\n",
+		action.Agent.TestedCommit, action.Round, action.MaxCorrections)
+	b.WriteString("## Test diagnostic\n\n```\n")
+	b.WriteString(action.Agent.Diagnostics)
+	b.WriteString("\n```\n\n")
+	if len(action.Agent.PreviousHandoff) > 0 {
+		b.WriteString("## Your previous handoff\n\n```json\n")
+		b.Write(action.Agent.PreviousHandoff)
+		b.WriteString("\n```\n\n")
+	}
+	b.WriteString("Fix the cause of the failure without weakening or deleting the tests, unless the specification requires it.\n\n")
+	b.WriteString(deliveryRules(action, handoffPath))
+	return b.String()
+}
+
+func deliveryRules(action *contracts.RunnerAction, handoffPath string) string {
+	return fmt.Sprintf(`## Delivery rules
+
+1. Work only inside the current directory. Do not switch branches, rebase or push.
+2. When you are done, commit all your changes on the current branch with git. The working tree must be clean afterwards (no uncommitted or untracked files).
+3. Then write the handoff as a JSON object to this absolute path (outside the repository): %s
+   Fields: "summary" (what you did), "commit" (the full sha of HEAD after your commit), "files_changed" (array of paths), "notes" (risks, open points).
+   The same path is in the environment variable FORGE_HANDOFF_PATH.
+4. After writing the handoff, end your turn. Do not wait for the tests: the platform runs them on your commit (command: %s) and will come back to you in this same session if they fail.
+`, handoffPath, strings.Join(action.Agent.TestCommand, " "))
+}

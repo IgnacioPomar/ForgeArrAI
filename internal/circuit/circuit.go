@@ -267,7 +267,7 @@ func (c *Circuit) workspace(t *task) *contracts.Workspace {
 }
 
 func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step string, failed *contracts.ToolOutput) error {
-	spec := &contracts.AgentSpec{AgentType: t.req.AgentType, Spec: t.req.Spec, SessionID: t.view.SessionID}
+	spec := &contracts.AgentSpec{AgentType: t.req.AgentType, Spec: t.req.Spec, SessionID: t.view.SessionID, TestCommand: t.req.TestCommand}
 	input := t.view.BaseRef
 	affinity := ""
 	if failed != nil {
@@ -304,6 +304,7 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	action.TaskID = t.view.ID
 	action.StepID = step
 	action.Round = round
+	action.MaxCorrections = t.view.MaxCorrections
 	action.Workspace = c.workspace(t)
 	payload, err := json.Marshal(action)
 	if err != nil {

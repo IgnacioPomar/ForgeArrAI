@@ -1,0 +1,9 @@
+{"Time":"2026-10-08T11:20:21.615682469Z","Action":"start","Package":"demo"}
+{"Time":"2026-10-08T11:20:21.625486361Z","Action":"run","Package":"demo","Test":"TestSum"}
+{"Time":"2026-10-08T11:20:21.625571374Z","Action":"output","Package":"demo","Test":"TestSum","Output":"=== RUN   TestSum\n"}
+{"Time":"2026-10-08T11:20:21.62574913Z","Action":"output","Package":"demo","Test":"TestSum","Output":"    sum_test.go:7: Sum(2, 3) = -1, want 5\n"}
+{"Time":"2026-10-08T11:20:21.625807183Z","Action":"output","Package":"demo","Test":"TestSum","Output":"--- FAIL: TestSum (0.00s)\n"}
+{"Time":"2026-10-08T11:20:21.625833142Z","Action":"fail","Package":"demo","Test":"TestSum","Elapsed":0}
+{"Time":"2026-10-08T11:20:21.625859641Z","Action":"output","Package":"demo","Output":"FAIL\n"}
+{"Time":"2026-10-08T11:20:21.626863295Z","Action":"output","Package":"demo","Output":"FAIL\tdemo\t0.010s\n"}
+{"Time":"2026-10-08T11:20:21.626937052Z","Action":"fail","Package":"demo","Elapsed":0.011}

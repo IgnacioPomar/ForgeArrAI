@@ -1,0 +1,6 @@
+{"ImportPath":"demo [demo.test]","Action":"build-output","Output":"# demo [demo.test]\n"}
+{"ImportPath":"demo [demo.test]","Action":"build-output","Output":"./sum_test.go:6:12: undefined: Sum\n"}
+{"ImportPath":"demo [demo.test]","Action":"build-fail"}
+{"Time":"2026-10-08T11:20:21.03464659Z","Action":"start","Package":"demo"}
+{"Time":"2026-10-08T11:20:21.034849058Z","Action":"output","Package":"demo","Output":"FAIL\tdemo [build failed]\n"}
+{"Time":"2026-10-08T11:20:21.034866083Z","Action":"fail","Package":"demo","Elapsed":0,"FailedBuild":"demo [demo.test]"}
