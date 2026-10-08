@@ -1,0 +1,229 @@
+package runner_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"dor/internal/circuit"
+	"dor/internal/runner"
+	"dor/internal/server"
+	"dor/internal/work"
+	"dor/pkg/client"
+	"dor/pkg/contracts"
+)
+
+// demoRepo creates a Go module whose test needs a Sum function.
+func demoRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module demo\n\ngo 1.26\n",
+		"sum_test.go": `package demo
+
+import "testing"
+
+func TestSum(t *testing.T) {
+	if got := Sum(2, 3); got != 5 {
+		t.Fatalf("Sum(2, 3) = %d, want 5", got)
+	}
+}
+`,
+		"sum.go": "package demo\n\nfunc Sum(a, b int) int { return 0 }\n",
+	}
+	for name, body := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644))
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-q", "-m", "initial"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	return dir
+}
+
+type env struct {
+	url  string
+	repo string
+	hub  *runner.Hub
+}
+
+func start(t *testing.T) env {
+	t.Helper()
+	// Isolate git from the developer configuration (signing, hooks).
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_AUTHOR_NAME", "test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+
+	queue := work.New(work.NewMemStore(), time.Now, 5*time.Second)
+	tasks := circuit.New(queue, time.Now)
+	ts := httptest.NewServer(server.NewHandler(server.Deps{Queue: queue, Tasks: tasks}))
+	t.Cleanup(ts.Close)
+
+	fake, err := filepath.Abs("testdata/fake-claude.sh")
+	require.NoError(t, err)
+	api, err := client.NewRunner(ts.URL, ts.Client())
+	require.NoError(t, err)
+	w := runner.NewWorker(runner.Config{
+		RunnerID:     "runner-test",
+		Workdir:      t.TempDir(),
+		ClaudeBin:    fake,
+		PollInterval: 20 * time.Millisecond,
+	}, api, slog.New(slog.DiscardHandler))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = w.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return env{url: ts.URL, repo: demoRepo(t), hub: w.Hub()}
+}
+
+func createTask(t *testing.T, e env, req contracts.CreateTaskRequest) contracts.TaskView {
+	t.Helper()
+	body, err := json.Marshal(req)
+	require.NoError(t, err)
+	resp, err := http.Post(e.url+"/api/v1/tasks", "application/json", bytes.NewReader(body))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	var view contracts.TaskView
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&view))
+	return view
+}
+
+func waitFor(t *testing.T, e env, id string, statuses ...string) contracts.TaskView {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	var view contracts.TaskView
+	for time.Now().Before(deadline) {
+		resp, err := http.Get(e.url + "/api/v1/tasks/" + id)
+		require.NoError(t, err)
+		view = contracts.TaskView{}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&view))
+		resp.Body.Close()
+		for _, s := range statuses {
+			if view.Status == s {
+				return view
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	raw, _ := json.MarshalIndent(view, "", "  ")
+	t.Fatalf("task did not reach %v:\n%s", statuses, raw)
+	return view
+}
+
+func intp(n int) *int { return &n }
+
+func goTest() []string { return []string{"go", "test", "-json", "-count=1", "./..."} }
+
+func TestImplementFailCorrectGreen(t *testing.T) {
+	e := start(t)
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoPath: e.repo, Spec: "Implement Sum(a, b int) int returning a + b.",
+		TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(3),
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskBlockedCorrectionLimit)
+	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	assert.Equal(t, 1, view.Round)
+	require.Len(t, view.Executions, 4)
+
+	steps := []string{}
+	for _, ex := range view.Executions {
+		steps = append(steps, ex.StepID+":"+ex.Outcome)
+		assert.Equal(t, "done", ex.Status)
+	}
+	assert.Equal(t, []string{"implement:delivered", "tests:tests_failed", "fix:delivered", "tests:tests_passed"}, steps)
+
+	var failed, passed contracts.ToolOutput
+	require.NoError(t, json.Unmarshal(view.Executions[1].Output, &failed))
+	require.NoError(t, json.Unmarshal(view.Executions[3].Output, &passed))
+	assert.Equal(t, "test", failed.Classification)
+	assert.Contains(t, failed.Diagnostic, "want 5")
+	assert.NotEqual(t, failed.TargetCommit, passed.TargetCommit, "each run is tied to its commit")
+	assert.Equal(t, view.LastCommit, passed.TargetCommit)
+	assert.Equal(t, view.GreenCommit, passed.TargetCommit)
+
+	var fix contracts.AgentOutput
+	require.NoError(t, json.Unmarshal(view.Executions[2].Output, &fix))
+	assert.Equal(t, task.SessionID, fix.SessionID, "the correction resumed the same session")
+
+	snapshot, _, cancel := e.hub.Subscribe()
+	cancel()
+	panels := map[string]int{}
+	for _, ev := range snapshot {
+		panels[ev.Panel]++
+	}
+	assert.Positive(t, panels[runner.PanelAgent])
+	assert.Positive(t, panels[runner.PanelTools])
+}
+
+func TestCorrectionLimitBlocks(t *testing.T) {
+	e := start(t)
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(),
+		Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(0),
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskBlockedCorrectionLimit, contracts.TaskTestsGreen, contracts.TaskBlockedFailure)
+	assert.Equal(t, contracts.TaskBlockedCorrectionLimit, view.Status)
+	assert.Len(t, view.Executions, 2)
+}
+
+func TestCommandOnlyTask(t *testing.T) {
+	e := start(t)
+	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, TestCommand: []string{"git", "log", "--oneline"}})
+	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, circuit.TaskTestsFailed, contracts.TaskBlockedExecutionError)
+	require.Equal(t, contracts.TaskTestsGreen, view.Status)
+	var out contracts.ToolOutput
+	require.NoError(t, json.Unmarshal(view.Executions[0].Output, &out))
+	assert.Equal(t, 0, out.ExitCode)
+	assert.NotEmpty(t, out.TargetCommit)
+}
+
+func TestFailingCommandIsRecorded(t *testing.T) {
+	e := start(t)
+	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, TestCommand: []string{"go", "test", "./..."}})
+	view := waitFor(t, e, task.ID, circuit.TaskTestsFailed, contracts.TaskTestsGreen, contracts.TaskBlockedExecutionError)
+	assert.Equal(t, circuit.TaskTestsFailed, view.Status)
+	var out contracts.ToolOutput
+	require.NoError(t, json.Unmarshal(view.Executions[0].Output, &out))
+	assert.Equal(t, 1, out.ExitCode)
+	assert.Equal(t, "ambiguous", out.Classification)
+}
+
+func TestMissingCommandIsExecutionError(t *testing.T) {
+	e := start(t)
+	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, TestCommand: []string{"definitely-not-a-command"}})
+	view := waitFor(t, e, task.ID, contracts.TaskBlockedExecutionError, circuit.TaskTestsFailed, contracts.TaskTestsGreen)
+	assert.Equal(t, contracts.TaskBlockedExecutionError, view.Status)
+}
+
+func TestDeliveryWithoutCommitIsRejected(t *testing.T) {
+	t.Setenv("FAKE_CLAUDE_MODE", "no-commit")
+	e := start(t)
+	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
+	view := waitFor(t, e, task.ID, contracts.TaskBlockedFailure, contracts.TaskTesting)
+	assert.Equal(t, contracts.TaskBlockedFailure, view.Status)
+	assert.Equal(t, "agent_delivery_invalid", view.Executions[0].ErrorKind)
+	assert.Len(t, view.Executions, 1, "no tests are enabled without a valid delivery")
+}

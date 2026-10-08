@@ -30,30 +30,67 @@ func NewRunner(rawURL string, httpClient *http.Client) (*Runner, error) {
 	return &Runner{baseURL: u, http: httpClient}, nil
 }
 
-// NextAction requests work. A 204 response means no work is available yet.
-func (c *Runner) NextAction(ctx context.Context, runnerID string) (*contracts.RunnerAction, error) {
-	body, err := json.Marshal(contracts.NextActionRequest{RunnerID: runnerID})
+// APIError is a non-2xx response. Code comes from contracts.ErrorResponse.
+type APIError struct {
+	Op     string
+	Status int
+	Code   string
+	Body   string
+}
+
+func (e *APIError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("%s: HTTP %d: %s", e.Op, e.Status, e.Code)
+	}
+	return fmt.Sprintf("%s: HTTP %d: %s", e.Op, e.Status, e.Body)
+}
+
+// Permanent reports whether retrying the same request cannot succeed.
+func (e *APIError) Permanent() bool {
+	return e.Status >= 400 && e.Status < 500
+}
+
+func (c *Runner) post(ctx context.Context, op, path string, in any, headers map[string]string) (*http.Response, error) {
+	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, err
 	}
 	u := *c.baseURL
-	u.Path = strings.TrimRight(u.Path, "/") + "/runner/v1/next-action"
+	u.Path = strings.TrimRight(u.Path, "/") + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if resp.StatusCode >= 300 {
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		apiErr := &APIError{Op: op, Status: resp.StatusCode, Body: strings.TrimSpace(string(raw))}
+		var e contracts.ErrorResponse
+		if json.Unmarshal(raw, &e) == nil {
+			apiErr.Code = e.Code
+		}
+		return nil, apiErr
+	}
+	return resp, nil
+}
+
+// NextAction requests work. A 204 response means no work is available yet.
+func (c *Runner) NextAction(ctx context.Context, runnerID string) (*contracts.RunnerAction, error) {
+	resp, err := c.post(ctx, "next-action", "/runner/v1/next-action", contracts.NextActionRequest{RunnerID: runnerID}, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNoContent {
 		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		message, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("next-action: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(message)))
 	}
 	var action contracts.RunnerAction
 	if err := json.NewDecoder(resp.Body).Decode(&action); err != nil {
@@ -63,4 +100,40 @@ func (c *Runner) NextAction(ctx context.Context, runnerID string) (*contracts.Ru
 		return nil, fmt.Errorf("next-action: incomplete action")
 	}
 	return &action, nil
+}
+
+// Heartbeat renews the lease of one attempt.
+func (c *Runner) Heartbeat(ctx context.Context, req contracts.HeartbeatRequest) (contracts.HeartbeatResponse, error) {
+	var out contracts.HeartbeatResponse
+	resp, err := c.post(ctx, "heartbeat", "/runner/v1/heartbeat", req, nil)
+	if err != nil {
+		return out, err
+	}
+	defer resp.Body.Close()
+	err = json.NewDecoder(resp.Body).Decode(&out)
+	return out, err
+}
+
+// Result publishes a result. The idempotency key is derived from the work
+// item and attempt, so a retried publication returns the original receipt.
+func (c *Runner) Result(ctx context.Context, req contracts.ResultRequest) (contracts.ResultResponse, error) {
+	var out contracts.ResultResponse
+	key := fmt.Sprintf("%s:%d", req.WorkItemID, req.Attempt)
+	resp, err := c.post(ctx, "result", "/runner/v1/result", req, map[string]string{"Idempotency-Key": key})
+	if err != nil {
+		return out, err
+	}
+	defer resp.Body.Close()
+	err = json.NewDecoder(resp.Body).Decode(&out)
+	return out, err
+}
+
+// Failure records a typed execution failure.
+func (c *Runner) Failure(ctx context.Context, req contracts.FailureRequest) error {
+	key := fmt.Sprintf("%s:%d:failure", req.WorkItemID, req.Attempt)
+	resp, err := c.post(ctx, "failure", "/runner/v1/failure", req, map[string]string{"Idempotency-Key": key})
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
 }

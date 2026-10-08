@@ -1,0 +1,70 @@
+package contracts
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// CreateTaskRequest creates a development task: implement Spec in RepoPath,
+// run TestCommand on each delivered commit and correct up to MaxCorrections
+// times. Without Spec the task only runs TestCommand on BaseRef.
+type CreateTaskRequest struct {
+	RepoPath       string   `json:"repo_path"`
+	BaseRef        string   `json:"base_ref,omitempty"` // default HEAD
+	Spec           string   `json:"spec,omitempty"`
+	AgentType      string   `json:"agent_type,omitempty"` // default implementer
+	TestCommand    []string `json:"test_command"`
+	TestDir        string   `json:"test_dir,omitempty"`
+	Evaluator      string   `json:"evaluator,omitempty"` // default exit-code
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	MaxCorrections *int     `json:"max_corrections,omitempty"` // default 3
+}
+
+// Task statuses.
+const (
+	TaskImplementing           = "IMPLEMENTING"
+	TaskTesting                = "TESTING"
+	TaskCorrecting             = "CORRECTING"
+	TaskTestsGreen             = "TESTS_GREEN" // awaiting human review; not accepted
+	TaskBlockedCorrectionLimit = "BLOCKED_CORRECTION_LIMIT"
+	TaskBlockedExecutionError  = "BLOCKED_EXECUTION_ERROR"
+	TaskBlockedFailure         = "BLOCKED_FAILURE"
+)
+
+type TaskView struct {
+	ID             string          `json:"id"`
+	Status         string          `json:"status"`
+	BlockedReason  string          `json:"blocked_reason,omitempty"`
+	RepoPath       string          `json:"repo_path"`
+	Branch         string          `json:"branch"`
+	BaseRef        string          `json:"base_ref"`
+	Round          int             `json:"round"`
+	MaxCorrections int             `json:"max_corrections"`
+	SessionID      string          `json:"session_id,omitempty"`
+	OwnerRunner    string          `json:"owner_runner,omitempty"`
+	LastCommit     string          `json:"last_commit,omitempty"`
+	GreenCommit    string          `json:"green_commit,omitempty"`
+	LastHandoff    json.RawMessage `json:"last_handoff,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+	Executions     []ExecutionView `json:"executions"`
+}
+
+// ExecutionView is one work item of a task with its latest attempt. Earlier
+// executions are never overwritten.
+type ExecutionView struct {
+	WorkItemID   string          `json:"work_item_id"`
+	StepID       string          `json:"step_id"`
+	Kind         string          `json:"kind"`
+	Round        int             `json:"round"`
+	Status       string          `json:"status"`
+	RunnerID     string          `json:"runner_id,omitempty"`
+	Attempt      int             `json:"attempt"`
+	TargetCommit string          `json:"target_commit,omitempty"`
+	Outcome      string          `json:"outcome,omitempty"`
+	Output       json.RawMessage `json:"output,omitempty"`
+	ErrorKind    string          `json:"error_kind,omitempty"`
+	Message      string          `json:"message,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
+	EndedAt      *time.Time      `json:"ended_at,omitempty"`
+}

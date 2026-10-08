@@ -384,3 +384,40 @@ func TestFailRequiresLease(t *testing.T) {
 	err = q.Fail(ctx, work.FailureSubmission{WorkItemID: "w1", RunnerID: "r1", ErrorKind: "x"})
 	assert.ErrorIs(t, err, work.ErrLeaseExpired)
 }
+
+func TestStaleAttemptOfSameRunnerIsRejected(t *testing.T) {
+	q, store, clock := newQueue(readyItem("w1"))
+	ctx := context.Background()
+	old, err := q.Claim(ctx, "r1")
+	require.NoError(t, err)
+
+	clock.Advance(leaseTTL)
+	current, err := q.Claim(ctx, "r1")
+	require.NoError(t, err)
+	require.Equal(t, 2, current.Attempt)
+
+	sub := validResult(old, "k-old")
+	sub.Attempt = old.Attempt
+	_, err = q.Complete(ctx, sub)
+	assert.ErrorIs(t, err, work.ErrLeaseNotHeld)
+	assert.Equal(t, 0, store.ResultVersions("w1"))
+
+	sub = validResult(current, "k-new")
+	sub.Attempt = current.Attempt
+	_, err = q.Complete(ctx, sub)
+	assert.NoError(t, err)
+}
+
+func TestAffinityRestrictsClaim(t *testing.T) {
+	q, _, _ := newQueue()
+	ctx := context.Background()
+	item := readyItem("fix")
+	item.AffinityRunnerID = "owner"
+	require.NoError(t, q.Enqueue(ctx, item))
+
+	_, err := q.Claim(ctx, "other")
+	assert.ErrorIs(t, err, work.ErrNoWork)
+	lease, err := q.Claim(ctx, "owner")
+	require.NoError(t, err)
+	assert.Equal(t, "fix", lease.WorkItemID)
+}
