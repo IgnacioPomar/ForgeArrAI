@@ -1,0 +1,51 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+import { api, getToken, setToken } from '../api'
+import type { PlanningConfig, RunnerView } from '../types'
+
+export const useSession = defineStore('session', () => {
+  const token = ref(getToken())
+  const config = ref<PlanningConfig | null>(null)
+  const runners = ref<RunnerView[]>([])
+  const needsLogin = ref(false)
+  const error = ref('')
+
+  async function load() {
+    try {
+      config.value = await api.config()
+      needsLogin.value = config.value.auth_required && !token.value
+      error.value = ''
+    } catch (e) {
+      error.value = (e as Error).message
+    }
+  }
+
+  async function refreshRunners() {
+    if (needsLogin.value) return
+    try {
+      runners.value = await api.runners()
+    } catch {
+      // shown as "no runners"
+    }
+  }
+
+  function login(value: string) {
+    token.value = value.trim()
+    setToken(token.value)
+    needsLogin.value = false
+  }
+
+  function logout() {
+    token.value = ''
+    setToken('')
+    needsLogin.value = !!config.value?.auth_required
+  }
+
+  function unauthorized() {
+    token.value = ''
+    setToken('')
+    needsLogin.value = true
+  }
+
+  return { token, config, runners, needsLogin, error, load, refreshRunners, login, logout, unauthorized }
+})

@@ -1,0 +1,221 @@
+// Mirrors pkg/contracts/ideas.go and planning.go (JSON names).
+
+export type IdeaStatus =
+  | 'DRAFT'
+  | 'PLANNING'
+  | 'AWAITING_ANSWERS'
+  | 'PLAN_READY'
+  | 'ROUND_LIMIT'
+  | 'FAILED'
+  | 'APPROVED'
+
+export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+export type QuestionStatus = 'open' | 'answered' | 'assumed' | 'obsolete'
+export type Triage = 'pending' | 'accepted' | 'rejected' | 'sent_to_planner'
+export type RoundMode = 'resume' | 'stateless'
+
+export interface RunSummary {
+  id: string
+  kind: 'plan' | 'review'
+  round: number
+  status: RunStatus
+  provider: string
+  model: string
+  mode?: RoundMode
+  mode_used?: RoundMode
+  fallback?: string
+  idea_version: number
+  plan_version?: number
+  runner_id?: string
+  attempt: number
+  cancel_requested?: boolean
+  cost_usd?: number
+  duration_ms?: number
+  num_turns?: number
+  models_used?: string[]
+  error_kind?: string
+  message?: string
+  created_at: string
+  started_at?: string
+  ended_at?: string
+}
+
+export interface IdeaSummary {
+  id: string
+  title: string
+  status: IdeaStatus
+  status_reason?: string
+  round: number
+  max_rounds: number
+  model: string
+  repo_path?: string
+  active_run?: RunSummary
+  total_cost_usd: number
+  created_at: string
+  updated_at: string
+}
+
+export interface IdeaVersion {
+  version: number
+  body_md: string
+  created_at: string
+}
+
+export interface PlanVersion {
+  version: number
+  run_id: string
+  idea_version: number
+  status: 'needs_answers' | 'plan_ready'
+  forced_ready: boolean
+  summary: string
+  plan_md: string
+  assumptions: string[]
+  created_at: string
+}
+
+export interface QuestionOption {
+  id: string
+  label: string
+  description: string
+}
+
+export interface Answer {
+  round: number
+  selected: string[]
+  free_text?: string
+  assumed: boolean
+  used_in_round?: number
+  created_at: string
+}
+
+export interface Question {
+  id: string
+  round: number
+  first_round: number
+  text: string
+  why: string
+  options: QuestionOption[]
+  recommended?: string
+  allow_free_text: boolean
+  multi_select: boolean
+  blocking: boolean
+  status: QuestionStatus
+  answer?: Answer
+}
+
+export interface Finding {
+  id: string
+  key: string
+  severity: 'critical' | 'major' | 'minor' | 'info'
+  plan_section: string
+  title: string
+  detail: string
+  suggestion: string
+  triage: Triage
+  triage_note?: string
+  triaged_at?: string
+  sent_in_round?: number
+}
+
+export interface Review {
+  id?: string
+  plan_version: number
+  run_id: string
+  run_status: RunStatus
+  model?: string
+  summary?: string
+  created_at: string
+  findings: Finding[]
+}
+
+export interface IdeaView extends IdeaSummary {
+  branch?: string
+  base_commit?: string
+  branch_head?: string
+  stale: boolean
+  review_model?: string
+  round_mode: RoundMode
+  session_id?: string
+  current_version: number
+  approved_plan_version?: number
+  approved_at?: string
+  versions: IdeaVersion[]
+  plans: PlanVersion[]
+  questions: Question[]
+  runs: RunSummary[]
+  reviews: Review[]
+}
+
+export interface PromptView {
+  name: string
+  sha256: string
+  content: string
+}
+
+export interface SubagentUse {
+  tool_use_id: string
+  subagent_type: string
+  description: string
+  prompt: string
+  model?: string
+  background: boolean
+  status?: string
+  tool_calls: number
+  tools?: Record<string, number>
+  files_read?: string[]
+  commands?: string[]
+  total_tokens?: number
+  summary?: string
+}
+
+export interface RunDetail extends RunSummary {
+  idea_id: string
+  session_id?: string
+  base_commit?: string
+  branch_head?: string
+  prompt: PromptView
+  schema: PromptView
+  input: unknown
+  output?: unknown
+  usage?: unknown
+  model_usage?: unknown
+  subagents?: SubagentUse[] | null
+}
+
+export interface RunEvent {
+  id: number
+  attempt: number
+  seq: number
+  ts: string
+  stream: string
+  line: string
+}
+
+export interface RunEventsPage {
+  events: RunEvent[]
+  next: number
+  done: boolean
+}
+
+export interface PlanningConfig {
+  plan_models: string[]
+  default_model: string
+  review_models: string[]
+  default_review_model: string
+  default_max_rounds: number
+  default_round_mode: RoundMode
+  auth_required: boolean
+}
+
+export interface RunnerView {
+  id: string
+  capabilities: string[]
+  last_seen_at: string
+  online: boolean
+}
+
+export interface AnswerInput {
+  question_id: string
+  selected?: string[]
+  free_text?: string
+}

@@ -12,7 +12,7 @@ for dir in \
   /home/vscode/.claude/projects \
   /home/vscode/.codex \
   /home/vscode/.ssh \
-  /workspaces/ForgeArrAI/web/node_modules; do
+  /workspaces/ForgeArrAI/web /workspaces/ForgeArrAI/web/node_modules; do
   if [[ -d "$dir" && "$(stat -c %U "$dir")" != vscode ]]; then
     sudo chown -R vscode:vscode "$dir"
   fi
