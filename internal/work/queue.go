@@ -45,6 +45,10 @@ type WorkItem struct {
 	// AffinityRunnerID restricts claiming to one runner, e.g. the one that
 	// holds the agent session a correction must resume.
 	AffinityRunnerID string
+	// Capability, when set, restricts claiming to runners that announced it.
+	Capability string
+	// CancelRequested asks the runner holding the lease to stop.
+	CancelRequested bool
 	// Payload is the opaque action specification handed to the runner.
 	Payload json.RawMessage
 }
@@ -57,6 +61,8 @@ type Lease struct {
 	InputGitCommit string
 	Attempt        int
 	Payload        json.RawMessage
+	// CancelRequested is reported on heartbeats so the runner stops.
+	CancelRequested bool
 }
 
 // Attempt, when non-zero, must match the current attempt: a result from an
@@ -115,8 +121,14 @@ func (q *Queue) Get(ctx context.Context, id string) (WorkItem, error) {
 // A lease is expired when now >= its expiry. A retryable failure makes the
 // item available again immediately (no backoff yet).
 func (q *Queue) Claim(ctx context.Context, runnerID string) (*Lease, error) {
+	return q.ClaimFor(ctx, runnerID, nil)
+}
+
+// ClaimFor is Claim restricted to items whose capability is in caps (or
+// empty). nil caps means a runner that announced nothing: any item.
+func (q *Queue) ClaimFor(ctx context.Context, runnerID string, caps []string) (*Lease, error) {
 	now := q.clock()
-	item, err := q.store.ClaimNext(ctx, runnerID, now, now.Add(q.leaseTTL))
+	item, err := q.store.ClaimNext(ctx, runnerID, caps, now, now.Add(q.leaseTTL))
 	if err != nil {
 		return nil, err
 	}
@@ -182,6 +194,38 @@ func (q *Queue) Fail(ctx context.Context, sub FailureSubmission) error {
 	})
 }
 
+// Cancel stops an item. A READY item fails at once (immediate is true); a
+// LEASED one is flagged and the runner learns it on its next heartbeat. Done
+// or failed items are left as they are.
+func (q *Queue) Cancel(ctx context.Context, workItemID string) (immediate bool, err error) {
+	err = q.store.Update(ctx, workItemID, func(item *WorkItem) error {
+		switch item.Status {
+		case ItemReady:
+			item.Status = ItemFailed
+			item.CancelRequested = true
+			immediate = true
+		case ItemLeased:
+			item.CancelRequested = true
+		}
+		return nil
+	})
+	return immediate, err
+}
+
+// CheckAttempt reports whether runnerID holds (or held, if the item already
+// finished) the given attempt. It accepts trailing publications of an
+// attempt, such as transcript lines, but never those of an older attempt.
+func (q *Queue) CheckAttempt(ctx context.Context, workItemID, runnerID string, attempt int) error {
+	item, err := q.store.Get(ctx, workItemID)
+	if err != nil {
+		return err
+	}
+	if attempt != item.AttemptCount || (item.Status == ItemLeased && item.RunnerID != runnerID) {
+		return ErrLeaseNotHeld
+	}
+	return nil
+}
+
 func checkLease(item *WorkItem, runnerID string, attempt int, now time.Time) error {
 	if item.Status != ItemLeased || item.RunnerID != runnerID {
 		return ErrLeaseNotHeld
@@ -204,5 +248,7 @@ func leaseOf(item WorkItem) *Lease {
 		InputGitCommit: item.InputGitCommit,
 		Attempt:        item.AttemptCount,
 		Payload:        item.Payload,
+
+		CancelRequested: item.CancelRequested,
 	}
 }

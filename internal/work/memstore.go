@@ -2,6 +2,7 @@ package work
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -44,7 +45,7 @@ func (s *MemStore) Insert(ctx context.Context, item WorkItem) error {
 	return nil
 }
 
-func (s *MemStore) ClaimNext(ctx context.Context, runnerID string, now, leaseUntil time.Time) (WorkItem, error) {
+func (s *MemStore) ClaimNext(ctx context.Context, runnerID string, caps []string, now, leaseUntil time.Time) (WorkItem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	candidates := make([]*WorkItem, 0, len(s.order))
@@ -62,6 +63,9 @@ func (s *MemStore) ClaimNext(ctx context.Context, runnerID string, now, leaseUnt
 			continue
 		}
 		if item.AffinityRunnerID != "" && item.AffinityRunnerID != runnerID {
+			continue
+		}
+		if !HasCapability(caps, item.Capability) {
 			continue
 		}
 		candidates = append(candidates, item)
@@ -127,4 +131,10 @@ func (s *MemStore) CompleteItem(ctx context.Context, workItemID, idempotencyKey 
 	receipt := Receipt{WorkItemID: workItemID, ResultVersion: s.counts[workItemID]}
 	s.results[key] = receipt
 	return receipt, nil
+}
+
+// HasCapability reports whether a runner announcing caps may claim an item
+// that requires capability. nil caps (nothing announced) accepts any item.
+func HasCapability(caps []string, capability string) bool {
+	return capability == "" || caps == nil || slices.Contains(caps, capability)
 }

@@ -1,0 +1,153 @@
+-- name: InsertIdea :exec
+INSERT INTO ideas (id, title, status, repo_path, branch, model, review_model, round_mode, max_rounds, created_at, updated_at)
+VALUES (@id, @title, @status, @repo_path, @branch, @model, @review_model, @round_mode, @max_rounds, @now, @now);
+
+-- name: GetIdea :one
+SELECT * FROM ideas WHERE id = @id;
+
+-- name: GetIdeaForUpdate :one
+SELECT * FROM ideas WHERE id = @id FOR UPDATE;
+
+-- name: ListIdeas :many
+SELECT * FROM ideas ORDER BY updated_at DESC;
+
+-- name: UpdateIdea :exec
+UPDATE ideas SET title = @title, status = @status, status_reason = @status_reason, base_commit = @base_commit,
+    branch_head = @branch_head, model = @model, review_model = @review_model, round_mode = @round_mode,
+    max_rounds = @max_rounds, current_version = @current_version, session_id = @session_id,
+    approved_plan_version = @approved_plan_version, approved_at = @approved_at, updated_at = @updated_at
+WHERE id = @id;
+
+-- name: InsertIdeaVersion :exec
+INSERT INTO idea_versions (idea_id, version, body_md, created_at) VALUES (@idea_id, @version, @body_md, @created_at);
+
+-- name: ListIdeaVersions :many
+SELECT * FROM idea_versions WHERE idea_id = @idea_id ORDER BY version;
+
+-- name: GetIdeaVersion :one
+SELECT * FROM idea_versions WHERE idea_id = @idea_id AND version = @version;
+
+-- name: UpsertPromptBlob :exec
+INSERT INTO prompt_blobs (sha256, name, content) VALUES (@sha256, @name, @content)
+ON CONFLICT (sha256) DO NOTHING;
+
+-- name: GetPromptBlob :one
+SELECT * FROM prompt_blobs WHERE sha256 = @sha256;
+
+-- name: InsertRun :exec
+INSERT INTO runs (id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode,
+    idea_version, plan_version, prompt_sha256, schema_sha256, input, created_at)
+VALUES (@id, @idea_id, @kind, @round, @work_item_id, @request_key, @status, @provider, @model, @mode,
+    @idea_version, @plan_version, @prompt_sha256, @schema_sha256, @input, @created_at);
+
+-- name: GetRun :one
+SELECT * FROM runs WHERE id = @id;
+
+-- name: GetRunByWorkItemForUpdate :one
+SELECT * FROM runs WHERE work_item_id = @work_item_id FOR UPDATE;
+
+-- name: GetRunByWorkItem :one
+SELECT * FROM runs WHERE work_item_id = @work_item_id;
+
+-- name: GetRunByRequestKey :one
+SELECT * FROM runs WHERE idea_id = @idea_id AND request_key = @request_key;
+
+-- name: ListRunsByIdea :many
+SELECT * FROM runs WHERE idea_id = @idea_id ORDER BY created_at, id;
+
+-- name: ListActiveRuns :many
+SELECT * FROM runs WHERE status IN ('queued', 'running') ORDER BY created_at;
+
+-- name: CountActiveRunsByIdea :one
+SELECT count(*) FROM runs WHERE idea_id = @idea_id AND status IN ('queued', 'running');
+
+-- name: MarkRunLeased :exec
+UPDATE runs SET status = 'running', runner_id = @runner_id, attempt = @attempt,
+    started_at = COALESCE(started_at, @started_at)
+WHERE id = @id AND status IN ('queued', 'running');
+
+-- name: RequeueRun :exec
+UPDATE runs SET status = 'queued', error_kind = @error_kind, message = @message
+WHERE id = @id AND status IN ('queued', 'running');
+
+-- name: FinishRun :exec
+UPDATE runs SET status = @status, session_id = @session_id, mode_used = @mode_used, fallback = @fallback,
+    base_commit = @base_commit, branch_head = @branch_head, cost_usd = @cost_usd, duration_ms = @duration_ms,
+    num_turns = @num_turns, usage = @usage, model_usage = @model_usage, models_used = @models_used,
+    subagents = @subagents, output = @output, error_kind = @error_kind, message = @message,
+    plan_version = COALESCE(@plan_version, plan_version), ended_at = @ended_at
+WHERE id = @id;
+
+-- name: InsertRunEvent :exec
+INSERT INTO run_events (run_id, attempt, seq, ts, stream, line) VALUES (@run_id, @attempt, @seq, @ts, @stream, @line)
+ON CONFLICT (run_id, attempt, seq) DO NOTHING;
+
+-- name: ListRunEvents :many
+SELECT * FROM run_events WHERE run_id = @run_id AND id > @after ORDER BY id LIMIT @max_rows;
+
+-- name: InsertPlanVersion :exec
+INSERT INTO plan_versions (idea_id, version, run_id, status, summary, plan_md, assumptions, created_at)
+VALUES (@idea_id, @version, @run_id, @status, @summary, @plan_md, @assumptions, @created_at);
+
+-- name: ListPlanVersions :many
+SELECT p.*, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+WHERE p.idea_id = @idea_id ORDER BY p.version;
+
+-- name: LatestPlanVersion :one
+SELECT p.*, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+WHERE p.idea_id = @idea_id ORDER BY p.version DESC LIMIT 1;
+
+-- name: GetPlanVersion :one
+SELECT p.*, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+WHERE p.idea_id = @idea_id AND p.version = @version;
+
+-- name: ForcePlanReady :exec
+UPDATE plan_versions SET forced_ready = true WHERE idea_id = @idea_id AND version = @version;
+
+-- name: InsertQuestion :exec
+INSERT INTO questions (idea_id, round, key, text, why, options, recommended, allow_free_text, multi_select, blocking, position)
+VALUES (@idea_id, @round, @key, @text, @why, @options, @recommended, @allow_free_text, @multi_select, @blocking, @position);
+
+-- name: ListQuestions :many
+SELECT * FROM questions WHERE idea_id = @idea_id ORDER BY round, position, key;
+
+-- name: InsertAnswer :exec
+INSERT INTO answers (idea_id, round, question_key, selected, free_text, assumed, created_at)
+VALUES (@idea_id, @round, @question_key, @selected, @free_text, @assumed, @created_at);
+
+-- name: ListAnswers :many
+SELECT * FROM answers WHERE idea_id = @idea_id ORDER BY id;
+
+-- name: MarkAnswersUsed :exec
+UPDATE answers SET used_in_round = @used_in_round WHERE idea_id = @idea_id AND used_in_round IS NULL;
+
+-- name: InsertReview :exec
+INSERT INTO reviews (id, idea_id, plan_version, run_id, summary, created_at)
+VALUES (@id, @idea_id, @plan_version, @run_id, @summary, @created_at);
+
+-- name: ListReviews :many
+SELECT * FROM reviews WHERE idea_id = @idea_id ORDER BY created_at;
+
+-- name: InsertFinding :exec
+INSERT INTO findings (id, review_id, idea_id, key, severity, plan_section, title, detail, suggestion, position)
+VALUES (@id, @review_id, @idea_id, @key, @severity, @plan_section, @title, @detail, @suggestion, @position);
+
+-- name: ListFindings :many
+SELECT * FROM findings WHERE idea_id = @idea_id ORDER BY review_id, position, id;
+
+-- name: GetFindingForUpdate :one
+SELECT * FROM findings WHERE id = @id FOR UPDATE;
+
+-- name: TriageFinding :exec
+UPDATE findings SET triage = @triage, triage_note = @triage_note, triaged_at = @triaged_at WHERE id = @id;
+
+-- name: MarkFindingsSent :many
+UPDATE findings SET sent_in_round = @round
+WHERE idea_id = @idea_id AND triage = 'sent_to_planner' AND sent_in_round IS NULL
+RETURNING *;
+
+-- name: CountBlockingFindings :one
+-- Findings of reviews of a plan version that still block its approval:
+-- untriaged, or sent to the planner (the plan must be revised).
+SELECT count(*) FROM findings f JOIN reviews v ON v.id = f.review_id
+WHERE v.idea_id = @idea_id AND v.plan_version = @plan_version AND f.triage IN ('pending', 'sent_to_planner');
