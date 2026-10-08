@@ -13,18 +13,96 @@ type NextActionRequest struct {
 }
 
 // RunnerAction is the public envelope for a leased unit of work. ID is the
-// work item id; Kind is the step kind (agent or tool).
+// work item id; Kind is the step kind (agent or tool). ID and Attempt together
+// identify the leased attempt: results of an older attempt are rejected.
 type RunnerAction struct {
 	ID             string    `json:"id"`
 	Kind           string    `json:"kind"`
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
 	InputGitCommit string    `json:"input_git_commit"`
 	Attempt        int       `json:"attempt"`
+
+	TaskID    string     `json:"task_id,omitempty"`
+	StepID    string     `json:"step_id,omitempty"` // implement | fix | tests
+	Round     int        `json:"round,omitempty"`   // correction round, 0 for the first implementation
+	Workspace *Workspace `json:"workspace,omitempty"`
+	Tool      *ToolSpec  `json:"tool,omitempty"`
+	Agent     *AgentSpec `json:"agent,omitempty"`
+}
+
+// Workspace locates the code the action works on. The runner keeps one
+// worktree per task on Branch, created from BaseRef.
+type Workspace struct {
+	RepoPath string `json:"repo_path"`
+	Branch   string `json:"branch"`
+	BaseRef  string `json:"base_ref"`
+}
+
+// Evaluators the runner knows how to apply to a tool run.
+const (
+	EvaluatorGoTestJSON = "go-test-json"
+	EvaluatorExitCode   = "exit-code"
+)
+
+// ToolSpec describes a command run by the runner without AI. An empty
+// TargetCommit means the tip of the workspace branch (or BaseRef).
+type ToolSpec struct {
+	Command        []string `json:"command"`
+	Dir            string   `json:"dir,omitempty"` // relative to the workspace
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	Evaluator      string   `json:"evaluator"`
+	TargetCommit   string   `json:"target_commit,omitempty"`
+}
+
+// AgentSpec describes an agent intervention. A correction resumes SessionID
+// with the previous handoff, the tested commit and the diagnostic.
+type AgentSpec struct {
+	AgentType       string          `json:"agent_type"`
+	Spec            string          `json:"spec"`
+	SessionID       string          `json:"session_id,omitempty"`
+	Resume          bool            `json:"resume,omitempty"`
+	PreviousHandoff json.RawMessage `json:"previous_handoff,omitempty"`
+	TestedCommit    string          `json:"tested_commit,omitempty"`
+	Diagnostics     string          `json:"diagnostics,omitempty"`
+}
+
+// Tool outcomes. A failed test is a valid tool result, not a runner failure.
+const (
+	OutcomeTestsPassed    = "tests_passed"
+	OutcomeTestsFailed    = "tests_failed"
+	OutcomeExecutionError = "execution_error"
+	OutcomeDelivered      = "delivered"
+)
+
+// ToolOutput is the result published for a tool action.
+type ToolOutput struct {
+	Outcome string `json:"outcome"`
+	// Classification refines the outcome: test, build or ambiguous for
+	// tests_failed; timeout, cancelled, start_failed or workspace for
+	// execution_error.
+	Classification string    `json:"classification,omitempty"`
+	ExitCode       int       `json:"exit_code"`
+	TargetCommit   string    `json:"target_commit"`
+	Command        []string  `json:"command"`
+	StartedAt      time.Time `json:"started_at"`
+	EndedAt        time.Time `json:"ended_at"`
+	Diagnostic     string    `json:"diagnostic,omitempty"` // tail of the relevant output
+	LogsRef        string    `json:"logs_ref,omitempty"`
+}
+
+// AgentOutput is the result published when an agent delivers.
+type AgentOutput struct {
+	Outcome   string          `json:"outcome"` // delivered
+	Commit    string          `json:"commit"`
+	SessionID string          `json:"session_id"`
+	Handoff   json.RawMessage `json:"handoff"`
+	LogsRef   string          `json:"logs_ref,omitempty"`
 }
 
 type HeartbeatRequest struct {
 	RunnerID   string `json:"runner_id"`
 	WorkItemID string `json:"work_item_id"`
+	Attempt    int    `json:"attempt,omitempty"`
 }
 
 type HeartbeatResponse struct {
@@ -35,6 +113,7 @@ type HeartbeatResponse struct {
 type ResultRequest struct {
 	RunnerID       string          `json:"runner_id"`
 	WorkItemID     string          `json:"work_item_id"`
+	Attempt        int             `json:"attempt,omitempty"`
 	InputGitCommit string          `json:"input_git_commit"`
 	Output         json.RawMessage `json:"output"`
 }
@@ -48,8 +127,10 @@ type ResultResponse struct {
 type FailureRequest struct {
 	RunnerID   string `json:"runner_id"`
 	WorkItemID string `json:"work_item_id"`
+	Attempt    int    `json:"attempt,omitempty"`
 	ErrorKind  string `json:"error_kind"`
 	Retryable  bool   `json:"retryable"`
+	Message    string `json:"message,omitempty"`
 }
 
 // ErrorResponse is the body of every non-2xx API response.

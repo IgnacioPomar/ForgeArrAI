@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"log/slog"
@@ -11,15 +13,22 @@ import (
 	"syscall"
 	"time"
 
+	"dor/internal/circuit"
 	"dor/internal/server"
+	"dor/internal/work"
 )
 
 func main() {
 	addr := flag.String("listen", ":8080", "HTTP listen address")
+	leaseTTL := flag.Duration("lease-ttl", 30*time.Second, "work item lease duration")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	httpServer := &http.Server{Addr: *addr, Handler: server.NewHandler(server.Deps{}), ReadHeaderTimeout: 5 * time.Second}
+	// In-memory state: tasks and results are lost on restart.
+	queue := work.New(work.NewMemStore(), time.Now, *leaseTTL)
+	tasks := circuit.New(queue, time.Now)
+	handler := server.NewHandler(server.Deps{Queue: queue, Tasks: tasks, Logger: logger, NewRequestID: newRequestID})
+	httpServer := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -37,4 +46,10 @@ func main() {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+func newRequestID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
