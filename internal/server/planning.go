@@ -1,0 +1,273 @@
+package server
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"dor/internal/planning"
+	"dor/internal/work"
+	"dor/pkg/contracts"
+)
+
+// PlanningService serves the idea → plan → review phase. Implementations
+// return planning.ErrNotFound, planning.ErrInvalid and planning.ErrConflict.
+type PlanningService interface {
+	ResultListener
+	RunnerSeen(ctx context.Context, runnerID string, caps []string)
+	Leased(ctx context.Context, lease *work.Lease)
+	AppendEvents(ctx context.Context, workItemID string, attempt int, events []contracts.RunEvent) error
+
+	Config() contracts.PlanningConfigView
+	Runners(ctx context.Context) ([]contracts.RunnerView, error)
+	CreateIdea(ctx context.Context, req contracts.CreateIdeaRequest) (contracts.IdeaView, error)
+	ListIdeas(ctx context.Context) ([]contracts.IdeaSummary, error)
+	GetIdea(ctx context.Context, id string) (contracts.IdeaView, error)
+	UpdateIdea(ctx context.Context, id string, req contracts.UpdateIdeaRequest) (contracts.IdeaView, error)
+	AddVersion(ctx context.Context, id string, req contracts.NewIdeaVersionRequest) (contracts.IdeaView, error)
+	StartRound(ctx context.Context, id, requestKey string, req contracts.StartRoundRequest) (contracts.RunSummary, error)
+	SubmitAnswers(ctx context.Context, id string, req contracts.AnswersRequest) error
+	ForceReady(ctx context.Context, id string, version int) error
+	Approve(ctx context.Context, id string, version int) error
+	StartReview(ctx context.Context, id, requestKey string, req contracts.StartReviewRequest) (contracts.RunSummary, error)
+	TriageFinding(ctx context.Context, findingID string, req contracts.TriageRequest) error
+	GetRun(ctx context.Context, id string) (contracts.RunDetail, error)
+	RunEvents(ctx context.Context, runID string, after int64, limit int) (contracts.RunEventsPage, error)
+	CancelRun(ctx context.Context, runID string) error
+}
+
+const CodeConflict = "conflict"
+
+func (a *api) planningRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/config", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, http.StatusOK, a.deps.Planning.Config())
+		return nil
+	}))
+	mux.HandleFunc("GET /api/v1/runners", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		runners, err := a.deps.Planning.Runners(r.Context())
+		if err == nil {
+			writeJSON(w, http.StatusOK, runners)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.CreateIdeaRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		view, err := a.deps.Planning.CreateIdea(r.Context(), req)
+		if err == nil {
+			writeJSON(w, http.StatusCreated, view)
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /api/v1/ideas", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		ideas, err := a.deps.Planning.ListIdeas(r.Context())
+		if err == nil {
+			writeJSON(w, http.StatusOK, ideas)
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /api/v1/ideas/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		view, err := a.deps.Planning.GetIdea(r.Context(), r.PathValue("id"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, view)
+		}
+		return err
+	}))
+	mux.HandleFunc("PATCH /api/v1/ideas/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.UpdateIdeaRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		view, err := a.deps.Planning.UpdateIdea(r.Context(), r.PathValue("id"), req)
+		if err == nil {
+			writeJSON(w, http.StatusOK, view)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/versions", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.NewIdeaVersionRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		view, err := a.deps.Planning.AddVersion(r.Context(), r.PathValue("id"), req)
+		if err == nil {
+			writeJSON(w, http.StatusCreated, view)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/rounds", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.StartRoundRequest
+		if err := decodeOptional(r, &req); err != nil {
+			return badRequest(err)
+		}
+		run, err := a.deps.Planning.StartRound(r.Context(), r.PathValue("id"), r.Header.Get("Idempotency-Key"), req)
+		if err == nil {
+			writeJSON(w, http.StatusAccepted, run)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/answers", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.AnswersRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		id := r.PathValue("id")
+		if err := a.deps.Planning.SubmitAnswers(r.Context(), id, req); err != nil {
+			return err
+		}
+		if req.StartNextRound {
+			key := r.Header.Get("Idempotency-Key")
+			if _, err := a.deps.Planning.StartRound(r.Context(), id, key, contracts.StartRoundRequest{}); err != nil {
+				return err
+			}
+		}
+		return a.writeIdea(w, r, id)
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/force-ready", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.PlanVersionRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		if err := a.deps.Planning.ForceReady(r.Context(), r.PathValue("id"), req.PlanVersion); err != nil {
+			return err
+		}
+		return a.writeIdea(w, r, r.PathValue("id"))
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/approve", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.PlanVersionRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		if err := a.deps.Planning.Approve(r.Context(), r.PathValue("id"), req.PlanVersion); err != nil {
+			return err
+		}
+		return a.writeIdea(w, r, r.PathValue("id"))
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/reviews", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.StartReviewRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		run, err := a.deps.Planning.StartReview(r.Context(), r.PathValue("id"), r.Header.Get("Idempotency-Key"), req)
+		if err == nil {
+			writeJSON(w, http.StatusAccepted, run)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/findings/{id}/triage", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.TriageRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		if err := a.deps.Planning.TriageFinding(r.Context(), r.PathValue("id"), req); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}))
+	mux.HandleFunc("GET /api/v1/runs/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		run, err := a.deps.Planning.GetRun(r.Context(), r.PathValue("id"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, run)
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /api/v1/runs/{id}/events", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		page, err := a.deps.Planning.RunEvents(r.Context(), r.PathValue("id"), after, limit)
+		if err == nil {
+			writeJSON(w, http.StatusOK, page)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/runs/{id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		if err := a.deps.Planning.CancelRun(r.Context(), r.PathValue("id")); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusAccepted)
+		return nil
+	}))
+}
+
+type badRequestError struct{ err error }
+
+func (e badRequestError) Error() string { return e.err.Error() }
+
+func badRequest(err error) error { return badRequestError{err} }
+
+// planning adapts a handler that returns an error to the API error format.
+func (a *api) planning(h func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a.deps.Planning == nil {
+			a.fail(w, http.StatusNotImplemented, "not_implemented")
+			return
+		}
+		if err := h(w, r); err != nil {
+			a.planningError(w, err)
+		}
+	}
+}
+
+func (a *api) planningError(w http.ResponseWriter, err error) {
+	var bad badRequestError
+	switch {
+	case errors.As(err, &bad):
+		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, bad.Error(), requestID(a.deps))
+	case errors.Is(err, planning.ErrNotFound):
+		a.fail(w, http.StatusNotFound, CodeNotFound)
+	case errors.Is(err, planning.ErrInvalid):
+		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, err.Error(), requestID(a.deps))
+	case errors.Is(err, planning.ErrConflict):
+		writeErrorMessage(w, http.StatusConflict, CodeConflict, err.Error(), requestID(a.deps))
+	default:
+		a.log.Error("planning operation failed", "error", err)
+		a.fail(w, http.StatusInternalServerError, CodeInternal)
+	}
+}
+
+func (a *api) writeIdea(w http.ResponseWriter, r *http.Request, id string) error {
+	view, err := a.deps.Planning.GetIdea(r.Context(), id)
+	if err == nil {
+		writeJSON(w, http.StatusOK, view)
+	}
+	return err
+}
+
+// decodeOptional accepts an empty body as the zero value.
+func decodeOptional(r *http.Request, v any) error {
+	if r.ContentLength == 0 {
+		return nil
+	}
+	return decode(r, v)
+}
+
+// authenticate requires the configured bearer tokens: the runner token on
+// /runner/v1 and the API token on /api/v1, except GET /api/v1/config that
+// tells the UI whether to ask for one.
+func (a *api) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var want string
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/runner/"):
+			want = a.deps.RunnerToken
+		case strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/v1/config":
+			want = a.deps.APIToken
+		}
+		if want != "" {
+			got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+				a.fail(w, http.StatusUnauthorized, CodeUnauthorized)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+const CodeUnauthorized = "unauthorized"

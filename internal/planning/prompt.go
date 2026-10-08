@@ -1,0 +1,202 @@
+package planning
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"fmt"
+	"strings"
+
+	"dor/pkg/contracts"
+)
+
+// Prompts and schemas live in the repository (v1). Every run stores their
+// hash and content, so moving them to the database keeps the history.
+var (
+	//go:embed prompts/planMode.md
+	planModePrompt string
+	//go:embed prompts/plan_output.schema.json
+	planSchema string
+	//go:embed prompts/reviewMode.md
+	reviewModePrompt string
+	//go:embed prompts/review_output.schema.json
+	reviewSchema string
+)
+
+type blob struct {
+	name    string
+	content string
+}
+
+func (b blob) ref() contracts.PromptRef {
+	sum := sha256.Sum256([]byte(b.content))
+	return contracts.PromptRef{Name: b.name, SHA256: hex.EncodeToString(sum[:])}
+}
+
+var (
+	planPromptBlob   = blob{"planMode.md", planModePrompt}
+	planSchemaBlob   = blob{"plan_output.schema.json", planSchema}
+	reviewPromptBlob = blob{"reviewMode.md", reviewModePrompt}
+	reviewSchemaBlob = blob{"review_output.schema.json", reviewSchema}
+)
+
+// roundContext is the versioned material of a planner round. It is stored
+// with the run whatever the mode, so a round can be replayed or analysed.
+type roundContext struct {
+	Title       string           `json:"title"`
+	Round       int              `json:"round"`
+	MaxRounds   int              `json:"max_rounds"`
+	IdeaVersion int              `json:"idea_version"`
+	Idea        string           `json:"idea_md"`
+	IdeaChanged bool             `json:"idea_changed"` // since the previous plan
+	RepoPath    string           `json:"repo_path,omitempty"`
+	Branch      string           `json:"branch,omitempty"`
+	BaseCommit  string           `json:"base_commit,omitempty"`
+	PrevPlan    *prevPlan        `json:"previous_plan,omitempty"`
+	History     []answeredQ      `json:"history"`     // every answered or assumed question
+	NewAnswers  []answeredQ      `json:"new_answers"` // answers not yet seen by the planner
+	Findings    []findingContext `json:"findings"`    // review findings sent to the planner
+}
+
+type prevPlan struct {
+	Version  int    `json:"version"`
+	Status   string `json:"status"`
+	Markdown string `json:"plan_md"`
+}
+
+type answeredQ struct {
+	Round    int      `json:"round"`
+	ID       string   `json:"id"`
+	Text     string   `json:"text"`
+	Selected []string `json:"selected"` // option labels
+	FreeText string   `json:"free_text,omitempty"`
+	Assumed  bool     `json:"assumed"`
+}
+
+type findingContext struct {
+	PlanVersion int    `json:"plan_version"`
+	Severity    string `json:"severity"`
+	Section     string `json:"plan_section"`
+	Title       string `json:"title"`
+	Detail      string `json:"detail"`
+	Suggestion  string `json:"suggestion"`
+	Note        string `json:"note,omitempty"`
+}
+
+func (a answeredQ) answer() string {
+	var parts []string
+	if len(a.Selected) > 0 {
+		parts = append(parts, strings.Join(a.Selected, "; "))
+	}
+	if a.FreeText != "" {
+		parts = append(parts, a.FreeText)
+	}
+	s := strings.Join(parts, " — ")
+	switch {
+	case a.Assumed && s == "":
+		return "(not answered; no recommended option: decide yourself and list it in assumptions)"
+	case a.Assumed:
+		return s + " (not answered; your recommended option is assumed)"
+	}
+	return s
+}
+
+func writeAnswers(b *strings.Builder, answers []answeredQ) {
+	for _, a := range answers {
+		fmt.Fprintf(b, "- **%s** (round %d) %s\n  → %s\n", a.ID, a.Round, a.Text, a.answer())
+	}
+}
+
+func writeFindings(b *strings.Builder, findings []findingContext) {
+	for _, f := range findings {
+		fmt.Fprintf(b, "- [%s] %s (plan v%d, section: %s)\n  %s\n  Suggestion: %s\n", f.Severity, f.Title, f.PlanVersion, f.Section, f.Detail, f.Suggestion)
+		if f.Note != "" {
+			fmt.Fprintf(b, "  Note of the user: %s\n", f.Note)
+		}
+	}
+}
+
+func writeRepo(b *strings.Builder, c roundContext) {
+	b.WriteString("## Repository\n\n")
+	if c.RepoPath == "" {
+		b.WriteString("No repository: plan from the idea alone.\n\n")
+		return
+	}
+	fmt.Fprintf(b, "The current directory is a read-only checkout of `%s`", c.RepoPath)
+	if c.Branch != "" {
+		fmt.Fprintf(b, ", branch `%s`", c.Branch)
+	}
+	if c.BaseCommit != "" {
+		fmt.Fprintf(b, ", commit `%s`", c.BaseCommit)
+	}
+	b.WriteString(".\n\n")
+}
+
+func writeTask(b *strings.Builder, c roundContext) {
+	fmt.Fprintf(b, "## Task\n\nThis is planner round %d of at most %d. Return the complete plan in the structured result.", c.Round, c.MaxRounds)
+	if c.Round >= c.MaxRounds {
+		b.WriteString(" This is the last round: avoid new questions unless the plan would be wrong without them.")
+	}
+	b.WriteString("\n")
+}
+
+// statelessPrompt contains the whole versioned context: it is used for a
+// new session (first round, stateless mode or a failed resume).
+func statelessPrompt(c roundContext) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Idea: %s (version %d)\n\n%s\n\n", c.Title, c.IdeaVersion, strings.TrimSpace(c.Idea))
+	writeRepo(&b, c)
+	if c.PrevPlan != nil {
+		fmt.Fprintf(&b, "## Your previous plan (round %d, %s)\n\n%s\n\n", c.PrevPlan.Version, c.PrevPlan.Status, strings.TrimSpace(c.PrevPlan.Markdown))
+	}
+	if len(c.History) > 0 {
+		b.WriteString("## Decisions of the user (questions and answers)\n\n")
+		writeAnswers(&b, c.History)
+		b.WriteString("\n")
+	}
+	if len(c.Findings) > 0 {
+		b.WriteString("## Review findings to resolve\n\n")
+		writeFindings(&b, c.Findings)
+		b.WriteString("\n")
+	}
+	writeTask(&b, c)
+	return b.String()
+}
+
+// resumePrompt is the message for a resumed session: only what changed.
+func resumePrompt(c roundContext) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Round %d\n\n", c.Round)
+	if c.IdeaChanged {
+		fmt.Fprintf(&b, "## The user updated the idea (version %d)\n\n%s\n\n", c.IdeaVersion, strings.TrimSpace(c.Idea))
+	}
+	if len(c.NewAnswers) > 0 {
+		b.WriteString("## Answers to your questions\n\n")
+		writeAnswers(&b, c.NewAnswers)
+		b.WriteString("\n")
+	}
+	if len(c.Findings) > 0 {
+		b.WriteString("## Review findings to resolve\n\nAn adversarial reviewer found these problems in your plan. Resolve them or reject them with a reason in the plan.\n\n")
+		writeFindings(&b, c.Findings)
+		b.WriteString("\n")
+	}
+	if !c.IdeaChanged && len(c.NewAnswers) == 0 && len(c.Findings) == 0 {
+		b.WriteString("The user asked for another round without new input: review your plan, improve it and return it complete.\n\n")
+	}
+	writeTask(&b, c)
+	return b.String()
+}
+
+// reviewInput is the pinned material given to the reviewer: the idea, the
+// user's decisions and the plan, never the planner's reasoning.
+func reviewInput(title string, ideaVersion int, idea string, history []answeredQ, planVersion int, plan string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Idea: %s (version %d)\n\n%s\n\n", title, ideaVersion, strings.TrimSpace(idea))
+	if len(history) > 0 {
+		b.WriteString("# Decisions of the user\n\n")
+		writeAnswers(&b, history)
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "# Plan to review (version %d)\n\n%s\n", planVersion, strings.TrimSpace(plan))
+	return b.String()
+}

@@ -1,0 +1,293 @@
+package planning
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"dor/internal/store"
+	"dor/internal/store/db"
+	"dor/internal/work"
+	"dor/pkg/contracts"
+)
+
+func isActive(status string) bool {
+	return status == contracts.RunQueued || status == contracts.RunRunning
+}
+
+// Leased marks the run of a leased work item as running.
+func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
+	err := s.q().MarkRunLeased(ctx, db.MarkRunLeasedParams{ID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: int32(lease.Attempt), StartedAt: ptrTime(s.now())})
+	if err != nil {
+		s.log.Warn("run not marked as running", "work_item_id", lease.WorkItemID, "error", err)
+	}
+}
+
+// ResultAccepted applies a stored result. It is idempotent: a result for a
+// run that already ended (a replay, or a stale publication after a cancel)
+// changes nothing. Work items of other services are ignored.
+func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output json.RawMessage) error {
+	var invalidErr error
+	err := s.tx(ctx, func(q *db.Queries) error {
+		r, err := q.GetRunByWorkItemForUpdate(ctx, workItemID)
+		if store.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !isActive(r.Status) {
+			s.log.Info("result for an ended run ignored", "run_id", r.ID, "status", r.Status)
+			return nil
+		}
+		idea, err := lockIdea(ctx, q, r.IdeaID)
+		if err != nil {
+			return err
+		}
+		if r.Kind == contracts.KindPlan {
+			invalidErr = s.applyPlan(ctx, q, idea, r, output)
+		} else {
+			invalidErr = s.applyReview(ctx, q, idea, r, output)
+		}
+		if invalidErr != nil {
+			return invalidErr
+		}
+		return nil
+	})
+	if errors.Is(invalidErr, contracts.ErrInvalidPlanResult) {
+		// The runner validates before publishing; this is the server-side
+		// guard. The run fails, the stored work result is kept for analysis.
+		return s.runFailed(ctx, workItemID, "invalid_output", invalidErr.Error(), false)
+	}
+	return err
+}
+
+func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r db.Run, raw json.RawMessage) error {
+	var out contracts.PlanOutput
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return fmt.Errorf("%w: %v", contracts.ErrInvalidPlanResult, err)
+	}
+	if err := out.Result.Validate(); err != nil {
+		return err
+	}
+	now := s.now()
+	assumptions, _ := json.Marshal(nonNil(out.Result.Assumptions))
+	if err := q.InsertPlanVersion(ctx, db.InsertPlanVersionParams{
+		IdeaID: idea.ID, Version: r.Round, RunID: r.ID, Status: out.Result.Status, Summary: out.Result.Summary,
+		PlanMd: out.Result.PlanMarkdown, Assumptions: assumptions, CreatedAt: now,
+	}); err != nil {
+		return err
+	}
+	for i, qq := range out.Result.Questions {
+		opts, _ := json.Marshal(qq.Options)
+		if err := q.InsertQuestion(ctx, db.InsertQuestionParams{
+			IdeaID: idea.ID, Round: r.Round, Key: qq.ID, Text: qq.Text, Why: qq.Why, Options: opts,
+			Recommended: qq.Recommended, AllowFreeText: qq.AllowFreeText, MultiSelect: qq.MultiSelect, Blocking: qq.Blocking,
+			Position: int32(i),
+		}); err != nil {
+			return err
+		}
+	}
+	subagents, _ := json.Marshal(nonNil(out.Subagents))
+	if err := q.FinishRun(ctx, finishParams(r, contracts.RunSucceeded, out.SessionID, out.ModeUsed, out.Fallback, out.BaseCommit, out.BranchHead, out.Metrics, subagents, raw, ptr32(int(r.Round)), now)); err != nil {
+		return err
+	}
+
+	p := ideaParams(idea)
+	if out.SessionID != "" {
+		p.SessionID = out.SessionID
+	}
+	if p.BaseCommit == "" {
+		p.BaseCommit = out.BaseCommit
+	}
+	if out.BranchHead != "" {
+		p.BranchHead = out.BranchHead
+	}
+	p.Status = statusAfterPlan(out.Result.Status, false, int(r.Round), int(idea.MaxRounds))
+	p.StatusReason = ""
+	if p.Status == contracts.IdeaRoundLimit {
+		p.StatusReason = roundLimitReason(int(idea.MaxRounds))
+	}
+	p.UpdatedAt = now
+	return q.UpdateIdea(ctx, p)
+}
+
+func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Idea, r db.Run, raw json.RawMessage) error {
+	var out contracts.ReviewOutput
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return fmt.Errorf("%w: %v", contracts.ErrInvalidPlanResult, err)
+	}
+	if err := out.Result.Validate(); err != nil {
+		return err
+	}
+	now := s.now()
+	reviewID := newID("V")
+	if err := q.InsertReview(ctx, db.InsertReviewParams{ID: reviewID, IdeaID: idea.ID, PlanVersion: deref32(r.PlanVersion), RunID: r.ID, Summary: out.Result.Summary, CreatedAt: now}); err != nil {
+		return err
+	}
+	for i, f := range out.Result.Findings {
+		key := f.ID
+		if key == "" {
+			key = fmt.Sprintf("F%d", i+1)
+		}
+		if err := q.InsertFinding(ctx, db.InsertFindingParams{
+			ID: newID("F"), ReviewID: reviewID, IdeaID: idea.ID, Key: key, Severity: f.Severity,
+			PlanSection: f.PlanSection, Title: f.Title, Detail: f.Detail, Suggestion: f.Suggestion, Position: int32(i),
+		}); err != nil {
+			return err
+		}
+	}
+	if out.Model != "" {
+		out.Metrics.ModelsUsed = append(out.Metrics.ModelsUsed, out.Model)
+	}
+	if err := q.FinishRun(ctx, finishParams(r, contracts.RunSucceeded, out.ThreadID, "", "", out.BaseCommit, "", out.Metrics, nil, raw, nil, now)); err != nil {
+		return err
+	}
+	p := ideaParams(idea)
+	p.UpdatedAt = now
+	return q.UpdateIdea(ctx, p)
+}
+
+func finishParams(r db.Run, status, sessionID, modeUsed, fallback, baseCommit, branchHead string, m contracts.RunMetrics, subagents, output json.RawMessage, planVersion *int32, now time.Time) db.FinishRunParams {
+	cost, dur, turns := m.CostUSD, m.DurationMS, int32(m.NumTurns)
+	return db.FinishRunParams{
+		ID: r.ID, Status: status, SessionID: sessionID, ModeUsed: modeUsed, Fallback: fallback,
+		BaseCommit: baseCommit, BranchHead: branchHead, CostUsd: &cost, DurationMs: &dur, NumTurns: &turns,
+		Usage: m.Usage, ModelUsage: m.ModelUsage, ModelsUsed: nonNil(m.ModelsUsed), Subagents: subagents,
+		Output: output, PlanVersion: planVersion, EndedAt: &now,
+	}
+}
+
+// FailureRecorded applies a typed failure recorded by the queue. A
+// retryable failure puts the run back in the queue; a final one ends it.
+func (s *Service) FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error {
+	item, err := s.queue.Get(ctx, sub.WorkItemID)
+	if errors.Is(err, work.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if item.Status != work.ItemFailed {
+		err := s.q().RequeueRun(ctx, db.RequeueRunParams{ID: sub.WorkItemID, ErrorKind: sub.ErrorKind, Message: message})
+		if store.IsNoRows(err) {
+			return nil
+		}
+		return err
+	}
+	cancelled := sub.ErrorKind == "cancelled" && item.CancelRequested
+	return s.runFailed(ctx, sub.WorkItemID, sub.ErrorKind, message, cancelled)
+}
+
+// runFailed ends an active run as failed or cancelled. A failed planner
+// round marks the idea FAILED (a technical failure, not a plan with
+// questions); a cancelled one restores the status of the latest plan.
+func (s *Service) runFailed(ctx context.Context, workItemID, kind, message string, cancelled bool) error {
+	return s.tx(ctx, func(q *db.Queries) error {
+		r, err := q.GetRunByWorkItemForUpdate(ctx, workItemID)
+		if store.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !isActive(r.Status) {
+			return nil
+		}
+		idea, err := lockIdea(ctx, q, r.IdeaID)
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		status := contracts.RunFailed
+		if cancelled {
+			status = contracts.RunCancelled
+		}
+		if err := q.FinishRun(ctx, db.FinishRunParams{
+			ID: r.ID, Status: status, SessionID: r.SessionID, ModeUsed: r.ModeUsed, Fallback: r.Fallback, BaseCommit: r.BaseCommit,
+			BranchHead: r.BranchHead, ModelsUsed: r.ModelsUsed, ErrorKind: kind, Message: message, EndedAt: &now,
+		}); err != nil {
+			return err
+		}
+		if r.Kind != contracts.KindPlan {
+			return nil
+		}
+		p := ideaParams(idea)
+		p.UpdatedAt = now
+		if cancelled {
+			p.Status, p.StatusReason = contracts.IdeaDraft, ""
+			if prev, err := latestPlan(ctx, q, idea.ID); err != nil {
+				return err
+			} else if prev != nil {
+				p.Status = statusAfterPlan(prev.Status, prev.ForcedReady, int(prev.Version), int(idea.MaxRounds))
+			}
+		} else {
+			p.Status = contracts.IdeaFailed
+			p.StatusReason = fmt.Sprintf("round %d failed (%s): %s", r.Round, kind, tail(message, 500))
+		}
+		return q.UpdateIdea(ctx, p)
+	})
+}
+
+// Reconcile repairs runs whose transition was lost: a result stored but not
+// applied (e.g. the server stopped in between), or a work item that failed
+// because its lease expired with no attempts left.
+func (s *Service) Reconcile(ctx context.Context) error {
+	q := s.q()
+	runs, err := q.ListActiveRuns(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range runs {
+		item, err := s.queue.Get(ctx, r.WorkItemID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		switch item.Status {
+		case work.ItemDone:
+			res, err := q.LatestWorkResult(ctx, r.WorkItemID)
+			if err == nil {
+				err = s.ResultAccepted(ctx, r.WorkItemID, res.Output)
+			}
+			errs = append(errs, err)
+		case work.ItemFailed:
+			kind, msg := "lease_expired", "the lease expired with no attempts left"
+			if item.CancelRequested {
+				kind, msg = "cancelled", "cancelled by the user"
+			}
+			errs = append(errs, s.runFailed(ctx, r.WorkItemID, kind, msg, item.CancelRequested))
+		case work.ItemLeased:
+			if r.Status == contracts.RunQueued {
+				s.Leased(ctx, &work.Lease{WorkItemID: item.ID, RunnerID: item.RunnerID, Attempt: item.AttemptCount})
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func deref32(p *int32) int32 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "…" + s[len(s)-n:]
+}

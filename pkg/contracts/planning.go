@@ -1,0 +1,279 @@
+package contracts
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Action kinds of the idea → plan → review phase.
+const (
+	KindPlan   = "plan"
+	KindReview = "review"
+)
+
+// Capabilities a runner announces in next-action. Work items that require a
+// capability are only offered to runners that announced it.
+const (
+	CapabilityAgent       = "agent"
+	CapabilityTool        = "tool"
+	CapabilityPlanClaude  = "plan:claude"
+	CapabilityReviewCodex = "review:codex"
+)
+
+// Round modes. resume continues the provider session; stateless sends the
+// whole versioned context to a new session.
+const (
+	RoundModeResume    = "resume"
+	RoundModeStateless = "stateless"
+)
+
+// Plan statuses declared by the planner.
+const (
+	PlanNeedsAnswers = "needs_answers"
+	PlanReady        = "plan_ready"
+)
+
+// PromptRef identifies the exact content of a prompt or schema by hash.
+type PromptRef struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
+}
+
+// PlanSpec is a planner round run headless in plan mode. The server renders
+// both prompts; the runner uses Prompt when it resumes SessionID and
+// StatelessPrompt when it starts a new session (mode stateless, first round
+// or a failed resume).
+type PlanSpec struct {
+	RunID           string          `json:"run_id"`
+	Model           string          `json:"model"`
+	Mode            string          `json:"mode"`
+	SessionID       string          `json:"session_id"`
+	Resume          bool            `json:"resume"`
+	Prompt          string          `json:"prompt"`
+	StatelessPrompt string          `json:"stateless_prompt"`
+	SystemPrompt    string          `json:"system_prompt"`
+	SystemPromptRef PromptRef       `json:"system_prompt_ref"`
+	OutputSchema    json.RawMessage `json:"output_schema"`
+	OutputSchemaRef PromptRef       `json:"output_schema_ref"`
+	PermissionMode  string          `json:"permission_mode"`
+	DisallowedTools []string        `json:"disallowed_tools,omitempty"`
+	MaxBudgetUSD    float64         `json:"max_budget_usd,omitempty"`
+	TimeoutSeconds  int             `json:"timeout_seconds,omitempty"`
+}
+
+// ReviewSpec is an adversarial review of one plan version by another
+// provider. Input is the pinned material (idea, answers, plan), given on
+// stdin; Prompt holds the instructions.
+type ReviewSpec struct {
+	RunID           string          `json:"run_id"`
+	Provider        string          `json:"provider"` // codex
+	Model           string          `json:"model,omitempty"`
+	Prompt          string          `json:"prompt"`
+	PromptRef       PromptRef       `json:"prompt_ref"`
+	Input           string          `json:"input"`
+	OutputSchema    json.RawMessage `json:"output_schema"`
+	OutputSchemaRef PromptRef       `json:"output_schema_ref"`
+	TimeoutSeconds  int             `json:"timeout_seconds,omitempty"`
+}
+
+// PlanQuestion is a question of the planner as defined by the output schema.
+type PlanQuestion struct {
+	ID            string           `json:"id"`
+	Text          string           `json:"text"`
+	Why           string           `json:"why"`
+	Options       []QuestionOption `json:"options"`
+	Recommended   string           `json:"recommended"`
+	AllowFreeText bool             `json:"allow_free_text"`
+	MultiSelect   bool             `json:"multi_select"`
+	Blocking      bool             `json:"blocking"`
+}
+
+type QuestionOption struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Description string `json:"description"`
+}
+
+// PlanResult is the structured output of a planner round.
+type PlanResult struct {
+	Status       string         `json:"status"`
+	Summary      string         `json:"summary"`
+	PlanMarkdown string         `json:"plan_markdown"`
+	Questions    []PlanQuestion `json:"questions"`
+	Assumptions  []string       `json:"assumptions"`
+}
+
+var slugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// ErrInvalidPlanResult wraps every validation error of a plan or review.
+var ErrInvalidPlanResult = errors.New("invalid structured output")
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalidPlanResult, fmt.Sprintf(format, args...))
+}
+
+// Validate checks what the JSON schema cannot express on its own: unique
+// ids, a recommended option that exists and needs_answers with questions.
+func (r PlanResult) Validate() error {
+	if r.Status != PlanNeedsAnswers && r.Status != PlanReady {
+		return invalid("status %q", r.Status)
+	}
+	if strings.TrimSpace(r.PlanMarkdown) == "" {
+		return invalid("empty plan_markdown")
+	}
+	if r.Status == PlanNeedsAnswers && len(r.Questions) == 0 {
+		return invalid("needs_answers without questions")
+	}
+	seen := map[string]bool{}
+	for i, q := range r.Questions {
+		if !slugRE.MatchString(q.ID) {
+			return invalid("question %d: id %q is not a slug", i, q.ID)
+		}
+		if seen[q.ID] {
+			return invalid("duplicate question id %q", q.ID)
+		}
+		seen[q.ID] = true
+		if strings.TrimSpace(q.Text) == "" {
+			return invalid("question %q has no text", q.ID)
+		}
+		if len(q.Options) == 0 && !q.AllowFreeText {
+			return invalid("question %q has no options and no free text", q.ID)
+		}
+		opts := map[string]bool{}
+		for _, o := range q.Options {
+			if !slugRE.MatchString(o.ID) || opts[o.ID] {
+				return invalid("question %q: invalid or duplicate option id %q", q.ID, o.ID)
+			}
+			if strings.TrimSpace(o.Label) == "" {
+				return invalid("question %q: option %q has no label", q.ID, o.ID)
+			}
+			opts[o.ID] = true
+		}
+		if q.Recommended != "" && !opts[q.Recommended] {
+			return invalid("question %q recommends unknown option %q", q.ID, q.Recommended)
+		}
+	}
+	return nil
+}
+
+// Finding severities.
+var FindingSeverities = []string{"critical", "major", "minor", "info"}
+
+type ReviewFinding struct {
+	ID          string `json:"id"`
+	Severity    string `json:"severity"`
+	PlanSection string `json:"plan_section"`
+	Title       string `json:"title"`
+	Detail      string `json:"detail"`
+	Suggestion  string `json:"suggestion"`
+}
+
+// ReviewResult is the structured output of an adversarial review.
+type ReviewResult struct {
+	Summary  string          `json:"summary"`
+	Findings []ReviewFinding `json:"findings"`
+}
+
+func (r ReviewResult) Validate() error {
+	seen := map[string]bool{}
+	for i, f := range r.Findings {
+		if strings.TrimSpace(f.Title) == "" {
+			return invalid("finding %d has no title", i)
+		}
+		ok := false
+		for _, s := range FindingSeverities {
+			ok = ok || f.Severity == s
+		}
+		if !ok {
+			return invalid("finding %d: severity %q", i, f.Severity)
+		}
+		if f.ID != "" && seen[f.ID] {
+			return invalid("duplicate finding id %q", f.ID)
+		}
+		seen[f.ID] = true
+	}
+	return nil
+}
+
+// RunMetrics is what the runner measured or read from the agent CLI.
+// ModelsUsed comes from the transcript: the model actually used can differ
+// from the one requested.
+type RunMetrics struct {
+	CostUSD      float64         `json:"cost_usd"`
+	DurationMS   int64           `json:"duration_ms"`
+	NumTurns     int             `json:"num_turns"`
+	Usage        json.RawMessage `json:"usage,omitempty"`
+	ModelUsage   json.RawMessage `json:"model_usage,omitempty"`
+	ModelsUsed   []string        `json:"models_used"`
+	ResultEvents int             `json:"result_events"`
+}
+
+// SubagentUse is a subagent launched by the planner, extracted from the
+// transcript (not reported by the model).
+type SubagentUse struct {
+	ToolUseID    string         `json:"tool_use_id"`
+	SubagentType string         `json:"subagent_type"`
+	Description  string         `json:"description"`
+	Prompt       string         `json:"prompt"`
+	Model        string         `json:"model,omitempty"`
+	Background   bool           `json:"background"`
+	Status       string         `json:"status,omitempty"`
+	ToolCalls    int            `json:"tool_calls"`
+	Tools        map[string]int `json:"tools,omitempty"`
+	FilesRead    []string       `json:"files_read,omitempty"`
+	Commands     []string       `json:"commands,omitempty"`
+	TotalTokens  int            `json:"total_tokens,omitempty"`
+	Summary      string         `json:"summary,omitempty"`
+}
+
+// PlanOutput is the result published for a plan action.
+type PlanOutput struct {
+	Outcome    string        `json:"outcome"` // planned
+	Result     PlanResult    `json:"result"`
+	SessionID  string        `json:"session_id"`
+	ModeUsed   string        `json:"mode_used"`
+	Fallback   string        `json:"fallback,omitempty"` // why a resume became stateless
+	Repaired   bool          `json:"repaired,omitempty"` // a repair turn produced the output
+	BaseCommit string        `json:"base_commit,omitempty"`
+	BranchHead string        `json:"branch_head,omitempty"`
+	Metrics    RunMetrics    `json:"metrics"`
+	Subagents  []SubagentUse `json:"subagents"`
+	LogsRef    string        `json:"logs_ref,omitempty"`
+}
+
+// ReviewOutput is the result published for a review action.
+type ReviewOutput struct {
+	Outcome    string       `json:"outcome"` // reviewed
+	Result     ReviewResult `json:"result"`
+	ThreadID   string       `json:"thread_id,omitempty"`
+	Model      string       `json:"model,omitempty"`
+	BaseCommit string       `json:"base_commit,omitempty"`
+	Metrics    RunMetrics   `json:"metrics"`
+	LogsRef    string       `json:"logs_ref,omitempty"`
+}
+
+const (
+	OutcomePlanned  = "planned"
+	OutcomeReviewed = "reviewed"
+)
+
+// RunEvent is one transcript line of an execution. Seq is per attempt and
+// makes publication idempotent.
+type RunEvent struct {
+	Seq    int       `json:"seq"`
+	Time   time.Time `json:"ts"`
+	Stream string    `json:"stream"` // claude | codex | runner
+	Line   string    `json:"line"`
+}
+
+// EventsRequest publishes transcript lines of the attempt holding the lease.
+type EventsRequest struct {
+	RunnerID   string     `json:"runner_id"`
+	WorkItemID string     `json:"work_item_id"`
+	Attempt    int        `json:"attempt"`
+	Events     []RunEvent `json:"events"`
+}

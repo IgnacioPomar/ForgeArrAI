@@ -10,6 +10,9 @@ import (
 // NextActionRequest identifies a runner asking the control plane for work.
 type NextActionRequest struct {
 	RunnerID string `json:"runner_id"`
+	// Capabilities lists the action kinds and adapters the runner supports
+	// (see Capability*). A runner that announces none is offered any item.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // RunnerAction is the public envelope for a leased unit of work. ID is the
@@ -30,14 +33,22 @@ type RunnerAction struct {
 	Workspace      *Workspace `json:"workspace,omitempty"`
 	Tool           *ToolSpec  `json:"tool,omitempty"`
 	Agent          *AgentSpec `json:"agent,omitempty"`
+
+	// IdeaID is set by the planning phase; its actions carry Plan or Review.
+	IdeaID string      `json:"idea_id,omitempty"`
+	Plan   *PlanSpec   `json:"plan,omitempty"`
+	Review *ReviewSpec `json:"review,omitempty"`
 }
 
 // Workspace locates the code the action works on. The runner keeps one
-// worktree per task on Branch, created from BaseRef.
+// worktree per task on Branch, created from BaseRef. A ReadOnly workspace is
+// a detached checkout of BaseRef (a commit, or Branch when empty) that must
+// stay clean; an empty RepoPath means the action has no repository.
 type Workspace struct {
 	RepoPath string `json:"repo_path"`
 	Branch   string `json:"branch"`
 	BaseRef  string `json:"base_ref"`
+	ReadOnly bool   `json:"read_only,omitempty"`
 }
 
 // Evaluators the runner knows how to apply to a tool run.
@@ -111,6 +122,9 @@ type HeartbeatRequest struct {
 
 type HeartbeatResponse struct {
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+	// Cancel asks the runner to stop the action and report a "cancelled"
+	// failure.
+	Cancel bool `json:"cancel,omitempty"`
 }
 
 // ResultRequest publishes a result. The Idempotency-Key header is required.
