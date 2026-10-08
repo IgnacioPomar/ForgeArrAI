@@ -20,12 +20,23 @@ RUN useradd --create-home --shell /bin/bash vscode \
     && chmod 0440 /etc/sudoers.d/vscode \
     && install -d -o vscode -g vscode /home/vscode/.cache /home/vscode/.config
 
+# Puntos de montaje de los volúmenes de caché: un volumen nuevo hereda el dueño
+# del directorio de la imagen, así que deben pertenecer a vscode (no a root).
+RUN install -d -o vscode -g vscode \
+    /go/pkg/mod \
+    /home/vscode/.cache/go-build \
+    /home/vscode/.cache/gopls \
+    /home/vscode/.vscode-server
+
 RUN npm install -g @google/gemini-cli
 
 # Herramientas de desarrollo, debugging y linting para Go
 RUN go install golang.org/x/tools/gopls@latest \
     && go install github.com/go-delve/delve/cmd/dlv@latest \
     && curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.64.5
+
+# Lo descargado por `go install` (como root) debe ser escribible por vscode.
+RUN chown -R vscode:vscode /go/pkg
 
 USER vscode
 WORKDIR /workspaces/ForgeArrAI

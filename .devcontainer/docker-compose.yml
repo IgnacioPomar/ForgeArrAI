@@ -8,6 +8,8 @@ services:
       - ..:/workspaces/ForgeArrAI:cached
       - go-mod-cache:/go/pkg/mod
       - go-build-cache:/home/vscode/.cache/go-build
+      - gopls-cache:/home/vscode/.cache/gopls
+      - vscode-server:/home/vscode/.vscode-server
       - node-modules:/workspaces/ForgeArrAI/web/node_modules
 
       - /workspace/shared/claude/dir:/home/vscode/.claude:rw
@@ -54,5 +56,7 @@ services:
 volumes:
   go-mod-cache:
   go-build-cache:
+  gopls-cache:
+  vscode-server:
   node-modules:
   postgres-data:
