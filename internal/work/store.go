@@ -7,6 +7,8 @@ import (
 
 // Store persists work items and results. Each method is atomic.
 type Store interface {
+	// Insert adds a new item; ErrDuplicate if the id exists.
+	Insert(ctx context.Context, item WorkItem) error
 	// ClaimNext leases the oldest claimable item to runnerID until leaseUntil
 	// and returns it. Items whose lease expired with no attempts left become
 	// FAILED instead of being leased again. It returns ErrNoWork when nothing
