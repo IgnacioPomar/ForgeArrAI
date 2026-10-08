@@ -196,6 +196,8 @@ type lineWriter struct {
 	file      *os.File
 	buf       []byte
 	transform func(string) (string, bool)
+	// observe receives every raw line, before transform.
+	observe func(string)
 }
 
 func (w *lineWriter) Write(p []byte) (int, error) {
@@ -224,6 +226,9 @@ func (w *lineWriter) Flush() {
 }
 
 func (w *lineWriter) emit(line string) {
+	if w.observe != nil {
+		w.observe(line)
+	}
 	if w.transform != nil {
 		var ok bool
 		if line, ok = w.transform(line); !ok {

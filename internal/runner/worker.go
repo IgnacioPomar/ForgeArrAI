@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -17,10 +18,19 @@ import (
 )
 
 type Config struct {
-	RunnerID     string
-	Workdir      string
-	ClaudeBin    string
-	ClaudeArgs   []string // extra arguments for every Claude Code run
+	RunnerID   string
+	Workdir    string
+	ClaudeBin  string
+	ClaudeArgs []string // extra arguments for every development (agent) run
+	// PlanClaudeArgs are extra arguments for planner runs. ClaudeArgs do not
+	// apply: they usually skip permissions, which would defeat plan mode.
+	PlanClaudeArgs []string
+	// CodexBin enables adversarial reviews; empty disables them.
+	CodexBin  string
+	CodexArgs []string // sandbox options, e.g. --sandbox read-only
+	// Capabilities announced to the server; nil derives them from the
+	// configured binaries.
+	Capabilities []string
 	PollInterval time.Duration
 	// SocketPath is where viewers connect; empty disables the viewer socket.
 	SocketPath string
@@ -45,8 +55,23 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 	if cfg.ClaudeBin == "" {
 		cfg.ClaudeBin = "claude"
 	}
+	if cfg.Capabilities == nil {
+		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool}
+		if _, err := exec.LookPath(cfg.ClaudeBin); err == nil {
+			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityPlanClaude)
+		}
+		if cfg.CodexBin != "" {
+			if _, err := exec.LookPath(cfg.CodexBin); err == nil {
+				cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityReviewCodex)
+			}
+		}
+	}
+	api.Capabilities = cfg.Capabilities
 	return &Worker{cfg: cfg, api: api, hub: NewHub(), log: log}
 }
+
+// Capabilities returns what the worker announces to the server.
+func (w *Worker) Capabilities() []string { return w.cfg.Capabilities }
 
 // Hub exposes the worker output, e.g. for tests.
 func (w *Worker) Hub() *Hub { return w.hub }
@@ -87,11 +112,21 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
-	log := w.log.With("work_item_id", action.ID, "attempt", action.Attempt, "task_id", action.TaskID, "step", action.StepID)
+	log := w.log.With("work_item_id", action.ID, "attempt", action.Attempt, "task_id", action.TaskID, "idea_id", action.IdeaID, "step", action.StepID)
 	log.Info("action leased", "kind", action.Kind, "lease_expires_at", action.LeaseExpiresAt)
 	w.hub.UpdateStatus(func(s *Status) {
 		s.TaskID, s.StepID, s.Round, s.MaxCorrections = action.TaskID, action.StepID, action.Round, action.MaxCorrections
-		if action.Agent != nil {
+		if action.IdeaID != "" {
+			s.TaskID, s.StepID = action.IdeaID, action.Kind
+		}
+		if action.Plan != nil || action.Review != nil {
+			s.SessionID = ""
+			if action.Plan != nil {
+				s.SessionID = action.Plan.SessionID
+			}
+			s.State = "agente trabajando (" + action.Kind + ")"
+			s.AgentState = "trabajando"
+		} else if action.Agent != nil {
 			s.SessionID = action.Agent.SessionID
 			s.State = "agente trabajando"
 			s.AgentState = "trabajando"
@@ -107,7 +142,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	lost := make(chan struct{})
-	go w.keepLease(execCtx, cancel, action, lost, log)
+	cancelled := make(chan struct{})
+	go w.keepLease(execCtx, cancel, action, lost, cancelled, log)
 
 	var (
 		output any
@@ -137,6 +173,20 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		} else {
 			w.hub.UpdateStatus(func(s *Status) { s.AgentState = "fallo: " + err.Error() })
 		}
+	case action.Kind == contracts.KindPlan && action.Plan != nil:
+		sink := newEventSink(w.api, w.cfg.RunnerID, action)
+		var out contracts.PlanOutput
+		out, err = w.runPlan(execCtx, action, sink)
+		sink.Close()
+		output = out
+		w.agentDone(err, "plan "+out.Result.Status)
+	case action.Kind == contracts.KindReview && action.Review != nil:
+		sink := newEventSink(w.api, w.cfg.RunnerID, action)
+		var out contracts.ReviewOutput
+		out, err = w.runReview(execCtx, action, sink)
+		sink.Close()
+		output = out
+		w.agentDone(err, fmt.Sprintf("revisión: %d hallazgos", len(out.Result.Findings)))
 	default:
 		err = &deliveryError{"unsupported_action", fmt.Sprintf("kind %q without a matching spec", action.Kind)}
 	}
@@ -145,6 +195,11 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	case <-lost:
 		log.Warn("lease lost; result discarded")
 		w.hub.UpdateStatus(func(s *Status) { s.State = "lease perdido" })
+		return
+	case <-cancelled:
+		log.Info("action cancelled by the server")
+		w.publishFailure(action, "cancelled", false, "cancelled by the user", log)
+		w.hub.UpdateStatus(func(s *Status) { s.State = "cancelado"; s.AgentState = "cancelado" })
 		return
 	default:
 	}
@@ -166,9 +221,20 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	w.hub.UpdateStatus(func(s *Status) { s.State = "esperando trabajo" })
 }
 
+func (w *Worker) agentDone(err error, done string) {
+	w.hub.UpdateStatus(func(s *Status) {
+		if err == nil {
+			s.AgentState, s.State = done, "resultado publicado"
+		} else {
+			s.AgentState = "fallo: " + err.Error()
+		}
+	})
+}
+
 // keepLease renews the lease while the action runs. If the server says the
-// lease is gone, the execution is cancelled and lost is closed.
-func (w *Worker) keepLease(ctx context.Context, cancel context.CancelFunc, action *contracts.RunnerAction, lost chan struct{}, log *slog.Logger) {
+// lease is gone, the execution is cancelled and lost is closed; if it asks
+// to cancel, the execution is cancelled and cancelled is closed.
+func (w *Worker) keepLease(ctx context.Context, cancel context.CancelFunc, action *contracts.RunnerAction, lost, cancelled chan struct{}, log *slog.Logger) {
 	interval := max(time.Until(action.LeaseExpiresAt)/3, time.Second)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -178,7 +244,12 @@ func (w *Worker) keepLease(ctx context.Context, cancel context.CancelFunc, actio
 			return
 		case <-ticker.C:
 		}
-		_, err := w.api.Heartbeat(ctx, contracts.HeartbeatRequest{RunnerID: w.cfg.RunnerID, WorkItemID: action.ID, Attempt: action.Attempt})
+		resp, err := w.api.Heartbeat(ctx, contracts.HeartbeatRequest{RunnerID: w.cfg.RunnerID, WorkItemID: action.ID, Attempt: action.Attempt})
+		if err == nil && resp.Cancel {
+			close(cancelled)
+			cancel()
+			return
+		}
 		var apiErr *client.APIError
 		if errors.As(err, &apiErr) && apiErr.Permanent() {
 			log.Error("lease lost", "code", apiErr.Code)
