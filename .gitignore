@@ -2,3 +2,4 @@
 .devcontainer/.env
 core.*
 web/node_modules/
+bin/
