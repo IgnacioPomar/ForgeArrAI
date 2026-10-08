@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "phase_type": "development",
+  "steps": [
+    {"id": "implement", "kind": "agent", "agent_type": "implementer", "outputs": ["handoff"]},
+    {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["implement"], "outputs": ["tests"]},
+    {"id": "fix", "kind": "agent", "agent_type": "implementer", "after": ["unit_tests"], "when": "required_tests_failed", "max_attempts": 3, "outputs": ["handoff"]},
+    {"id": "verify", "kind": "tool", "tool": "unit-tests", "after": ["fix"], "outputs": ["tests"]}
+  ]
+}

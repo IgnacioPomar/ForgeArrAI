@@ -1,8 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Docker can create parents of nested mounts as root before the user starts.
-sudo chown vscode:vscode /home/vscode/.cache /home/vscode/.config
+# Docker crea como root los bind mounts del host que no existen, los padres de
+# mounts anidados y los volúmenes cuyo mountpoint no está en la imagen. La
+# imagen no puede corregirlo, así que se arregla aquí (solo si el dueño falla).
+for dir in \
+  /go/pkg /go/pkg/mod \
+  /home/vscode/.cache /home/vscode/.cache/go-build /home/vscode/.cache/gopls \
+  /home/vscode/.config /home/vscode/.config/gemini \
+  /home/vscode/.vscode-server \
+  /home/vscode/.claude/projects \
+  /home/vscode/.ssh \
+  /workspaces/ForgeArrAI/web/node_modules; do
+  if [[ -d "$dir" && "$(stat -c %U "$dir")" != vscode ]]; then
+    sudo chown -R vscode:vscode "$dir"
+  fi
+done
 
 # The general public key is already present in the mounted .gitconfig.
 email="$(git config --file /home/vscode/.gitconfig --get user.email)"

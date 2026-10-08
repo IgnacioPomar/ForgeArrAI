@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "phase_type": "design",
+  "steps": [
+    {"id": "read", "kind": "agent", "agent_type": "project-reader", "outputs": ["findings"]},
+    {"id": "analyze", "kind": "agent", "agent_type": "feature-analyst", "after": ["read"], "outputs": ["analysis", "questions", "pbi_draft"]},
+    {"id": "answer", "kind": "human", "after": ["analyze"], "when": "blocking_questions_open"},
+    {"id": "review", "kind": "agent", "agent_type": "requirements-adversary", "after": ["analyze", "answer"], "inputs": ["request", "findings", "pbi_draft"], "outputs": ["review"]},
+    {"id": "resolve", "kind": "agent", "agent_type": "feature-analyst", "after": ["review"], "outputs": ["pbi_revision", "finding_resolutions"]},
+    {"id": "approve", "kind": "human", "after": ["resolve"]}
+  ]
+}
