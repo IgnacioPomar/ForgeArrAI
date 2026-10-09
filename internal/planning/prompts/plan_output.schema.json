@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary", "plan_markdown", "questions", "assumptions"],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["needs_answers", "plan_ready"],
+      "description": "needs_answers while a blocking question is open; plan_ready when the plan can be executed as written."
+    },
+    "summary": {"type": "string", "description": "Two or three sentences: what the plan does and what changed in this round."},
+    "plan_markdown": {"type": "string", "description": "The complete plan in Markdown, not a diff against the previous round."},
+    "questions": {
+      "type": "array",
+      "description": "Questions for the user. Re-emit a question still open with the same id; omit questions that no longer matter.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text", "why", "options", "recommended", "allow_free_text", "multi_select", "blocking"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$", "description": "Stable slug, reused across rounds for the same question."},
+          "text": {"type": "string"},
+          "why": {"type": "string", "description": "Why the answer matters for the plan."},
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "label", "description"],
+              "properties": {
+                "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"},
+                "label": {"type": "string"},
+                "description": {"type": "string"}
+              }
+            }
+          },
+          "recommended": {"type": "string", "description": "Id of the recommended option, or empty."},
+          "allow_free_text": {"type": "boolean"},
+          "multi_select": {"type": "boolean"},
+          "blocking": {"type": "boolean", "description": "true when the plan cannot be finished without the answer."}
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Decisions taken without asking, including defaults assumed for unanswered questions."
+    }
+  }
+}

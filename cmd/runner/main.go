@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -19,7 +21,7 @@ import (
 )
 
 const usage = `usage:
-  runner worker --server URL --id RUNNER_ID [--workdir DIR] [--claude-bin PATH]
+  runner worker --server URL --id RUNNER_ID [--workdir DIR] [--claude-bin PATH] [--codex-bin PATH] [--token TOKEN]
   runner watch [--workdir DIR | --socket PATH]`
 
 func main() {
@@ -60,8 +62,12 @@ func runWorker(ctx context.Context, args []string) error {
 	serverURL := fs.String("server", "http://localhost:8080", "control plane URL")
 	runnerID := fs.String("id", "", "unique runner identifier")
 	workdir := fs.String("workdir", defaultWorkdir(), "directory for worktrees, logs and the viewer socket")
-	claudeBin := fs.String("claude-bin", "claude", "Claude Code executable")
-	claudeArgs := fs.String("claude-args", "--dangerously-skip-permissions", "extra arguments for Claude Code, space separated")
+	claudeBin := fs.String("claude-bin", findCLI("claude", "anthropic.claude-code-*/resources/native-binary/claude"), "Claude Code executable")
+	claudeArgs := fs.String("claude-args", "--dangerously-skip-permissions", "extra arguments for Claude Code in development runs, space separated")
+	planClaudeArgs := fs.String("plan-claude-args", "", "extra arguments for Claude Code in planner runs (plan mode), space separated")
+	codexBin := fs.String("codex-bin", findCLI("codex", "openai.chatgpt-*/bin/linux-x86_64/codex"), "Codex executable for adversarial reviews (empty disables them)")
+	codexArgs := fs.String("codex-args", "--sandbox read-only", "sandbox arguments for codex exec, space separated")
+	token := fs.String("token", os.Getenv("FORGE_RUNNER_TOKEN"), "bearer token of the runner API (env FORGE_RUNNER_TOKEN)")
 	_ = fs.Parse(args)
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -79,14 +85,18 @@ func runWorker(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	api.WithToken(*token)
 	w := runner.NewWorker(runner.Config{
-		RunnerID:   *runnerID,
-		Workdir:    abs,
-		ClaudeBin:  *claudeBin,
-		ClaudeArgs: strings.Fields(*claudeArgs),
-		SocketPath: runner.DefaultSocketPath(abs),
+		RunnerID:       *runnerID,
+		Workdir:        abs,
+		ClaudeBin:      *claudeBin,
+		ClaudeArgs:     strings.Fields(*claudeArgs),
+		PlanClaudeArgs: strings.Fields(*planClaudeArgs),
+		CodexBin:       *codexBin,
+		CodexArgs:      strings.Fields(*codexArgs),
+		SocketPath:     runner.DefaultSocketPath(abs),
 	}, api, logger)
-	logger.Info("worker started", "runner_id", *runnerID, "server", *serverURL, "workdir", abs, "viewer_socket", runner.DefaultSocketPath(abs))
+	logger.Info("worker started", "runner_id", *runnerID, "server", *serverURL, "workdir", abs, "viewer_socket", runner.DefaultSocketPath(abs), "capabilities", w.Capabilities())
 	return w.Run(ctx)
 }
 
@@ -100,4 +110,22 @@ func runWatch(ctx context.Context, args []string) error {
 		path = runner.DefaultSocketPath(*workdir)
 	}
 	return watch.Run(ctx, path)
+}
+
+// findCLI returns name if it is in PATH, otherwise the newest binary bundled
+// with a VS Code extension matching pattern, otherwise name.
+func findCLI(name, pattern string) string {
+	if _, err := exec.LookPath(name); err == nil {
+		return name
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return name
+	}
+	matches, _ := filepath.Glob(filepath.Join(home, ".vscode-server", "extensions", pattern))
+	if len(matches) == 0 {
+		return name
+	}
+	sort.Strings(matches)
+	return matches[len(matches)-1]
 }

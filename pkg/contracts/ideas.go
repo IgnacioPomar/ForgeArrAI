@@ -1,0 +1,284 @@
+package contracts
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Idea statuses. The status describes the plan loop; an active run (plan or
+// review) is reported separately in IdeaView.ActiveRun.
+const (
+	IdeaDraft           = "DRAFT"
+	IdeaPlanning        = "PLANNING"
+	IdeaAwaitingAnswers = "AWAITING_ANSWERS"
+	IdeaPlanReady       = "PLAN_READY"
+	IdeaRoundLimit      = "ROUND_LIMIT" // needs_answers at the round limit
+	IdeaFailed          = "FAILED"      // the last planner round failed
+	IdeaApproved        = "APPROVED"
+)
+
+// Run statuses.
+const (
+	RunQueued    = "queued"
+	RunRunning   = "running"
+	RunSucceeded = "succeeded"
+	RunFailed    = "failed"
+	RunCancelled = "cancelled"
+)
+
+// Question statuses, derived from rounds and answers.
+const (
+	QuestionOpen     = "open"
+	QuestionAnswered = "answered"
+	QuestionAssumed  = "assumed" // a round started without an answer
+	QuestionObsolete = "obsolete"
+)
+
+// Finding triage decisions.
+const (
+	TriagePending       = "pending"
+	TriageAccepted      = "accepted"
+	TriageRejected      = "rejected"
+	TriageSentToPlanner = "sent_to_planner"
+)
+
+type CreateIdeaRequest struct {
+	Title       string `json:"title"`
+	Body        string `json:"body_md"`
+	RepoPath    string `json:"repo_path,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	Model       string `json:"model,omitempty"`
+	ReviewModel string `json:"review_model,omitempty"`
+	RoundMode   string `json:"round_mode,omitempty"`
+	MaxRounds   int    `json:"max_rounds,omitempty"`
+}
+
+// UpdateIdeaRequest changes the settings used by the next runs.
+type UpdateIdeaRequest struct {
+	Title       *string `json:"title,omitempty"`
+	Model       *string `json:"model,omitempty"`
+	ReviewModel *string `json:"review_model,omitempty"`
+	RoundMode   *string `json:"round_mode,omitempty"`
+	MaxRounds   *int    `json:"max_rounds,omitempty"`
+}
+
+type NewIdeaVersionRequest struct {
+	Body string `json:"body_md"`
+}
+
+// StartRoundRequest starts the next planner round. Empty fields use the
+// idea settings.
+type StartRoundRequest struct {
+	Model string `json:"model,omitempty"`
+	Mode  string `json:"mode,omitempty"`
+}
+
+type AnswerInput struct {
+	QuestionID string   `json:"question_id"`
+	Selected   []string `json:"selected,omitempty"`
+	FreeText   string   `json:"free_text,omitempty"`
+}
+
+// AnswersRequest answers questions asked in Round (the latest plan round).
+type AnswersRequest struct {
+	Round          int           `json:"round"`
+	Answers        []AnswerInput `json:"answers"`
+	StartNextRound bool          `json:"start_next_round,omitempty"`
+}
+
+type PlanVersionRequest struct {
+	PlanVersion int `json:"plan_version"`
+}
+
+type StartReviewRequest struct {
+	PlanVersion int    `json:"plan_version"`
+	Model       string `json:"model,omitempty"`
+}
+
+type TriageRequest struct {
+	Decision string `json:"decision"`
+	Note     string `json:"note,omitempty"`
+}
+
+type IdeaSummary struct {
+	ID           string      `json:"id"`
+	Title        string      `json:"title"`
+	Status       string      `json:"status"`
+	StatusReason string      `json:"status_reason,omitempty"`
+	Round        int         `json:"round"`
+	MaxRounds    int         `json:"max_rounds"`
+	Model        string      `json:"model"`
+	RepoPath     string      `json:"repo_path,omitempty"`
+	ActiveRun    *RunSummary `json:"active_run,omitempty"`
+	TotalCostUSD float64     `json:"total_cost_usd"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
+type IdeaView struct {
+	IdeaSummary
+	Branch              string     `json:"branch,omitempty"`
+	BaseCommit          string     `json:"base_commit,omitempty"`
+	BranchHead          string     `json:"branch_head,omitempty"`
+	Stale               bool       `json:"stale"` // the branch moved past the base commit
+	ReviewModel         string     `json:"review_model,omitempty"`
+	RoundMode           string     `json:"round_mode"`
+	SessionID           string     `json:"session_id,omitempty"`
+	CurrentVersion      int        `json:"current_version"`
+	ApprovedPlanVersion *int       `json:"approved_plan_version,omitempty"`
+	ApprovedAt          *time.Time `json:"approved_at,omitempty"`
+
+	Versions  []IdeaVersionView `json:"versions"`
+	Plans     []PlanVersionView `json:"plans"`
+	Questions []QuestionView    `json:"questions"`
+	Runs      []RunSummary      `json:"runs"`
+	Reviews   []ReviewView      `json:"reviews"`
+}
+
+type IdeaVersionView struct {
+	Version   int       `json:"version"`
+	Body      string    `json:"body_md"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type PlanVersionView struct {
+	Version      int       `json:"version"`
+	RunID        string    `json:"run_id"`
+	IdeaVersion  int       `json:"idea_version"`
+	Status       string    `json:"status"`
+	ForcedReady  bool      `json:"forced_ready"`
+	Summary      string    `json:"summary"`
+	PlanMarkdown string    `json:"plan_md"`
+	Assumptions  []string  `json:"assumptions"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+type QuestionView struct {
+	ID            string           `json:"id"`
+	Round         int              `json:"round"` // last round that asked it
+	FirstRound    int              `json:"first_round"`
+	Text          string           `json:"text"`
+	Why           string           `json:"why"`
+	Options       []QuestionOption `json:"options"`
+	Recommended   string           `json:"recommended,omitempty"`
+	AllowFreeText bool             `json:"allow_free_text"`
+	MultiSelect   bool             `json:"multi_select"`
+	Blocking      bool             `json:"blocking"`
+	Status        string           `json:"status"`
+	Answer        *AnswerView      `json:"answer,omitempty"`
+}
+
+type AnswerView struct {
+	Round       int       `json:"round"`
+	Selected    []string  `json:"selected"`
+	FreeText    string    `json:"free_text,omitempty"`
+	Assumed     bool      `json:"assumed"`
+	UsedInRound *int      `json:"used_in_round,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type RunSummary struct {
+	ID              string     `json:"id"`
+	Kind            string     `json:"kind"`
+	Round           int        `json:"round"`
+	Status          string     `json:"status"`
+	Provider        string     `json:"provider"`
+	Model           string     `json:"model"`
+	Mode            string     `json:"mode,omitempty"`
+	ModeUsed        string     `json:"mode_used,omitempty"`
+	Fallback        string     `json:"fallback,omitempty"`
+	IdeaVersion     int        `json:"idea_version"`
+	PlanVersion     *int       `json:"plan_version,omitempty"`
+	RunnerID        string     `json:"runner_id,omitempty"`
+	Attempt         int        `json:"attempt"`
+	CancelRequested bool       `json:"cancel_requested,omitempty"`
+	CostUSD         *float64   `json:"cost_usd,omitempty"`
+	DurationMS      *int64     `json:"duration_ms,omitempty"`
+	NumTurns        *int       `json:"num_turns,omitempty"`
+	ModelsUsed      []string   `json:"models_used,omitempty"`
+	ErrorKind       string     `json:"error_kind,omitempty"`
+	Message         string     `json:"message,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	StartedAt       *time.Time `json:"started_at,omitempty"`
+	EndedAt         *time.Time `json:"ended_at,omitempty"`
+}
+
+type PromptView struct {
+	Name    string `json:"name"`
+	SHA256  string `json:"sha256"`
+	Content string `json:"content"`
+}
+
+// RunDetail is everything stored about a run for later analysis.
+type RunDetail struct {
+	RunSummary
+	IdeaID     string          `json:"idea_id"`
+	SessionID  string          `json:"session_id,omitempty"`
+	BaseCommit string          `json:"base_commit,omitempty"`
+	BranchHead string          `json:"branch_head,omitempty"`
+	Prompt     PromptView      `json:"prompt"`
+	Schema     PromptView      `json:"schema"`
+	Input      json.RawMessage `json:"input"`
+	Output     json.RawMessage `json:"output,omitempty"`
+	Usage      json.RawMessage `json:"usage,omitempty"`
+	ModelUsage json.RawMessage `json:"model_usage,omitempty"`
+	Subagents  json.RawMessage `json:"subagents,omitempty"`
+}
+
+type ReviewView struct {
+	ID          string        `json:"id,omitempty"`
+	PlanVersion int           `json:"plan_version"`
+	RunID       string        `json:"run_id"`
+	RunStatus   string        `json:"run_status"`
+	Model       string        `json:"model,omitempty"`
+	Summary     string        `json:"summary,omitempty"`
+	CreatedAt   time.Time     `json:"created_at"`
+	Findings    []FindingView `json:"findings"`
+}
+
+type FindingView struct {
+	ID          string     `json:"id"`
+	Key         string     `json:"key"`
+	Severity    string     `json:"severity"`
+	PlanSection string     `json:"plan_section"`
+	Title       string     `json:"title"`
+	Detail      string     `json:"detail"`
+	Suggestion  string     `json:"suggestion"`
+	Triage      string     `json:"triage"`
+	TriageNote  string     `json:"triage_note,omitempty"`
+	TriagedAt   *time.Time `json:"triaged_at,omitempty"`
+	SentInRound *int       `json:"sent_in_round,omitempty"`
+}
+
+type RunEventView struct {
+	ID      int64     `json:"id"`
+	Attempt int       `json:"attempt"`
+	Seq     int       `json:"seq"`
+	Time    time.Time `json:"ts"`
+	Stream  string    `json:"stream"`
+	Line    string    `json:"line"`
+}
+
+type RunEventsPage struct {
+	Events []RunEventView `json:"events"`
+	// Next is the cursor for the following page (the last id returned).
+	Next int64 `json:"next"`
+	Done bool  `json:"done"` // the run ended: no more events will come
+}
+
+type PlanningConfigView struct {
+	PlanModels         []string `json:"plan_models"`
+	DefaultModel       string   `json:"default_model"`
+	ReviewModels       []string `json:"review_models"`
+	DefaultReviewModel string   `json:"default_review_model"`
+	DefaultMaxRounds   int      `json:"default_max_rounds"`
+	DefaultRoundMode   string   `json:"default_round_mode"`
+	AuthRequired       bool     `json:"auth_required"`
+}
+
+type RunnerView struct {
+	ID           string    `json:"id"`
+	Capabilities []string  `json:"capabilities"`
+	LastSeenAt   time.Time `json:"last_seen_at"`
+	Online       bool      `json:"online"`
+}

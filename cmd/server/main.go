@@ -10,28 +10,79 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"dor/internal/circuit"
+	"dor/internal/planning"
 	"dor/internal/server"
+	"dor/internal/store"
 	"dor/internal/work"
 )
 
 func main() {
+	def := planning.DefaultConfig()
 	addr := flag.String("listen", ":8080", "HTTP listen address")
 	leaseTTL := flag.Duration("lease-ttl", 30*time.Second, "work item lease duration")
+	dbURL := flag.String("database-url", os.Getenv("DATABASE_URL"), "PostgreSQL URL (env DATABASE_URL); empty keeps the queue in memory and disables planning")
+	planModels := flag.String("plan-models", strings.Join(def.PlanModels, ","), "models allowed for the planner, comma separated; the first is the default")
+	reviewModels := flag.String("review-models", "", "models allowed for the reviewer, comma separated; empty uses the Codex default")
+	maxRounds := flag.Int("max-rounds", def.DefaultMaxRounds, "default round limit of a new idea")
+	roundMode := flag.String("round-mode", def.DefaultRoundMode, "default round mode: resume or stateless")
+	budget := flag.Float64("plan-budget-usd", def.MaxBudgetUSD, "maximum spend of one planner run (0: no limit)")
+	planTimeout := flag.Duration("plan-timeout", def.PlanTimeout, "maximum duration of a planner run")
+	reviewTimeout := flag.Duration("review-timeout", def.ReviewTimeout, "maximum duration of a review run")
+	apiToken := flag.String("api-token", os.Getenv("FORGE_API_TOKEN"), "bearer token required on /api/v1 (env FORGE_API_TOKEN)")
+	runnerToken := flag.String("runner-token", os.Getenv("FORGE_RUNNER_TOKEN"), "bearer token required on /runner/v1 (env FORGE_RUNNER_TOKEN)")
+	webDir := flag.String("web-dir", "web/dist", "built web UI to serve on /; ignored if missing")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	// In-memory state: tasks and results are lost on restart.
-	queue := work.New(work.NewMemStore(), time.Now, *leaseTTL)
-	tasks := circuit.New(queue, time.Now)
-	handler := server.NewHandler(server.Deps{Queue: queue, Tasks: tasks, Logger: logger, NewRequestID: newRequestID})
-	httpServer := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	deps := server.Deps{Logger: logger, NewRequestID: newRequestID, APIToken: *apiToken, RunnerToken: *runnerToken}
+	var queue *work.Queue
+	if *dbURL == "" {
+		logger.Warn("no DATABASE_URL: queue in memory, planning disabled; state is lost on restart")
+		queue = work.New(work.NewMemStore(), time.Now, *leaseTTL)
+	} else {
+		pool, err := store.Open(ctx, *dbURL)
+		if err != nil {
+			logger.Error("database", "error", err)
+			os.Exit(1)
+		}
+		defer pool.Close()
+		if err := store.Migrate(ctx, pool); err != nil {
+			logger.Error("migrations", "error", err)
+			os.Exit(1)
+		}
+		queue = work.New(store.NewWorkStore(pool), time.Now, *leaseTTL)
+		cfg := def
+		cfg.PlanModels = splitList(*planModels)
+		cfg.DefaultModel = ""
+		if *reviewModels != "" {
+			cfg.ReviewModels = splitList(*reviewModels)
+			cfg.DefaultReviewModel = cfg.ReviewModels[0]
+		}
+		cfg.DefaultMaxRounds, cfg.DefaultRoundMode = *maxRounds, *roundMode
+		cfg.MaxBudgetUSD, cfg.PlanTimeout, cfg.ReviewTimeout = *budget, *planTimeout, *reviewTimeout
+		cfg.AuthRequired = *apiToken != ""
+		plans := planning.New(pool, queue, cfg, time.Now, logger)
+		deps.Planning = plans
+		go reconcile(ctx, plans, logger)
+	}
+	deps.Queue = queue
+	// Development tasks stay in memory (their work items may be in PostgreSQL).
+	deps.Tasks = circuit.New(queue, time.Now)
+	if st, err := os.Stat(filepath.Join(*webDir, "index.html")); err == nil && !st.IsDir() {
+		deps.Web = spa(*webDir)
+		logger.Info("serving web UI", "dir", *webDir)
+	}
+
+	httpServer := &http.Server{Addr: *addr, Handler: server.NewHandler(deps), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -41,11 +92,48 @@ func main() {
 		}
 	}()
 
-	logger.Info("server listening", "address", *addr)
+	logger.Info("server listening", "address", *addr, "persistence", *dbURL != "")
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)
 	}
+}
+
+// reconcile applies transitions lost to a restart and fails runs whose
+// lease expired with no attempts left, at startup and periodically.
+func reconcile(ctx context.Context, plans *planning.Service, logger *slog.Logger) {
+	for {
+		if err := plans.Reconcile(ctx); err != nil && ctx.Err() == nil {
+			logger.Warn("reconcile", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(15 * time.Second):
+		}
+	}
+}
+
+// spa serves the built UI; unknown paths get index.html (client routing).
+func spa(dir string) http.Handler {
+	files := http.FileServer(http.Dir(dir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := filepath.Join(dir, filepath.Clean("/"+r.URL.Path))
+		if st, err := os.Stat(path); err != nil || st.IsDir() {
+			w.Header().Set("Cache-Control", "no-cache")
+			http.ServeFile(w, r, filepath.Join(dir, "index.html"))
+			return
+		}
+		files.ServeHTTP(w, r)
+	})
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		out = append(out, strings.TrimSpace(part))
+	}
+	return out
 }
 
 func newRequestID() string {

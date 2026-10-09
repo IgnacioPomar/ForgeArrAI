@@ -1,0 +1,659 @@
+// Package planning implements the "idea → plan → adversarial review"
+// phase: ideas in Markdown with immutable versions, planner rounds run by a
+// runner in plan mode, questions and answers, optional reviews by another
+// provider with triaged findings, and approval of a concrete plan version.
+// PostgreSQL holds every state; transitions are deterministic and the
+// service never runs agents.
+package planning
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"dor/internal/store"
+	"dor/internal/store/db"
+	"dor/internal/work"
+	"dor/pkg/contracts"
+)
+
+var (
+	ErrNotFound = errors.New("planning: not found")
+	ErrInvalid  = errors.New("planning: invalid request")
+	ErrConflict = errors.New("planning: conflict")
+)
+
+func invalidf(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+func conflictf(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrConflict, fmt.Sprintf(format, args...))
+}
+
+// Config holds the server-side policy: allowed models and limits per run.
+type Config struct {
+	PlanModels         []string
+	DefaultModel       string
+	ReviewModels       []string // "" means the reviewer CLI default
+	DefaultReviewModel string
+	DefaultMaxRounds   int
+	DefaultRoundMode   string
+	MaxBudgetUSD       float64
+	PlanTimeout        time.Duration
+	ReviewTimeout      time.Duration
+	ItemMaxAttempts    int
+	DisallowedTools    []string
+	// AuthRequired is only reported to the web UI.
+	AuthRequired bool
+}
+
+// DefaultConfig is the configuration used when the server sets nothing.
+func DefaultConfig() Config {
+	return Config{
+		PlanModels:       []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-5-5"},
+		DefaultModel:     "claude-opus-5-5",
+		ReviewModels:     []string{""},
+		DefaultMaxRounds: 5,
+		DefaultRoundMode: contracts.RoundModeResume,
+		MaxBudgetUSD:     10,
+		PlanTimeout:      45 * time.Minute,
+		ReviewTimeout:    30 * time.Minute,
+		ItemMaxAttempts:  2,
+		DisallowedTools:  []string{"Edit", "Write", "NotebookEdit"},
+	}
+}
+
+type Service struct {
+	pool  *pgxpool.Pool
+	queue *work.Queue
+	cfg   Config
+	clock func() time.Time
+	log   *slog.Logger
+}
+
+func New(pool *pgxpool.Pool, queue *work.Queue, cfg Config, clock func() time.Time, log *slog.Logger) *Service {
+	def := DefaultConfig()
+	if len(cfg.PlanModels) == 0 {
+		cfg.PlanModels = def.PlanModels
+	}
+	if cfg.DefaultModel == "" {
+		cfg.DefaultModel = cfg.PlanModels[0]
+	}
+	if len(cfg.ReviewModels) == 0 {
+		cfg.ReviewModels = def.ReviewModels
+	}
+	if cfg.DefaultMaxRounds <= 0 {
+		cfg.DefaultMaxRounds = def.DefaultMaxRounds
+	}
+	if cfg.DefaultRoundMode == "" {
+		cfg.DefaultRoundMode = def.DefaultRoundMode
+	}
+	if cfg.PlanTimeout <= 0 {
+		cfg.PlanTimeout = def.PlanTimeout
+	}
+	if cfg.ReviewTimeout <= 0 {
+		cfg.ReviewTimeout = def.ReviewTimeout
+	}
+	if cfg.ItemMaxAttempts <= 0 {
+		cfg.ItemMaxAttempts = def.ItemMaxAttempts
+	}
+	if cfg.DisallowedTools == nil {
+		cfg.DisallowedTools = def.DisallowedTools
+	}
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Service{pool: pool, queue: queue, cfg: cfg, clock: clock, log: log}
+}
+
+func (s *Service) q() *db.Queries { return db.New(s.pool) }
+
+func (s *Service) tx(ctx context.Context, fn func(q *db.Queries) error) error {
+	return store.InTx(ctx, s.pool, fn)
+}
+
+func (s *Service) now() time.Time { return s.clock().UTC().Truncate(time.Microsecond) }
+
+// Config returns what the UI needs to offer choices.
+func (s *Service) Config() contracts.PlanningConfigView {
+	return contracts.PlanningConfigView{
+		PlanModels:         s.cfg.PlanModels,
+		DefaultModel:       s.cfg.DefaultModel,
+		ReviewModels:       s.cfg.ReviewModels,
+		DefaultReviewModel: s.cfg.DefaultReviewModel,
+		DefaultMaxRounds:   s.cfg.DefaultMaxRounds,
+		DefaultRoundMode:   s.cfg.DefaultRoundMode,
+		AuthRequired:       s.cfg.AuthRequired,
+	}
+}
+
+func (s *Service) checkModel(model string) error {
+	if !slices.Contains(s.cfg.PlanModels, model) {
+		return invalidf("model %q is not allowed (allowed: %s)", model, strings.Join(s.cfg.PlanModels, ", "))
+	}
+	return nil
+}
+
+func (s *Service) checkReviewModel(model string) error {
+	if !slices.Contains(s.cfg.ReviewModels, model) {
+		return invalidf("review model %q is not allowed", model)
+	}
+	return nil
+}
+
+func checkMode(mode string) error {
+	if mode != contracts.RoundModeResume && mode != contracts.RoundModeStateless {
+		return invalidf("round mode must be %q or %q", contracts.RoundModeResume, contracts.RoundModeStateless)
+	}
+	return nil
+}
+
+func checkMaxRounds(n int) error {
+	if n < 1 || n > 50 {
+		return invalidf("max_rounds must be between 1 and 50")
+	}
+	return nil
+}
+
+// CreateIdea stores an idea and its first version.
+func (s *Service) CreateIdea(ctx context.Context, req contracts.CreateIdeaRequest) (contracts.IdeaView, error) {
+	body := strings.TrimSpace(req.Body)
+	if body == "" {
+		return contracts.IdeaView{}, invalidf("body_md is required")
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = strings.TrimLeft(strings.SplitN(body, "\n", 2)[0], "# ")
+	}
+	if len(title) > 200 {
+		title = title[:200]
+	}
+	if req.Model == "" {
+		req.Model = s.cfg.DefaultModel
+	}
+	if req.ReviewModel == "" {
+		req.ReviewModel = s.cfg.DefaultReviewModel
+	}
+	if req.RoundMode == "" {
+		req.RoundMode = s.cfg.DefaultRoundMode
+	}
+	if req.MaxRounds == 0 {
+		req.MaxRounds = s.cfg.DefaultMaxRounds
+	}
+	if err := errors.Join(s.checkModel(req.Model), s.checkReviewModel(req.ReviewModel), checkMode(req.RoundMode), checkMaxRounds(req.MaxRounds)); err != nil {
+		return contracts.IdeaView{}, err
+	}
+	req.RepoPath = strings.TrimSpace(req.RepoPath)
+	if req.RepoPath != "" && !filepath.IsAbs(req.RepoPath) {
+		return contracts.IdeaView{}, invalidf("repo_path must be an absolute path on the runner")
+	}
+	if req.RepoPath == "" && req.Branch != "" {
+		return contracts.IdeaView{}, invalidf("branch requires repo_path")
+	}
+
+	id := newID("I")
+	now := s.now()
+	err := s.tx(ctx, func(q *db.Queries) error {
+		if err := q.InsertIdea(ctx, db.InsertIdeaParams{
+			ID: id, Title: title, Status: contracts.IdeaDraft, RepoPath: req.RepoPath, Branch: strings.TrimSpace(req.Branch),
+			Model: req.Model, ReviewModel: req.ReviewModel, RoundMode: req.RoundMode, MaxRounds: int32(req.MaxRounds), Now: now,
+		}); err != nil {
+			return err
+		}
+		return q.InsertIdeaVersion(ctx, db.InsertIdeaVersionParams{IdeaID: id, Version: 1, BodyMd: body, CreatedAt: now})
+	})
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	return s.GetIdea(ctx, id)
+}
+
+// UpdateIdea changes the settings used by the next runs.
+func (s *Service) UpdateIdea(ctx context.Context, id string, req contracts.UpdateIdeaRequest) (contracts.IdeaView, error) {
+	err := s.tx(ctx, func(q *db.Queries) error {
+		idea, err := lockIdea(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if idea.Status == contracts.IdeaApproved && (req.Model != nil || req.RoundMode != nil || req.MaxRounds != nil) {
+			return conflictf("the idea is approved")
+		}
+		p := ideaParams(idea)
+		if req.Title != nil {
+			if strings.TrimSpace(*req.Title) == "" {
+				return invalidf("title cannot be empty")
+			}
+			p.Title = strings.TrimSpace(*req.Title)
+		}
+		if req.Model != nil {
+			if err := s.checkModel(*req.Model); err != nil {
+				return err
+			}
+			p.Model = *req.Model
+		}
+		if req.ReviewModel != nil {
+			if err := s.checkReviewModel(*req.ReviewModel); err != nil {
+				return err
+			}
+			p.ReviewModel = *req.ReviewModel
+		}
+		if req.RoundMode != nil {
+			if err := checkMode(*req.RoundMode); err != nil {
+				return err
+			}
+			p.RoundMode = *req.RoundMode
+		}
+		if req.MaxRounds != nil {
+			if err := checkMaxRounds(*req.MaxRounds); err != nil {
+				return err
+			}
+			p.MaxRounds = int32(*req.MaxRounds)
+			// Raising the limit unblocks an idea stopped at it.
+			if idea.Status == contracts.IdeaRoundLimit {
+				if latest, err := q.LatestPlanVersion(ctx, id); err == nil && latest.Version < p.MaxRounds {
+					p.Status, p.StatusReason = contracts.IdeaAwaitingAnswers, ""
+				}
+			}
+		}
+		p.UpdatedAt = s.now()
+		return q.UpdateIdea(ctx, p)
+	})
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	return s.GetIdea(ctx, id)
+}
+
+// AddVersion stores a new immutable version of the idea text; the next
+// round plans from it.
+func (s *Service) AddVersion(ctx context.Context, id string, req contracts.NewIdeaVersionRequest) (contracts.IdeaView, error) {
+	body := strings.TrimSpace(req.Body)
+	if body == "" {
+		return contracts.IdeaView{}, invalidf("body_md is required")
+	}
+	err := s.tx(ctx, func(q *db.Queries) error {
+		idea, err := lockIdea(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if idea.Status == contracts.IdeaApproved {
+			return conflictf("the idea is approved")
+		}
+		current, err := q.GetIdeaVersion(ctx, db.GetIdeaVersionParams{IdeaID: id, Version: idea.CurrentVersion})
+		if err != nil {
+			return err
+		}
+		if current.BodyMd == body {
+			return nil // nothing changed
+		}
+		now := s.now()
+		p := ideaParams(idea)
+		p.CurrentVersion++
+		p.UpdatedAt = now
+		if err := q.InsertIdeaVersion(ctx, db.InsertIdeaVersionParams{IdeaID: id, Version: p.CurrentVersion, BodyMd: body, CreatedAt: now}); err != nil {
+			return err
+		}
+		return q.UpdateIdea(ctx, p)
+	})
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	return s.GetIdea(ctx, id)
+}
+
+// ListIdeas returns every idea, most recently updated first.
+func (s *Service) ListIdeas(ctx context.Context) ([]contracts.IdeaSummary, error) {
+	var out []contracts.IdeaSummary
+	err := store.Snapshot(ctx, s.pool, func(q *db.Queries) error {
+		ideas, err := q.ListIdeas(ctx)
+		if err != nil {
+			return err
+		}
+		out = make([]contracts.IdeaSummary, 0, len(ideas))
+		for _, idea := range ideas {
+			runs, err := q.ListRunsByIdea(ctx, idea.ID)
+			if err != nil {
+				return err
+			}
+			latest := 0
+			if p, err := q.LatestPlanVersion(ctx, idea.ID); err == nil {
+				latest = int(p.Version)
+			}
+			out = append(out, s.summary(ctx, idea, runs, latest))
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Service) summary(ctx context.Context, idea db.Idea, runs []db.Run, round int) contracts.IdeaSummary {
+	sum := contracts.IdeaSummary{
+		ID: idea.ID, Title: idea.Title, Status: idea.Status, StatusReason: idea.StatusReason,
+		Round: round, MaxRounds: int(idea.MaxRounds), Model: idea.Model, RepoPath: idea.RepoPath,
+		CreatedAt: idea.CreatedAt, UpdatedAt: idea.UpdatedAt,
+	}
+	for _, r := range runs {
+		if r.CostUsd != nil {
+			sum.TotalCostUSD += *r.CostUsd
+		}
+		if r.Status == contracts.RunQueued || r.Status == contracts.RunRunning {
+			v := s.runSummary(ctx, r)
+			sum.ActiveRun = &v
+		}
+	}
+	return sum
+}
+
+// GetIdea returns the idea with its versions, plans, questions, runs and
+// reviews.
+func (s *Service) GetIdea(ctx context.Context, id string) (view contracts.IdeaView, err error) {
+	err = store.Snapshot(ctx, s.pool, func(q *db.Queries) error {
+		view, err = s.ideaView(ctx, q, id)
+		return err
+	})
+	return view, err
+}
+
+func (s *Service) ideaView(ctx context.Context, q *db.Queries, id string) (contracts.IdeaView, error) {
+	idea, err := q.GetIdea(ctx, id)
+	if store.IsNoRows(err) {
+		return contracts.IdeaView{}, ErrNotFound
+	}
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	versions, err := q.ListIdeaVersions(ctx, id)
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	plans, err := q.ListPlanVersions(ctx, id)
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	questions, err := q.ListQuestions(ctx, id)
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	answers, err := q.ListAnswers(ctx, id)
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	runs, err := q.ListRunsByIdea(ctx, id)
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	reviews, err := q.ListReviews(ctx, id)
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	findings, err := q.ListFindings(ctx, id)
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+
+	latest := 0
+	if len(plans) > 0 {
+		latest = int(plans[len(plans)-1].Version)
+	}
+	view := contracts.IdeaView{
+		IdeaSummary:    s.summary(ctx, idea, runs, latest),
+		Branch:         idea.Branch,
+		BaseCommit:     idea.BaseCommit,
+		BranchHead:     idea.BranchHead,
+		Stale:          idea.BaseCommit != "" && idea.BranchHead != "" && idea.BaseCommit != idea.BranchHead,
+		ReviewModel:    idea.ReviewModel,
+		RoundMode:      idea.RoundMode,
+		SessionID:      idea.SessionID,
+		CurrentVersion: int(idea.CurrentVersion),
+		ApprovedAt:     idea.ApprovedAt,
+		Questions:      questionViews(questions, answers, latest),
+	}
+	if idea.ApprovedPlanVersion != nil {
+		n := int(*idea.ApprovedPlanVersion)
+		view.ApprovedPlanVersion = &n
+	}
+	for _, v := range versions {
+		view.Versions = append(view.Versions, contracts.IdeaVersionView{Version: int(v.Version), Body: v.BodyMd, CreatedAt: v.CreatedAt})
+	}
+	view.Plans = []contracts.PlanVersionView{}
+	for _, p := range plans {
+		view.Plans = append(view.Plans, planView(db.GetPlanVersionRow(p)))
+	}
+	view.Runs = []contracts.RunSummary{}
+	runByID := map[string]db.Run{}
+	for _, r := range runs {
+		runByID[r.ID] = r
+		view.Runs = append(view.Runs, s.runSummary(ctx, r))
+	}
+	view.Reviews = reviewViews(runs, reviews, findings)
+	return view, nil
+}
+
+func planView(p db.GetPlanVersionRow) contracts.PlanVersionView {
+	v := contracts.PlanVersionView{
+		Version: int(p.Version), RunID: p.RunID, IdeaVersion: int(p.IdeaVersion), Status: p.Status,
+		ForcedReady: p.ForcedReady, Summary: p.Summary, PlanMarkdown: p.PlanMd, CreatedAt: p.CreatedAt,
+	}
+	_ = json.Unmarshal(p.Assumptions, &v.Assumptions)
+	if v.Assumptions == nil {
+		v.Assumptions = []string{}
+	}
+	return v
+}
+
+// reviewViews lists every review run, including those still running or
+// failed, with the findings of the finished ones.
+func reviewViews(runs []db.Run, reviews []db.Review, findings []db.Finding) []contracts.ReviewView {
+	byRun := map[string]db.Review{}
+	for _, r := range reviews {
+		byRun[r.RunID] = r
+	}
+	byReview := map[string][]contracts.FindingView{}
+	for _, f := range findings {
+		fv := contracts.FindingView{
+			ID: f.ID, Key: f.Key, Severity: f.Severity, PlanSection: f.PlanSection, Title: f.Title,
+			Detail: f.Detail, Suggestion: f.Suggestion, Triage: f.Triage, TriageNote: f.TriageNote, TriagedAt: f.TriagedAt,
+		}
+		if f.SentInRound != nil {
+			n := int(*f.SentInRound)
+			fv.SentInRound = &n
+		}
+		byReview[f.ReviewID] = append(byReview[f.ReviewID], fv)
+	}
+	out := []contracts.ReviewView{}
+	for _, r := range runs {
+		if r.Kind != contracts.KindReview {
+			continue
+		}
+		v := contracts.ReviewView{RunID: r.ID, RunStatus: r.Status, Model: r.Model, CreatedAt: r.CreatedAt, Findings: []contracts.FindingView{}}
+		if r.PlanVersion != nil {
+			v.PlanVersion = int(*r.PlanVersion)
+		}
+		if rev, ok := byRun[r.ID]; ok {
+			v.ID, v.Summary, v.CreatedAt = rev.ID, rev.Summary, rev.CreatedAt
+			if f := byReview[rev.ID]; f != nil {
+				v.Findings = f
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func (s *Service) runSummary(ctx context.Context, r db.Run) contracts.RunSummary {
+	v := contracts.RunSummary{
+		ID: r.ID, Kind: r.Kind, Round: int(r.Round), Status: r.Status, Provider: r.Provider, Model: r.Model,
+		Mode: r.Mode, ModeUsed: r.ModeUsed, Fallback: r.Fallback, IdeaVersion: int(r.IdeaVersion),
+		RunnerID: r.RunnerID, Attempt: int(r.Attempt), CostUSD: r.CostUsd, DurationMS: r.DurationMs,
+		ModelsUsed: r.ModelsUsed, ErrorKind: r.ErrorKind, Message: r.Message,
+		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, EndedAt: r.EndedAt,
+	}
+	if r.PlanVersion != nil {
+		n := int(*r.PlanVersion)
+		v.PlanVersion = &n
+	}
+	if r.NumTurns != nil {
+		n := int(*r.NumTurns)
+		v.NumTurns = &n
+	}
+	if r.Status == contracts.RunQueued || r.Status == contracts.RunRunning {
+		if item, err := s.queue.Get(ctx, r.WorkItemID); err == nil {
+			v.CancelRequested = item.CancelRequested
+		}
+	}
+	return v
+}
+
+// GetRun returns everything stored about a run.
+func (s *Service) GetRun(ctx context.Context, id string) (contracts.RunDetail, error) {
+	q := s.q()
+	r, err := q.GetRun(ctx, id)
+	if store.IsNoRows(err) {
+		return contracts.RunDetail{}, ErrNotFound
+	}
+	if err != nil {
+		return contracts.RunDetail{}, err
+	}
+	prompt, err := q.GetPromptBlob(ctx, r.PromptSha256)
+	if err != nil {
+		return contracts.RunDetail{}, err
+	}
+	schema, err := q.GetPromptBlob(ctx, r.SchemaSha256)
+	if err != nil {
+		return contracts.RunDetail{}, err
+	}
+	return contracts.RunDetail{
+		RunSummary: s.runSummary(ctx, r),
+		IdeaID:     r.IdeaID,
+		SessionID:  r.SessionID,
+		BaseCommit: r.BaseCommit,
+		BranchHead: r.BranchHead,
+		Prompt:     contracts.PromptView{Name: prompt.Name, SHA256: prompt.Sha256, Content: prompt.Content},
+		Schema:     contracts.PromptView{Name: schema.Name, SHA256: schema.Sha256, Content: schema.Content},
+		Input:      r.Input,
+		Output:     r.Output,
+		Usage:      r.Usage,
+		ModelUsage: r.ModelUsage,
+		Subagents:  r.Subagents,
+	}, nil
+}
+
+// RunEvents returns transcript lines after the cursor.
+func (s *Service) RunEvents(ctx context.Context, runID string, after int64, limit int) (contracts.RunEventsPage, error) {
+	q := s.q()
+	r, err := q.GetRun(ctx, runID)
+	if store.IsNoRows(err) {
+		return contracts.RunEventsPage{}, ErrNotFound
+	}
+	if err != nil {
+		return contracts.RunEventsPage{}, err
+	}
+	if limit <= 0 || limit > 2000 {
+		limit = 500
+	}
+	rows, err := q.ListRunEvents(ctx, db.ListRunEventsParams{RunID: runID, After: after, MaxRows: int32(limit)})
+	if err != nil {
+		return contracts.RunEventsPage{}, err
+	}
+	page := contracts.RunEventsPage{Events: make([]contracts.RunEventView, 0, len(rows)), Next: after}
+	for _, e := range rows {
+		page.Events = append(page.Events, contracts.RunEventView{ID: e.ID, Attempt: int(e.Attempt), Seq: int(e.Seq), Time: e.Ts, Stream: e.Stream, Line: e.Line})
+		page.Next = e.ID
+	}
+	page.Done = len(rows) < limit && r.Status != contracts.RunQueued && r.Status != contracts.RunRunning
+	return page, nil
+}
+
+// AppendEvents stores transcript lines published by the runner. Repeated
+// lines (same attempt and seq) are ignored.
+func (s *Service) AppendEvents(ctx context.Context, workItemID string, attempt int, events []contracts.RunEvent) error {
+	return s.tx(ctx, func(q *db.Queries) error {
+		r, err := q.GetRunByWorkItem(ctx, workItemID)
+		if store.IsNoRows(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		for _, e := range events {
+			stream := e.Stream
+			if stream == "" {
+				stream = "agent"
+			}
+			if err := q.InsertRunEvent(ctx, db.InsertRunEventParams{
+				RunID: r.ID, Attempt: int32(attempt), Seq: int32(e.Seq), Ts: e.Time, Stream: stream, Line: strings.ToValidUTF8(strings.ReplaceAll(e.Line, "\x00", ""), "�"),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// RunnerSeen records the capabilities announced by a runner.
+func (s *Service) RunnerSeen(ctx context.Context, id string, caps []string) {
+	if caps == nil {
+		caps = []string{}
+	}
+	if err := s.q().UpsertRunner(ctx, db.UpsertRunnerParams{ID: id, Capabilities: caps, LastSeenAt: s.now()}); err != nil {
+		s.log.Warn("runner not recorded", "runner_id", id, "error", err)
+	}
+}
+
+// Runners lists the runners seen, with those polling in the last minute
+// as online.
+func (s *Service) Runners(ctx context.Context) ([]contracts.RunnerView, error) {
+	rows, err := s.q().ListRunners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	out := make([]contracts.RunnerView, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, contracts.RunnerView{ID: r.ID, Capabilities: r.Capabilities, LastSeenAt: r.LastSeenAt, Online: now.Sub(r.LastSeenAt) < time.Minute})
+	}
+	return out, nil
+}
+
+func lockIdea(ctx context.Context, q *db.Queries, id string) (db.Idea, error) {
+	idea, err := q.GetIdeaForUpdate(ctx, id)
+	if store.IsNoRows(err) {
+		return idea, ErrNotFound
+	}
+	return idea, err
+}
+
+func ideaParams(i db.Idea) db.UpdateIdeaParams {
+	return db.UpdateIdeaParams{
+		ID: i.ID, Title: i.Title, Status: i.Status, StatusReason: i.StatusReason, BaseCommit: i.BaseCommit,
+		BranchHead: i.BranchHead, Model: i.Model, ReviewModel: i.ReviewModel, RoundMode: i.RoundMode,
+		MaxRounds: i.MaxRounds, CurrentVersion: i.CurrentVersion, SessionID: i.SessionID,
+		ApprovedPlanVersion: i.ApprovedPlanVersion, ApprovedAt: i.ApprovedAt, UpdatedAt: i.UpdatedAt,
+	}
+}
+
+func newID(prefix string) string {
+	b := make([]byte, 5)
+	_, _ = rand.Read(b)
+	return prefix + "-" + hex.EncodeToString(b)
+}
+
+func newUUID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}

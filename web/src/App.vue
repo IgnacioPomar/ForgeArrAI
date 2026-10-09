@@ -1,0 +1,65 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useSession } from './stores/session'
+
+const session = useSession()
+const tokenInput = ref('')
+let timer: number | undefined
+
+const online = computed(() => session.runners.filter((r) => r.online))
+const canPlan = computed(() => online.value.some((r) => r.capabilities.includes('plan:claude')))
+const canReview = computed(() => online.value.some((r) => r.capabilities.includes('review:codex')))
+
+onMounted(async () => {
+  await session.load()
+  await session.refreshRunners()
+  timer = window.setInterval(() => session.refreshRunners(), 15000)
+})
+onUnmounted(() => window.clearInterval(timer))
+
+function login() {
+  session.login(tokenInput.value)
+  tokenInput.value = ''
+  session.refreshRunners()
+}
+</script>
+
+<template>
+  <header class="topbar">
+    <div class="container row spread">
+      <router-link to="/" class="brand">ForgeArrAI <span class="muted">· ideas y planes</span></router-link>
+      <div class="row small">
+        <span
+          class="badge"
+          :class="canPlan ? 'ok' : 'warn'"
+          :title="online.map((r) => `${r.id}: ${r.capabilities.join(', ')}`).join('\n') || 'Ningún runner ha contactado en el último minuto'"
+        >
+          {{ online.length }} runner{{ online.length === 1 ? '' : 's' }}
+          · plan {{ canPlan ? '✓' : '✗' }} · revisión {{ canReview ? '✓' : '✗' }}
+        </span>
+        <button v-if="session.token" class="link small" @click="session.logout()">Salir</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div v-if="session.error" class="alert bad">No se puede contactar con el servidor: {{ session.error }}</div>
+    <form v-if="session.needsLogin" class="card login" @submit.prevent="login">
+      <h2>Acceso</h2>
+      <p class="muted">El servidor exige un token de API (<code>--api-token</code>).</p>
+      <div class="row">
+        <input v-model="tokenInput" type="password" placeholder="Token" class="grow" autocomplete="current-password" />
+        <button class="primary" :disabled="!tokenInput">Entrar</button>
+      </div>
+    </form>
+    <router-view v-else-if="session.config" />
+  </main>
+</template>
+
+<style scoped>
+.topbar { background: var(--surface); border-bottom: 1px solid var(--border); }
+.topbar .container { padding-top: 10px; padding-bottom: 10px; }
+.brand { font-weight: 700; color: var(--text); font-size: 15px; }
+.brand:hover { text-decoration: none; }
+.login { max-width: 460px; margin: 40px auto; }
+</style>

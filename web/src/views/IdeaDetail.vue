@@ -1,0 +1,211 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { api } from '../api'
+import IdeaTab from '../components/IdeaTab.vue'
+import PlanTab from '../components/PlanTab.vue'
+import QuestionsTab from '../components/QuestionsTab.vue'
+import ReviewsTab from '../components/ReviewsTab.vue'
+import RunsTab from '../components/RunsTab.vue'
+import StatusBadge from '../components/StatusBadge.vue'
+import { money, modelLabel, shortSha, since } from '../format'
+import { useSession } from '../stores/session'
+import type { IdeaView, RoundMode } from '../types'
+
+const props = defineProps<{ id: string }>()
+const session = useSession()
+const cfg = session.config!
+
+const idea = ref<IdeaView | null>(null)
+const error = ref('')
+const actionError = ref('')
+const acting = ref(false)
+const tab = ref<'plan' | 'questions' | 'reviews' | 'idea' | 'runs'>('plan')
+const roundModel = ref('')
+const roundMode = ref<RoundMode | ''>('')
+const reviewModel = ref('')
+const showSettings = ref(false)
+const settings = ref({ title: '', model: '', review_model: '', round_mode: 'resume' as RoundMode, max_rounds: 5 })
+let timer: number | undefined
+
+async function load() {
+  try {
+    idea.value = await api.idea(props.id)
+    error.value = ''
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+  window.clearTimeout(timer)
+  // Poll fast while a run is active, slowly otherwise.
+  timer = window.setTimeout(load, idea.value?.active_run ? 2000 : 10000)
+}
+onMounted(load)
+onUnmounted(() => window.clearTimeout(timer))
+watch(() => props.id, load)
+
+let firstLoad = true
+watch(idea, (v) => {
+  if (!v || !firstLoad) return
+  firstLoad = false
+  roundModel.value = v.model
+  roundMode.value = v.round_mode
+  reviewModel.value = v.review_model ?? ''
+  if (v.questions.some((q) => q.status === 'open') && v.status === 'AWAITING_ANSWERS') tab.value = 'questions'
+})
+
+const latest = computed(() => idea.value?.plans.at(-1))
+const nextRound = computed(() => (latest.value?.version ?? 0) + 1)
+const active = computed(() => idea.value?.active_run)
+const openQuestions = computed(() => idea.value?.questions.filter((q) => q.status === 'open').length ?? 0)
+const pendingFindings = computed(() => idea.value?.reviews.flatMap((r) => r.findings).filter((f) => f.triage === 'pending').length ?? 0)
+const approved = computed(() => idea.value?.status === 'APPROVED')
+const canRound = computed(() => !!idea.value && !active.value && !approved.value && nextRound.value <= idea.value.max_rounds)
+const canForce = computed(() => !!latest.value && !active.value && !approved.value && latest.value.status === 'needs_answers' && !latest.value.forced_ready)
+const isReady = computed(() => !!latest.value && (latest.value.status === 'plan_ready' || latest.value.forced_ready))
+const canApprove = computed(() => isReady.value && !active.value && !approved.value)
+const canReview = computed(() => !!latest.value && !active.value && !approved.value)
+
+async function act(fn: () => Promise<unknown>) {
+  actionError.value = ''
+  acting.value = true
+  try {
+    await fn()
+    await load()
+  } catch (e) {
+    actionError.value = (e as Error).message
+  } finally {
+    acting.value = false
+  }
+}
+
+const startRound = () => act(() => api.startRound(props.id, { model: roundModel.value || undefined, mode: roundMode.value || undefined }))
+const forceReady = () => act(() => api.forceReady(props.id, latest.value!.version))
+const approve = () => {
+  if (confirm(`¿Aprobar la versión ${latest.value!.version} del plan? Después no se pueden lanzar más rondas.`)) act(() => api.approve(props.id, latest.value!.version))
+}
+const review = () => act(async () => {
+  await api.startReview(props.id, latest.value!.version, reviewModel.value)
+  tab.value = 'reviews'
+})
+const cancel = () => act(() => api.cancelRun(active.value!.id))
+
+function openSettings() {
+  const v = idea.value!
+  settings.value = { title: v.title, model: v.model, review_model: v.review_model ?? '', round_mode: v.round_mode, max_rounds: v.max_rounds }
+  showSettings.value = true
+}
+const saveSettings = () => act(async () => {
+  await api.updateIdea(props.id, settings.value)
+  showSettings.value = false
+  roundModel.value = settings.value.model
+  roundMode.value = settings.value.round_mode
+})
+</script>
+
+<template>
+  <div v-if="error && !idea" class="alert bad">{{ error }}</div>
+  <p v-else-if="!idea" class="muted">Cargando…</p>
+  <template v-else>
+    <p class="small"><router-link to="/">← Ideas</router-link></p>
+    <div class="row spread" style="align-items: flex-start">
+      <div class="grow">
+        <h1>{{ idea.title }}</h1>
+        <div class="row small muted">
+          <StatusBadge :status="idea.status" />
+          <span class="mono">{{ idea.id }}</span>
+          <span>ronda {{ latest?.version ?? 0 }} de {{ idea.max_rounds }}</span>
+          <span>{{ idea.model }} · {{ idea.round_mode }}</span>
+          <span>coste {{ money(idea.total_cost_usd) }}</span>
+          <button class="link small" @click="openSettings">Ajustes</button>
+        </div>
+        <div v-if="idea.repo_path" class="small muted mono" style="margin-top: 4px">
+          {{ idea.repo_path }}<template v-if="idea.branch"> · {{ idea.branch }}</template> · base {{ shortSha(idea.base_commit) }}
+        </div>
+        <div v-else class="small muted" style="margin-top: 4px">Sin repositorio: se planifica solo desde la idea.</div>
+      </div>
+    </div>
+
+    <div v-if="idea.status_reason" class="alert" :class="idea.status === 'FAILED' ? 'bad' : 'warn'" style="margin-top: 12px">{{ idea.status_reason }}</div>
+    <div v-if="idea.stale" class="alert warn" style="margin-top: 12px">
+      La rama avanzó desde el commit base ({{ shortSha(idea.base_commit) }} → {{ shortSha(idea.branch_head) }}): el plan se hizo sobre código anterior.
+    </div>
+    <div v-if="error" class="alert bad" style="margin-top: 12px">Actualización fallida: {{ error }}</div>
+
+    <form v-if="showSettings" class="card stack" style="margin-top: 12px" @submit.prevent="saveSettings">
+      <h3>Ajustes para las próximas ejecuciones</h3>
+      <div class="settings">
+        <label class="field">Título<input v-model="settings.title" /></label>
+        <label class="field">Modelo<select v-model="settings.model"><option v-for="m in cfg.plan_models" :key="m" :value="m">{{ m }}</option></select></label>
+        <label class="field">Modo de ronda<select v-model="settings.round_mode"><option value="resume">resume</option><option value="stateless">stateless</option></select></label>
+        <label class="field">Límite de rondas<input v-model.number="settings.max_rounds" type="number" min="1" max="50" /></label>
+        <label class="field">Revisor<select v-model="settings.review_model"><option v-for="m in cfg.review_models" :key="m" :value="m">{{ modelLabel(m) }}</option></select></label>
+      </div>
+      <div class="row"><button class="primary" :disabled="acting">Guardar</button><button type="button" @click="showSettings = false">Cancelar</button></div>
+    </form>
+
+    <div v-if="active" class="card active row" style="margin-top: 12px">
+      <span class="pulse" />
+      <div class="grow">
+        <strong>{{ active.kind === 'plan' ? `Ronda ${active.round} del planificador` : `Revisión adversaria del plan v${active.plan_version}` }}</strong>
+        <StatusBadge :status="active.status" kind="run" />
+        <div class="small muted">
+          {{ active.model || 'codex' }}<template v-if="active.mode"> · {{ active.mode }}</template>
+          <template v-if="active.runner_id"> · {{ active.runner_id }} · intento {{ active.attempt }}</template>
+          · {{ since(active.started_at ?? active.created_at) }}
+          <template v-if="active.cancel_requested"> · cancelación solicitada…</template>
+        </div>
+      </div>
+      <router-link :to="`/runs/${active.id}`" class="button">Ver transcript</router-link>
+      <button class="danger" :disabled="acting || active.cancel_requested" @click="cancel">Cancelar</button>
+    </div>
+
+    <div v-if="!approved" class="card actions" style="margin-top: 12px">
+      <div class="row">
+        <div class="row action">
+          <button class="primary" :disabled="!canRound || acting" @click="startRound">
+            {{ latest ? `Ejecutar ronda ${nextRound}` : 'Planificar (ronda 1)' }}
+          </button>
+          <select v-model="roundModel" :disabled="!canRound" title="Modelo para esta ronda">
+            <option v-for="m in cfg.plan_models" :key="m" :value="m">{{ m }}</option>
+          </select>
+          <select v-model="roundMode" :disabled="!canRound" title="Modo de esta ronda">
+            <option value="resume">resume</option>
+            <option value="stateless">stateless</option>
+          </select>
+        </div>
+        <div class="row action">
+          <button :disabled="!canReview || acting" @click="review">Revisión adversaria (Codex) de v{{ latest?.version ?? '—' }}</button>
+          <select v-model="reviewModel" :disabled="!canReview" title="Modelo del revisor">
+            <option v-for="m in cfg.review_models" :key="m" :value="m">{{ modelLabel(m) }}</option>
+          </select>
+        </div>
+        <button v-if="canForce" :disabled="acting" @click="forceReady">Dar por bueno v{{ latest!.version }}</button>
+        <button v-if="isReady" class="primary" :disabled="!canApprove || acting" @click="approve">Aprobar v{{ latest!.version }}</button>
+      </div>
+      <p v-if="!canRound && !active && latest && nextRound > idea.max_rounds" class="small muted">Límite de rondas alcanzado: da el plan por bueno o sube el límite en Ajustes.</p>
+      <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
+    </div>
+    <div v-else class="alert ok" style="margin-top: 12px">Plan v{{ idea.approved_plan_version }} aprobado {{ since(idea.approved_at) }}.</div>
+
+    <nav class="tabs" style="margin-top: 20px">
+      <button :class="{ active: tab === 'plan' }" @click="tab = 'plan'">Plan</button>
+      <button :class="{ active: tab === 'questions' }" @click="tab = 'questions'">Preguntas<template v-if="openQuestions"> ({{ openQuestions }})</template></button>
+      <button :class="{ active: tab === 'reviews' }" @click="tab = 'reviews'">Revisiones<template v-if="pendingFindings"> ({{ pendingFindings }})</template></button>
+      <button :class="{ active: tab === 'idea' }" @click="tab = 'idea'">Idea (v{{ idea.current_version }})</button>
+      <button :class="{ active: tab === 'runs' }" @click="tab = 'runs'">Ejecuciones ({{ idea.runs.length }})</button>
+    </nav>
+    <PlanTab v-if="tab === 'plan'" :idea="idea" />
+    <QuestionsTab v-else-if="tab === 'questions'" :idea="idea" :busy="!!active" @changed="load" />
+    <ReviewsTab v-else-if="tab === 'reviews'" :idea="idea" :busy="!!active" @changed="load" />
+    <IdeaTab v-else-if="tab === 'idea'" :idea="idea" @changed="load" />
+    <RunsTab v-else :idea="idea" />
+  </template>
+</template>
+
+<style scoped>
+.settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.action { gap: 4px; }
+.active { border-color: var(--accent); }
+.pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+</style>

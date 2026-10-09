@@ -12,8 +12,9 @@ type Store interface {
 	// ClaimNext leases the oldest claimable item to runnerID until leaseUntil
 	// and returns it. Items whose lease expired with no attempts left become
 	// FAILED instead of being leased again. It returns ErrNoWork when nothing
-	// is claimable at now.
-	ClaimNext(ctx context.Context, runnerID string, now, leaseUntil time.Time) (WorkItem, error)
+	// is claimable at now. Items with a capability are only claimable when
+	// caps is nil or contains it.
+	ClaimNext(ctx context.Context, runnerID string, caps []string, now, leaseUntil time.Time) (WorkItem, error)
 	Get(ctx context.Context, id string) (WorkItem, error)
 	// Update applies fn to the item under a row lock; fn's error aborts it.
 	Update(ctx context.Context, id string, fn func(*WorkItem) error) error

@@ -31,6 +31,24 @@ type attemptHeartbeater interface {
 	HeartbeatAttempt(ctx context.Context, workItemID, runnerID string, attempt int) (*work.Lease, error)
 }
 
+// capabilityClaimer is implemented by queues that offer each runner only
+// the items it announced it can run.
+type capabilityClaimer interface {
+	ClaimFor(ctx context.Context, runnerID string, caps []string) (*work.Lease, error)
+}
+
+// attemptChecker validates trailing publications of an attempt.
+type attemptChecker interface {
+	CheckAttempt(ctx context.Context, workItemID, runnerID string, attempt int) error
+}
+
+// ResultListener is notified of stored results and recorded failures.
+// Listeners ignore work items they do not own.
+type ResultListener interface {
+	ResultAccepted(ctx context.Context, workItemID string, output json.RawMessage) error
+	FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error
+}
+
 // Artifact is one version of a dossier document read from the published
 // Git commit.
 type Artifact struct {
@@ -62,7 +80,14 @@ type Deps struct {
 	Queue    RunnerQueue
 	Features FeatureService
 	Tasks    TaskService
+	Planning PlanningService
 	Logger   *slog.Logger
+	// RunnerToken and APIToken, when set, are required as bearer tokens on
+	// /runner/v1 and /api/v1 respectively.
+	RunnerToken string
+	APIToken    string
+	// Web serves the user interface on every path outside the APIs.
+	Web http.Handler
 	// NewRequestID returns the id echoed in X-Request-ID and error bodies.
 	NewRequestID func() string
 }
@@ -91,12 +116,29 @@ func NewHandler(deps Deps) http.Handler {
 	})
 	mux.HandleFunc("POST /runner/v1/result", a.result)
 	mux.HandleFunc("POST /runner/v1/failure", a.failure)
+	mux.HandleFunc("POST /runner/v1/events", a.events)
 	mux.HandleFunc("GET /api/v1/features/{id}/artifacts/{kind}", a.artifact)
 	mux.HandleFunc("POST /api/v1/features/{id}/decisions", a.decide)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
-	return mux
+	a.planningRoutes(mux)
+	if deps.Web != nil {
+		mux.Handle("GET /", deps.Web)
+	}
+	return a.authenticate(mux)
+}
+
+// listeners returns the services notified of results and failures.
+func (a *api) listeners() []ResultListener {
+	var ls []ResultListener
+	if a.deps.Tasks != nil {
+		ls = append(ls, a.deps.Tasks)
+	}
+	if a.deps.Planning != nil {
+		ls = append(ls, a.deps.Planning)
+	}
+	return ls
 }
 
 func requestID(deps Deps) string {
@@ -112,7 +154,7 @@ func (a *api) fail(w http.ResponseWriter, status int, code string) {
 
 // decode reads a strict JSON body: unknown fields are rejected.
 func decode(r *http.Request, v any) error {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
 	if err != nil {
 		return err
 	}
@@ -156,7 +198,16 @@ func (a *api) nextAction(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
 		return
 	}
-	lease, err := a.deps.Queue.Claim(r.Context(), req.RunnerID)
+	if a.deps.Planning != nil {
+		a.deps.Planning.RunnerSeen(r.Context(), req.RunnerID, req.Capabilities)
+	}
+	var lease *work.Lease
+	var err error
+	if cc, ok := a.deps.Queue.(capabilityClaimer); ok && req.Capabilities != nil {
+		lease, err = cc.ClaimFor(r.Context(), req.RunnerID, req.Capabilities)
+	} else {
+		lease, err = a.deps.Queue.Claim(r.Context(), req.RunnerID)
+	}
 	if errors.Is(err, work.ErrNoWork) {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -178,6 +229,9 @@ func (a *api) nextAction(w http.ResponseWriter, r *http.Request) {
 	action.LeaseExpiresAt = lease.ExpiresAt
 	action.InputGitCommit = lease.InputGitCommit
 	action.Attempt = lease.Attempt
+	if a.deps.Planning != nil {
+		a.deps.Planning.Leased(r.Context(), lease)
+	}
 	writeJSON(w, http.StatusOK, action)
 }
 
@@ -202,7 +256,7 @@ func (a *api) heartbeat(w http.ResponseWriter, r *http.Request) {
 		a.queueError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, contracts.HeartbeatResponse{LeaseExpiresAt: lease.ExpiresAt})
+	writeJSON(w, http.StatusOK, contracts.HeartbeatResponse{LeaseExpiresAt: lease.ExpiresAt, Cancel: lease.CancelRequested})
 }
 
 func (a *api) result(w http.ResponseWriter, r *http.Request) {
@@ -232,10 +286,13 @@ func (a *api) result(w http.ResponseWriter, r *http.Request) {
 		a.queueError(w, err)
 		return
 	}
-	if !receipt.Replayed && a.deps.Tasks != nil {
-		if err := a.deps.Tasks.ResultAccepted(r.Context(), req.WorkItemID, req.Output); err != nil {
-			// The result is stored; the transition error is reported in logs.
-			a.log.Error("task transition failed", "work_item_id", req.WorkItemID, "error", err)
+	if !receipt.Replayed {
+		for _, l := range a.listeners() {
+			if err := l.ResultAccepted(r.Context(), req.WorkItemID, req.Output); err != nil {
+				// The result is stored; the transition error is reported in
+				// logs (planning reconciles it later).
+				a.log.Error("transition failed", "work_item_id", req.WorkItemID, "error", err)
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, contracts.ResultResponse{WorkItemID: receipt.WorkItemID, ResultVersion: receipt.ResultVersion, Replayed: receipt.Replayed})
@@ -256,10 +313,34 @@ func (a *api) failure(w http.ResponseWriter, r *http.Request) {
 		a.queueError(w, err)
 		return
 	}
-	if a.deps.Tasks != nil {
-		if err := a.deps.Tasks.FailureRecorded(r.Context(), sub, req.Message); err != nil {
-			a.log.Error("task failure transition failed", "work_item_id", req.WorkItemID, "error", err)
+	for _, l := range a.listeners() {
+		if err := l.FailureRecorded(r.Context(), sub, req.Message); err != nil {
+			a.log.Error("failure transition failed", "work_item_id", req.WorkItemID, "error", err)
 		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// events stores transcript lines of the attempt that holds (or held) the
+// lease. Lines of an older attempt are rejected.
+func (a *api) events(w http.ResponseWriter, r *http.Request) {
+	checker, ok := a.deps.Queue.(attemptChecker)
+	if a.deps.Planning == nil || !ok {
+		a.fail(w, http.StatusNotImplemented, "not_implemented")
+		return
+	}
+	var req contracts.EventsRequest
+	if err := decode(r, &req); err != nil || req.RunnerID == "" || req.WorkItemID == "" || req.Attempt <= 0 {
+		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
+		return
+	}
+	if err := checker.CheckAttempt(r.Context(), req.WorkItemID, req.RunnerID, req.Attempt); err != nil {
+		a.queueError(w, err)
+		return
+	}
+	if err := a.deps.Planning.AppendEvents(r.Context(), req.WorkItemID, req.Attempt, req.Events); err != nil {
+		a.planningError(w, err)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

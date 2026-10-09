@@ -1,0 +1,401 @@
+package planning_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"dor/internal/planning"
+	"dor/internal/store"
+	"dor/internal/store/storetest"
+	"dor/internal/work"
+	"dor/pkg/contracts"
+)
+
+type env struct {
+	t     *testing.T
+	ctx   context.Context
+	svc   *planning.Service
+	queue *work.Queue
+}
+
+func setup(t *testing.T) *env {
+	pool := storetest.New(t)
+	queue := work.New(store.NewWorkStore(pool), time.Now, time.Minute)
+	svc := planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}, ReviewModels: []string{"", "gpt-x"}}, time.Now, nil)
+	return &env{t: t, ctx: context.Background(), svc: svc, queue: queue}
+}
+
+func (e *env) idea(maxRounds int) contracts.IdeaView {
+	e.t.Helper()
+	v, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Title: "CLI", Body: "Add a Sub function and a CLI.", MaxRounds: maxRounds})
+	require.NoError(e.t, err)
+	return v
+}
+
+// claim leases the next action as the runner would and checks its kind.
+func (e *env) claim(kind string) (*work.Lease, contracts.RunnerAction) {
+	e.t.Helper()
+	lease, err := e.queue.ClaimFor(e.ctx, "runner-1", []string{contracts.CapabilityPlanClaude, contracts.CapabilityReviewCodex})
+	require.NoError(e.t, err)
+	e.svc.Leased(e.ctx, lease)
+	var action contracts.RunnerAction
+	require.NoError(e.t, json.Unmarshal(lease.Payload, &action))
+	require.Equal(e.t, kind, lease.Kind)
+	return lease, action
+}
+
+// publish stores a result through the queue and applies it, like the
+// server does.
+func (e *env) publish(lease *work.Lease, output any) {
+	e.t.Helper()
+	raw, err := json.Marshal(output)
+	require.NoError(e.t, err)
+	receipt, err := e.queue.Complete(e.ctx, work.ResultSubmission{
+		WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
+		InputGitCommit: lease.InputGitCommit, IdempotencyKey: fmt.Sprintf("%s:%d", lease.WorkItemID, lease.Attempt), Output: raw,
+	})
+	require.NoError(e.t, err)
+	require.False(e.t, receipt.Replayed)
+	require.NoError(e.t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+}
+
+func (e *env) get(id string) contracts.IdeaView {
+	e.t.Helper()
+	v, err := e.svc.GetIdea(e.ctx, id)
+	require.NoError(e.t, err)
+	return v
+}
+
+var cliQuestion = contracts.PlanQuestion{
+	ID: "cli-input", Text: "How does the CLI read numbers?", Why: "parser",
+	Options:     []contracts.QuestionOption{{ID: "args", Label: "Positional args"}, {ID: "flags", Label: "Flags"}},
+	Recommended: "args", AllowFreeText: true, Blocking: true,
+}
+
+func planOutput(session, status string, questions ...contracts.PlanQuestion) contracts.PlanOutput {
+	if questions == nil {
+		questions = []contracts.PlanQuestion{}
+	}
+	return contracts.PlanOutput{
+		Outcome: contracts.OutcomePlanned, SessionID: session, ModeUsed: contracts.RoundModeResume,
+		Result:    contracts.PlanResult{Status: status, Summary: "s", PlanMarkdown: "# Plan " + status, Questions: questions, Assumptions: []string{}},
+		Metrics:   contracts.RunMetrics{CostUSD: 1.5, NumTurns: 3, ModelsUsed: []string{"claude-opus-5-5", "claude-haiku-5-5"}},
+		Subagents: []contracts.SubagentUse{{ToolUseID: "t1", SubagentType: "Explore", Model: "claude-haiku-5-5"}},
+	}
+}
+
+func TestRoundLoopUntilApproval(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	assert.Equal(t, contracts.IdeaDraft, idea.Status)
+
+	run, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, run.Round)
+	assert.Equal(t, "claude-opus-5-5", run.Model, "default model")
+	assert.Equal(t, contracts.IdeaPlanning, e.get(idea.ID).Status)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	assert.ErrorIs(t, err, planning.ErrConflict, "one active run per idea")
+
+	lease, action := e.claim(contracts.KindPlan)
+	require.NotNil(t, action.Plan)
+	assert.False(t, action.Plan.Resume, "the first round starts a session")
+	assert.Nil(t, action.Workspace, "an idea without repository has no checkout")
+	assert.Equal(t, "plan", action.Plan.PermissionMode)
+	assert.NotEmpty(t, action.Plan.SystemPromptRef.SHA256)
+	assert.Contains(t, action.Plan.Prompt, "Add a Sub function")
+	e.publish(lease, planOutput("session-1", contracts.PlanNeedsAnswers, cliQuestion))
+
+	view := e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaAwaitingAnswers, view.Status)
+	assert.Equal(t, "session-1", view.SessionID)
+	require.Len(t, view.Questions, 1)
+	assert.Equal(t, contracts.QuestionOpen, view.Questions[0].Status)
+	require.Len(t, view.Plans, 1)
+	assert.Equal(t, 1.5, view.TotalCostUSD)
+
+	detail, err := e.svc.GetRun(e.ctx, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.RunSucceeded, detail.Status)
+	assert.Equal(t, "runner-1", detail.RunnerID)
+	assert.Equal(t, "planMode.md", detail.Prompt.Name)
+	assert.Contains(t, detail.Prompt.Content, "plan mode")
+	assert.Contains(t, string(detail.Subagents), "Explore")
+	assert.Equal(t, []string{"claude-opus-5-5", "claude-haiku-5-5"}, detail.ModelsUsed)
+
+	// Answers are validated against the question as asked in its round.
+	bad := []contracts.AnswersRequest{
+		{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"stdin"}}}},
+		{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "other", Selected: []string{"args"}}}},
+	}
+	for _, req := range bad {
+		assert.ErrorIs(t, e.svc.SubmitAnswers(e.ctx, idea.ID, req), planning.ErrInvalid)
+	}
+	assert.ErrorIs(t, e.svc.SubmitAnswers(e.ctx, idea.ID, contracts.AnswersRequest{Round: 2, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}), planning.ErrConflict, "answers to a round that is not the latest")
+	require.NoError(t, e.svc.SubmitAnswers(e.ctx, idea.ID, contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"flags"}, FreeText: "like -a 1"}}}))
+	assert.Equal(t, contracts.QuestionAnswered, e.get(idea.ID).Questions[0].Status)
+
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{Model: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	lease, action = e.claim(contracts.KindPlan)
+	assert.True(t, action.Plan.Resume)
+	assert.Equal(t, "session-1", action.Plan.SessionID)
+	assert.Equal(t, "claude-haiku-5-5", action.Plan.Model, "model chosen for this round")
+	assert.Contains(t, action.Plan.Prompt, "Answers to your questions")
+	assert.Contains(t, action.Plan.Prompt, "Flags — like -a 1")
+	assert.Contains(t, action.Plan.StatelessPrompt, "# Plan needs_answers", "the full context is always prepared")
+	e.publish(lease, planOutput("session-1", contracts.PlanReady))
+
+	view = e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaPlanReady, view.Status)
+	assert.Equal(t, 2, *view.Questions[0].Answer.UsedInRound)
+	assert.ErrorIs(t, e.svc.Approve(e.ctx, idea.ID, 1), planning.ErrConflict, "only the latest version")
+	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 2))
+	view = e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaApproved, view.Status)
+	assert.Equal(t, 2, *view.ApprovedPlanVersion)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	assert.ErrorIs(t, err, planning.ErrConflict)
+}
+
+func TestUnansweredQuestionsAreAssumedAndRoundLimit(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(2)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{Mode: contracts.RoundModeStateless})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	e.publish(lease, planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion))
+
+	// Round 2 without answers: the recommended option is recorded as assumed.
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{Mode: contracts.RoundModeStateless})
+	require.NoError(t, err)
+	lease, action := e.claim(contracts.KindPlan)
+	assert.False(t, action.Plan.Resume, "stateless mode starts a new session")
+	assert.NotEqual(t, "s1", action.Plan.SessionID)
+	assert.Contains(t, action.Plan.Prompt, "Decisions of the user")
+	assert.Contains(t, action.Plan.Prompt, "recommended option is assumed")
+	q := e.get(idea.ID).Questions[0]
+	assert.Equal(t, contracts.QuestionAssumed, q.Status)
+	assert.Equal(t, []string{"args"}, q.Answer.Selected)
+
+	e.publish(lease, planOutput("s2", contracts.PlanNeedsAnswers, cliQuestion))
+	view := e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaRoundLimit, view.Status)
+	assert.NotEmpty(t, view.StatusReason)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	assert.ErrorIs(t, err, planning.ErrConflict, "round limit")
+	assert.ErrorIs(t, e.svc.Approve(e.ctx, idea.ID, 2), planning.ErrConflict, "needs answers")
+
+	require.NoError(t, e.svc.ForceReady(e.ctx, idea.ID, 2))
+	view = e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaPlanReady, view.Status)
+	assert.True(t, view.Plans[1].ForcedReady)
+	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 2))
+}
+
+func TestRaisingMaxRoundsUnblocks(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(1)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	e.publish(lease, planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion))
+	assert.Equal(t, contracts.IdeaRoundLimit, e.get(idea.ID).Status)
+	three := 3
+	view, err := e.svc.UpdateIdea(e.ctx, idea.ID, contracts.UpdateIdeaRequest{MaxRounds: &three})
+	require.NoError(t, err)
+	assert.Equal(t, contracts.IdeaAwaitingAnswers, view.Status)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	assert.NoError(t, err)
+}
+
+func TestIdempotentStartAndResult(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	a, err := e.svc.StartRound(e.ctx, idea.ID, "key-1", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	b, err := e.svc.StartRound(e.ctx, idea.ID, "key-1", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, a.ID, b.ID, "the same key returns the same run")
+
+	lease, _ := e.claim(contracts.KindPlan)
+	out := planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion)
+	e.publish(lease, out)
+	raw, _ := json.Marshal(out)
+	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw), "a repeated transition is a no-op")
+	view := e.get(idea.ID)
+	assert.Len(t, view.Plans, 1)
+	assert.Len(t, view.Questions, 1)
+}
+
+func TestCancelAndStaleResult(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+
+	// A queued run is cancelled at once.
+	run, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	require.NoError(t, e.svc.CancelRun(e.ctx, run.ID))
+	view := e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaDraft, view.Status)
+	assert.Equal(t, contracts.RunCancelled, view.Runs[0].Status)
+
+	// A running one is flagged; the runner sees it on its heartbeat and
+	// reports the cancellation.
+	run, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	require.NoError(t, e.svc.CancelRun(e.ctx, run.ID))
+	hb, err := e.queue.HeartbeatAttempt(e.ctx, lease.WorkItemID, "runner-1", lease.Attempt)
+	require.NoError(t, err)
+	assert.True(t, hb.CancelRequested)
+	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: "runner-1", Attempt: lease.Attempt, ErrorKind: "cancelled"}
+	require.NoError(t, e.queue.Fail(e.ctx, sub))
+	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "cancelled by the user"))
+	assert.Equal(t, contracts.RunCancelled, e.get(idea.ID).Runs[1].Status)
+	assert.ErrorIs(t, e.svc.CancelRun(e.ctx, run.ID), planning.ErrConflict)
+
+	// A late result of the cancelled attempt is rejected by the queue and
+	// ignored by the service.
+	raw, _ := json.Marshal(planOutput("s1", contracts.PlanReady))
+	_, err = e.queue.Complete(e.ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: "runner-1", Attempt: lease.Attempt, IdempotencyKey: "late", Output: raw})
+	assert.ErrorIs(t, err, work.ErrLeaseNotHeld)
+	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+	view = e.get(idea.ID)
+	assert.Empty(t, view.Plans)
+	assert.Equal(t, contracts.IdeaDraft, view.Status)
+}
+
+func TestTechnicalFailureIsNotAPlan(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+
+	// Retryable failure: back to the queue.
+	lease, _ := e.claim(contracts.KindPlan)
+	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: "runner-1", Attempt: 1, ErrorKind: "runner_error", Retryable: true}
+	require.NoError(t, e.queue.Fail(e.ctx, sub))
+	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "boom"))
+	assert.Equal(t, contracts.RunQueued, e.get(idea.ID).Runs[0].Status)
+
+	// Invalid output on the second attempt: the run fails, no plan exists.
+	lease, _ = e.claim(contracts.KindPlan)
+	assert.Equal(t, 2, lease.Attempt)
+	bad := planOutput("s1", contracts.PlanNeedsAnswers) // needs_answers without questions
+	e.publish(lease, bad)
+	view := e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaFailed, view.Status)
+	assert.Contains(t, view.StatusReason, "invalid_output")
+	assert.Empty(t, view.Plans)
+	assert.Equal(t, "invalid_output", view.Runs[0].ErrorKind)
+
+	// The round can be retried; it keeps its number.
+	run, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, run.Round)
+}
+
+func TestReviewTriageAndApproval(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	e.publish(lease, planOutput("s1", contracts.PlanReady))
+
+	_, err = e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "not-allowed"})
+	assert.ErrorIs(t, err, planning.ErrInvalid)
+	review, err := e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	require.NoError(t, err)
+	assert.Equal(t, contracts.KindReview, review.Kind)
+	lease, action := e.claim(contracts.KindReview)
+	require.NotNil(t, action.Review)
+	assert.Contains(t, action.Review.Input, "# Plan to review (version 1)")
+	assert.Contains(t, action.Review.Input, "Add a Sub function")
+	e.publish(lease, contracts.ReviewOutput{
+		Outcome: contracts.OutcomeReviewed, Model: "gpt-x", Metrics: contracts.RunMetrics{NumTurns: 1},
+		Result: contracts.ReviewResult{Summary: "two gaps", Findings: []contracts.ReviewFinding{
+			{ID: "F1", Severity: "major", PlanSection: "Plan", Title: "No tests", Detail: "d", Suggestion: "s"},
+			{ID: "F2", Severity: "minor", PlanSection: "Plan", Title: "Overflow", Detail: "d", Suggestion: "s"},
+		}},
+	})
+	view := e.get(idea.ID)
+	require.Len(t, view.Reviews, 1)
+	findings := view.Reviews[0].Findings
+	require.Len(t, findings, 2)
+	assert.Equal(t, contracts.TriagePending, findings[0].Triage)
+
+	assert.ErrorIs(t, e.svc.Approve(e.ctx, idea.ID, 1), planning.ErrConflict, "pending findings block approval")
+	assert.ErrorIs(t, e.svc.TriageFinding(e.ctx, findings[0].ID, contracts.TriageRequest{Decision: "maybe"}), planning.ErrInvalid)
+	require.NoError(t, e.svc.TriageFinding(e.ctx, findings[0].ID, contracts.TriageRequest{Decision: contracts.TriageSentToPlanner, Note: "add CLI tests"}))
+	require.NoError(t, e.svc.TriageFinding(e.ctx, findings[1].ID, contracts.TriageRequest{Decision: contracts.TriageRejected}))
+	assert.ErrorIs(t, e.svc.Approve(e.ctx, idea.ID, 1), planning.ErrConflict, "a finding sent to the planner needs a new round")
+
+	// The next round carries the finding sent to the planner.
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, action = e.claim(contracts.KindPlan)
+	assert.Contains(t, action.Plan.Prompt, "Review findings to resolve")
+	assert.Contains(t, action.Plan.Prompt, "No tests")
+	assert.Contains(t, action.Plan.Prompt, "add CLI tests")
+	assert.NotContains(t, action.Plan.Prompt, "Overflow", "rejected findings are not sent")
+	assert.ErrorIs(t, e.svc.TriageFinding(e.ctx, findings[0].ID, contracts.TriageRequest{Decision: contracts.TriageRejected}), planning.ErrConflict, "already sent")
+	e.publish(lease, planOutput("s1", contracts.PlanReady))
+
+	// A review of v1 does not count for v2, and does not block it either.
+	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 2))
+	assert.Equal(t, 2, *e.get(idea.ID).Reviews[0].Findings[0].SentInRound)
+}
+
+func TestReconcileAppliesLostTransitions(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	// The result is stored but the server stops before the transition.
+	raw, _ := json.Marshal(planOutput("s1", contracts.PlanReady))
+	_, err = e.queue.Complete(e.ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: "runner-1", Attempt: 1, InputGitCommit: lease.InputGitCommit, IdempotencyKey: "k", Output: raw})
+	require.NoError(t, err)
+	assert.Equal(t, contracts.IdeaPlanning, e.get(idea.ID).Status)
+
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	view := e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaPlanReady, view.Status)
+	assert.Len(t, view.Plans, 1)
+}
+
+func TestEventsAndVersions(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	view, err := e.svc.AddVersion(e.ctx, idea.ID, contracts.NewIdeaVersionRequest{Body: "Add Sub, Mul and a CLI."})
+	require.NoError(t, err)
+	assert.Equal(t, 2, view.CurrentVersion)
+	view, err = e.svc.AddVersion(e.ctx, idea.ID, contracts.NewIdeaVersionRequest{Body: "Add Sub, Mul and a CLI."})
+	require.NoError(t, err)
+	assert.Equal(t, 2, view.CurrentVersion, "an unchanged text is not a new version")
+
+	run, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, action := e.claim(contracts.KindPlan)
+	assert.Contains(t, action.Plan.Prompt, "Mul")
+	events := []contracts.RunEvent{{Seq: 1, Time: time.Now(), Stream: "claude", Line: `{"type":"system"}`}, {Seq: 2, Time: time.Now(), Stream: "claude", Line: "two"}}
+	require.NoError(t, e.svc.AppendEvents(e.ctx, lease.WorkItemID, 1, events))
+	require.NoError(t, e.svc.AppendEvents(e.ctx, lease.WorkItemID, 1, events[1:]), "a repeated batch is ignored")
+	page, err := e.svc.RunEvents(e.ctx, run.ID, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, page.Events, 1)
+	assert.False(t, page.Done)
+	page, err = e.svc.RunEvents(e.ctx, run.ID, page.Next, 10)
+	require.NoError(t, err)
+	require.Len(t, page.Events, 1)
+	assert.Equal(t, "two", page.Events[0].Line)
+	assert.False(t, page.Done, "the run is still active")
+}

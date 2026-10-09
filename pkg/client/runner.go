@@ -17,6 +17,15 @@ import (
 type Runner struct {
 	baseURL *url.URL
 	http    *http.Client
+	token   string
+	// Capabilities are announced on every next-action call.
+	Capabilities []string
+}
+
+// WithToken sets the bearer token sent on every call.
+func (c *Runner) WithToken(token string) *Runner {
+	c.token = token
+	return c
 }
 
 func NewRunner(rawURL string, httpClient *http.Client) (*Runner, error) {
@@ -62,6 +71,9 @@ func (c *Runner) post(ctx context.Context, op, path string, in any, headers map[
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -84,7 +96,7 @@ func (c *Runner) post(ctx context.Context, op, path string, in any, headers map[
 
 // NextAction requests work. A 204 response means no work is available yet.
 func (c *Runner) NextAction(ctx context.Context, runnerID string) (*contracts.RunnerAction, error) {
-	resp, err := c.post(ctx, "next-action", "/runner/v1/next-action", contracts.NextActionRequest{RunnerID: runnerID}, nil)
+	resp, err := c.post(ctx, "next-action", "/runner/v1/next-action", contracts.NextActionRequest{RunnerID: runnerID, Capabilities: c.Capabilities}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +144,16 @@ func (c *Runner) Result(ctx context.Context, req contracts.ResultRequest) (contr
 func (c *Runner) Failure(ctx context.Context, req contracts.FailureRequest) error {
 	key := fmt.Sprintf("%s:%d:failure", req.WorkItemID, req.Attempt)
 	resp, err := c.post(ctx, "failure", "/runner/v1/failure", req, map[string]string{"Idempotency-Key": key})
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
+}
+
+// Events publishes transcript lines of the attempt holding the lease.
+// Lines carry a sequence number, so a retried publication is harmless.
+func (c *Runner) Events(ctx context.Context, req contracts.EventsRequest) error {
+	resp, err := c.post(ctx, "events", "/runner/v1/events", req, nil)
 	if err != nil {
 		return err
 	}
