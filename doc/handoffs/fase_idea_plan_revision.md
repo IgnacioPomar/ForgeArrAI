@@ -65,7 +65,7 @@ Implementados los pasos A–E. Verificado con `go test ./...` (verdes circuit, p
 | Paso | Dónde |
 |---|---|
 | A. Spike | `scripts/spike-plan-mode.sh`, resultados en [spike_plan_mode.md](spike_plan_mode.md) |
-| B. Persistencia | `internal/store` (goose embebido, sqlc en `store/db`, `WorkStore` con `FOR UPDATE SKIP LOCKED`); tablas `ideas`, `idea_versions`, `runs`, `run_events`, `plan_versions`, `questions`, `answers`, `reviews`, `findings`, `prompt_blobs`, `runners`, `work_items`, `work_results` |
+| B. Persistencia | `internal/store` (goose embebido, todo en el esquema `forgearrai` fijado por la conexión, sqlc en `store/db`, `WorkStore` con `FOR UPDATE SKIP LOCKED`); tablas `ideas`, `idea_versions`, `runs`, `run_events`, `plan_versions`, `questions`, `answers`, `reviews`, `findings`, `prompt_blobs`, `runners`, `work_items`, `work_results` |
 | C. Servicio y API | `internal/planning`, rutas en `internal/server/planning.go` |
 | D. Runner | kinds `plan` y `review` (`internal/runner/plan.go`), checkout de solo lectura por idea, transcript → métricas y subagentes (`transcript.go`), subida del transcript (`events.go`, `POST /runner/v1/events`), cancelación por heartbeat, capacidades anunciadas |
 | E. Web | `web/` (Vue 3 + TS + Vite + Pinia), servida por el servidor desde `web/dist`; `scripts/demo-plan.sh` arranca todo |

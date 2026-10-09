@@ -27,6 +27,7 @@ func main() {
 	addr := flag.String("listen", ":8080", "HTTP listen address")
 	leaseTTL := flag.Duration("lease-ttl", 30*time.Second, "work item lease duration")
 	dbURL := flag.String("database-url", os.Getenv("DATABASE_URL"), "PostgreSQL URL (env DATABASE_URL); empty keeps the queue in memory and disables planning")
+	dbSchema := flag.String("db-schema", envOr("FORGEARRAI_DB_SCHEMA", store.DefaultSchema), "PostgreSQL schema holding every table of the project; created if missing (env FORGEARRAI_DB_SCHEMA)")
 	planModels := flag.String("plan-models", strings.Join(def.PlanModels, ","), "models allowed for the planner, comma separated; the first is the default")
 	reviewModels := flag.String("review-models", "", "models allowed for the reviewer, comma separated; empty uses the Codex default")
 	maxRounds := flag.Int("max-rounds", def.DefaultMaxRounds, "default round limit of a new idea")
@@ -49,7 +50,7 @@ func main() {
 		logger.Warn("no DATABASE_URL: queue in memory, planning disabled; state is lost on restart")
 		queue = work.New(work.NewMemStore(), time.Now, *leaseTTL)
 	} else {
-		pool, err := store.Open(ctx, *dbURL)
+		pool, err := store.Open(ctx, *dbURL, *dbSchema)
 		if err != nil {
 			logger.Error("database", "error", err)
 			os.Exit(1)
@@ -92,7 +93,7 @@ func main() {
 		}
 	}()
 
-	logger.Info("server listening", "address", *addr, "persistence", *dbURL != "")
+	logger.Info("server listening", "address", *addr, "persistence", *dbURL != "", "schema", *dbSchema)
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("server failed", "error", err)
 		os.Exit(1)
@@ -126,6 +127,13 @@ func spa(dir string) http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+func envOr(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
 }
 
 func splitList(s string) []string {

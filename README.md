@@ -2,7 +2,7 @@
 
 Procesos Go descritos en `doc/`:
 
-- `cmd/server`: control plane HTTP. Expone la API del runner (`/runner/v1/*`), la fase de planificación (`/api/v1/ideas`, `/api/v1/runs`) y una API mínima de tareas (`/api/v1/tasks`). Con `DATABASE_URL` usa PostgreSQL (migraciones goose al arrancar) y sirve la web de `web/dist`; sin ella la cola vive en memoria y la planificación está desactivada. Las tareas de desarrollo siguen en memoria.
+- `cmd/server`: control plane HTTP. Expone la API del runner (`/runner/v1/*`), la fase de planificación (`/api/v1/ideas`, `/api/v1/runs`) y una API mínima de tareas (`/api/v1/tasks`). Con `DATABASE_URL` usa PostgreSQL: todas las tablas, también el historial de migraciones de goose, viven en el esquema `forgearrai` (`--db-schema` o `FORGEARRAI_DB_SCHEMA`), que se crea y migra al arrancar. Sirve la web de `web/dist`; sin ella la cola vive en memoria y la planificación está desactivada. Las tareas de desarrollo siguen en memoria.
 - `cmd/runner`: binario con dos modos.
   - `runner worker`: pide trabajo, mantiene el lease y ejecuta agente y herramientas en un worktree por tarea.
   - `runner watch`: visor de terminal con dos paneles (agente y herramientas). Cerrarlo no detiene el worker.
@@ -27,9 +27,9 @@ scripts/demo-plan.sh          # servidor + web + runner; abre http://localhost:8
 scripts/spike-plan-mode.sh    # los CLI sin servidor
 ```
 
-Flags útiles: servidor `--plan-models`, `--review-models`, `--max-rounds`, `--plan-budget-usd`, `--plan-timeout`, `--api-token`, `--runner-token`; runner `--codex-bin`, `--codex-args` (por defecto `--sandbox read-only`), `--plan-claude-args`, `--token`. Desarrollo de la web: `cd web && npm run dev` (proxy de `/api` a `:8080`).
+Flags útiles: servidor `--db-schema`, `--plan-models`, `--review-models`, `--max-rounds`, `--plan-budget-usd`, `--plan-timeout`, `--api-token`, `--runner-token`; runner `--codex-bin`, `--codex-args` (por defecto `--sandbox read-only`), `--plan-claude-args`, `--token`. Desarrollo de la web: `cd web && npm run dev` (proxy de `/api` a `:8080`).
 
-Los tests de `internal/store`, `internal/planning` y los e2e de planificación de `internal/runner` necesitan `DATABASE_URL` (cada test usa un esquema propio); sin ella se omiten.
+Los tests de `internal/store`, `internal/planning` y los e2e de planificación de `internal/runner` necesitan `DATABASE_URL` (cada test crea y borra un esquema `test_*`); sin ella se omiten. Para usar el PostgreSQL compartido de la LAN: `DATABASE_URL="$FORGEARRAI_DATABASE_URL" scripts/demo-plan.sh` (no lances los tests contra él).
 
 ## Circuito implementación → tests → corrección
 

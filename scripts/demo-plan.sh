@@ -5,8 +5,8 @@
 # repository is created at /tmp/forge-demo to plan against.
 #
 # Environment:
-#   DATABASE_URL  PostgreSQL (the devcontainer sets it); SCHEMA isolates the demo
-#   SCHEMA        schema to use (default: public)
+#   DATABASE_URL  PostgreSQL (the devcontainer sets it)
+#   SCHEMA        schema holding the tables (default: forgearrai; created if missing)
 #   PORT          server port (default: 8080)
 #   WORKDIR       runner workdir (default: /tmp/forge-runner)
 #   CLAUDE_BIN, CODEX_BIN   override the CLIs (default: PATH, then VS Code extensions)
@@ -19,11 +19,7 @@ port="${PORT:-8080}"
 workdir="${WORKDIR:-/tmp/forge-runner}"
 logs="$workdir/demo-logs"
 db="${DATABASE_URL:?DATABASE_URL is required}"
-if [[ -n "${SCHEMA:-}" ]]; then
-  psql "$db" -qc "CREATE SCHEMA IF NOT EXISTS ${SCHEMA}"
-  sep='?'; [[ "$db" == *\?* ]] && sep='&'
-  db="${db}${sep}search_path=${SCHEMA}"
-fi
+schema="${SCHEMA:-forgearrai}"
 
 cd "$root"
 mkdir -p bin "$logs"
@@ -37,7 +33,7 @@ runner_args=(--server "http://localhost:$port" --id runner-local --workdir "$wor
 [[ -n "${CODEX_BIN:-}" ]] && runner_args+=(--codex-bin "$CODEX_BIN")
 runner_args+=(--codex-args "${CODEX_ARGS:---sandbox read-only}")
 
-FORGE_API_TOKEN="${API_TOKEN:-}" bin/server --listen ":$port" --database-url "$db" --web-dir web/dist >"$logs/server.log" 2>&1 &
+FORGE_API_TOKEN="${API_TOKEN:-}" bin/server --listen ":$port" --database-url "$db" --db-schema "$schema" --web-dir web/dist >"$logs/server.log" 2>&1 &
 server_pid=$!
 trap 'kill $runner_pid $server_pid 2>/dev/null; wait 2>/dev/null' EXIT
 for _ in $(seq 100); do curl -sf "http://localhost:$port/healthz" >/dev/null && break; sleep 0.1; done

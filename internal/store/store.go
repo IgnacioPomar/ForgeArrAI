@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"regexp"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,9 +20,25 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-// Open connects to PostgreSQL and checks the connection.
-func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, url)
+// DefaultSchema is the PostgreSQL schema that holds every table of the
+// project, including the migration history.
+const DefaultSchema = "forgearrai"
+
+var schemaRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
+
+// Open connects to PostgreSQL with every connection pinned to schema: the
+// search_path contains only that schema, so no table can land in public or
+// in a schema named after the user, whatever the URL or the server say.
+func Open(ctx context.Context, url, schema string) (*pgxpool.Pool, error) {
+	if !schemaRE.MatchString(schema) {
+		return nil, fmt.Errorf("invalid schema name %q (lowercase letters, digits and _)", schema)
+	}
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -32,8 +49,16 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// Migrate applies the pending migrations.
+// Migrate creates the schema the pool is pinned to, if needed, and applies
+// the pending migrations in it.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	schema := pool.Config().ConnConfig.RuntimeParams["search_path"]
+	if !schemaRE.MatchString(schema) {
+		return fmt.Errorf("the pool is not pinned to a schema: open it with store.Open")
+	}
+	if _, err := pool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+pgx.Identifier{schema}.Sanitize()); err != nil {
+		return fmt.Errorf("create schema %s: %w", schema, err)
+	}
 	provider, err := goose.NewProvider(goose.DialectPostgres, stdlib.OpenDBFromPool(pool), mustSub(migrations, "migrations"))
 	if err != nil {
 		return err
