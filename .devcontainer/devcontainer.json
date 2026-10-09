@@ -19,11 +19,11 @@
   "shutdownAction": "stopCompose",
   "remoteUser": "vscode",
   "postStartCommand": "bash .devcontainer/post-start.sh",
-  "forwardPorts": [8080, 5173, 5432],
+  // forwardPorts no admite variables: deben coincidir con SERVER_API_PORT y SERVER_WEB_PORT de .devcontainer/.env.
+  "forwardPorts": [28100, 28000],
   "portsAttributes": {
-    "8080": { "label": "API Go", "onAutoForward": "notify" },
-    "5173": { "label": "Frontend Vite", "onAutoForward": "notify" },
-    "5432": { "label": "PostgreSQL", "onAutoForward": "silent" }
+    "28100": { "label": "API Go", "onAutoForward": "notify" },
+    "28000": { "label": "Frontend Vite", "onAutoForward": "notify" }
   },
   "customizations": {
     "vscode": {

@@ -6,14 +6,14 @@
 #   CLAUDE_BIN   Claude Code executable (default: claude in PATH, then the
 #                binary bundled with the VS Code extension)
 #   WORKDIR      runner workdir (default: /tmp/forge-runner)
-#   PORT         server port (default: 8080)
+#   PORT         server port (default: $SERVER_API_PORT, then 8080)
 #   SCENARIO     simple (default) or correction: the platform runs an extra
 #                acceptance test kept outside the repo, forcing a correction
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 workdir="${WORKDIR:-/tmp/forge-runner}"
-port="${PORT:-8080}"
+port="${SERVER_API_PORT:-${PORT:-8080}}"
 logs="$workdir/demo-logs"
 scenario="${SCENARIO:-simple}"
 test_command='["go","test","-json","-count=1","./..."]'

@@ -7,7 +7,7 @@
 # Environment:
 #   DATABASE_URL  PostgreSQL (the devcontainer sets it)
 #   SCHEMA        schema holding the tables (default: forgearrai; created if missing)
-#   PORT          server port (default: 8080)
+#   PORT          server port (default: $SERVER_API_PORT, then 8080)
 #   WORKDIR       runner workdir (default: /tmp/forge-runner)
 #   CLAUDE_BIN, CODEX_BIN   override the CLIs (default: PATH, then VS Code extensions)
 #   CODEX_ARGS    sandbox options for codex (default: --sandbox read-only)
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-port="${PORT:-8080}"
+port="${SERVER_API_PORT:-${PORT:-8080}}"
 workdir="${WORKDIR:-/tmp/forge-runner}"
 logs="$workdir/demo-logs"
 db="${DATABASE_URL:?DATABASE_URL is required}"

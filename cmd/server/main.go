@@ -24,7 +24,7 @@ import (
 
 func main() {
 	def := planning.DefaultConfig()
-	addr := flag.String("listen", ":8080", "HTTP listen address")
+	addr := flag.String("listen", ":"+envOr("SERVER_API_PORT", "8080"), "HTTP listen address (default :$SERVER_API_PORT)")
 	leaseTTL := flag.Duration("lease-ttl", 30*time.Second, "work item lease duration")
 	dbURL := flag.String("database-url", os.Getenv("DATABASE_URL"), "PostgreSQL URL (env DATABASE_URL); empty keeps the queue in memory and disables planning")
 	dbSchema := flag.String("db-schema", envOr("FORGEARRAI_DB_SCHEMA", store.DefaultSchema), "PostgreSQL schema holding every table of the project; created if missing (env FORGEARRAI_DB_SCHEMA)")

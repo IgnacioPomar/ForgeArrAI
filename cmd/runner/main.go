@@ -59,7 +59,7 @@ func defaultWorkdir() string {
 
 func runWorker(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("worker", flag.ExitOnError)
-	serverURL := fs.String("server", "http://localhost:8080", "control plane URL")
+	serverURL := fs.String("server", envOr("CLIENT_API_URL", "http://localhost:8080"), "control plane URL (env CLIENT_API_URL)")
 	runnerID := fs.String("id", "", "unique runner identifier")
 	workdir := fs.String("workdir", defaultWorkdir(), "directory for worktrees, logs and the viewer socket")
 	claudeBin := fs.String("claude-bin", findCLI("claude", "anthropic.claude-code-*/resources/native-binary/claude"), "Claude Code executable")
@@ -128,4 +128,11 @@ func findCLI(name, pattern string) string {
 	}
 	sort.Strings(matches)
 	return matches[len(matches)-1]
+}
+
+func envOr(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
 }

@@ -23,11 +23,11 @@ idea en Markdown (web) ──► ronda del planificador: Claude Code en modo pla
 Todo queda en PostgreSQL: versiones de la idea y del plan, preguntas y respuestas por ronda, transcript completo, coste, tokens, modelos usados y hash + contenido del prompt y del esquema de cada ejecución. Plan y decisiones: [doc/handoffs/fase_idea_plan_revision.md](doc/handoffs/fase_idea_plan_revision.md); comportamiento real de los CLI: [doc/handoffs/spike_plan_mode.md](doc/handoffs/spike_plan_mode.md).
 
 ```sh
-scripts/demo-plan.sh          # servidor + web + runner; abre http://localhost:8080
+scripts/demo-plan.sh          # servidor + web + runner; abre http://localhost:$SERVER_API_PORT
 scripts/spike-plan-mode.sh    # los CLI sin servidor
 ```
 
-Flags útiles: servidor `--db-schema`, `--plan-models`, `--review-models`, `--max-rounds`, `--plan-budget-usd`, `--plan-timeout`, `--api-token`, `--runner-token`; runner `--codex-bin`, `--codex-args` (por defecto `--sandbox read-only`), `--plan-claude-args`, `--token`. Desarrollo de la web: `cd web && npm run dev` (proxy de `/api` a `:8080`).
+Flags útiles: servidor `--db-schema`, `--plan-models`, `--review-models`, `--max-rounds`, `--plan-budget-usd`, `--plan-timeout`, `--api-token`, `--runner-token`; runner `--codex-bin`, `--codex-args` (por defecto `--sandbox read-only`), `--plan-claude-args`, `--token`. Desarrollo de la web: `cd web && npm run dev` (proxy de `/api` a `:$SERVER_API_PORT`). Puertos y arranque: [doc/uso_puertos_y_arranque.md](doc/uso_puertos_y_arranque.md).
 
 Los tests de `internal/store`, `internal/planning` y los e2e de planificación de `internal/runner` necesitan `DATABASE_URL` (cada test crea y borra un esquema `test_*`); sin ella se omiten. Para usar el PostgreSQL compartido de la LAN: `DATABASE_URL="$FORGEARRAI_DATABASE_URL" scripts/demo-plan.sh` (no lances los tests contra él).
 
@@ -63,17 +63,17 @@ bin/runner watch --workdir /tmp/forge-runner   # en otra terminal
 ### Arranque manual
 
 ```sh
-go run ./cmd/server --listen :8080
-go run ./cmd/runner worker --server http://localhost:8080 --id runner-local --claude-bin "$(command -v claude)"
+go run ./cmd/server --listen ":$SERVER_API_PORT"
+go run ./cmd/runner worker --server "$CLIENT_API_URL" --id runner-local --claude-bin "$(command -v claude)"
 go run ./cmd/runner watch
-curl -X POST localhost:8080/api/v1/tasks -H 'Content-Type: application/json' -d '{
+curl -X POST localhost:$SERVER_API_PORT/api/v1/tasks -H 'Content-Type: application/json' -d '{
   "repo_path": "/ruta/al/repo",
   "spec": "Qué implementar",
   "test_command": ["go", "test", "-json", "-count=1", "./..."],
   "evaluator": "go-test-json",
   "max_corrections": 3
 }'
-curl localhost:8080/api/v1/tasks/<id>
+curl localhost:$SERVER_API_PORT/api/v1/tasks/<id>
 ```
 
 Sin `spec`, la tarea solo ejecuta `test_command` sobre `base_ref`.

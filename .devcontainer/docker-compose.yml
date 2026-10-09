@@ -4,6 +4,10 @@ services:
       context: ..
       dockerfile: .devcontainer/Dockerfile
     command: sleep infinity
+    # Mismo puerto dentro y fuera: un solo valor en .env, visible con `docker ps` en el host.
+    ports:
+      - "${SERVER_API_PORT:-28100}:${SERVER_API_PORT:-28100}"
+      - "${SERVER_WEB_PORT:-28000}:${SERVER_WEB_PORT:-28000}"
     volumes:
       - ..:/workspaces/ForgeArrAI:cached
       - go-mod-cache:/home/vscode/.cache/go-mod
@@ -35,6 +39,9 @@ services:
       GOMODCACHE: /home/vscode/.cache/go-mod
       # PostgreSQL compartido de la LAN; DATABASE_URL sigue apuntando al de desarrollo (y a los tests).
       FORGEARRAI_DATABASE_URL: ${FORGEARRAI_DATABASE_URL:-}
+      SERVER_API_PORT: ${SERVER_API_PORT:-28100}
+      SERVER_WEB_PORT: ${SERVER_WEB_PORT:-28000}
+      CLIENT_API_URL: ${CLIENT_API_URL:-http://localhost:28100}
     depends_on:
       db:
         condition: service_healthy
