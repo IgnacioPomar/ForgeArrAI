@@ -6,7 +6,7 @@ services:
     command: sleep infinity
     volumes:
       - ..:/workspaces/ForgeArrAI:cached
-      - go-mod-cache:/go/pkg/mod
+      - go-mod-cache:/home/vscode/.cache/go-mod
       - go-build-cache:/home/vscode/.cache/go-build
       - gopls-cache:/home/vscode/.cache/gopls
       - vscode-server:/home/vscode/.vscode-server
@@ -16,7 +16,6 @@ services:
       # Shadow the conversations: license/settings stay shared, transcripts stay per-workspace.
       - /workspace/shared/claude/forgearrai:/home/vscode/.claude/projects:rw
       - /workspace/shared/openai/codex:/home/vscode/.codex:rw
-      - /workspace/shared/gemini:/home/vscode/.config/gemini:rw
       - /workspace/shared/antigravity:/home/vscode/.gemini:rw
       
       - ${HOME}/.ssh/ssh-agent.sock:/ssh-agent
@@ -32,7 +31,10 @@ services:
       PGDATABASE: platform
       PGUSER: platform
       PGPASSWORD: platform
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # Caché de módulos en una ruta de vscode: nunca nace como root.
+      GOMODCACHE: /home/vscode/.cache/go-mod
+      # PostgreSQL compartido de la LAN; DATABASE_URL sigue apuntando al de desarrollo (y a los tests).
+      FORGEARRAI_DATABASE_URL: ${FORGEARRAI_DATABASE_URL:-}
     depends_on:
       db:
         condition: service_healthy

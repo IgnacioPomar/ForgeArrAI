@@ -5,9 +5,8 @@ set -euo pipefail
 # mounts anidados y los volúmenes cuyo mountpoint no está en la imagen. La
 # imagen no puede corregirlo, así que se arregla aquí (solo si el dueño falla).
 for dir in \
-  /go/pkg /go/pkg/mod \
-  /home/vscode/.cache /home/vscode/.cache/go-build /home/vscode/.cache/gopls \
-  /home/vscode/.config /home/vscode/.config/gemini \
+  /home/vscode/.cache /home/vscode/.cache/go-build /home/vscode/.cache/go-mod /home/vscode/.cache/gopls \
+  /home/vscode/.config \
   /home/vscode/.vscode-server \
   /home/vscode/.claude/projects \
   /home/vscode/.codex \

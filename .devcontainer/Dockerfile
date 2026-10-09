@@ -1,46 +1,31 @@
-FROM golang:1.26-bookworm
+# Base con usuario vscode (uid 1000), sudo, git, jq y curl. Go y Node entran como
+# features (devcontainer.json), que dejan sus ficheros con permisos para vscode.
+FROM mcr.microsoft.com/devcontainers/base:bookworm
 
-# Node se usa para el frontend Vue/Vite; Go para server, runner y CLI.
-COPY --from=node:22-bookworm /usr/local/bin/node /usr/local/bin/node
-COPY --from=node:22-bookworm /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+ARG SQLC_VERSION=1.31.1
+ARG GOOSE_VERSION=3.28.0
 
+# Binarios precompilados de sqlc y goose: `go install` como root dejaba GBs de
+# caché y módulos en la imagen y compilaba libpg_query con cgo.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-    bash ca-certificates curl git less make postgresql-client sudo unzip vim \
-    && rm -rf /var/lib/apt/lists/*
-
-# Herramientas del stack de persistencia: SQL explícito, sqlc y goose.
-RUN go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest \
-    && go install github.com/pressly/goose/v3/cmd/goose@latest
-
-RUN useradd --create-home --shell /bin/bash vscode \
-    && echo 'vscode ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/vscode \
-    && chmod 0440 /etc/sudoers.d/vscode \
-    && install -d -o vscode -g vscode /home/vscode/.cache /home/vscode/.config
+    && apt-get install -y --no-install-recommends postgresql-client unzip \
+    && curl -fsSL "https://github.com/sqlc-dev/sqlc/releases/download/v${SQLC_VERSION}/sqlc_${SQLC_VERSION}_linux_amd64.tar.gz" \
+    | tar -xz -C /usr/local/bin sqlc \
+    && curl -fsSL -o /usr/local/bin/goose \
+    "https://github.com/pressly/goose/releases/download/v${GOOSE_VERSION}/goose_linux_x86_64" \
+    && chmod 0755 /usr/local/bin/goose \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /tmp/*
 
 # Puntos de montaje de los volúmenes de caché: un volumen nuevo hereda el dueño
-# del directorio de la imagen, así que deben pertenecer a vscode (no a root).
+# del directorio de la imagen. Son directorios vacíos, así que no hace falta -R.
 RUN install -d -o vscode -g vscode \
-    /go/pkg/mod \
+    /home/vscode/.cache \
     /home/vscode/.cache/go-build \
+    /home/vscode/.cache/go-mod \
     /home/vscode/.cache/gopls \
+    /home/vscode/.config \
     /home/vscode/.vscode-server
-
-RUN npm install -g @google/gemini-cli
-
-# CLIs de agentes usados por el runner: Claude Code (modo plan, planificador)
-# y Codex (revisión adversaria). Credenciales: volúmenes ~/.claude y ~/.codex.
-RUN npm install -g @anthropic-ai/claude-code @openai/codex
-
-# Herramientas de desarrollo, debugging y linting para Go
-RUN go install golang.org/x/tools/gopls@latest \
-    && go install github.com/go-delve/delve/cmd/dlv@latest \
-    && curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v1.64.5
-
-# Lo descargado por `go install` (como root) debe ser escribible por vscode.
-RUN chown -R vscode:vscode /go/pkg
 
 USER vscode
 WORKDIR /workspaces/ForgeArrAI

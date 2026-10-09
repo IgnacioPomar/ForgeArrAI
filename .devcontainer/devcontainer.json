@@ -3,9 +3,16 @@
   "dockerComposeFile": "docker-compose.yml",
   "service": "app",
   "features": {
-    "ghcr.io/devcontainers/features/common-utils:2": {
-      "username": "vscode",
-      "upgradePackages": false
+    // Instala gopls, dlv y golangci-lint (v2) en /go/bin, en una sola capa.
+    "ghcr.io/devcontainers/features/go:1": {
+      "version": "1.26",
+      "golangciLintVersion": "latest"
+    },
+    // Solo para el frontend Vue/Vite (dev server y build de web/dist).
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22",
+      "nodeGypDependencies": false,
+      "pnpmVersion": "none"
     }
   },
   "workspaceFolder": "/workspaces/ForgeArrAI",
@@ -48,7 +55,7 @@
             "source.organizeImports": "always"
           },
           "go.lintOnSave": "package",
-          "go.lintTool": "golangci-lint"
+          "go.lintTool": "golangci-lint-v2"
         },
         
         // Claude Code: start new conversations in Plan mode; other modes
