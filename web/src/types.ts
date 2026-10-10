@@ -207,9 +207,16 @@ export interface PlanningConfig {
   auth_required: boolean
 }
 
+export interface AgentInfo {
+  cli: string
+  version?: string
+  models?: string[]
+}
+
 export interface RunnerView {
   id: string
   capabilities: string[]
+  agents: AgentInfo[]
   last_seen_at: string
   online: boolean
 }
