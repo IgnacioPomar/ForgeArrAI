@@ -4,11 +4,13 @@ import { useRouter } from 'vue-router'
 import { api } from '../api'
 import MarkdownEditor from '../components/MarkdownEditor.vue'
 import { modelLabel } from '../format'
+import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { useSession } from '../stores/session'
 import type { RoundMode } from '../types'
 
 const session = useSession()
 const router = useRouter()
+const roundKey = useIdempotencyKey()
 const cfg = session.config!
 
 const title = ref('')
@@ -37,7 +39,7 @@ async function submit() {
       round_mode: roundMode.value,
       max_rounds: maxRounds.value,
     })
-    if (startNow.value) await api.startRound(idea.id)
+    if (startNow.value) await api.startRound(idea.id, await roundKey.ensure())
     router.push(`/ideas/${idea.id}`)
   } catch (e) {
     error.value = (e as Error).message

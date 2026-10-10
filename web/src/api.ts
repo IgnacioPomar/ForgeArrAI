@@ -75,11 +75,12 @@ async function request<T>(method: string, path: string, body?: unknown, headers:
   return (text ? JSON.parse(text) : undefined) as T
 }
 
-// One key per user action: a repeated click or a retried request does not
-// start a second run.
-const idem = () => ({ 'Idempotency-Key': crypto.randomUUID() })
+// One key per user action, issued by the server: a repeated click or a retried
+// request that reuses it does not start a second run.
+const idem = (key: string) => ({ 'Idempotency-Key': key })
 
 export const api = {
+  idempotencyKey: () => request<{ key: string }>('GET', '/api/v1/idempotency-key').then((r) => r.key),
   config: () => request<PlanningConfig>('GET', '/api/v1/config'),
   runners: () => request<RunnerView[]>('GET', '/api/v1/runners'),
   ideas: () => request<IdeaSummary[]>('GET', '/api/v1/ideas'),
@@ -97,14 +98,14 @@ export const api = {
   updateIdea: (id: string, req: { title?: string; model?: string; review_model?: string; round_mode?: RoundMode; max_rounds?: number }) =>
     request<IdeaView>('PATCH', `/api/v1/ideas/${id}`, req),
   addVersion: (id: string, body_md: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/versions`, { body_md }),
-  startRound: (id: string, req: { model?: string; mode?: RoundMode } = {}) =>
-    request<RunSummary>('POST', `/api/v1/ideas/${id}/rounds`, req, idem()),
-  answer: (id: string, round: number, answers: AnswerInput[], startNextRound: boolean) =>
-    request<IdeaView>('POST', `/api/v1/ideas/${id}/answers`, { round, answers, start_next_round: startNextRound }, idem()),
+  startRound: (id: string, key: string, req: { model?: string; mode?: RoundMode } = {}) =>
+    request<RunSummary>('POST', `/api/v1/ideas/${id}/rounds`, req, idem(key)),
+  answer: (id: string, key: string, round: number, answers: AnswerInput[], startNextRound: boolean) =>
+    request<IdeaView>('POST', `/api/v1/ideas/${id}/answers`, { round, answers, start_next_round: startNextRound }, idem(key)),
   forceReady: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/force-ready`, { plan_version }),
   approve: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/approve`, { plan_version }),
-  startReview: (id: string, plan_version: number, model?: string) =>
-    request<RunSummary>('POST', `/api/v1/ideas/${id}/reviews`, { plan_version, model }, idem()),
+  startReview: (id: string, key: string, plan_version: number, model?: string) =>
+    request<RunSummary>('POST', `/api/v1/ideas/${id}/reviews`, { plan_version, model }, idem(key)),
   triage: (findingId: string, decision: Exclude<Triage, 'pending'>, note?: string) =>
     request<void>('POST', `/api/v1/findings/${findingId}/triage`, { decision, note }),
   run: (id: string) => request<RunDetail>('GET', `/api/v1/runs/${id}`),

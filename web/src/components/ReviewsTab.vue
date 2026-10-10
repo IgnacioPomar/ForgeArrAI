@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { api } from '../api'
+import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { dateTime, modelLabel, triageLabel } from '../format'
 import type { Finding, IdeaView, Triage } from '../types'
 import StatusBadge from './StatusBadge.vue'
 
 const props = defineProps<{ idea: IdeaView; busy: boolean }>()
+const roundKey = useIdempotencyKey()
 const emit = defineEmits<{ changed: [] }>()
 const notes = reactive<Record<string, string>>({})
 const error = ref('')
@@ -27,7 +29,8 @@ async function triage(f: Finding, decision: Exclude<Triage, 'pending'>) {
 async function roundWithFindings() {
   error.value = ''
   try {
-    await api.startRound(props.idea.id)
+    await api.startRound(props.idea.id, await roundKey.ensure())
+    await roundKey.refresh()
     emit('changed')
   } catch (e) {
     error.value = (e as Error).message
