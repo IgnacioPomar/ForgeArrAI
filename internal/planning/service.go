@@ -83,6 +83,7 @@ type Service struct {
 	cfg   Config
 	clock func() time.Time
 	log   *slog.Logger
+	tasks Tasks
 }
 
 func New(pool *pgxpool.Pool, queue *work.Queue, cfg Config, clock func() time.Time, log *slog.Logger) *Service {
@@ -136,15 +137,16 @@ func (s *Service) Config(ctx context.Context) (contracts.PlanningConfigView, err
 		return contracts.PlanningConfigView{}, err
 	}
 	return contracts.PlanningConfigView{
-		PlanModels:            s.cfg.PlanModels,
-		DefaultModel:          s.cfg.DefaultModel,
-		ReviewModels:          s.cfg.ReviewModels,
-		PlanModelsAvailable:   available(s.cfg.PlanModels, contracts.CapabilityPlanClaude, caps),
-		ReviewModelsAvailable: available(s.cfg.ReviewModels, contracts.CapabilityReviewCodex, caps),
-		DefaultReviewModel:    s.cfg.DefaultReviewModel,
-		DefaultMaxRounds:      s.cfg.DefaultMaxRounds,
-		DefaultRoundMode:      s.cfg.DefaultRoundMode,
-		AuthRequired:          s.cfg.AuthRequired,
+		PlanModels:               s.cfg.PlanModels,
+		DefaultModel:             s.cfg.DefaultModel,
+		ReviewModels:             s.cfg.ReviewModels,
+		PlanModelsAvailable:      available(s.cfg.PlanModels, contracts.CapabilityPlanClaude, caps),
+		ReviewModelsAvailable:    available(s.cfg.ReviewModels, contracts.CapabilityReviewCodex, caps),
+		ImplementModelsAvailable: available(s.cfg.PlanModels, contracts.CapabilityImplement, caps),
+		DefaultReviewModel:       s.cfg.DefaultReviewModel,
+		DefaultMaxRounds:         s.cfg.DefaultMaxRounds,
+		DefaultRoundMode:         s.cfg.DefaultRoundMode,
+		AuthRequired:             s.cfg.AuthRequired,
 	}, nil
 }
 
@@ -528,17 +530,19 @@ func (s *Service) ideaView(ctx context.Context, q *db.Queries, id string) (contr
 		latest = int(plans[len(plans)-1].Version)
 	}
 	view := contracts.IdeaView{
-		IdeaSummary:    s.summary(ctx, idea, runs, latest),
-		Branch:         idea.Branch,
-		BaseCommit:     idea.BaseCommit,
-		BranchHead:     idea.BranchHead,
-		Stale:          idea.BaseCommit != "" && idea.BranchHead != "" && idea.BaseCommit != idea.BranchHead,
-		ReviewModel:    idea.ReviewModel,
-		RoundMode:      idea.RoundMode,
-		SessionID:      idea.SessionID,
-		CurrentVersion: int(idea.CurrentVersion),
-		ApprovedAt:     idea.ApprovedAt,
-		Questions:      questionViews(questions, answers, latest),
+		IdeaSummary:     s.summary(ctx, idea, runs, latest),
+		Branch:          idea.Branch,
+		BaseCommit:      idea.BaseCommit,
+		BranchHead:      idea.BranchHead,
+		Stale:           idea.BaseCommit != "" && idea.BranchHead != "" && idea.BaseCommit != idea.BranchHead,
+		ReviewModel:     idea.ReviewModel,
+		RoundMode:       idea.RoundMode,
+		SessionID:       idea.SessionID,
+		CurrentVersion:  int(idea.CurrentVersion),
+		ApprovedAt:      idea.ApprovedAt,
+		ExecutionTaskID: idea.ExecutionTaskID,
+		ExecutionModel:  idea.ExecutionModel,
+		Questions:       questionViews(questions, answers, latest),
 	}
 	if idea.ApprovedPlanVersion != nil {
 		n := int(*idea.ApprovedPlanVersion)

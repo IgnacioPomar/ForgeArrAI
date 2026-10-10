@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"dor/internal/circuit"
 	"dor/internal/planning"
 	"dor/internal/server"
@@ -45,12 +47,17 @@ func main() {
 	defer stop()
 
 	deps := server.Deps{Logger: logger, NewRequestID: newRequestID, APIToken: *apiToken, RunnerToken: *runnerToken}
-	var queue *work.Queue
+	var (
+		queue *work.Queue
+		pool  *pgxpool.Pool
+		plans *planning.Service
+	)
 	if *dbURL == "" {
 		logger.Warn("no DATABASE_URL: queue in memory, planning disabled; state is lost on restart")
 		queue = work.New(work.NewMemStore(), time.Now, *leaseTTL)
 	} else {
-		pool, err := store.Open(ctx, *dbURL, *dbSchema)
+		var err error
+		pool, err = store.Open(ctx, *dbURL, *dbSchema)
 		if err != nil {
 			logger.Error("database", "error", err)
 			os.Exit(1)
@@ -71,13 +78,22 @@ func main() {
 		cfg.DefaultMaxRounds, cfg.DefaultRoundMode = *maxRounds, *roundMode
 		cfg.MaxBudgetUSD, cfg.PlanTimeout, cfg.ReviewTimeout = *budget, *planTimeout, *reviewTimeout
 		cfg.AuthRequired = *apiToken != ""
-		plans := planning.New(pool, queue, cfg, time.Now, logger)
+		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
 		go reconcile(ctx, plans, logger)
 	}
 	deps.Queue = queue
-	// Development tasks stay in memory (their work items may be in PostgreSQL).
-	deps.Tasks = circuit.New(queue, time.Now)
+	tasks := circuit.New(queue, time.Now)
+	if pool != nil {
+		if err := tasks.Restore(ctx, store.NewTaskStore(pool)); err != nil {
+			logger.Error("restore tasks", "error", err)
+			os.Exit(1)
+		}
+	}
+	if plans != nil {
+		plans.SetTasks(tasks)
+	}
+	deps.Tasks = tasks
 	if st, err := os.Stat(filepath.Join(*webDir, "index.html")); err == nil && !st.IsDir() {
 		deps.Web = spa(*webDir)
 		logger.Info("serving web UI", "dir", *webDir)
