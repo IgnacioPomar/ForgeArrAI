@@ -18,7 +18,7 @@ import (
 // return planning.ErrNotFound, planning.ErrInvalid and planning.ErrConflict.
 type PlanningService interface {
 	ResultListener
-	RunnerSeen(ctx context.Context, runnerID string, caps []string)
+	RunnerSeen(ctx context.Context, runnerID string, caps []string, agents []contracts.AgentInfo)
 	Leased(ctx context.Context, lease *work.Lease)
 	AppendEvents(ctx context.Context, workItemID string, attempt int, events []contracts.RunEvent) error
 

@@ -399,3 +399,20 @@ func TestEventsAndVersions(t *testing.T) {
 	assert.Equal(t, "two", page.Events[0].Line)
 	assert.False(t, page.Done, "the run is still active")
 }
+
+func TestRunnerAgentsRoundTrip(t *testing.T) {
+	e := setup(t)
+	agents := []contracts.AgentInfo{{CLI: "claude", Version: "2.1.295 (Claude Code)", Models: []string{"claude-opus-5-5"}}, {CLI: "codex", Version: "codex-cli 0.162"}}
+	e.svc.RunnerSeen(e.ctx, "r1", []string{contracts.CapabilityPlanClaude}, agents)
+	e.svc.RunnerSeen(e.ctx, "r2", nil, nil)
+
+	runners, err := e.svc.Runners(e.ctx)
+	require.NoError(t, err)
+	byID := map[string]contracts.RunnerView{}
+	for _, r := range runners {
+		byID[r.ID] = r
+	}
+	assert.Equal(t, agents, byID["r1"].Agents)
+	assert.Empty(t, byID["r2"].Agents)
+	assert.NotNil(t, byID["r2"].Agents, "serialised as [] not null")
+}

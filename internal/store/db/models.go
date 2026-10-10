@@ -160,6 +160,7 @@ type Runner struct {
 	ID           string
 	Capabilities []string
 	LastSeenAt   time.Time
+	Agents       json.RawMessage
 }
 
 type WorkItem struct {

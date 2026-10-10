@@ -13,6 +13,8 @@ type NextActionRequest struct {
 	// Capabilities lists the action kinds and adapters the runner supports
 	// (see Capability*). A runner that announces none is offered any item.
 	Capabilities []string `json:"capabilities,omitempty"`
+	// Agents lists the CLIs detected on the runner, with versions and models.
+	Agents []AgentInfo `json:"agents,omitempty"`
 }
 
 // RunnerAction is the public envelope for a leased unit of work. ID is the
@@ -156,4 +158,13 @@ type ErrorResponse struct {
 	Code      string `json:"code"`
 	Message   string `json:"message,omitempty"`
 	RequestID string `json:"request_id"`
+}
+
+// AgentInfo describes an agent CLI detected on a runner: what it is, which
+// version and which models the runner offers through it. Models empty means
+// the CLI's own default.
+type AgentInfo struct {
+	CLI     string   `json:"cli"`
+	Version string   `json:"version,omitempty"`
+	Models  []string `json:"models,omitempty"`
 }

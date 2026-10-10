@@ -601,12 +601,20 @@ func (s *Service) AppendEvents(ctx context.Context, workItemID string, attempt i
 	})
 }
 
-// RunnerSeen records the capabilities announced by a runner.
-func (s *Service) RunnerSeen(ctx context.Context, id string, caps []string) {
+// RunnerSeen records the capabilities and agents announced by a runner.
+func (s *Service) RunnerSeen(ctx context.Context, id string, caps []string, agents []contracts.AgentInfo) {
 	if caps == nil {
 		caps = []string{}
 	}
-	if err := s.q().UpsertRunner(ctx, db.UpsertRunnerParams{ID: id, Capabilities: caps, LastSeenAt: s.now()}); err != nil {
+	if agents == nil {
+		agents = []contracts.AgentInfo{}
+	}
+	raw, err := json.Marshal(agents)
+	if err != nil {
+		s.log.Warn("runner agents not recorded", "runner_id", id, "error", err)
+		raw = []byte("[]")
+	}
+	if err := s.q().UpsertRunner(ctx, db.UpsertRunnerParams{ID: id, Capabilities: caps, Agents: raw, LastSeenAt: s.now()}); err != nil {
 		s.log.Warn("runner not recorded", "runner_id", id, "error", err)
 	}
 }
@@ -621,7 +629,11 @@ func (s *Service) Runners(ctx context.Context) ([]contracts.RunnerView, error) {
 	now := s.now()
 	out := make([]contracts.RunnerView, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, contracts.RunnerView{ID: r.ID, Capabilities: r.Capabilities, LastSeenAt: r.LastSeenAt, Online: now.Sub(r.LastSeenAt) < time.Minute})
+		agents := []contracts.AgentInfo{}
+		if err := json.Unmarshal(r.Agents, &agents); err != nil || agents == nil {
+			agents = []contracts.AgentInfo{}
+		}
+		out = append(out, contracts.RunnerView{ID: r.ID, Capabilities: r.Capabilities, Agents: agents, LastSeenAt: r.LastSeenAt, Online: now.Sub(r.LastSeenAt) < time.Minute})
 	}
 	return out, nil
 }

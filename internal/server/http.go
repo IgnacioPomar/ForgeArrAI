@@ -199,7 +199,7 @@ func (a *api) nextAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.deps.Planning != nil {
-		a.deps.Planning.RunnerSeen(r.Context(), req.RunnerID, req.Capabilities)
+		a.deps.Planning.RunnerSeen(r.Context(), req.RunnerID, req.Capabilities, req.Agents)
 	}
 	var lease *work.Lease
 	var err error
