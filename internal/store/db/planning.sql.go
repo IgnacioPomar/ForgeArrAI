@@ -237,7 +237,7 @@ func (q *Queries) GetFindingForUpdate(ctx context.Context, id string) (Finding, 
 }
 
 const getIdea = `-- name: GetIdea :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at FROM ideas WHERE id = $1
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model FROM ideas WHERE id = $1
 `
 
 func (q *Queries) GetIdea(ctx context.Context, id string) (Idea, error) {
@@ -262,12 +262,14 @@ func (q *Queries) GetIdea(ctx context.Context, id string) (Idea, error) {
 		&i.ApprovedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ExecutionTaskID,
+		&i.ExecutionModel,
 	)
 	return i, err
 }
 
 const getIdeaForUpdate = `-- name: GetIdeaForUpdate :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at FROM ideas WHERE id = $1 FOR UPDATE
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model FROM ideas WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetIdeaForUpdate(ctx context.Context, id string) (Idea, error) {
@@ -292,6 +294,8 @@ func (q *Queries) GetIdeaForUpdate(ctx context.Context, id string) (Idea, error)
 		&i.ApprovedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ExecutionTaskID,
+		&i.ExecutionModel,
 	)
 	return i, err
 }
@@ -1049,7 +1053,7 @@ func (q *Queries) ListIdeaVersions(ctx context.Context, ideaID string) ([]IdeaVe
 }
 
 const listIdeas = `-- name: ListIdeas :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at FROM ideas ORDER BY updated_at DESC
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model FROM ideas ORDER BY updated_at DESC
 `
 
 func (q *Queries) ListIdeas(ctx context.Context) ([]Idea, error) {
@@ -1080,6 +1084,8 @@ func (q *Queries) ListIdeas(ctx context.Context) ([]Idea, error) {
 			&i.ApprovedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ExecutionTaskID,
+			&i.ExecutionModel,
 		); err != nil {
 			return nil, err
 		}

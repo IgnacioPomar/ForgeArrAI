@@ -1,0 +1,153 @@
+package circuit
+
+import (
+	"context"
+	"encoding/json"
+	"sort"
+	"sync"
+	"time"
+)
+
+// Record is the persisted form of a task: the request, the view and the
+// executions as JSON documents.
+type Record struct {
+	ID         string
+	IdeaID     string
+	Req        json.RawMessage
+	View       json.RawMessage
+	Executions json.RawMessage
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// Store persists tasks so that the circuit survives a restart.
+type Store interface {
+	Save(ctx context.Context, rec Record) error
+	// List returns every task, oldest first.
+	List(ctx context.Context) ([]Record, error)
+}
+
+// MemStore is an in-memory Store.
+type MemStore struct {
+	mu   sync.Mutex
+	recs map[string]Record
+}
+
+func NewMemStore() *MemStore { return &MemStore{recs: map[string]Record{}} }
+
+func (s *MemStore) Save(_ context.Context, rec Record) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recs[rec.ID] = rec
+	return nil
+}
+
+func (s *MemStore) List(context.Context) ([]Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Record, 0, len(s.recs))
+	for _, r := range s.recs {
+		out = append(out, r)
+	}
+	sortRecords(out)
+	return out, nil
+}
+
+// executionDoc is the JSON form of an execution.
+type executionDoc struct {
+	ItemID       string          `json:"item_id"`
+	StepID       string          `json:"step_id"`
+	Kind         string          `json:"kind"`
+	Round        int             `json:"round"`
+	TargetCommit string          `json:"target_commit"`
+	Output       json.RawMessage `json:"output,omitempty"`
+	Outcome      string          `json:"outcome"`
+	ErrorKind    string          `json:"error_kind"`
+	Message      string          `json:"message"`
+	CreatedAt    time.Time       `json:"created_at"`
+	EndedAt      *time.Time      `json:"ended_at,omitempty"`
+}
+
+func (c *Circuit) record(t *task) (Record, error) {
+	req, err := json.Marshal(t.req)
+	if err != nil {
+		return Record{}, err
+	}
+	view, err := json.Marshal(t.view)
+	if err != nil {
+		return Record{}, err
+	}
+	docs := make([]executionDoc, 0, len(t.executions))
+	for _, e := range t.executions {
+		docs = append(docs, e.doc())
+	}
+	execs, err := json.Marshal(docs)
+	if err != nil {
+		return Record{}, err
+	}
+	return Record{ID: t.view.ID, IdeaID: t.req.IdeaID, Req: req, View: view, Executions: execs, CreatedAt: t.view.CreatedAt, UpdatedAt: t.view.UpdatedAt}, nil
+}
+
+// save persists t when the circuit has a store.
+func (c *Circuit) save(ctx context.Context, t *task) error {
+	if c.store == nil {
+		return nil
+	}
+	rec, err := c.record(t)
+	if err != nil {
+		return err
+	}
+	return c.store.Save(ctx, rec)
+}
+
+// Restore attaches store and loads the tasks it holds. Call it once, before
+// serving.
+func (c *Circuit) Restore(ctx context.Context, store Store) error {
+	recs, err := store.List(ctx)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.store = store
+	for _, rec := range recs {
+		t := &task{}
+		var docs []executionDoc
+		if err := json.Unmarshal(rec.Req, &t.req); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(rec.View, &t.view); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(rec.Executions, &docs); err != nil {
+			return err
+		}
+		for _, d := range docs {
+			e := d.execution()
+			t.executions = append(t.executions, e)
+			c.byItem[e.itemID] = t.view.ID
+		}
+		c.tasks[t.view.ID] = t
+		c.order = append(c.order, t.view.ID)
+	}
+	return nil
+}
+
+func sortRecords(recs []Record) {
+	sort.Slice(recs, func(i, j int) bool {
+		if !recs[i].CreatedAt.Equal(recs[j].CreatedAt) {
+			return recs[i].CreatedAt.Before(recs[j].CreatedAt)
+		}
+		return recs[i].ID < recs[j].ID
+	})
+}
+
+func (e *execution) doc() executionDoc {
+	return executionDoc{ItemID: e.itemID, StepID: e.stepID, Kind: e.kind, Round: e.round, TargetCommit: e.targetCommit,
+		Output: e.output, Outcome: e.outcome, ErrorKind: e.errorKind, Message: e.message, CreatedAt: e.createdAt, EndedAt: e.endedAt}
+}
+
+func (d executionDoc) execution() *execution {
+	return &execution{itemID: d.ItemID, stepID: d.StepID, kind: d.Kind, round: d.Round, targetCommit: d.TargetCommit,
+		output: d.Output, outcome: d.Outcome, errorKind: d.ErrorKind, message: d.Message, createdAt: d.CreatedAt, endedAt: d.EndedAt}
+}

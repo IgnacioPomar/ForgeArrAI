@@ -22,6 +22,7 @@ const (
 	CapabilityTool        = "tool"
 	CapabilityPlanClaude  = "plan:claude"
 	CapabilityReviewCodex = "review:codex"
+	CapabilityImplement   = "implement:claude"
 )
 
 // Round modes. resume continues the provider session; stateless sends the

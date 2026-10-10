@@ -12,12 +12,14 @@ type CreateTaskRequest struct {
 	RepoPath       string   `json:"repo_path"`
 	BaseRef        string   `json:"base_ref,omitempty"` // default HEAD
 	Spec           string   `json:"spec,omitempty"`
-	AgentType      string   `json:"agent_type,omitempty"` // default implementer
-	TestCommand    []string `json:"test_command"`
+	AgentType      string   `json:"agent_type,omitempty"`   // default implementer
+	TestCommand    []string `json:"test_command,omitempty"` // empty: deliver without running tests
 	TestDir        string   `json:"test_dir,omitempty"`
 	Evaluator      string   `json:"evaluator,omitempty"` // default exit-code
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	MaxCorrections *int     `json:"max_corrections,omitempty"` // default 3
+	Model          string   `json:"model,omitempty"`           // agent model; "" is the CLI default
+	IdeaID         string   `json:"idea_id,omitempty"`         // idea whose approved plan is the Spec
 }
 
 // Task statuses.
@@ -26,6 +28,7 @@ const (
 	TaskTesting                = "TESTING"
 	TaskCorrecting             = "CORRECTING"
 	TaskTestsGreen             = "TESTS_GREEN" // awaiting human review; not accepted
+	TaskDelivered              = "DELIVERED"   // commit delivered, no tests configured; awaiting human review
 	TaskBlockedCorrectionLimit = "BLOCKED_CORRECTION_LIMIT"
 	TaskBlockedExecutionError  = "BLOCKED_EXECUTION_ERROR"
 	TaskBlockedFailure         = "BLOCKED_FAILURE"
@@ -33,6 +36,8 @@ const (
 
 type TaskView struct {
 	ID             string          `json:"id"`
+	IdeaID         string          `json:"idea_id,omitempty"`
+	Model          string          `json:"model,omitempty"`
 	Status         string          `json:"status"`
 	BlockedReason  string          `json:"blocked_reason,omitempty"`
 	RepoPath       string          `json:"repo_path"`

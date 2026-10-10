@@ -96,6 +96,12 @@ type StartReviewRequest struct {
 	Model       string `json:"model,omitempty"`
 }
 
+// ExecuteRequest starts the implementation of the approved plan. Model is the
+// agent model; it must be one an online runner can run.
+type ExecuteRequest struct {
+	Model string `json:"model"`
+}
+
 type TriageRequest struct {
 	Decision string `json:"decision"`
 	Note     string `json:"note,omitempty"`
@@ -128,6 +134,9 @@ type IdeaView struct {
 	CurrentVersion      int        `json:"current_version"`
 	ApprovedPlanVersion *int       `json:"approved_plan_version,omitempty"`
 	ApprovedAt          *time.Time `json:"approved_at,omitempty"`
+	// ExecutionTaskID is the development task implementing the approved plan.
+	ExecutionTaskID string `json:"execution_task_id,omitempty"`
+	ExecutionModel  string `json:"execution_model,omitempty"`
 
 	Versions  []IdeaVersionView `json:"versions"`
 	Plans     []PlanVersionView `json:"plans"`
@@ -273,12 +282,13 @@ type PlanningConfigView struct {
 	ReviewModels []string `json:"review_models"`
 	// PlanModelsAvailable and ReviewModelsAvailable are the allowed models
 	// that some online runner can run now.
-	PlanModelsAvailable   []string `json:"plan_models_available"`
-	ReviewModelsAvailable []string `json:"review_models_available"`
-	DefaultReviewModel    string   `json:"default_review_model"`
-	DefaultMaxRounds      int      `json:"default_max_rounds"`
-	DefaultRoundMode      string   `json:"default_round_mode"`
-	AuthRequired          bool     `json:"auth_required"`
+	PlanModelsAvailable      []string `json:"plan_models_available"`
+	ReviewModelsAvailable    []string `json:"review_models_available"`
+	ImplementModelsAvailable []string `json:"implement_models_available"`
+	DefaultReviewModel       string   `json:"default_review_model"`
+	DefaultMaxRounds         int      `json:"default_max_rounds"`
+	DefaultRoundMode         string   `json:"default_round_mode"`
+	AuthRequired             bool     `json:"auth_required"`
 }
 
 type RunnerView struct {

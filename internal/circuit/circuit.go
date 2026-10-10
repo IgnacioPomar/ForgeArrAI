@@ -71,6 +71,7 @@ type Circuit struct {
 	tasks  map[string]*task
 	order  []string
 	byItem map[string]string // work item id -> task id
+	store  Store             // nil: tasks are kept in memory only
 }
 
 func New(queue *work.Queue, clock func() time.Time) *Circuit {
@@ -79,8 +80,11 @@ func New(queue *work.Queue, clock func() time.Time) *Circuit {
 
 // Create validates the request and enqueues the first step.
 func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (contracts.TaskView, error) {
-	if strings.TrimSpace(req.RepoPath) == "" || len(req.TestCommand) == 0 {
-		return contracts.TaskView{}, fmt.Errorf("%w: repo_path and test_command are required", ErrInvalid)
+	if strings.TrimSpace(req.RepoPath) == "" {
+		return contracts.TaskView{}, fmt.Errorf("%w: repo_path is required", ErrInvalid)
+	}
+	if req.Spec == "" && len(req.TestCommand) == 0 {
+		return contracts.TaskView{}, fmt.Errorf("%w: test_command is required without a spec", ErrInvalid)
 	}
 	if req.Evaluator == "" {
 		req.Evaluator = contracts.EvaluatorExitCode
@@ -108,6 +112,8 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 	id := "T-" + randomHex(4)
 	t := &task{req: req, view: contracts.TaskView{
 		ID:             id,
+		IdeaID:         req.IdeaID,
+		Model:          req.Model,
 		RepoPath:       req.RepoPath,
 		Branch:         "forge/" + id,
 		BaseRef:        req.BaseRef,
@@ -125,6 +131,9 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		err = c.enqueueAgent(ctx, t, StepImplement, nil)
 	}
 	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	if err := c.save(ctx, t); err != nil {
 		return contracts.TaskView{}, err
 	}
 	c.tasks[id] = t
@@ -159,6 +168,16 @@ func (c *Circuit) List(ctx context.Context) []contracts.TaskView {
 func (c *Circuit) ResultAccepted(ctx context.Context, workItemID string, output json.RawMessage) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	err := c.resultAccepted(ctx, workItemID, output)
+	if t, _ := c.lookup(workItemID); t != nil {
+		if serr := c.save(ctx, t); err == nil {
+			err = serr
+		}
+	}
+	return err
+}
+
+func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output json.RawMessage) error {
 	t, ex := c.lookup(workItemID)
 	if t == nil {
 		return nil // not a task item
@@ -185,6 +204,10 @@ func (c *Circuit) ResultAccepted(ctx context.Context, workItemID string, output 
 		t.view.GreenCommit = "" // a new commit invalidates any earlier green
 		if out.SessionID != "" {
 			t.view.SessionID = out.SessionID
+		}
+		if len(t.req.TestCommand) == 0 {
+			t.view.Status = contracts.TaskDelivered
+			return nil
 		}
 		t.view.Status = contracts.TaskTesting
 		return c.enqueueTests(ctx, t, out.Commit)
@@ -229,6 +252,16 @@ func (c *Circuit) ResultAccepted(ctx context.Context, workItemID string, output 
 func (c *Circuit) FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	err := c.failureRecorded(ctx, sub, message)
+	if t, _ := c.lookup(sub.WorkItemID); t != nil {
+		if serr := c.save(ctx, t); err == nil {
+			err = serr
+		}
+	}
+	return err
+}
+
+func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error {
 	t, ex := c.lookup(sub.WorkItemID)
 	if t == nil {
 		return nil
@@ -267,7 +300,7 @@ func (c *Circuit) workspace(t *task) *contracts.Workspace {
 }
 
 func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step string, failed *contracts.ToolOutput) error {
-	spec := &contracts.AgentSpec{AgentType: t.req.AgentType, Spec: t.req.Spec, SessionID: t.view.SessionID, TestCommand: t.req.TestCommand}
+	spec := &contracts.AgentSpec{AgentType: t.req.AgentType, Model: t.req.Model, Spec: t.req.Spec, SessionID: t.view.SessionID, TestCommand: t.req.TestCommand}
 	input := t.view.BaseRef
 	affinity := ""
 	if failed != nil {
@@ -299,6 +332,10 @@ func (c *Circuit) enqueueTests(ctx context.Context, t *task, commit string) erro
 }
 
 func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affinity string, schema work.Schema, action contracts.RunnerAction) error {
+	capability := ""
+	if kind == "agent" && t.req.Model != "" {
+		capability = contracts.ModelCapability(contracts.CapabilityImplement, t.req.Model)
+	}
 	round := t.view.Round
 	itemID := fmt.Sprintf("%s-%s-r%d", t.view.ID, step, round)
 	action.TaskID = t.view.ID
@@ -318,6 +355,7 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 		MaxAttempts:      itemMaxAttempts,
 		OutputSchema:     schema,
 		AffinityRunnerID: affinity,
+		Capability:       capability,
 		Payload:          payload,
 	})
 	if err != nil {
@@ -361,6 +399,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 				view.Status = contracts.TaskBlockedFailure
 				view.BlockedReason = ex.stepID + " failed: lease expired with no attempts left"
 				t.view.Status, t.view.BlockedReason = view.Status, view.BlockedReason
+				_ = c.save(ctx, t)
 			}
 		}
 		view.Executions = append(view.Executions, ev)
