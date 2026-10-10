@@ -53,8 +53,8 @@ RETURNING result_version;
 SELECT * FROM work_results WHERE work_item_id = @work_item_id ORDER BY result_version DESC LIMIT 1;
 
 -- name: UpsertRunner :exec
-INSERT INTO runners (id, capabilities, last_seen_at) VALUES (@id, @capabilities, @last_seen_at)
-ON CONFLICT (id) DO UPDATE SET capabilities = EXCLUDED.capabilities, last_seen_at = EXCLUDED.last_seen_at;
+INSERT INTO runners (id, capabilities, agents, last_seen_at) VALUES (@id, @capabilities, @agents, @last_seen_at)
+ON CONFLICT (id) DO UPDATE SET capabilities = EXCLUDED.capabilities, agents = EXCLUDED.agents, last_seen_at = EXCLUDED.last_seen_at;
 
 -- name: ListRunners :many
 SELECT * FROM runners ORDER BY last_seen_at DESC;

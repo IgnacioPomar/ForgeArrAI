@@ -277,8 +277,9 @@ type PlanningConfigView struct {
 }
 
 type RunnerView struct {
-	ID           string    `json:"id"`
-	Capabilities []string  `json:"capabilities"`
-	LastSeenAt   time.Time `json:"last_seen_at"`
-	Online       bool      `json:"online"`
+	ID           string      `json:"id"`
+	Capabilities []string    `json:"capabilities"`
+	Agents       []AgentInfo `json:"agents"`
+	LastSeenAt   time.Time   `json:"last_seen_at"`
+	Online       bool        `json:"online"`
 }

@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { api } from '../api'
+import { useIdempotencyKey } from '../composables/idempotencyKey'
 import type { IdeaView, Question } from '../types'
 
 const props = defineProps<{ idea: IdeaView; busy: boolean }>()
+const answerKey = useIdempotencyKey()
+const roundKey = useIdempotencyKey()
 const emit = defineEmits<{ changed: [] }>()
 
 interface Draft {
@@ -41,8 +44,9 @@ async function send(next: boolean) {
   sending.value = true
   try {
     const answers = filled.value.map((q) => ({ question_id: q.id, selected: drafts[q.id]!.selected, free_text: drafts[q.id]!.free.trim() || undefined }))
-    if (answers.length) await api.answer(props.idea.id, latestRound.value, answers, next)
-    else if (next) await api.startRound(props.idea.id)
+    if (answers.length) await api.answer(props.idea.id, await answerKey.ensure(), latestRound.value, answers, next)
+    else if (next) await api.startRound(props.idea.id, await roundKey.ensure())
+    await Promise.all([answerKey.refresh(), roundKey.refresh()])
     for (const q of filled.value) delete drafts[q.id]
     emit('changed')
   } catch (e) {

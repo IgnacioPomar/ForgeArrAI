@@ -31,6 +31,8 @@ type Config struct {
 	// Capabilities announced to the server; nil derives them from the
 	// configured binaries.
 	Capabilities []string
+	// Agents announced to the server (CLI, version, models); informational.
+	Agents       []contracts.AgentInfo
 	PollInterval time.Duration
 	// SocketPath is where viewers connect; empty disables the viewer socket.
 	SocketPath string
@@ -67,6 +69,7 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 		}
 	}
 	api.Capabilities = cfg.Capabilities
+	api.Agents = cfg.Agents
 	return &Worker{cfg: cfg, api: api, hub: NewHub(), log: log}
 }
 

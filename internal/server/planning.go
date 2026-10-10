@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"dor/internal/planning"
+	"dor/internal/uuid"
 	"dor/internal/work"
 	"dor/pkg/contracts"
 )
@@ -17,7 +18,7 @@ import (
 // return planning.ErrNotFound, planning.ErrInvalid and planning.ErrConflict.
 type PlanningService interface {
 	ResultListener
-	RunnerSeen(ctx context.Context, runnerID string, caps []string)
+	RunnerSeen(ctx context.Context, runnerID string, caps []string, agents []contracts.AgentInfo)
 	Leased(ctx context.Context, lease *work.Lease)
 	AppendEvents(ctx context.Context, workItemID string, attempt int, events []contracts.RunEvent) error
 
@@ -44,6 +45,12 @@ const CodeConflict = "conflict"
 func (a *api) planningRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/config", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, http.StatusOK, a.deps.Planning.Config())
+		return nil
+	}))
+	// The server issues the Idempotency-Key so the web UI does not depend on
+	// crypto.randomUUID, which browsers hide on plain-HTTP origins.
+	mux.HandleFunc("GET /api/v1/idempotency-key", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, http.StatusOK, map[string]string{"key": uuid.NewV7()})
 		return nil
 	}))
 	mux.HandleFunc("GET /api/v1/runners", a.planning(func(w http.ResponseWriter, r *http.Request) error {

@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useSession } from './stores/session'
+import type { RunnerView } from './types'
 
 const session = useSession()
 const tokenInput = ref('')
 let timer: number | undefined
 
 const online = computed(() => session.runners.filter((r) => r.online))
+
+const runnerTitle = (r: RunnerView) => {
+  const agents = (r.agents ?? []).map((a) => `${a.cli} ${a.version || '?'} [${a.models?.length ? a.models.join(', ') : 'modelo por defecto'}]`)
+  return `${r.id}: ${agents.join(' · ') || r.capabilities.join(', ')}`
+}
 const canPlan = computed(() => online.value.some((r) => r.capabilities.includes('plan:claude')))
 const canReview = computed(() => online.value.some((r) => r.capabilities.includes('review:codex')))
 
@@ -32,7 +38,7 @@ function login() {
         <span
           class="badge"
           :class="canPlan ? 'ok' : 'warn'"
-          :title="online.map((r) => `${r.id}: ${r.capabilities.join(', ')}`).join('\n') || 'Ningún runner ha contactado en el último minuto'"
+          :title="online.map(runnerTitle).join('\n') || 'Ningún runner ha contactado en el último minuto'"
         >
           {{ online.length }} runner{{ online.length === 1 ? '' : 's' }}
           · plan {{ canPlan ? '✓' : '✗' }} · revisión {{ canReview ? '✓' : '✗' }}

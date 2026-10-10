@@ -244,7 +244,7 @@ func (q *Queries) LatestWorkResult(ctx context.Context, workItemID string) (Work
 }
 
 const listRunners = `-- name: ListRunners :many
-SELECT id, capabilities, last_seen_at FROM runners ORDER BY last_seen_at DESC
+SELECT id, capabilities, last_seen_at, agents FROM runners ORDER BY last_seen_at DESC
 `
 
 func (q *Queries) ListRunners(ctx context.Context) ([]Runner, error) {
@@ -256,7 +256,12 @@ func (q *Queries) ListRunners(ctx context.Context) ([]Runner, error) {
 	var items []Runner
 	for rows.Next() {
 		var i Runner
-		if err := rows.Scan(&i.ID, &i.Capabilities, &i.LastSeenAt); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Capabilities,
+			&i.LastSeenAt,
+			&i.Agents,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -311,17 +316,23 @@ func (q *Queries) UpdateWorkItem(ctx context.Context, arg UpdateWorkItemParams) 
 }
 
 const upsertRunner = `-- name: UpsertRunner :exec
-INSERT INTO runners (id, capabilities, last_seen_at) VALUES ($1, $2, $3)
-ON CONFLICT (id) DO UPDATE SET capabilities = EXCLUDED.capabilities, last_seen_at = EXCLUDED.last_seen_at
+INSERT INTO runners (id, capabilities, agents, last_seen_at) VALUES ($1, $2, $3, $4)
+ON CONFLICT (id) DO UPDATE SET capabilities = EXCLUDED.capabilities, agents = EXCLUDED.agents, last_seen_at = EXCLUDED.last_seen_at
 `
 
 type UpsertRunnerParams struct {
 	ID           string
 	Capabilities []string
+	Agents       json.RawMessage
 	LastSeenAt   time.Time
 }
 
 func (q *Queries) UpsertRunner(ctx context.Context, arg UpsertRunnerParams) error {
-	_, err := q.db.Exec(ctx, upsertRunner, arg.ID, arg.Capabilities, arg.LastSeenAt)
+	_, err := q.db.Exec(ctx, upsertRunner,
+		arg.ID,
+		arg.Capabilities,
+		arg.Agents,
+		arg.LastSeenAt,
+	)
 	return err
 }

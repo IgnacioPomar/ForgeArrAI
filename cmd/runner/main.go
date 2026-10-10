@@ -18,6 +18,7 @@ import (
 	"dor/internal/runner"
 	"dor/internal/watch"
 	"dor/pkg/client"
+	"dor/pkg/contracts"
 )
 
 const usage = `usage:
@@ -62,15 +63,19 @@ func runWorker(ctx context.Context, args []string) error {
 	serverURL := fs.String("server", envOr("CLIENT_API_URL", "http://localhost:8080"), "control plane URL (env CLIENT_API_URL)")
 	runnerID := fs.String("id", "", "unique runner identifier")
 	workdir := fs.String("workdir", defaultWorkdir(), "directory for worktrees, logs and the viewer socket")
-	claudeBin := fs.String("claude-bin", findCLI("claude", "anthropic.claude-code-*/resources/native-binary/claude"), "Claude Code executable")
+	claudeBin := fs.String("claude-bin", "", "Claude Code executable (empty: autodetect in PATH and editor extensions)")
 	claudeArgs := fs.String("claude-args", "--dangerously-skip-permissions", "extra arguments for Claude Code in development runs, space separated")
 	planClaudeArgs := fs.String("plan-claude-args", "", "extra arguments for Claude Code in planner runs (plan mode), space separated")
-	codexBin := fs.String("codex-bin", findCLI("codex", "openai.chatgpt-*/bin/linux-x86_64/codex"), "Codex executable for adversarial reviews (empty disables them)")
+	codexBin := fs.String("codex-bin", "", "Codex executable for adversarial reviews (empty: autodetect in PATH and editor extensions)")
+	claudeModels := fs.String("claude-models", strings.Join(defaultClaudeModels, ","), "models offered through Claude Code, comma separated (the CLI cannot list them)")
+	codexModels := fs.String("codex-models", "", "models offered through Codex, comma separated (empty: the CLI default)")
 	codexArgs := fs.String("codex-args", "--sandbox read-only", "sandbox arguments for codex exec, space separated")
 	token := fs.String("token", os.Getenv("FORGE_RUNNER_TOKEN"), "bearer token of the runner API (env FORGE_RUNNER_TOKEN)")
 	_ = fs.Parse(args)
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	*claudeBin = detectCLI(logger, "claude", *claudeBin, "resources/native-binary/claude", "anthropic.claude-code-*", "no planning (plan:claude) and no development runs")
+	*codexBin = detectCLI(logger, "codex", *codexBin, "bin/linux-x86_64/codex", "openai.chatgpt-*", "no adversarial reviews (review:codex)")
 	if *runnerID == "" {
 		return fmt.Errorf("runner ID is required (--id)")
 	}
@@ -81,6 +86,10 @@ func runWorker(ctx context.Context, args []string) error {
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return err
 	}
+	agents := detectAgents(ctx, logger, map[string]agentSpec{
+		"claude": {bin: *claudeBin, models: splitList(*claudeModels)},
+		"codex":  {bin: *codexBin, models: splitList(*codexModels)},
+	})
 	api, err := client.NewRunner(*serverURL, &http.Client{Timeout: 35 * time.Second})
 	if err != nil {
 		return err
@@ -94,6 +103,7 @@ func runWorker(ctx context.Context, args []string) error {
 		PlanClaudeArgs: strings.Fields(*planClaudeArgs),
 		CodexBin:       *codexBin,
 		CodexArgs:      strings.Fields(*codexArgs),
+		Agents:         agents,
 		SocketPath:     runner.DefaultSocketPath(abs),
 	}, api, logger)
 	logger.Info("worker started", "runner_id", *runnerID, "server", *serverURL, "workdir", abs, "viewer_socket", runner.DefaultSocketPath(abs), "capabilities", w.Capabilities())
@@ -112,22 +122,54 @@ func runWatch(ctx context.Context, args []string) error {
 	return watch.Run(ctx, path)
 }
 
-// findCLI returns name if it is in PATH, otherwise the newest binary bundled
-// with a VS Code extension matching pattern, otherwise name.
-func findCLI(name, pattern string) string {
-	if _, err := exec.LookPath(name); err == nil {
-		return name
+// extensionDirs are the editor-server folders whose extensions may bundle CLIs.
+var extensionDirs = []string{".vscode-server", ".vscode-server-insiders", ".cursor-server"}
+
+// detectCLI resolves a CLI to a path and logs the outcome; "" if not found.
+func detectCLI(log *slog.Logger, name, explicit, extRel, extGlob, effect string) string {
+	path, source := findCLI(name, explicit, extRel, extGlob)
+	if path == "" {
+		log.Warn("cli not found", "name", name, "effect", effect)
+		return ""
+	}
+	log.Info("cli detected", "name", name, "path", path, "source", source)
+	return path
+}
+
+// findCLI returns the executable path and where it came from ("flag", "PATH"
+// or "extension"). An explicit value wins; otherwise PATH is searched, then
+// the newest matching editor extension.
+func findCLI(name, explicit, extRel, extGlob string) (path, source string) {
+	if explicit != "" {
+		if p, err := exec.LookPath(explicit); err == nil {
+			return absPath(p), "flag"
+		}
+		return "", ""
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return absPath(p), "PATH"
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return name
+		return "", ""
 	}
-	matches, _ := filepath.Glob(filepath.Join(home, ".vscode-server", "extensions", pattern))
+	var matches []string
+	for _, dir := range extensionDirs {
+		m, _ := filepath.Glob(filepath.Join(home, dir, "extensions", extGlob, extRel))
+		matches = append(matches, m...)
+	}
 	if len(matches) == 0 {
-		return name
+		return "", ""
 	}
 	sort.Strings(matches)
-	return matches[len(matches)-1]
+	return matches[len(matches)-1], "extension"
+}
+
+func absPath(p string) string {
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return p
 }
 
 func envOr(name, fallback string) string {
@@ -135,4 +177,58 @@ func envOr(name, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// defaultClaudeModels mirrors the server's default planner models: Claude Code
+// has no command to list what an account can use.
+var defaultClaudeModels = []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-5-5"}
+
+type agentSpec struct {
+	bin    string
+	models []string
+}
+
+// detectAgents asks every detected CLI for its version and logs one line per
+// agent. CLIs that were not found are skipped.
+func detectAgents(ctx context.Context, log *slog.Logger, specs map[string]agentSpec) []contracts.AgentInfo {
+	var agents []contracts.AgentInfo
+	for _, name := range []string{"claude", "codex"} {
+		spec := specs[name]
+		if spec.bin == "" {
+			continue
+		}
+		version := cliVersion(ctx, spec.bin)
+		if version == "" {
+			log.Warn("cli version unknown", "name", name, "path", spec.bin)
+		}
+		agents = append(agents, contracts.AgentInfo{CLI: name, Version: version, Models: spec.models})
+		models := spec.models
+		if len(models) == 0 {
+			models = []string{"(CLI default)"}
+		}
+		log.Info("agent detected", "name", name, "version", version, "models", models)
+	}
+	return agents
+}
+
+// cliVersion runs "<bin> --version" and returns the first line, or "".
+func cliVersion(ctx context.Context, bin string) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(line)
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

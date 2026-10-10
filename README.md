@@ -27,7 +27,7 @@ scripts/demo-plan.sh          # servidor + web + runner; abre http://localhost:$
 scripts/spike-plan-mode.sh    # los CLI sin servidor
 ```
 
-Flags útiles: servidor `--db-schema`, `--plan-models`, `--review-models`, `--max-rounds`, `--plan-budget-usd`, `--plan-timeout`, `--api-token`, `--runner-token`; runner `--codex-bin`, `--codex-args` (por defecto `--sandbox read-only`), `--plan-claude-args`, `--token`. Desarrollo de la web: `cd web && npm run dev` (proxy de `/api` a `:$SERVER_API_PORT`). Puertos y arranque: [doc/uso_puertos_y_arranque.md](doc/uso_puertos_y_arranque.md).
+Flags útiles: servidor `--db-schema`, `--plan-models`, `--review-models`, `--max-rounds`, `--plan-budget-usd`, `--plan-timeout`, `--api-token`, `--runner-token`; runner `--claude-bin`/`--codex-bin` (autodetectados si se omiten), `--claude-models`, `--codex-models`, `--codex-args` (por defecto `--sandbox read-only`), `--plan-claude-args`, `--token`. Desarrollo de la web: `cd web && npm run dev` (proxy de `/api` a `:$SERVER_API_PORT`). Puertos y arranque: [doc/uso_puertos_y_arranque.md](doc/uso_puertos_y_arranque.md).
 
 Los tests de `internal/store`, `internal/planning` y los e2e de planificación de `internal/runner` necesitan `DATABASE_URL` (cada test crea y borra un esquema `test_*`); sin ella se omiten. Para usar el PostgreSQL compartido de la LAN: `DATABASE_URL="$FORGEARRAI_DATABASE_URL" scripts/demo-plan.sh` (no lances los tests contra él).
 
@@ -64,7 +64,7 @@ bin/runner watch --workdir /tmp/forge-runner   # en otra terminal
 
 ```sh
 go run ./cmd/server --listen ":$SERVER_API_PORT"
-go run ./cmd/runner worker --server "$CLIENT_API_URL" --id runner-local --claude-bin "$(command -v claude)"
+go run ./cmd/runner worker --server "$CLIENT_API_URL" --id runner-local
 go run ./cmd/runner watch
 curl -X POST localhost:$SERVER_API_PORT/api/v1/tasks -H 'Content-Type: application/json' -d '{
   "repo_path": "/ruta/al/repo",

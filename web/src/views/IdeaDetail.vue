@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
+import { useIdempotencyKey } from '../composables/idempotencyKey'
 import IdeaTab from '../components/IdeaTab.vue'
 import PlanTab from '../components/PlanTab.vue'
 import QuestionsTab from '../components/QuestionsTab.vue'
@@ -12,6 +13,8 @@ import { useSession } from '../stores/session'
 import type { IdeaView, RoundMode } from '../types'
 
 const props = defineProps<{ id: string }>()
+const roundKey = useIdempotencyKey()
+const reviewKey = useIdempotencyKey()
 const session = useSession()
 const cfg = session.config!
 
@@ -77,13 +80,17 @@ async function act(fn: () => Promise<unknown>) {
   }
 }
 
-const startRound = () => act(() => api.startRound(props.id, { model: roundModel.value || undefined, mode: roundMode.value || undefined }))
+const startRound = () => act(async () => {
+  await api.startRound(props.id, await roundKey.ensure(), { model: roundModel.value || undefined, mode: roundMode.value || undefined })
+  await roundKey.refresh()
+})
 const forceReady = () => act(() => api.forceReady(props.id, latest.value!.version))
 const approve = () => {
   if (confirm(`¿Aprobar la versión ${latest.value!.version} del plan? Después no se pueden lanzar más rondas.`)) act(() => api.approve(props.id, latest.value!.version))
 }
 const review = () => act(async () => {
-  await api.startReview(props.id, latest.value!.version, reviewModel.value)
+  await api.startReview(props.id, await reviewKey.ensure(), latest.value!.version, reviewModel.value)
+  await reviewKey.refresh()
   tab.value = 'reviews'
 })
 const cancel = () => act(() => api.cancelRun(active.value!.id))
