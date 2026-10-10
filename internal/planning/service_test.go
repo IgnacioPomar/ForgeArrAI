@@ -17,18 +17,28 @@ import (
 	"dor/pkg/contracts"
 )
 
+// testCaps is what the test runner announces: both planner models and both
+// reviewer models (the CLI default and gpt-x).
+var testCaps = []string{
+	contracts.CapabilityPlanClaude, contracts.CapabilityReviewCodex,
+	"plan:claude/claude-opus-5-5", "plan:claude/claude-haiku-5-5", "review:codex/gpt-x",
+}
+
 type env struct {
 	t     *testing.T
 	ctx   context.Context
 	svc   *planning.Service
 	queue *work.Queue
+	now   time.Time // the service clock
 }
 
 func setup(t *testing.T) *env {
 	pool := storetest.New(t)
 	queue := work.New(store.NewWorkStore(pool), time.Now, time.Minute)
-	svc := planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}, ReviewModels: []string{"", "gpt-x"}}, time.Now, nil)
-	return &env{t: t, ctx: context.Background(), svc: svc, queue: queue}
+	e := &env{t: t, ctx: context.Background(), queue: queue, now: time.Now()}
+	e.svc = planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}, ReviewModels: []string{"", "gpt-x"}}, func() time.Time { return e.now }, nil)
+	e.svc.RunnerSeen(e.ctx, "runner-1", testCaps, nil)
+	return e
 }
 
 func (e *env) idea(maxRounds int) contracts.IdeaView {
@@ -41,7 +51,7 @@ func (e *env) idea(maxRounds int) contracts.IdeaView {
 // claim leases the next action as the runner would and checks its kind.
 func (e *env) claim(kind string) (*work.Lease, contracts.RunnerAction) {
 	e.t.Helper()
-	lease, err := e.queue.ClaimFor(e.ctx, "runner-1", []string{contracts.CapabilityPlanClaude, contracts.CapabilityReviewCodex})
+	lease, err := e.queue.ClaimFor(e.ctx, "runner-1", testCaps)
 	require.NoError(e.t, err)
 	e.svc.Leased(e.ctx, lease)
 	var action contracts.RunnerAction
@@ -476,4 +486,40 @@ func TestDeleteIdea(t *testing.T) {
 	list, err := e.svc.ListIdeas(e.ctx)
 	require.NoError(t, err)
 	assert.Empty(t, list)
+}
+
+func TestModelMustBeRunnable(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+
+	// A runner that only offers haiku: opus is allowed by policy but not runnable.
+	e.svc.RunnerSeen(e.ctx, "runner-1", []string{contracts.CapabilityPlanClaude, "plan:claude/claude-haiku-5-5", contracts.CapabilityReviewCodex}, nil)
+	cfg, err := e.svc.Config(e.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"claude-opus-5-5", "claude-haiku-5-5"}, cfg.PlanModels)
+	assert.Equal(t, []string{"claude-haiku-5-5"}, cfg.PlanModelsAvailable)
+	assert.Equal(t, []string{""}, cfg.ReviewModelsAvailable, "gpt-x is not offered")
+
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{Model: "claude-opus-5-5"})
+	require.ErrorIs(t, err, planning.ErrConflict)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{Model: "claude-haiku-5-5"})
+	require.NoError(t, err)
+
+	// The work is only offered to runners that run that model.
+	other, err := e.queue.ClaimFor(e.ctx, "runner-2", []string{contracts.CapabilityPlanClaude, "plan:claude/claude-opus-5-5"})
+	require.ErrorIs(t, err, work.ErrNoWork)
+	assert.Nil(t, other)
+	e.claim(contracts.KindPlan)
+}
+
+func TestRunnerGoneMakesModelsUnavailable(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	e.now = e.now.Add(2 * time.Minute)
+
+	cfg, err := e.svc.Config(e.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.PlanModelsAvailable)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.ErrorIs(t, err, planning.ErrConflict)
 }

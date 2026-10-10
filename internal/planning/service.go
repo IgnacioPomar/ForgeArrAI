@@ -41,6 +41,9 @@ func conflictf(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrConflict, fmt.Sprintf(format, args...))
 }
 
+// runnerOnlineWindow is how recently a runner must have polled to count as online.
+const runnerOnlineWindow = time.Minute
+
 // Config holds the server-side policy: allowed models and limits per run.
 type Config struct {
 	PlanModels         []string
@@ -125,17 +128,69 @@ func (s *Service) tx(ctx context.Context, fn func(q *db.Queries) error) error {
 
 func (s *Service) now() time.Time { return s.clock().UTC().Truncate(time.Microsecond) }
 
-// Config returns what the UI needs to offer choices.
-func (s *Service) Config() contracts.PlanningConfigView {
-	return contracts.PlanningConfigView{
-		PlanModels:         s.cfg.PlanModels,
-		DefaultModel:       s.cfg.DefaultModel,
-		ReviewModels:       s.cfg.ReviewModels,
-		DefaultReviewModel: s.cfg.DefaultReviewModel,
-		DefaultMaxRounds:   s.cfg.DefaultMaxRounds,
-		DefaultRoundMode:   s.cfg.DefaultRoundMode,
-		AuthRequired:       s.cfg.AuthRequired,
+// Config returns what the UI needs to offer choices, including which of the
+// allowed models an online runner can run right now.
+func (s *Service) Config(ctx context.Context) (contracts.PlanningConfigView, error) {
+	caps, err := s.onlineCaps(ctx, s.q())
+	if err != nil {
+		return contracts.PlanningConfigView{}, err
 	}
+	return contracts.PlanningConfigView{
+		PlanModels:            s.cfg.PlanModels,
+		DefaultModel:          s.cfg.DefaultModel,
+		ReviewModels:          s.cfg.ReviewModels,
+		PlanModelsAvailable:   available(s.cfg.PlanModels, contracts.CapabilityPlanClaude, caps),
+		ReviewModelsAvailable: available(s.cfg.ReviewModels, contracts.CapabilityReviewCodex, caps),
+		DefaultReviewModel:    s.cfg.DefaultReviewModel,
+		DefaultMaxRounds:      s.cfg.DefaultMaxRounds,
+		DefaultRoundMode:      s.cfg.DefaultRoundMode,
+		AuthRequired:          s.cfg.AuthRequired,
+	}, nil
+}
+
+// onlineCaps is the set of capabilities announced by runners seen in the last
+// minute.
+func (s *Service) onlineCaps(ctx context.Context, q *db.Queries) (map[string]bool, error) {
+	rows, err := q.ListRunners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now, caps := s.now(), map[string]bool{}
+	for _, r := range rows {
+		if now.Sub(r.LastSeenAt) < runnerOnlineWindow {
+			for _, c := range r.Capabilities {
+				caps[c] = true
+			}
+		}
+	}
+	return caps, nil
+}
+
+// available keeps the models some online runner can run with base.
+func available(models []string, base string, caps map[string]bool) []string {
+	out := []string{}
+	for _, m := range models {
+		if caps[contracts.ModelCapability(base, m)] {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// checkRunnable rejects a model no online runner can run: the work would sit
+// in the queue unclaimed.
+func (s *Service) checkRunnable(ctx context.Context, q *db.Queries, base, model string) error {
+	caps, err := s.onlineCaps(ctx, q)
+	if err != nil {
+		return err
+	}
+	if !caps[contracts.ModelCapability(base, model)] {
+		if model == "" {
+			model = "(default)"
+		}
+		return conflictf("no online runner offers model %q (%s)", model, base)
+	}
+	return nil
 }
 
 func (s *Service) checkModel(model string) error {
@@ -699,7 +754,7 @@ func (s *Service) Runners(ctx context.Context) ([]contracts.RunnerView, error) {
 		if err := json.Unmarshal(r.Agents, &agents); err != nil || agents == nil {
 			agents = []contracts.AgentInfo{}
 		}
-		out = append(out, contracts.RunnerView{ID: r.ID, Capabilities: r.Capabilities, Agents: agents, LastSeenAt: r.LastSeenAt, Online: now.Sub(r.LastSeenAt) < time.Minute})
+		out = append(out, contracts.RunnerView{ID: r.ID, Capabilities: r.Capabilities, Agents: agents, LastSeenAt: r.LastSeenAt, Online: now.Sub(r.LastSeenAt) < runnerOnlineWindow})
 	}
 	return out, nil
 }
