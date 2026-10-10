@@ -64,7 +64,7 @@ bin/runner watch --workdir /tmp/forge-runner   # en otra terminal
 
 ```sh
 go run ./cmd/server --listen ":$SERVER_API_PORT"
-go run ./cmd/runner worker --server "$CLIENT_API_URL" --id runner-local --claude-bin "$(command -v claude)"
+go run ./cmd/runner worker --server "$CLIENT_API_URL" --id runner-local
 go run ./cmd/runner watch
 curl -X POST localhost:$SERVER_API_PORT/api/v1/tasks -H 'Content-Type: application/json' -d '{
   "repo_path": "/ruta/al/repo",
