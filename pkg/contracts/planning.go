@@ -277,3 +277,12 @@ type EventsRequest struct {
 	Attempt    int        `json:"attempt"`
 	Events     []RunEvent `json:"events"`
 }
+
+// ModelCapability is the capability a runner needs to run base with model: the
+// base itself for the CLI default model (""), base/model otherwise.
+func ModelCapability(base, model string) string {
+	if model == "" {
+		return base
+	}
+	return base + "/" + model
+}

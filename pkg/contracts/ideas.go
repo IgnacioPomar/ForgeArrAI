@@ -268,13 +268,17 @@ type RunEventsPage struct {
 }
 
 type PlanningConfigView struct {
-	PlanModels         []string `json:"plan_models"`
-	DefaultModel       string   `json:"default_model"`
-	ReviewModels       []string `json:"review_models"`
-	DefaultReviewModel string   `json:"default_review_model"`
-	DefaultMaxRounds   int      `json:"default_max_rounds"`
-	DefaultRoundMode   string   `json:"default_round_mode"`
-	AuthRequired       bool     `json:"auth_required"`
+	PlanModels   []string `json:"plan_models"`
+	DefaultModel string   `json:"default_model"`
+	ReviewModels []string `json:"review_models"`
+	// PlanModelsAvailable and ReviewModelsAvailable are the allowed models
+	// that some online runner can run now.
+	PlanModelsAvailable   []string `json:"plan_models_available"`
+	ReviewModelsAvailable []string `json:"review_models_available"`
+	DefaultReviewModel    string   `json:"default_review_model"`
+	DefaultMaxRounds      int      `json:"default_max_rounds"`
+	DefaultRoundMode      string   `json:"default_round_mode"`
+	AuthRequired          bool     `json:"auth_required"`
 }
 
 type RunnerView struct {

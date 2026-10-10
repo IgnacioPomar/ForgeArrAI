@@ -117,6 +117,9 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 		if err := s.checkModel(model); err != nil {
 			return err
 		}
+		if err := s.checkRunnable(ctx, q, contracts.CapabilityPlanClaude, model); err != nil {
+			return err
+		}
 		if err := checkMode(mode); err != nil {
 			return err
 		}
@@ -212,7 +215,7 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 		run, err = s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
 			ID: runID, IdeaID: ideaID, Kind: contracts.KindPlan, Round: int32(round), RequestKey: keyPtr(requestKey),
 			Provider: "claude", Model: model, Mode: mode, IdeaVersion: idea.CurrentVersion,
-		}, planPromptBlob, planSchemaBlob, planItemSchema, contracts.CapabilityPlanClaude, input)
+		}, planPromptBlob, planSchemaBlob, planItemSchema, contracts.ModelCapability(contracts.CapabilityPlanClaude, model), input)
 		if err != nil {
 			return err
 		}
@@ -452,6 +455,9 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 		if err := s.checkReviewModel(model); err != nil {
 			return err
 		}
+		if err := s.checkRunnable(ctx, q, contracts.CapabilityReviewCodex, model); err != nil {
+			return err
+		}
 		body, err := q.GetIdeaVersion(ctx, db.GetIdeaVersionParams{IdeaID: ideaID, Version: plan.IdeaVersion})
 		if err != nil {
 			return err
@@ -483,7 +489,7 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 		run, err = s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
 			ID: runID, IdeaID: ideaID, Kind: contracts.KindReview, Round: plan.Version, RequestKey: keyPtr(requestKey),
 			Provider: "codex", Model: model, IdeaVersion: plan.IdeaVersion, PlanVersion: ptr32(int(plan.Version)),
-		}, reviewPromptBlob, reviewSchemaBlob, reviewItemSchema, contracts.CapabilityReviewCodex, map[string]any{"input": input, "plan_version": plan.Version})
+		}, reviewPromptBlob, reviewSchemaBlob, reviewItemSchema, contracts.ModelCapability(contracts.CapabilityReviewCodex, model), map[string]any{"input": input, "plan_version": plan.Version})
 		return err
 	})
 	if err != nil {

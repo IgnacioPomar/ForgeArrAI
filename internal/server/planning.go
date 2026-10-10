@@ -23,7 +23,7 @@ type PlanningService interface {
 	Leased(ctx context.Context, lease *work.Lease)
 	AppendEvents(ctx context.Context, workItemID string, attempt int, events []contracts.RunEvent) error
 
-	Config() contracts.PlanningConfigView
+	Config(ctx context.Context) (contracts.PlanningConfigView, error)
 	Runners(ctx context.Context) ([]contracts.RunnerView, error)
 	CreateIdea(ctx context.Context, req contracts.CreateIdeaRequest) (contracts.IdeaView, error)
 	ListIdeas(ctx context.Context) ([]contracts.IdeaSummary, error)
@@ -47,8 +47,11 @@ const CodeConflict = "conflict"
 
 func (a *api) planningRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/config", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		writeJSON(w, http.StatusOK, a.deps.Planning.Config())
-		return nil
+		cfg, err := a.deps.Planning.Config(r.Context())
+		if err == nil {
+			writeJSON(w, http.StatusOK, cfg)
+		}
+		return err
 	}))
 	// The server issues the Idempotency-Key so the web UI does not depend on
 	// crypto.randomUUID, which browsers hide on plain-HTTP origins.

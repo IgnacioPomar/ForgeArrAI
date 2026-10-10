@@ -17,8 +17,9 @@ const title = ref('')
 const body = ref('')
 const repoPath = ref('')
 const branch = ref('')
-const model = ref(cfg.default_model)
-const reviewModel = ref(cfg.default_review_model)
+// Default to a model a runner can run now; fall back to the configured one.
+const model = ref(cfg.plan_models_available.includes(cfg.default_model) ? cfg.default_model : (cfg.plan_models_available[0] ?? cfg.default_model))
+const reviewModel = ref(cfg.review_models_available.includes(cfg.default_review_model) ? cfg.default_review_model : (cfg.review_models_available[0] ?? cfg.default_review_model))
 const roundMode = ref<RoundMode>(cfg.default_round_mode)
 const maxRounds = ref(cfg.default_max_rounds)
 const startNow = ref(true)
@@ -74,7 +75,7 @@ async function submit() {
       <h2>Planificación</h2>
       <div class="grid">
         <label class="field">Modelo del planificador
-          <select v-model="model"><option v-for="m in cfg.plan_models" :key="m" :value="m">{{ m }}</option></select>
+          <select v-model="model"><option v-for="m in cfg.plan_models" :key="m" :value="m" :disabled="!cfg.plan_models_available.includes(m)">{{ m }}{{ cfg.plan_models_available.includes(m) ? '' : ' (sin runner)' }}</option></select>
         </label>
         <label class="field">Modo de ronda
           <select v-model="roundMode">
@@ -86,7 +87,7 @@ async function submit() {
           <input v-model.number="maxRounds" type="number" min="1" max="50" />
         </label>
         <label class="field">Modelo del revisor (Codex)
-          <select v-model="reviewModel"><option v-for="m in cfg.review_models" :key="m" :value="m">{{ modelLabel(m) }}</option></select>
+          <select v-model="reviewModel"><option v-for="m in cfg.review_models" :key="m" :value="m" :disabled="!cfg.review_models_available.includes(m)">{{ modelLabel(m) }}{{ cfg.review_models_available.includes(m) ? '' : ' (sin runner)' }}</option></select>
         </label>
       </div>
     </div>

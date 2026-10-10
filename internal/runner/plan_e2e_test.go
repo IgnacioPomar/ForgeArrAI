@@ -66,9 +66,11 @@ func startPlanning(t *testing.T) *planEnv {
 	workdir := t.TempDir()
 	w := runner.NewWorker(runner.Config{
 		RunnerID: "runner-plan", Workdir: workdir, ClaudeBin: claude, CodexBin: codex, PollInterval: 20 * time.Millisecond,
+		Agents: []contracts.AgentInfo{{CLI: "claude", Models: []string{"claude-opus-5-5"}}, {CLI: "codex"}},
 	}, api.WithToken("secret-runner"), slog.New(slog.DiscardHandler))
 	require.Contains(t, w.Capabilities(), contracts.CapabilityPlanClaude)
 	require.Contains(t, w.Capabilities(), contracts.CapabilityReviewCodex)
+	require.Contains(t, w.Capabilities(), "plan:claude/claude-opus-5-5")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

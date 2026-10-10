@@ -202,6 +202,8 @@ export interface PlanningConfig {
   plan_models: string[]
   default_model: string
   review_models: string[]
+  plan_models_available: string[]
+  review_models_available: string[]
   default_review_model: string
   default_max_rounds: number
   default_round_mode: RoundMode

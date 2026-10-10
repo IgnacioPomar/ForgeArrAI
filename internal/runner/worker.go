@@ -61,10 +61,12 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool}
 		if _, err := exec.LookPath(cfg.ClaudeBin); err == nil {
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityPlanClaude)
+			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)
 		}
 		if cfg.CodexBin != "" {
 			if _, err := exec.LookPath(cfg.CodexBin); err == nil {
 				cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityReviewCodex)
+				cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityReviewCodex, cfg.Agents, "codex")...)
 			}
 		}
 	}
@@ -319,4 +321,20 @@ func sleep(ctx context.Context, d time.Duration) {
 	case <-ctx.Done():
 	case <-time.After(d):
 	}
+}
+
+// modelCapabilities expands base into one capability per model the agent cli
+// offers, so the server only hands a worker the models it can run. An agent
+// without models offers its CLI default, which is the base capability itself.
+func modelCapabilities(base string, agents []contracts.AgentInfo, cli string) []string {
+	var out []string
+	for _, a := range agents {
+		if a.CLI != cli {
+			continue
+		}
+		for _, m := range a.Models {
+			out = append(out, contracts.ModelCapability(base, m))
+		}
+	}
+	return out
 }

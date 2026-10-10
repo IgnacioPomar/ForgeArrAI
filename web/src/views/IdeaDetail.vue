@@ -66,11 +66,11 @@ const approved = computed(() => idea.value?.status === 'APPROVED')
 const cancelled = computed(() => idea.value?.status === 'CANCELLED')
 const canCancelIdea = computed(() => !!idea.value && !active.value && !approved.value && !cancelled.value)
 const canDelete = computed(() => !!idea.value && !active.value && (idea.value.status === 'DRAFT' || cancelled.value))
-const canRound = computed(() => !!idea.value && !active.value && !approved.value && nextRound.value <= idea.value.max_rounds)
+const canRound = computed(() => !!idea.value && !active.value && !approved.value && nextRound.value <= idea.value.max_rounds && cfg.plan_models_available.includes(roundModel.value))
 const canForce = computed(() => !!latest.value && !active.value && !approved.value && latest.value.status === 'needs_answers' && !latest.value.forced_ready)
 const isReady = computed(() => !!latest.value && (latest.value.status === 'plan_ready' || latest.value.forced_ready))
 const canApprove = computed(() => isReady.value && !active.value && !approved.value)
-const canReview = computed(() => !!latest.value && !active.value && !approved.value)
+const canReview = computed(() => !!latest.value && !active.value && !approved.value && cfg.review_models_available.includes(reviewModel.value))
 
 async function act(fn: () => Promise<unknown>) {
   actionError.value = ''
@@ -188,7 +188,7 @@ const saveSettings = () => act(async () => {
             {{ latest ? `Ejecutar ronda ${nextRound}` : 'Planificar (ronda 1)' }}
           </button>
           <select v-model="roundModel" :disabled="!canRound" title="Modelo para esta ronda">
-            <option v-for="m in cfg.plan_models" :key="m" :value="m">{{ m }}</option>
+            <option v-for="m in cfg.plan_models" :key="m" :value="m" :disabled="!cfg.plan_models_available.includes(m)">{{ m }}{{ cfg.plan_models_available.includes(m) ? '' : ' (sin runner)' }}</option>
           </select>
           <select v-model="roundMode" :disabled="!canRound" title="Modo de esta ronda">
             <option value="resume">resume</option>
@@ -198,7 +198,7 @@ const saveSettings = () => act(async () => {
         <div class="row action">
           <button :disabled="!canReview || acting" @click="review">Revisión adversaria (Codex) de v{{ latest?.version ?? '—' }}</button>
           <select v-model="reviewModel" :disabled="!canReview" title="Modelo del revisor">
-            <option v-for="m in cfg.review_models" :key="m" :value="m">{{ modelLabel(m) }}</option>
+            <option v-for="m in cfg.review_models" :key="m" :value="m" :disabled="!cfg.review_models_available.includes(m)">{{ modelLabel(m) }}{{ cfg.review_models_available.includes(m) ? '' : ' (sin runner)' }}</option>
           </select>
         </div>
         <button v-if="canForce" :disabled="acting" @click="forceReady">Dar por bueno v{{ latest!.version }}</button>

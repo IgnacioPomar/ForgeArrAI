@@ -24,6 +24,9 @@ export const useSession = defineStore('session', () => {
     if (needsLogin.value) return
     try {
       runners.value = await api.runners()
+      // Which models can run changes with the runners; patch in place so the
+      // views holding config keep reacting.
+      if (config.value) Object.assign(config.value, await api.config())
     } catch {
       // shown as "no runners"
     }
