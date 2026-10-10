@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -9,11 +9,12 @@ import type { IdeaSummary } from '../types'
 const router = useRouter()
 const ideas = ref<IdeaSummary[] | null>(null)
 const error = ref('')
+const showCancelled = ref(false)
 let timer: number | undefined
 
 async function load() {
   try {
-    ideas.value = await api.ideas()
+    ideas.value = await api.ideas(showCancelled.value)
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
@@ -24,11 +25,13 @@ onMounted(() => {
   timer = window.setInterval(load, 5000)
 })
 onUnmounted(() => window.clearInterval(timer))
+watch(showCancelled, load)
 </script>
 
 <template>
   <div class="row spread" style="margin-bottom: 16px">
     <h1>Ideas</h1>
+    <label class="small muted"><input v-model="showCancelled" type="checkbox" /> Mostrar canceladas</label>
     <router-link to="/ideas/new" class="button primary">Nueva idea</router-link>
   </div>
   <div v-if="error" class="alert bad">{{ error }}</div>

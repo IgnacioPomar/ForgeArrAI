@@ -416,3 +416,64 @@ func TestRunnerAgentsRoundTrip(t *testing.T) {
 	assert.Empty(t, byID["r2"].Agents)
 	assert.NotNil(t, byID["r2"].Agents, "serialised as [] not null")
 }
+
+func TestCancelIdea(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+
+	// An active run must be cancelled first.
+	run, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	_, err = e.svc.CancelIdea(e.ctx, idea.ID)
+	assert.ErrorIs(t, err, planning.ErrConflict)
+	require.NoError(t, e.svc.CancelRun(e.ctx, run.ID))
+
+	view, err := e.svc.CancelIdea(e.ctx, idea.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.IdeaCancelled, view.Status)
+
+	// A cancelled idea is read-only.
+	_, err = e.svc.CancelIdea(e.ctx, idea.ID)
+	assert.ErrorIs(t, err, planning.ErrConflict)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	assert.ErrorIs(t, err, planning.ErrConflict)
+	_, err = e.svc.AddVersion(e.ctx, idea.ID, contracts.NewIdeaVersionRequest{Body: "other"})
+	assert.ErrorIs(t, err, planning.ErrConflict)
+	title := "renamed"
+	_, err = e.svc.UpdateIdea(e.ctx, idea.ID, contracts.UpdateIdeaRequest{Title: &title})
+	assert.ErrorIs(t, err, planning.ErrConflict)
+	_, err = e.svc.CancelIdea(e.ctx, "I-missing")
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+}
+
+func TestDeleteIdea(t *testing.T) {
+	e := setup(t)
+
+	// DRAFT with a cancelled run: everything goes.
+	draft := e.idea(5)
+	run, err := e.svc.StartRound(e.ctx, draft.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	assert.ErrorIs(t, e.svc.DeleteIdea(e.ctx, draft.ID), planning.ErrConflict, "active run")
+	require.NoError(t, e.svc.CancelRun(e.ctx, run.ID))
+	require.NoError(t, e.svc.DeleteIdea(e.ctx, draft.ID))
+	_, err = e.svc.GetIdea(e.ctx, draft.ID)
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+	assert.ErrorIs(t, e.svc.DeleteIdea(e.ctx, draft.ID), planning.ErrNotFound)
+
+	// An idea with plans, questions and a review is only deletable once
+	// cancelled.
+	idea := e.idea(5)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	e.publish(lease, planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion))
+	assert.ErrorIs(t, e.svc.DeleteIdea(e.ctx, idea.ID), planning.ErrConflict, "AWAITING_ANSWERS")
+	_, err = e.svc.CancelIdea(e.ctx, idea.ID)
+	require.NoError(t, err)
+	require.NoError(t, e.svc.DeleteIdea(e.ctx, idea.ID))
+	_, err = e.svc.GetIdea(e.ctx, idea.ID)
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+	list, err := e.svc.ListIdeas(e.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, list)
+}

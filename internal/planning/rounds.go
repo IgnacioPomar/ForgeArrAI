@@ -29,6 +29,17 @@ func latestPlan(ctx context.Context, q *db.Queries, ideaID string) (*db.GetPlanV
 	return &row, nil
 }
 
+// checkOpen rejects changes to an idea that reached a terminal status.
+func checkOpen(idea db.Idea) error {
+	switch idea.Status {
+	case contracts.IdeaApproved:
+		return conflictf("the idea is approved")
+	case contracts.IdeaCancelled:
+		return conflictf("the idea is cancelled")
+	}
+	return nil
+}
+
 func checkNoActiveRun(ctx context.Context, q *db.Queries, ideaID string) error {
 	n, err := q.CountActiveRunsByIdea(ctx, ideaID)
 	if err != nil {
@@ -79,8 +90,8 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 		if err != nil {
 			return err
 		}
-		if idea.Status == contracts.IdeaApproved {
-			return conflictf("the idea is approved")
+		if err := checkOpen(idea); err != nil {
+			return err
 		}
 		if err := checkNoActiveRun(ctx, q, ideaID); err != nil {
 			return err
@@ -277,8 +288,8 @@ func (s *Service) SubmitAnswers(ctx context.Context, ideaID string, req contract
 		if err != nil {
 			return err
 		}
-		if idea.Status == contracts.IdeaApproved {
-			return conflictf("the idea is approved")
+		if err := checkOpen(idea); err != nil {
+			return err
 		}
 		if idea.Status == contracts.IdeaPlanning {
 			return conflictf("a planner round is running")
@@ -339,7 +350,7 @@ func (s *Service) ForceReady(ctx context.Context, ideaID string, version int) er
 		if err != nil {
 			return err
 		}
-		if idea.Status == contracts.IdeaApproved || idea.Status == contracts.IdeaPlanning {
+		if idea.Status == contracts.IdeaApproved || idea.Status == contracts.IdeaCancelled || idea.Status == contracts.IdeaPlanning {
 			return conflictf("the idea is %s", idea.Status)
 		}
 		prev, err := latestPlan(ctx, q, ideaID)
@@ -370,6 +381,9 @@ func (s *Service) Approve(ctx context.Context, ideaID string, version int) error
 		idea, err := lockIdea(ctx, q, ideaID)
 		if err != nil {
 			return err
+		}
+		if idea.Status == contracts.IdeaCancelled {
+			return conflictf("the idea is cancelled")
 		}
 		if idea.Status == contracts.IdeaApproved {
 			return conflictf("the idea is already approved (plan v%d)", deref(idea.ApprovedPlanVersion))
@@ -418,8 +432,8 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 		if err != nil {
 			return err
 		}
-		if idea.Status == contracts.IdeaApproved {
-			return conflictf("the idea is approved")
+		if err := checkOpen(idea); err != nil {
+			return err
 		}
 		if err := checkNoActiveRun(ctx, q, ideaID); err != nil {
 			return err
@@ -499,8 +513,8 @@ func (s *Service) TriageFinding(ctx context.Context, findingID string, req contr
 		if err != nil {
 			return err
 		}
-		if idea.Status == contracts.IdeaApproved {
-			return conflictf("the idea is approved")
+		if err := checkOpen(idea); err != nil {
+			return err
 		}
 		now := s.now()
 		return q.TriageFinding(ctx, db.TriageFindingParams{ID: findingID, Triage: req.Decision, TriageNote: strings.TrimSpace(req.Note), TriagedAt: &now})

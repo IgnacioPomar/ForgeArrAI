@@ -226,6 +226,9 @@ func (s *Service) UpdateIdea(ctx context.Context, id string, req contracts.Updat
 		if err != nil {
 			return err
 		}
+		if idea.Status == contracts.IdeaCancelled {
+			return conflictf("the idea is cancelled")
+		}
 		if idea.Status == contracts.IdeaApproved && (req.Model != nil || req.RoundMode != nil || req.MaxRounds != nil) {
 			return conflictf("the idea is approved")
 		}
@@ -287,8 +290,8 @@ func (s *Service) AddVersion(ctx context.Context, id string, req contracts.NewId
 		if err != nil {
 			return err
 		}
-		if idea.Status == contracts.IdeaApproved {
-			return conflictf("the idea is approved")
+		if err := checkOpen(idea); err != nil {
+			return err
 		}
 		current, err := q.GetIdeaVersion(ctx, db.GetIdeaVersionParams{IdeaID: id, Version: idea.CurrentVersion})
 		if err != nil {
@@ -310,6 +313,69 @@ func (s *Service) AddVersion(ctx context.Context, id string, req contracts.NewId
 		return contracts.IdeaView{}, err
 	}
 	return s.GetIdea(ctx, id)
+}
+
+// CancelIdea drops an idea that is not going to be pursued. The history is
+// kept; the idea becomes read-only. An active run must be cancelled first.
+func (s *Service) CancelIdea(ctx context.Context, id string) (contracts.IdeaView, error) {
+	err := s.tx(ctx, func(q *db.Queries) error {
+		idea, err := lockIdea(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if err := checkOpen(idea); err != nil {
+			return err
+		}
+		if err := checkNoActiveRun(ctx, q, id); err != nil {
+			return err
+		}
+		p := ideaParams(idea)
+		p.Status, p.StatusReason, p.UpdatedAt = contracts.IdeaCancelled, "", s.now()
+		return q.UpdateIdea(ctx, p)
+	})
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
+	return s.GetIdea(ctx, id)
+}
+
+// DeleteIdea removes a DRAFT or CANCELLED idea with everything it owns.
+func (s *Service) DeleteIdea(ctx context.Context, id string) error {
+	return s.tx(ctx, func(q *db.Queries) error {
+		idea, err := lockIdea(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if idea.Status != contracts.IdeaDraft && idea.Status != contracts.IdeaCancelled {
+			return conflictf("only DRAFT or CANCELLED ideas can be deleted (the idea is %s)", idea.Status)
+		}
+		if err := checkNoActiveRun(ctx, q, id); err != nil {
+			return err
+		}
+		items, err := q.ListWorkItemIDsByIdea(ctx, id)
+		if err != nil {
+			return err
+		}
+		steps := []func() error{
+			func() error { return q.DeleteFindingsByIdea(ctx, id) },
+			func() error { return q.DeleteReviewsByIdea(ctx, id) },
+			func() error { return q.DeleteAnswersByIdea(ctx, id) },
+			func() error { return q.DeleteQuestionsByIdea(ctx, id) },
+			func() error { return q.DeletePlanVersionsByIdea(ctx, id) },
+			func() error { return q.DeleteRunEventsByIdea(ctx, id) },
+			func() error { return q.DeleteRunsByIdea(ctx, id) },
+			func() error { return q.DeleteWorkResults(ctx, items) },
+			func() error { return q.DeleteWorkItems(ctx, items) },
+			func() error { return q.DeleteIdeaVersionsByIdea(ctx, id) },
+			func() error { return q.DeleteIdea(ctx, id) },
+		}
+		for _, step := range steps {
+			if err := step(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // ListIdeas returns every idea, most recently updated first.

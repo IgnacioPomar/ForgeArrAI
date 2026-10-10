@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,8 @@ type PlanningService interface {
 	ListIdeas(ctx context.Context) ([]contracts.IdeaSummary, error)
 	GetIdea(ctx context.Context, id string) (contracts.IdeaView, error)
 	UpdateIdea(ctx context.Context, id string, req contracts.UpdateIdeaRequest) (contracts.IdeaView, error)
+	CancelIdea(ctx context.Context, id string) (contracts.IdeaView, error)
+	DeleteIdea(ctx context.Context, id string) error
 	AddVersion(ctx context.Context, id string, req contracts.NewIdeaVersionRequest) (contracts.IdeaView, error)
 	StartRound(ctx context.Context, id, requestKey string, req contracts.StartRoundRequest) (contracts.RunSummary, error)
 	SubmitAnswers(ctx context.Context, id string, req contracts.AnswersRequest) error
@@ -73,6 +76,9 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /api/v1/ideas", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		ideas, err := a.deps.Planning.ListIdeas(r.Context())
+		if err == nil && r.URL.Query().Get("include_cancelled") != "true" {
+			ideas = slices.DeleteFunc(ideas, func(i contracts.IdeaSummary) bool { return i.Status == contracts.IdeaCancelled })
+		}
 		if err == nil {
 			writeJSON(w, http.StatusOK, ideas)
 		}
@@ -95,6 +101,20 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 			writeJSON(w, http.StatusOK, view)
 		}
 		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		view, err := a.deps.Planning.CancelIdea(r.Context(), r.PathValue("id"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, view)
+		}
+		return err
+	}))
+	mux.HandleFunc("DELETE /api/v1/ideas/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		if err := a.deps.Planning.DeleteIdea(r.Context(), r.PathValue("id")); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
 	}))
 	mux.HandleFunc("POST /api/v1/ideas/{id}/versions", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.NewIdeaVersionRequest

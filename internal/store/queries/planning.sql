@@ -151,3 +151,40 @@ RETURNING *;
 -- untriaged, or sent to the planner (the plan must be revised).
 SELECT count(*) FROM findings f JOIN reviews v ON v.id = f.review_id
 WHERE v.idea_id = @idea_id AND v.plan_version = @plan_version AND f.triage IN ('pending', 'sent_to_planner');
+
+-- Deleting an idea: children first (no ON DELETE CASCADE in the schema).
+-- name: ListWorkItemIDsByIdea :many
+SELECT work_item_id FROM runs WHERE idea_id = @idea_id;
+
+-- name: DeleteFindingsByIdea :exec
+DELETE FROM findings WHERE idea_id = @idea_id;
+
+-- name: DeleteReviewsByIdea :exec
+DELETE FROM reviews WHERE idea_id = @idea_id;
+
+-- name: DeleteAnswersByIdea :exec
+DELETE FROM answers WHERE idea_id = @idea_id;
+
+-- name: DeleteQuestionsByIdea :exec
+DELETE FROM questions WHERE idea_id = @idea_id;
+
+-- name: DeletePlanVersionsByIdea :exec
+DELETE FROM plan_versions WHERE idea_id = @idea_id;
+
+-- name: DeleteRunEventsByIdea :exec
+DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE idea_id = @idea_id);
+
+-- name: DeleteRunsByIdea :exec
+DELETE FROM runs WHERE idea_id = @idea_id;
+
+-- name: DeleteWorkResults :exec
+DELETE FROM work_results WHERE work_item_id = ANY(@ids::text[]);
+
+-- name: DeleteWorkItems :exec
+DELETE FROM work_items WHERE id = ANY(@ids::text[]);
+
+-- name: DeleteIdeaVersionsByIdea :exec
+DELETE FROM idea_versions WHERE idea_id = @idea_id;
+
+-- name: DeleteIdea :exec
+DELETE FROM ideas WHERE id = @id;

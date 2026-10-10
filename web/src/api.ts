@@ -83,7 +83,7 @@ export const api = {
   idempotencyKey: () => request<{ key: string }>('GET', '/api/v1/idempotency-key').then((r) => r.key),
   config: () => request<PlanningConfig>('GET', '/api/v1/config'),
   runners: () => request<RunnerView[]>('GET', '/api/v1/runners'),
-  ideas: () => request<IdeaSummary[]>('GET', '/api/v1/ideas'),
+  ideas: (includeCancelled = false) => request<IdeaSummary[]>('GET', `/api/v1/ideas${includeCancelled ? '?include_cancelled=true' : ''}`),
   idea: (id: string) => request<IdeaView>('GET', `/api/v1/ideas/${id}`),
   createIdea: (req: {
     title: string
@@ -111,4 +111,6 @@ export const api = {
   run: (id: string) => request<RunDetail>('GET', `/api/v1/runs/${id}`),
   runEvents: (id: string, after: number, limit = 500) => request<RunEventsPage>('GET', `/api/v1/runs/${id}/events?after=${after}&limit=${limit}`),
   cancelRun: (id: string) => request<void>('POST', `/api/v1/runs/${id}/cancel`),
+  cancelIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/cancel`),
+  deleteIdea: (id: string) => request<void>('DELETE', `/api/v1/ideas/${id}`),
 }

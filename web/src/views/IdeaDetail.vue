@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import IdeaTab from '../components/IdeaTab.vue'
@@ -13,6 +14,7 @@ import { useSession } from '../stores/session'
 import type { IdeaView, RoundMode } from '../types'
 
 const props = defineProps<{ id: string }>()
+const router = useRouter()
 const roundKey = useIdempotencyKey()
 const reviewKey = useIdempotencyKey()
 const session = useSession()
@@ -61,6 +63,9 @@ const active = computed(() => idea.value?.active_run)
 const openQuestions = computed(() => idea.value?.questions.filter((q) => q.status === 'open').length ?? 0)
 const pendingFindings = computed(() => idea.value?.reviews.flatMap((r) => r.findings).filter((f) => f.triage === 'pending').length ?? 0)
 const approved = computed(() => idea.value?.status === 'APPROVED')
+const cancelled = computed(() => idea.value?.status === 'CANCELLED')
+const canCancelIdea = computed(() => !!idea.value && !active.value && !approved.value && !cancelled.value)
+const canDelete = computed(() => !!idea.value && !active.value && (idea.value.status === 'DRAFT' || cancelled.value))
 const canRound = computed(() => !!idea.value && !active.value && !approved.value && nextRound.value <= idea.value.max_rounds)
 const canForce = computed(() => !!latest.value && !active.value && !approved.value && latest.value.status === 'needs_answers' && !latest.value.forced_ready)
 const isReady = computed(() => !!latest.value && (latest.value.status === 'plan_ready' || latest.value.forced_ready))
@@ -94,6 +99,17 @@ const review = () => act(async () => {
   tab.value = 'reviews'
 })
 const cancel = () => act(() => api.cancelRun(active.value!.id))
+const cancelIdea = () => {
+  if (confirm('¿Cancelar esta idea? Quedará en solo lectura.')) act(() => api.cancelIdea(props.id))
+}
+const deleteIdea = () => {
+  if (!confirm('¿Borrar esta idea y todo su historial? No se puede deshacer.')) return
+  act(async () => {
+    await api.deleteIdea(props.id)
+    window.clearTimeout(timer)
+    router.push('/')
+  })
+}
 
 function openSettings() {
   const v = idea.value!
@@ -165,7 +181,7 @@ const saveSettings = () => act(async () => {
       <button class="danger" :disabled="acting || active.cancel_requested" @click="cancel">Cancelar</button>
     </div>
 
-    <div v-if="!approved" class="card actions" style="margin-top: 12px">
+    <div v-if="!approved && !cancelled" class="card actions" style="margin-top: 12px">
       <div class="row">
         <div class="row action">
           <button class="primary" :disabled="!canRound || acting" @click="startRound">
@@ -187,9 +203,15 @@ const saveSettings = () => act(async () => {
         </div>
         <button v-if="canForce" :disabled="acting" @click="forceReady">Dar por bueno v{{ latest!.version }}</button>
         <button v-if="isReady" class="primary" :disabled="!canApprove || acting" @click="approve">Aprobar v{{ latest!.version }}</button>
+        <button v-if="canCancelIdea" class="danger" :disabled="acting" @click="cancelIdea">Cancelar idea</button>
+        <button v-if="canDelete" class="danger" :disabled="acting" @click="deleteIdea">Borrar</button>
       </div>
       <p v-if="!canRound && !active && latest && nextRound > idea.max_rounds" class="small muted">Límite de rondas alcanzado: da el plan por bueno o sube el límite en Ajustes.</p>
       <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
+    </div>
+    <div v-else-if="cancelled" class="alert warn row spread" style="margin-top: 12px">
+      <span>Idea cancelada: está en solo lectura.</span>
+      <button v-if="canDelete" class="danger" :disabled="acting" @click="deleteIdea">Borrar</button>
     </div>
     <div v-else class="alert ok" style="margin-top: 12px">Plan v{{ idea.approved_plan_version }} aprobado {{ since(idea.approved_at) }}.</div>
 

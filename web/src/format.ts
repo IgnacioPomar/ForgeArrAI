@@ -37,6 +37,7 @@ export const ideaStatusLabel: Record<string, string> = {
   ROUND_LIMIT: 'Límite de rondas',
   FAILED: 'Fallo técnico',
   APPROVED: 'Aprobado',
+  CANCELLED: 'Cancelada',
 }
 
 export const runStatusLabel: Record<string, string> = {

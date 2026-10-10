@@ -8,6 +8,7 @@ export type IdeaStatus =
   | 'ROUND_LIMIT'
   | 'FAILED'
   | 'APPROVED'
+  | 'CANCELLED'
 
 export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type QuestionStatus = 'open' | 'answered' | 'assumed' | 'obsolete'

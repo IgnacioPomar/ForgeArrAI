@@ -41,6 +41,105 @@ func (q *Queries) CountBlockingFindings(ctx context.Context, arg CountBlockingFi
 	return count, err
 }
 
+const deleteAnswersByIdea = `-- name: DeleteAnswersByIdea :exec
+DELETE FROM answers WHERE idea_id = $1
+`
+
+func (q *Queries) DeleteAnswersByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deleteAnswersByIdea, ideaID)
+	return err
+}
+
+const deleteFindingsByIdea = `-- name: DeleteFindingsByIdea :exec
+DELETE FROM findings WHERE idea_id = $1
+`
+
+func (q *Queries) DeleteFindingsByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deleteFindingsByIdea, ideaID)
+	return err
+}
+
+const deleteIdea = `-- name: DeleteIdea :exec
+DELETE FROM ideas WHERE id = $1
+`
+
+func (q *Queries) DeleteIdea(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, deleteIdea, id)
+	return err
+}
+
+const deleteIdeaVersionsByIdea = `-- name: DeleteIdeaVersionsByIdea :exec
+DELETE FROM idea_versions WHERE idea_id = $1
+`
+
+func (q *Queries) DeleteIdeaVersionsByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deleteIdeaVersionsByIdea, ideaID)
+	return err
+}
+
+const deletePlanVersionsByIdea = `-- name: DeletePlanVersionsByIdea :exec
+DELETE FROM plan_versions WHERE idea_id = $1
+`
+
+func (q *Queries) DeletePlanVersionsByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deletePlanVersionsByIdea, ideaID)
+	return err
+}
+
+const deleteQuestionsByIdea = `-- name: DeleteQuestionsByIdea :exec
+DELETE FROM questions WHERE idea_id = $1
+`
+
+func (q *Queries) DeleteQuestionsByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deleteQuestionsByIdea, ideaID)
+	return err
+}
+
+const deleteReviewsByIdea = `-- name: DeleteReviewsByIdea :exec
+DELETE FROM reviews WHERE idea_id = $1
+`
+
+func (q *Queries) DeleteReviewsByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deleteReviewsByIdea, ideaID)
+	return err
+}
+
+const deleteRunEventsByIdea = `-- name: DeleteRunEventsByIdea :exec
+DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE idea_id = $1)
+`
+
+func (q *Queries) DeleteRunEventsByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deleteRunEventsByIdea, ideaID)
+	return err
+}
+
+const deleteRunsByIdea = `-- name: DeleteRunsByIdea :exec
+DELETE FROM runs WHERE idea_id = $1
+`
+
+func (q *Queries) DeleteRunsByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deleteRunsByIdea, ideaID)
+	return err
+}
+
+const deleteWorkItems = `-- name: DeleteWorkItems :exec
+DELETE FROM work_items WHERE id = ANY($1::text[])
+`
+
+func (q *Queries) DeleteWorkItems(ctx context.Context, ids []string) error {
+	_, err := q.db.Exec(ctx, deleteWorkItems, ids)
+	return err
+}
+
+const deleteWorkResults = `-- name: DeleteWorkResults :exec
+DELETE FROM work_results WHERE work_item_id = ANY($1::text[])
+`
+
+func (q *Queries) DeleteWorkResults(ctx context.Context, ids []string) error {
+	_, err := q.db.Exec(ctx, deleteWorkResults, ids)
+	return err
+}
+
 const finishRun = `-- name: FinishRun :exec
 UPDATE runs SET status = $1, session_id = $2, mode_used = $3, fallback = $4,
     base_commit = $5, branch_head = $6, cost_usd = $7, duration_ms = $8,
@@ -1199,6 +1298,31 @@ func (q *Queries) ListRunsByIdea(ctx context.Context, ideaID string) ([]Run, err
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkItemIDsByIdea = `-- name: ListWorkItemIDsByIdea :many
+SELECT work_item_id FROM runs WHERE idea_id = $1
+`
+
+// Deleting an idea: children first (no ON DELETE CASCADE in the schema).
+func (q *Queries) ListWorkItemIDsByIdea(ctx context.Context, ideaID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listWorkItemIDsByIdea, ideaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var work_item_id string
+		if err := rows.Scan(&work_item_id); err != nil {
+			return nil, err
+		}
+		items = append(items, work_item_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -15,6 +15,7 @@ const (
 	IdeaRoundLimit      = "ROUND_LIMIT" // needs_answers at the round limit
 	IdeaFailed          = "FAILED"      // the last planner round failed
 	IdeaApproved        = "APPROVED"
+	IdeaCancelled       = "CANCELLED" // dropped by the user; terminal
 )
 
 // Run statuses.
