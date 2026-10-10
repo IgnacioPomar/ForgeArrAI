@@ -76,7 +76,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction) (
 	w.hub.Line(PanelAgent, "")
 	w.hub.Line(PanelAgent, fmt.Sprintf("━━ %s · ronda %d · sesión %s", verb, action.Round, short(spec.SessionID)))
 
-	sessionID, err := w.runClaude(ctx, dir, spec.SessionID, resume, prompt, handoffPath, logFile)
+	sessionID, err := w.runClaude(ctx, dir, spec.SessionID, spec.Model, resume, prompt, handoffPath, logFile)
 	if err != nil {
 		if ctx.Err() != nil {
 			return contracts.AgentOutput{}, ctx.Err()
@@ -118,12 +118,15 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction) (
 
 // runClaude runs Claude Code headless in dir and streams its progress to the
 // agent panel. It returns the session id reported by the CLI.
-func (w *Worker) runClaude(ctx context.Context, dir, sessionID string, resume bool, prompt, handoffPath string, log *os.File) (string, error) {
+func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model string, resume bool, prompt, handoffPath string, log *os.File) (string, error) {
 	args := []string{"-p", prompt, "--output-format", "stream-json", "--verbose"}
 	if resume {
 		args = append(args, "--resume", sessionID)
 	} else {
 		args = append(args, "--session-id", sessionID)
+	}
+	if model != "" {
+		args = append(args, "--model", model)
 	}
 	args = append(args, w.cfg.ClaudeArgs...)
 
