@@ -202,6 +202,9 @@ func detectAgents(ctx context.Context, log *slog.Logger, specs map[string]agentS
 			log.Warn("cli version unknown", "name", name, "path", spec.bin)
 		}
 		agents = append(agents, contracts.AgentInfo{CLI: name, Version: version, Models: spec.models})
+		if name == "claude" && len(spec.models) == 0 {
+			log.Warn("claude has no models: it cannot claim planner rounds (set --claude-models)")
+		}
 		models := spec.models
 		if len(models) == 0 {
 			models = []string{"(CLI default)"}
