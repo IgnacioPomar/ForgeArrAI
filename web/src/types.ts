@@ -140,6 +140,8 @@ export interface IdeaView extends IdeaSummary {
   current_version: number
   approved_plan_version?: number
   approved_at?: string
+  execution_task_id?: string
+  execution_model?: string
   versions: IdeaVersion[]
   plans: PlanVersion[]
   questions: Question[]
@@ -198,12 +200,29 @@ export interface RunEventsPage {
   done: boolean
 }
 
+export interface TaskView {
+  id: string
+  idea_id?: string
+  model?: string
+  status: string
+  blocked_reason?: string
+  repo_path: string
+  branch: string
+  base_ref: string
+  round: number
+  max_corrections: number
+  last_commit?: string
+  created_at: string
+  updated_at: string
+}
+
 export interface PlanningConfig {
   plan_models: string[]
   default_model: string
   review_models: string[]
   plan_models_available: string[]
   review_models_available: string[]
+  implement_models_available: string[]
   default_review_model: string
   default_max_rounds: number
   default_round_mode: RoundMode

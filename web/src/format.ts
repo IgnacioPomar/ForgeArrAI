@@ -38,6 +38,14 @@ export const ideaStatusLabel: Record<string, string> = {
   FAILED: 'Fallo técnico',
   APPROVED: 'Aprobado',
   CANCELLED: 'Cancelada',
+  IMPLEMENTING: 'Implementando',
+  TESTING: 'Probando',
+  CORRECTING: 'Corrigiendo',
+  TESTS_GREEN: 'Tests en verde',
+  DELIVERED: 'Entregado',
+  BLOCKED_CORRECTION_LIMIT: 'Bloqueada: límite de correcciones',
+  BLOCKED_EXECUTION_ERROR: 'Bloqueada: error de ejecución',
+  BLOCKED_FAILURE: 'Bloqueada: fallo',
 }
 
 export const runStatusLabel: Record<string, string> = {
