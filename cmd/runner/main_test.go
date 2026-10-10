@@ -1,6 +1,12 @@
 package main
 
 import (
+	"context"
+	"io"
+	"log/slog"
+	"reflect"
+
+	"dor/pkg/contracts"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,5 +47,24 @@ func TestFindCLI(t *testing.T) {
 	}
 	if p, src := findCLI("claude", old, rel, glob); p != old || src != "flag" {
 		t.Fatalf("got %q (%s), want flag %q", p, src, old)
+	}
+}
+
+func TestDetectAgents(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho '9.9.9 (Fake)'\necho extra\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	got := detectAgents(context.Background(), log, map[string]agentSpec{
+		"claude": {bin: bin, models: []string{"m1"}},
+		"codex":  {},
+	})
+	want := []contracts.AgentInfo{{CLI: "claude", Version: "9.9.9 (Fake)", Models: []string{"m1"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if got := splitList(" a, b ,,c"); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
+		t.Fatalf("splitList: %v", got)
 	}
 }

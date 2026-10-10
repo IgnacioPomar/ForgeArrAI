@@ -20,6 +20,8 @@ type Runner struct {
 	token   string
 	// Capabilities are announced on every next-action call.
 	Capabilities []string
+	// Agents describe the detected CLIs; announced with the capabilities.
+	Agents []contracts.AgentInfo
 }
 
 // WithToken sets the bearer token sent on every call.
@@ -96,7 +98,7 @@ func (c *Runner) post(ctx context.Context, op, path string, in any, headers map[
 
 // NextAction requests work. A 204 response means no work is available yet.
 func (c *Runner) NextAction(ctx context.Context, runnerID string) (*contracts.RunnerAction, error) {
-	resp, err := c.post(ctx, "next-action", "/runner/v1/next-action", contracts.NextActionRequest{RunnerID: runnerID, Capabilities: c.Capabilities}, nil)
+	resp, err := c.post(ctx, "next-action", "/runner/v1/next-action", contracts.NextActionRequest{RunnerID: runnerID, Capabilities: c.Capabilities, Agents: c.Agents}, nil)
 	if err != nil {
 		return nil, err
 	}
