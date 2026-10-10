@@ -573,3 +573,25 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrConflict)
 }
+
+func TestExecuteNeedsRepoPath(t *testing.T) {
+	e := setup(t)
+	e.svc.SetTasks(circuit.New(e.queue, func() time.Time { return e.now }))
+	e.svc.RunnerSeen(e.ctx, "runner-1", append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, testCaps...), nil)
+	idea := e.idea(5) // created without repo_path
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	e.publish(lease, planOutput("s1", contracts.PlanReady))
+	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
+
+	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+	require.ErrorIs(t, err, planning.ErrInvalid)
+	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5", RepoPath: "relative"})
+	require.ErrorIs(t, err, planning.ErrInvalid)
+
+	task, err := e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5", RepoPath: "/home/me/proj"})
+	require.NoError(t, err)
+	assert.Equal(t, "/home/me/proj", task.RepoPath)
+	assert.Equal(t, "/home/me/proj", e.get(idea.ID).RepoPath, "the path is kept for later runs")
+}

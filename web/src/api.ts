@@ -105,7 +105,7 @@ export const api = {
     request<IdeaView>('POST', `/api/v1/ideas/${id}/answers`, { round, answers, start_next_round: startNextRound }, idem(key)),
   forceReady: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/force-ready`, { plan_version }),
   approve: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/approve`, { plan_version }),
-  execute: (id: string, model: string) => request<TaskView>('POST', `/api/v1/ideas/${id}/execute`, { model }),
+  execute: (id: string, model: string, repo_path?: string) => request<TaskView>('POST', `/api/v1/ideas/${id}/execute`, { model, repo_path }),
   task: (id: string) => request<TaskView>('GET', `/api/v1/tasks/${id}`),
   startReview: (id: string, key: string, plan_version: number, model?: string) =>
     request<RunSummary>('POST', `/api/v1/ideas/${id}/reviews`, { plan_version, model }, idem(key)),

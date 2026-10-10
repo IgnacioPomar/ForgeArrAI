@@ -3,6 +3,7 @@ package planning
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 
 	"dor/internal/circuit"
@@ -38,8 +39,15 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if idea.Status != contracts.IdeaApproved || idea.ApprovedPlanVersion == nil {
 			return conflictf("only an approved plan can be executed")
 		}
-		if idea.RepoPath == "" {
-			return invalidf("the idea has no repo_path: there is nothing to implement in")
+		repoPath := strings.TrimSpace(req.RepoPath)
+		if repoPath == "" {
+			repoPath = idea.RepoPath
+		}
+		if repoPath == "" {
+			return invalidf("repo_path is required: the idea has none")
+		}
+		if !filepath.IsAbs(repoPath) {
+			return invalidf("repo_path must be an absolute path on the runner")
 		}
 		model := req.Model
 		if model == "" {
@@ -72,7 +80,7 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 			baseRef = "HEAD"
 		}
 		task, err = s.tasks.Create(ctx, contracts.CreateTaskRequest{
-			RepoPath: idea.RepoPath,
+			RepoPath: repoPath,
 			BaseRef:  baseRef,
 			Spec:     plan.PlanMd,
 			Model:    model,
@@ -83,6 +91,11 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		}
 		if err != nil {
 			return err
+		}
+		if idea.RepoPath == "" {
+			if err := q.SetIdeaRepoPath(ctx, db.SetIdeaRepoPathParams{ID: ideaID, RepoPath: repoPath}); err != nil {
+				return err
+			}
 		}
 		return q.SetIdeaExecution(ctx, db.SetIdeaExecutionParams{ID: ideaID, ExecutionTaskID: task.ID, ExecutionModel: model, UpdatedAt: s.now()})
 	})
