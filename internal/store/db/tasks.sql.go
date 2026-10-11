@@ -65,20 +65,6 @@ func (q *Queries) SetIdeaExecution(ctx context.Context, arg SetIdeaExecutionPara
 	return err
 }
 
-const setIdeaRepoPath = `-- name: SetIdeaRepoPath :exec
-UPDATE ideas SET repo_path = $1 WHERE id = $2
-`
-
-type SetIdeaRepoPathParams struct {
-	RepoPath string
-	ID       string
-}
-
-func (q *Queries) SetIdeaRepoPath(ctx context.Context, arg SetIdeaRepoPathParams) error {
-	_, err := q.db.Exec(ctx, setIdeaRepoPath, arg.RepoPath, arg.ID)
-	return err
-}
-
 const upsertTask = `-- name: UpsertTask :exec
 INSERT INTO tasks (id, idea_id, req, view, executions, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)

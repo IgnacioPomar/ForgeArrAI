@@ -96,11 +96,10 @@ type StartReviewRequest struct {
 	Model       string `json:"model,omitempty"`
 }
 
-// Model is the agent model; RepoPath is the repository on the runner, needed
-// when the idea was created without one.
+// ExecuteRequest starts the implementation of the approved plan. Model is the
+// agent model; it must be one an online runner can run.
 type ExecuteRequest struct {
-	Model    string `json:"model"`
-	RepoPath string `json:"repo_path,omitempty"`
+	Model string `json:"model"`
 }
 
 type TriageRequest struct {

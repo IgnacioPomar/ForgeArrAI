@@ -29,7 +29,6 @@ const roundModel = ref('')
 const roundMode = ref<RoundMode | ''>('')
 const reviewModel = ref('')
 const execModel = ref('')
-const execRepo = ref('')
 const task = ref<TaskView | null>(null)
 const showSettings = ref(false)
 const settings = ref({ title: '', model: '', review_model: '', round_mode: 'resume' as RoundMode, max_rounds: 5 })
@@ -69,7 +68,7 @@ const active = computed(() => idea.value?.active_run)
 const openQuestions = computed(() => idea.value?.questions.filter((q) => q.status === 'open').length ?? 0)
 const pendingFindings = computed(() => idea.value?.reviews.flatMap((r) => r.findings).filter((f) => f.triage === 'pending').length ?? 0)
 const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING'].includes(task.value.status))
-const canExecute = computed(() => approved.value && !taskRunning.value && (!task.value || task.value.status.startsWith('BLOCKED')) && cfg.implement_models_available.includes(execModel.value) && (!!idea.value?.repo_path || execRepo.value.trim().startsWith('/')))
+const canExecute = computed(() => approved.value && !taskRunning.value && (!task.value || task.value.status.startsWith('BLOCKED')) && cfg.implement_models_available.includes(execModel.value))
 const approved = computed(() => idea.value?.status === 'APPROVED')
 const cancelled = computed(() => idea.value?.status === 'CANCELLED')
 const canCancelIdea = computed(() => !!idea.value && !active.value && !approved.value && !cancelled.value)
@@ -102,7 +101,7 @@ const approve = () => {
   if (confirm(`¿Aprobar la versión ${latest.value!.version} del plan? Después no se pueden lanzar más rondas.`)) act(() => api.approve(props.id, latest.value!.version))
 }
 const execute = () => {
-  if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value, execRepo.value.trim() || undefined))
+  if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value))
 }
 const review = () => act(async () => {
   await api.startReview(props.id, await reviewKey.ensure(), latest.value!.version, reviewModel.value)
@@ -231,9 +230,6 @@ const saveSettings = () => act(async () => {
         <select v-model="execModel" :disabled="taskRunning || (!!task && !task.status.startsWith('BLOCKED'))" title="Modelo del agente implementador">
           <option v-for="m in cfg.plan_models" :key="m" :value="m" :disabled="!cfg.implement_models_available.includes(m)">{{ modelLabel(m) }}{{ cfg.implement_models_available.includes(m) ? '' : ' (sin runner)' }}</option>
         </select>
-      </div>
-      <div v-if="!idea.repo_path" class="row small" style="margin-top: 8px">
-        <input v-model="execRepo" class="grow mono" placeholder="Ruta absoluta del repositorio en el runner, p. ej. /home/usuario/proyecto" />
       </div>
       <div v-if="task" class="row small" style="margin-top: 8px">
         <StatusBadge :status="task.status" />

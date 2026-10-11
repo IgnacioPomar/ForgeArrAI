@@ -10,6 +10,3 @@ SELECT * FROM tasks ORDER BY created_at, id;
 -- name: SetIdeaExecution :exec
 UPDATE ideas SET execution_task_id = @execution_task_id, execution_model = @execution_model, updated_at = @updated_at
 WHERE id = @id;
-
--- name: SetIdeaRepoPath :exec
-UPDATE ideas SET repo_path = @repo_path WHERE id = @id;
