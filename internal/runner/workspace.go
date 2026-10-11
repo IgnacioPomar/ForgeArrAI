@@ -27,12 +27,21 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 // ensureWorktree returns the task worktree, creating it on the task branch
 // from BaseRef the first time. A runner restart reuses the existing one.
 func ensureWorktree(ctx context.Context, workdir, taskID string, ws *contracts.Workspace) (string, error) {
-	if ws == nil || ws.RepoPath == "" {
+	if ws == nil {
 		return "", fmt.Errorf("action has no workspace")
 	}
 	dir := filepath.Join(workdir, "tasks", taskID, "worktree")
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		return dir, nil
+	}
+	// An action without RepoPath works on the repository the runner runs in.
+	repo := ws.RepoPath
+	if repo == "" {
+		top, err := git(ctx, ".", "rev-parse", "--show-toplevel")
+		if err != nil {
+			return "", fmt.Errorf("the action names no repository and the runner is not inside one: %w", err)
+		}
+		repo = top
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return "", err
@@ -41,11 +50,11 @@ func ensureWorktree(ctx context.Context, workdir, taskID string, ws *contracts.W
 	if base == "" {
 		base = "HEAD"
 	}
-	if _, err := git(ctx, ws.RepoPath, "rev-parse", "--verify", "--quiet", "refs/heads/"+ws.Branch); err == nil {
-		_, err = git(ctx, ws.RepoPath, "worktree", "add", dir, ws.Branch)
+	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+ws.Branch); err == nil {
+		_, err = git(ctx, repo, "worktree", "add", dir, ws.Branch)
 		return dir, err
 	}
-	_, err := git(ctx, ws.RepoPath, "worktree", "add", "-b", ws.Branch, dir, base)
+	_, err := git(ctx, repo, "worktree", "add", "-b", ws.Branch, dir, base)
 	return dir, err
 }
 

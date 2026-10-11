@@ -194,8 +194,7 @@ func TestNonRetryableFailureBlocks(t *testing.T) {
 func TestCreateValidates(t *testing.T) {
 	c, _ := setup(t)
 	for _, req := range []contracts.CreateTaskRequest{
-		{TestCommand: []string{"true"}},
-		{RepoPath: "/repo"},
+		{},
 		{RepoPath: "/repo", TestCommand: []string{"true"}, Evaluator: "magic"},
 		{RepoPath: "/repo", TestCommand: []string{"true"}, MaxCorrections: intp(-1)},
 	} {

@@ -80,9 +80,6 @@ func New(queue *work.Queue, clock func() time.Time) *Circuit {
 
 // Create validates the request and enqueues the first step.
 func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (contracts.TaskView, error) {
-	if strings.TrimSpace(req.RepoPath) == "" {
-		return contracts.TaskView{}, fmt.Errorf("%w: repo_path is required", ErrInvalid)
-	}
 	if req.Spec == "" && len(req.TestCommand) == 0 {
 		return contracts.TaskView{}, fmt.Errorf("%w: test_command is required without a spec", ErrInvalid)
 	}

@@ -38,9 +38,6 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if idea.Status != contracts.IdeaApproved || idea.ApprovedPlanVersion == nil {
 			return conflictf("only an approved plan can be executed")
 		}
-		if idea.RepoPath == "" {
-			return invalidf("the idea has no repo_path: there is nothing to implement in")
-		}
 		model := req.Model
 		if model == "" {
 			model = idea.Model
