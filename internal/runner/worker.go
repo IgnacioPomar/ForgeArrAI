@@ -62,6 +62,8 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 		if _, err := exec.LookPath(cfg.ClaudeBin); err == nil {
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityPlanClaude)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)
+			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityImplement)
+			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityImplement, cfg.Agents, "claude")...)
 		}
 		if cfg.CodexBin != "" {
 			if _, err := exec.LookPath(cfg.CodexBin); err == nil {

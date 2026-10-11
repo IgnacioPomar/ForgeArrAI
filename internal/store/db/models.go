@@ -57,6 +57,8 @@ type Idea struct {
 	ApprovedAt          *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+	ExecutionTaskID     string
+	ExecutionModel      string
 }
 
 type IdeaVersion struct {
@@ -161,6 +163,16 @@ type Runner struct {
 	Capabilities []string
 	LastSeenAt   time.Time
 	Agents       json.RawMessage
+}
+
+type Task struct {
+	ID         string
+	IdeaID     string
+	Req        json.RawMessage
+	View       json.RawMessage
+	Executions json.RawMessage
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 type WorkItem struct {

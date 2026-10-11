@@ -36,6 +36,7 @@ type PlanningService interface {
 	SubmitAnswers(ctx context.Context, id string, req contracts.AnswersRequest) error
 	ForceReady(ctx context.Context, id string, version int) error
 	Approve(ctx context.Context, id string, version int) error
+	Execute(ctx context.Context, id string, req contracts.ExecuteRequest) (contracts.TaskView, error)
 	StartReview(ctx context.Context, id, requestKey string, req contracts.StartReviewRequest) (contracts.RunSummary, error)
 	TriageFinding(ctx context.Context, findingID string, req contracts.TriageRequest) error
 	GetRun(ctx context.Context, id string) (contracts.RunDetail, error)
@@ -177,6 +178,17 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 			return err
 		}
 		return a.writeIdea(w, r, r.PathValue("id"))
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/execute", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.ExecuteRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		task, err := a.deps.Planning.Execute(r.Context(), r.PathValue("id"), req)
+		if err == nil {
+			writeJSON(w, http.StatusAccepted, task)
+		}
+		return err
 	}))
 	mux.HandleFunc("POST /api/v1/ideas/{id}/reviews", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.StartReviewRequest

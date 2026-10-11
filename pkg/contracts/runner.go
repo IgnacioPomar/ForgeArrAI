@@ -73,6 +73,7 @@ type ToolSpec struct {
 // with the previous handoff, the tested commit and the diagnostic.
 type AgentSpec struct {
 	AgentType       string          `json:"agent_type"`
+	Model           string          `json:"model,omitempty"`
 	Spec            string          `json:"spec"`
 	SessionID       string          `json:"session_id,omitempty"`
 	Resume          bool            `json:"resume,omitempty"`

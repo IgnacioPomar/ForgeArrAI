@@ -11,7 +11,7 @@ import RunsTab from '../components/RunsTab.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { money, modelLabel, shortSha, since } from '../format'
 import { useSession } from '../stores/session'
-import type { IdeaView, RoundMode } from '../types'
+import type { IdeaView, RoundMode, TaskView } from '../types'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -28,6 +28,8 @@ const tab = ref<'plan' | 'questions' | 'reviews' | 'idea' | 'runs'>('plan')
 const roundModel = ref('')
 const roundMode = ref<RoundMode | ''>('')
 const reviewModel = ref('')
+const execModel = ref('')
+const task = ref<TaskView | null>(null)
 const showSettings = ref(false)
 const settings = ref({ title: '', model: '', review_model: '', round_mode: 'resume' as RoundMode, max_rounds: 5 })
 let timer: number | undefined
@@ -35,13 +37,15 @@ let timer: number | undefined
 async function load() {
   try {
     idea.value = await api.idea(props.id)
+    const taskId = idea.value.execution_task_id
+    task.value = taskId ? await api.task(taskId).catch(() => null) : null
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
   }
   window.clearTimeout(timer)
   // Poll fast while a run is active, slowly otherwise.
-  timer = window.setTimeout(load, idea.value?.active_run ? 2000 : 10000)
+  timer = window.setTimeout(load, idea.value?.active_run || taskRunning.value ? 2000 : 10000)
 }
 onMounted(load)
 onUnmounted(() => window.clearTimeout(timer))
@@ -52,6 +56,7 @@ watch(idea, (v) => {
   if (!v || !firstLoad) return
   firstLoad = false
   roundModel.value = v.model
+  execModel.value = v.execution_model || cfg.implement_models_available[0] || v.model
   roundMode.value = v.round_mode
   reviewModel.value = v.review_model ?? ''
   if (v.questions.some((q) => q.status === 'open') && v.status === 'AWAITING_ANSWERS') tab.value = 'questions'
@@ -62,6 +67,8 @@ const nextRound = computed(() => (latest.value?.version ?? 0) + 1)
 const active = computed(() => idea.value?.active_run)
 const openQuestions = computed(() => idea.value?.questions.filter((q) => q.status === 'open').length ?? 0)
 const pendingFindings = computed(() => idea.value?.reviews.flatMap((r) => r.findings).filter((f) => f.triage === 'pending').length ?? 0)
+const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING'].includes(task.value.status))
+const canExecute = computed(() => approved.value && !taskRunning.value && (!task.value || task.value.status.startsWith('BLOCKED')) && cfg.implement_models_available.includes(execModel.value))
 const approved = computed(() => idea.value?.status === 'APPROVED')
 const cancelled = computed(() => idea.value?.status === 'CANCELLED')
 const canCancelIdea = computed(() => !!idea.value && !active.value && !approved.value && !cancelled.value)
@@ -92,6 +99,9 @@ const startRound = () => act(async () => {
 const forceReady = () => act(() => api.forceReady(props.id, latest.value!.version))
 const approve = () => {
   if (confirm(`¿Aprobar la versión ${latest.value!.version} del plan? Después no se pueden lanzar más rondas.`)) act(() => api.approve(props.id, latest.value!.version))
+}
+const execute = () => {
+  if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value))
 }
 const review = () => act(async () => {
   await api.startReview(props.id, await reviewKey.ensure(), latest.value!.version, reviewModel.value)
@@ -213,7 +223,24 @@ const saveSettings = () => act(async () => {
       <span>Idea cancelada: está en solo lectura.</span>
       <button v-if="canDelete" class="danger" :disabled="acting" @click="deleteIdea">Borrar</button>
     </div>
-    <div v-else class="alert ok" style="margin-top: 12px">Plan v{{ idea.approved_plan_version }} aprobado {{ since(idea.approved_at) }}.</div>
+    <div v-else class="alert ok" style="margin-top: 12px">
+      <div>Plan v{{ idea.approved_plan_version }} aprobado {{ since(idea.approved_at) }}.</div>
+      <div class="row action" style="margin-top: 8px">
+        <button class="primary" :disabled="!canExecute || acting" @click="execute">Ejecutar ahora</button>
+        <select v-model="execModel" :disabled="taskRunning || (!!task && !task.status.startsWith('BLOCKED'))" title="Modelo del agente implementador">
+          <option v-for="m in cfg.plan_models" :key="m" :value="m" :disabled="!cfg.implement_models_available.includes(m)">{{ modelLabel(m) }}{{ cfg.implement_models_available.includes(m) ? '' : ' (sin runner)' }}</option>
+        </select>
+      </div>
+      <div v-if="task" class="row small" style="margin-top: 8px">
+        <StatusBadge :status="task.status" />
+        <span class="mono">{{ task.id }}</span>
+        <span class="mono">{{ task.branch }}</span>
+        <span v-if="task.last_commit" class="mono">{{ shortSha(task.last_commit) }}</span>
+        <span v-if="task.model">{{ task.model }}</span>
+      </div>
+      <div v-if="task?.blocked_reason" class="small" style="margin-top: 4px">{{ task.blocked_reason }}</div>
+      <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
+    </div>
 
     <nav class="tabs" style="margin-top: 20px">
       <button :class="{ active: tab === 'plan' }" @click="tab = 'plan'">Plan</button>

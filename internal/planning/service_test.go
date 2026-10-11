@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"dor/internal/circuit"
 	"dor/internal/planning"
 	"dor/internal/store"
 	"dor/internal/store/storetest"
@@ -521,5 +522,54 @@ func TestRunnerGoneMakesModelsUnavailable(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, cfg.PlanModelsAvailable)
 	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.ErrorIs(t, err, planning.ErrConflict)
+}
+
+func TestExecuteApprovedPlan(t *testing.T) {
+	e := setup(t)
+	tasks := circuit.New(e.queue, func() time.Time { return e.now })
+	e.svc.SetTasks(tasks)
+	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add a Sub function.", RepoPath: "/repo", MaxRounds: 5})
+	require.NoError(t, err)
+
+	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{})
+	require.ErrorIs(t, err, planning.ErrConflict, "not approved yet")
+
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	e.publish(lease, planOutput("s1", contracts.PlanReady))
+	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
+
+	// Allowed by policy but no runner offers it.
+	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-opus-5-5"})
+	require.ErrorIs(t, err, planning.ErrConflict)
+	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "not-allowed"})
+	require.ErrorIs(t, err, planning.ErrInvalid)
+
+	e.svc.RunnerSeen(e.ctx, "runner-1", append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, testCaps...), nil)
+	cfg, err := e.svc.Config(e.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"claude-haiku-5-5"}, cfg.ImplementModelsAvailable)
+
+	task, err := e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TaskImplementing, task.Status)
+	assert.Equal(t, idea.ID, task.IdeaID)
+	view := e.get(idea.ID)
+	assert.Equal(t, task.ID, view.ExecutionTaskID)
+	assert.Equal(t, "claude-haiku-5-5", view.ExecutionModel)
+
+	// The runner receives the approved plan as the spec.
+	claimed, err := e.queue.ClaimFor(e.ctx, "runner-1", []string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"})
+	require.NoError(t, err)
+	var action contracts.RunnerAction
+	require.NoError(t, json.Unmarshal(claimed.Payload, &action))
+	require.NotNil(t, action.Agent)
+	assert.NotEmpty(t, action.Agent.Spec)
+	assert.Equal(t, "claude-haiku-5-5", action.Agent.Model)
+
+	// Running or delivered tasks are not executed twice.
+	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrConflict)
 }

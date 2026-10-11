@@ -194,12 +194,50 @@ func TestNonRetryableFailureBlocks(t *testing.T) {
 func TestCreateValidates(t *testing.T) {
 	c, _ := setup(t)
 	for _, req := range []contracts.CreateTaskRequest{
-		{TestCommand: []string{"true"}},
-		{RepoPath: "/repo"},
+		{},
 		{RepoPath: "/repo", TestCommand: []string{"true"}, Evaluator: "magic"},
 		{RepoPath: "/repo", TestCommand: []string{"true"}, MaxCorrections: intp(-1)},
 	} {
 		_, err := c.Create(context.Background(), req)
 		assert.ErrorIs(t, err, circuit.ErrInvalid)
 	}
+}
+
+func TestWithoutTestsDeliveryIsFinalAndSurvivesRestart(t *testing.T) {
+	ctx := context.Background()
+	c, q := setup(t)
+	store := circuit.NewMemStore()
+	require.NoError(t, c.Restore(ctx, store))
+
+	req := contracts.CreateTaskRequest{RepoPath: "/repo", Spec: "implement Sum", Model: "claude-haiku-5-5", IdeaID: "I-1"}
+	view, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "I-1", view.IdeaID)
+
+	// The agent item is only offered to runners that run the model.
+	_, err = q.ClaimFor(ctx, "r1", []string{"agent", "implement:claude/claude-opus-5-5"})
+	require.ErrorIs(t, err, work.ErrNoWork)
+	lease, action := claim(t, q, "r1")
+	assert.Equal(t, "claude-haiku-5-5", action.Agent.Model)
+	complete(t, c, q, lease, delivered("abc123", "s1"))
+
+	got, err := c.Get(ctx, view.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TaskDelivered, got.Status)
+	assert.Equal(t, "abc123", got.LastCommit)
+	assert.Len(t, got.Executions, 1, "no tests step is queued")
+
+	restarted := circuit.New(q, func() time.Time { return t0 })
+	require.NoError(t, restarted.Restore(ctx, store))
+	again, err := restarted.Get(ctx, view.ID)
+	require.NoError(t, err)
+	assert.Equal(t, got.Status, again.Status)
+	assert.Equal(t, got.Executions[0].WorkItemID, again.Executions[0].WorkItemID)
+	assert.Equal(t, "I-1", again.IdeaID)
+}
+
+func TestTestCommandRequiredWithoutSpec(t *testing.T) {
+	c, _ := setup(t)
+	_, err := c.Create(context.Background(), contracts.CreateTaskRequest{RepoPath: "/repo"})
+	assert.ErrorIs(t, err, circuit.ErrInvalid)
 }
