@@ -21,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"dor/internal/space"
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/internal/work"
@@ -255,16 +256,19 @@ func (s *Service) CreateIdea(ctx context.Context, req contracts.CreateIdeaReques
 	if req.RepoPath != "" && !filepath.IsAbs(req.RepoPath) {
 		return contracts.IdeaView{}, invalidf("repo_path must be an absolute path on the runner")
 	}
-	if req.RepoPath == "" && req.Branch != "" {
-		return contracts.IdeaView{}, invalidf("branch requires repo_path")
+	if req.SpaceID == "" {
+		req.SpaceID = space.PersonalID
 	}
 
 	id := newID("I")
 	now := s.now()
 	err := s.tx(ctx, func(q *db.Queries) error {
+		if err := checkSpace(ctx, q, req.SpaceID); err != nil {
+			return err
+		}
 		if err := q.InsertIdea(ctx, db.InsertIdeaParams{
 			ID: id, Title: title, Status: contracts.IdeaDraft, RepoPath: req.RepoPath, Branch: strings.TrimSpace(req.Branch),
-			Model: req.Model, ReviewModel: req.ReviewModel, RoundMode: req.RoundMode, MaxRounds: int32(req.MaxRounds), Now: now,
+			Model: req.Model, ReviewModel: req.ReviewModel, RoundMode: req.RoundMode, MaxRounds: int32(req.MaxRounds), SpaceID: req.SpaceID, Now: now,
 		}); err != nil {
 			return err
 		}
@@ -324,6 +328,14 @@ func (s *Service) UpdateIdea(ctx context.Context, id string, req contracts.Updat
 				if latest, err := q.LatestPlanVersion(ctx, id); err == nil && latest.Version < p.MaxRounds {
 					p.Status, p.StatusReason = contracts.IdeaAwaitingAnswers, ""
 				}
+			}
+		}
+		if req.SpaceID != nil && *req.SpaceID != idea.SpaceID {
+			if err := checkSpace(ctx, q, *req.SpaceID); err != nil {
+				return err
+			}
+			if err := q.SetIdeaSpace(ctx, db.SetIdeaSpaceParams{ID: id, SpaceID: *req.SpaceID, UpdatedAt: s.now()}); err != nil {
+				return err
 			}
 		}
 		p.UpdatedAt = s.now()
@@ -463,7 +475,7 @@ func (s *Service) ListIdeas(ctx context.Context) ([]contracts.IdeaSummary, error
 func (s *Service) summary(ctx context.Context, idea db.Idea, runs []db.Run, round int) contracts.IdeaSummary {
 	sum := contracts.IdeaSummary{
 		ID: idea.ID, Title: idea.Title, Status: idea.Status, StatusReason: idea.StatusReason,
-		Round: round, MaxRounds: int(idea.MaxRounds), Model: idea.Model, RepoPath: idea.RepoPath,
+		Round: round, MaxRounds: int(idea.MaxRounds), Model: idea.Model, RepoPath: idea.RepoPath, SpaceID: idea.SpaceID,
 		CreatedAt: idea.CreatedAt, UpdatedAt: idea.UpdatedAt,
 	}
 	for _, r := range runs {

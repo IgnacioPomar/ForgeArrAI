@@ -3,6 +3,9 @@ import IdeaList from './views/IdeaList.vue'
 import IdeaNew from './views/IdeaNew.vue'
 import IdeaDetail from './views/IdeaDetail.vue'
 import RunDetail from './views/RunDetail.vue'
+import SpaceDetail from './views/SpaceDetail.vue'
+import SpaceList from './views/SpaceList.vue'
+import SpaceNew from './views/SpaceNew.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -11,5 +14,8 @@ export const router = createRouter({
     { path: '/ideas/new', component: IdeaNew },
     { path: '/ideas/:id', component: IdeaDetail, props: true },
     { path: '/runs/:id', component: RunDetail, props: true },
+    { path: '/spaces', component: SpaceList },
+    { path: '/spaces/new', component: SpaceNew },
+    { path: '/spaces/:id', component: SpaceDetail, props: true },
   ],
 })

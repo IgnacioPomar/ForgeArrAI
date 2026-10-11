@@ -237,7 +237,7 @@ func (q *Queries) GetFindingForUpdate(ctx context.Context, id string) (Finding, 
 }
 
 const getIdea = `-- name: GetIdea :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model FROM ideas WHERE id = $1
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id FROM ideas WHERE id = $1
 `
 
 func (q *Queries) GetIdea(ctx context.Context, id string) (Idea, error) {
@@ -264,12 +264,13 @@ func (q *Queries) GetIdea(ctx context.Context, id string) (Idea, error) {
 		&i.UpdatedAt,
 		&i.ExecutionTaskID,
 		&i.ExecutionModel,
+		&i.SpaceID,
 	)
 	return i, err
 }
 
 const getIdeaForUpdate = `-- name: GetIdeaForUpdate :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model FROM ideas WHERE id = $1 FOR UPDATE
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id FROM ideas WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetIdeaForUpdate(ctx context.Context, id string) (Idea, error) {
@@ -296,6 +297,7 @@ func (q *Queries) GetIdeaForUpdate(ctx context.Context, id string) (Idea, error)
 		&i.UpdatedAt,
 		&i.ExecutionTaskID,
 		&i.ExecutionModel,
+		&i.SpaceID,
 	)
 	return i, err
 }
@@ -634,8 +636,8 @@ func (q *Queries) InsertFinding(ctx context.Context, arg InsertFindingParams) er
 }
 
 const insertIdea = `-- name: InsertIdea :exec
-INSERT INTO ideas (id, title, status, repo_path, branch, model, review_model, round_mode, max_rounds, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+INSERT INTO ideas (id, title, status, repo_path, branch, model, review_model, round_mode, max_rounds, space_id, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
 `
 
 type InsertIdeaParams struct {
@@ -648,6 +650,7 @@ type InsertIdeaParams struct {
 	ReviewModel string
 	RoundMode   string
 	MaxRounds   int32
+	SpaceID     string
 	Now         time.Time
 }
 
@@ -662,6 +665,7 @@ func (q *Queries) InsertIdea(ctx context.Context, arg InsertIdeaParams) error {
 		arg.ReviewModel,
 		arg.RoundMode,
 		arg.MaxRounds,
+		arg.SpaceID,
 		arg.Now,
 	)
 	return err
@@ -1053,7 +1057,7 @@ func (q *Queries) ListIdeaVersions(ctx context.Context, ideaID string) ([]IdeaVe
 }
 
 const listIdeas = `-- name: ListIdeas :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model FROM ideas ORDER BY updated_at DESC
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id FROM ideas ORDER BY updated_at DESC
 `
 
 func (q *Queries) ListIdeas(ctx context.Context) ([]Idea, error) {
@@ -1086,6 +1090,7 @@ func (q *Queries) ListIdeas(ctx context.Context) ([]Idea, error) {
 			&i.UpdatedAt,
 			&i.ExecutionTaskID,
 			&i.ExecutionModel,
+			&i.SpaceID,
 		); err != nil {
 			return nil, err
 		}
@@ -1432,6 +1437,21 @@ type RequeueRunParams struct {
 
 func (q *Queries) RequeueRun(ctx context.Context, arg RequeueRunParams) error {
 	_, err := q.db.Exec(ctx, requeueRun, arg.ErrorKind, arg.Message, arg.ID)
+	return err
+}
+
+const setIdeaSpace = `-- name: SetIdeaSpace :exec
+UPDATE ideas SET space_id = $1, updated_at = $2 WHERE id = $3
+`
+
+type SetIdeaSpaceParams struct {
+	SpaceID   string
+	UpdatedAt time.Time
+	ID        string
+}
+
+func (q *Queries) SetIdeaSpace(ctx context.Context, arg SetIdeaSpaceParams) error {
+	_, err := q.db.Exec(ctx, setIdeaSpace, arg.SpaceID, arg.UpdatedAt, arg.ID)
 	return err
 }
 

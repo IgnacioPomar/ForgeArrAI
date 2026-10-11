@@ -45,12 +45,27 @@ type RunnerAction struct {
 // Workspace locates the code the action works on. The runner keeps one
 // worktree per task on Branch, created from BaseRef. A ReadOnly workspace is
 // a detached checkout of BaseRef (a commit, or Branch when empty) that must
-// stay clean; an empty RepoPath means the action has no repository.
+// stay clean. RepoPath is a repository on the runner; without it, RepoURL is
+// a git URL the runner clones into its workdir (the primary source
+// repository of the notebook), and branch names in BaseRef (and in Branch of
+// a ReadOnly workspace) refer to its remote branches. With neither, the action has no repository.
 type Workspace struct {
 	RepoPath string `json:"repo_path"`
+	RepoURL  string `json:"repo_url,omitempty"`
 	Branch   string `json:"branch"`
 	BaseRef  string `json:"base_ref"`
 	ReadOnly bool   `json:"read_only,omitempty"`
+	// ContextRepos are further repositories of the notebook (docs, specs)
+	// that the agent may read.
+	ContextRepos []ContextRepo `json:"context_repos,omitempty"`
+}
+
+// ContextRepo is a repository passed to the agent as additional context.
+type ContextRepo struct {
+	Role   string `json:"role"`
+	URL    string `json:"url"`
+	Branch string `json:"branch"`
+	Label  string `json:"label,omitempty"`
 }
 
 // Evaluators the runner knows how to apply to a tool run.

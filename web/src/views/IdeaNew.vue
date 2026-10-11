@@ -1,20 +1,33 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { api } from '../api'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { api, spacesApi } from '../api'
 import MarkdownEditor from '../components/MarkdownEditor.vue'
 import { modelLabel } from '../format'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { useSession } from '../stores/session'
-import type { RoundMode } from '../types'
+import { typeIcons, useSpaces } from '../stores/spaces'
+import type { RoundMode, SpaceView } from '../types'
 
 const session = useSession()
 const router = useRouter()
+const route = useRoute()
+const spaces = useSpaces()
 const roundKey = useIdempotencyKey()
 const cfg = session.config!
 
 const title = ref('')
 const body = ref('')
+const spaceId = ref((route.query.space as string) || spaces.activeId)
+const allSpaces = ref<SpaceView[]>([])
+const selected = computed(() => allSpaces.value.find((s) => s.id === spaceId.value))
+onMounted(async () => {
+  allSpaces.value = await spacesApi.list({ include_descendants: true, status: 'active' }).catch(() => [])
+  if (spaceId.value && !allSpaces.value.some((s) => s.id === spaceId.value)) {
+    const d = await spacesApi.get(spaceId.value).catch(() => null)
+    if (d) allSpaces.value.unshift(d)
+  }
+})
 const repoPath = ref('')
 const branch = ref('')
 // Default to a model a runner can run now; fall back to the configured one.
@@ -33,6 +46,7 @@ async function submit() {
     const idea = await api.createIdea({
       title: title.value,
       body_md: body.value,
+      space_id: spaceId.value || undefined,
       repo_path: repoPath.value || undefined,
       branch: branch.value || undefined,
       model: model.value,
@@ -59,15 +73,27 @@ async function submit() {
       </label>
       <MarkdownEditor v-model="body" :rows="18" placeholder="# Idea&#10;&#10;Qué quieres conseguir, contexto, restricciones, lo que ya sabes…" />
     </div>
+    <div class="card stack">
+      <h2>Cuaderno</h2>
+      <label class="field">La idea pertenece a
+        <select v-model="spaceId">
+          <option v-for="s in allSpaces" :key="s.id" :value="s.id">{{ '\u00a0\u00a0'.repeat(s.depth ?? 0) }}{{ typeIcons[s.type] }} {{ s.name }}</option>
+        </select>
+      </label>
+      <div v-if="selected && !selected.has_primary_source && !repoPath" class="alert warn small">
+        El cuaderno {{ selected.name }} no tiene repositorio source principal: el planificador trabajará sin código y el plan no se podrá ejecutar
+        hasta que lo añadas en el <router-link :to="`/spaces/`">cuaderno</router-link> o indiques una ruta abajo.
+      </div>
+    </div>
     <div class="card">
       <h2>Código</h2>
-      <p class="small muted">Opcional. El planificador lee una copia de solo lectura del repositorio en el runner, fijada al commit de la rama al empezar.</p>
+      <p class="small muted">Por defecto, el repositorio source principal del cuaderno y su rama por defecto, que el runner clona. Opcional: una ruta en el runner que lo sustituye. El planificador lee una copia de solo lectura fijada al commit de la rama al empezar.</p>
       <div class="grid">
         <label class="field">Repositorio (ruta absoluta en el runner)
           <input v-model="repoPath" placeholder="/workspaces/proyecto" />
         </label>
         <label class="field">Rama
-          <input v-model="branch" :disabled="!repoPath" placeholder="main (por defecto HEAD)" />
+          <input v-model="branch" placeholder="por defecto la del cuaderno (o HEAD)" />
         </label>
       </div>
     </div>

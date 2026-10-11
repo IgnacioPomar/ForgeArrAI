@@ -2,19 +2,24 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
+import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { money, since } from '../format'
+import { useSpaces } from '../stores/spaces'
 import type { IdeaSummary } from '../types'
 
 const router = useRouter()
 const ideas = ref<IdeaSummary[] | null>(null)
 const error = ref('')
 const showCancelled = ref(false)
+const spaces = useSpaces()
+// The ideas of the active notebook, optionally with those below it.
+const includeDescendants = ref(true)
 let timer: number | undefined
 
 async function load() {
   try {
-    ideas.value = await api.ideas(showCancelled.value)
+    ideas.value = await api.ideas(showCancelled.value, spaces.activeId, includeDescendants.value)
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
@@ -25,18 +30,20 @@ onMounted(() => {
   timer = window.setInterval(load, 5000)
 })
 onUnmounted(() => window.clearInterval(timer))
-watch(showCancelled, load)
+watch([showCancelled, includeDescendants, () => spaces.activeId], load)
 </script>
 
 <template>
+  <SpaceBreadcrumb v-if="spaces.activePath.length" :path="spaces.activePath" />
   <div class="row spread" style="margin-bottom: 16px">
     <h1>Ideas</h1>
+    <label class="small muted"><input v-model="includeDescendants" type="checkbox" /> Incluir subcuadernos</label>
     <label class="small muted"><input v-model="showCancelled" type="checkbox" /> Mostrar canceladas</label>
     <router-link to="/ideas/new" class="button primary">Nueva idea</router-link>
   </div>
   <div v-if="error" class="alert bad">{{ error }}</div>
   <div v-if="ideas && ideas.length === 0" class="card empty">
-    <p>Todavía no hay ideas. Escribe una en Markdown y lánzala al planificador en modo plan.</p>
+    <p>Todavía no hay ideas en este cuaderno. Escribe una en Markdown y lánzala al planificador en modo plan.</p>
     <router-link to="/ideas/new" class="button primary">Escribir la primera idea</router-link>
   </div>
   <div v-else-if="ideas" class="card table-wrap" style="padding: 0">

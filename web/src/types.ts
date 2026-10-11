@@ -50,6 +50,7 @@ export interface IdeaSummary {
   max_rounds: number
   model: string
   repo_path?: string
+  space_id: string
   active_run?: RunSummary
   total_cost_usd: number
   created_at: string
@@ -207,6 +208,7 @@ export interface TaskView {
   status: string
   blocked_reason?: string
   repo_path: string
+  repo_url?: string
   branch: string
   base_ref: string
   round: number
@@ -247,4 +249,83 @@ export interface AnswerInput {
   question_id: string
   selected?: string[]
   free_text?: string
+}
+
+// Mirrors pkg/contracts/spaces.go: work notebooks ("cuadernos").
+
+export type SpaceStatus = 'active' | 'paused' | 'archived'
+export type RepositoryRole = 'source' | 'docs' | 'specs' | 'infra' | 'design' | 'other'
+
+export interface TagView {
+  id: string
+  name: string
+  color?: string
+  created_at: string
+}
+
+export interface SpaceView {
+  id: string
+  parent_id: string | null
+  type: string
+  name: string
+  slug: string
+  description?: string
+  status: SpaceStatus
+  color?: string
+  icon?: string
+  tags: TagView[]
+  child_count: number
+  has_primary_source: boolean
+  created_at: string
+  updated_at: string
+  depth?: number
+  children?: SpaceView[]
+}
+
+export interface SpaceRef {
+  id: string
+  type: string
+  name: string
+  slug: string
+}
+
+export interface SpaceRepositoryView {
+  id: string
+  space_id: string
+  role: RepositoryRole
+  url: string
+  default_branch: string
+  is_primary: boolean
+  label?: string
+}
+
+export interface SpaceDetail extends SpaceView {
+  ancestors: SpaceRef[]
+  repositories: SpaceRepositoryView[]
+  children: SpaceView[]
+  warnings?: string[]
+}
+
+export interface SpaceTypeInfo {
+  value: string
+  label: string
+  description: string
+  suggested_parents: string[]
+  any_parent: boolean
+  root: boolean
+}
+
+export interface SpaceTypesMeta {
+  types: SpaceTypeInfo[]
+  statuses: SpaceStatus[]
+  repository_roles: RepositoryRole[]
+}
+
+export interface SpaceFilter {
+  parent_id?: string
+  type?: string
+  status?: string
+  tag?: string
+  tree?: boolean
+  include_descendants?: boolean
 }

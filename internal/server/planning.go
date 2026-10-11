@@ -83,6 +83,18 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		if err == nil && r.URL.Query().Get("include_cancelled") != "true" {
 			ideas = slices.DeleteFunc(ideas, func(i contracts.IdeaSummary) bool { return i.Status == contracts.IdeaCancelled })
 		}
+		// space_id keeps the ideas of one notebook; include_descendants adds
+		// those of every notebook below it.
+		if spaceID := r.URL.Query().Get("space_id"); err == nil && spaceID != "" {
+			ids := []string{spaceID}
+			if r.URL.Query().Get("include_descendants") == "true" && a.deps.Spaces != nil {
+				if ids, err = a.deps.Spaces.DescendantIDs(r.Context(), spaceID); err != nil {
+					a.spaceError(w, err)
+					return nil
+				}
+			}
+			ideas = slices.DeleteFunc(ideas, func(i contracts.IdeaSummary) bool { return !slices.Contains(ids, i.SpaceID) })
+		}
 		if err == nil {
 			writeJSON(w, http.StatusOK, ideas)
 		}

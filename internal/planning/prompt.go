@@ -43,19 +43,21 @@ var (
 // roundContext is the versioned material of a planner round. It is stored
 // with the run whatever the mode, so a round can be replayed or analysed.
 type roundContext struct {
-	Title       string           `json:"title"`
-	Round       int              `json:"round"`
-	MaxRounds   int              `json:"max_rounds"`
-	IdeaVersion int              `json:"idea_version"`
-	Idea        string           `json:"idea_md"`
-	IdeaChanged bool             `json:"idea_changed"` // since the previous plan
-	RepoPath    string           `json:"repo_path,omitempty"`
-	Branch      string           `json:"branch,omitempty"`
-	BaseCommit  string           `json:"base_commit,omitempty"`
-	PrevPlan    *prevPlan        `json:"previous_plan,omitempty"`
-	History     []answeredQ      `json:"history"`     // every answered or assumed question
-	NewAnswers  []answeredQ      `json:"new_answers"` // answers not yet seen by the planner
-	Findings    []findingContext `json:"findings"`    // review findings sent to the planner
+	Title        string                  `json:"title"`
+	Round        int                     `json:"round"`
+	MaxRounds    int                     `json:"max_rounds"`
+	IdeaVersion  int                     `json:"idea_version"`
+	Idea         string                  `json:"idea_md"`
+	IdeaChanged  bool                    `json:"idea_changed"` // since the previous plan
+	RepoPath     string                  `json:"repo_path,omitempty"`
+	RepoURL      string                  `json:"repo_url,omitempty"`
+	Branch       string                  `json:"branch,omitempty"`
+	BaseCommit   string                  `json:"base_commit,omitempty"`
+	ContextRepos []contracts.ContextRepo `json:"context_repos,omitempty"`
+	PrevPlan     *prevPlan               `json:"previous_plan,omitempty"`
+	History      []answeredQ             `json:"history"`     // every answered or assumed question
+	NewAnswers   []answeredQ             `json:"new_answers"` // answers not yet seen by the planner
+	Findings     []findingContext        `json:"findings"`    // review findings sent to the planner
 }
 
 type prevPlan struct {
@@ -118,11 +120,16 @@ func writeFindings(b *strings.Builder, findings []findingContext) {
 
 func writeRepo(b *strings.Builder, c roundContext) {
 	b.WriteString("## Repository\n\n")
-	if c.RepoPath == "" {
+	repo := c.RepoPath
+	if repo == "" {
+		repo = c.RepoURL
+	}
+	if repo == "" {
 		b.WriteString("No repository: plan from the idea alone.\n\n")
+		writeContextRepos(b, c.ContextRepos)
 		return
 	}
-	fmt.Fprintf(b, "The current directory is a read-only checkout of `%s`", c.RepoPath)
+	fmt.Fprintf(b, "The current directory is a read-only checkout of `%s`", repo)
 	if c.Branch != "" {
 		fmt.Fprintf(b, ", branch `%s`", c.Branch)
 	}
@@ -130,6 +137,23 @@ func writeRepo(b *strings.Builder, c roundContext) {
 		fmt.Fprintf(b, ", commit `%s`", c.BaseCommit)
 	}
 	b.WriteString(".\n\n")
+	writeContextRepos(b, c.ContextRepos)
+}
+
+// writeContextRepos lists the docs and specs repositories of the notebook.
+func writeContextRepos(b *strings.Builder, repos []contracts.ContextRepo) {
+	if len(repos) == 0 {
+		return
+	}
+	b.WriteString("Further repositories of the notebook, for reference (not checked out):\n\n")
+	for _, r := range repos {
+		fmt.Fprintf(b, "- %s: `%s`, branch `%s`", r.Role, r.URL, r.Branch)
+		if r.Label != "" {
+			fmt.Fprintf(b, " (%s)", r.Label)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
 }
 
 func writeTask(b *strings.Builder, c roundContext) {

@@ -7,11 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"dor/internal/circuit"
 	"dor/internal/planning"
+	"dor/internal/space"
 	"dor/internal/store"
 	"dor/internal/store/storetest"
 	"dor/internal/work"
@@ -31,12 +33,13 @@ type env struct {
 	svc   *planning.Service
 	queue *work.Queue
 	now   time.Time // the service clock
+	pool  *pgxpool.Pool
 }
 
 func setup(t *testing.T) *env {
 	pool := storetest.New(t)
 	queue := work.New(store.NewWorkStore(pool), time.Now, time.Minute)
-	e := &env{t: t, ctx: context.Background(), queue: queue, now: time.Now()}
+	e := &env{t: t, ctx: context.Background(), queue: queue, now: time.Now(), pool: pool}
 	e.svc = planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}, ReviewModels: []string{"", "gpt-x"}}, func() time.Time { return e.now }, nil)
 	e.svc.RunnerSeen(e.ctx, "runner-1", testCaps, nil)
 	return e
@@ -572,4 +575,105 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	// Running or delivered tasks are not executed twice.
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrConflict)
+}
+
+func TestIdeasBelongToANotebook(t *testing.T) {
+	e := setup(t)
+	spaces := space.New(e.pool, time.Now, nil)
+	idea := e.idea(3)
+	assert.Equal(t, space.PersonalID, idea.SpaceID, "Personal by default")
+
+	nb, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "project", Name: "api"})
+	require.NoError(t, err)
+	moved, err := e.svc.UpdateIdea(e.ctx, idea.ID, contracts.UpdateIdeaRequest{SpaceID: &nb.ID})
+	require.NoError(t, err)
+	assert.Equal(t, nb.ID, moved.SpaceID)
+	list, err := e.svc.ListIdeas(e.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, nb.ID, list[0].SpaceID)
+
+	_, err = e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "x", SpaceID: "01900000-0000-7000-8000-0000000000ff"})
+	assert.ErrorIs(t, err, planning.ErrInvalid)
+	_, err = e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "x", SpaceID: "nope"})
+	assert.ErrorIs(t, err, planning.ErrInvalid)
+
+	// The notebook cannot be deleted while it has work.
+	assert.ErrorIs(t, spaces.Delete(e.ctx, nb.ID), space.ErrConflict)
+}
+
+func ptrTo(s string) *string { return &s }
+
+// approvedIdea creates an idea in the notebook and approves its first plan.
+func (e *env) approvedIdea(spaceID string) contracts.IdeaView {
+	e.t.Helper()
+	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add a Sub function.", SpaceID: spaceID, MaxRounds: 5})
+	require.NoError(e.t, err)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(e.t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	e.publish(lease, planOutput("s1", contracts.PlanReady))
+	require.NoError(e.t, e.svc.Approve(e.ctx, idea.ID, 1))
+	return idea
+}
+
+func TestExecuteUsesThePrimarySourceOfTheNotebook(t *testing.T) {
+	e := setup(t)
+	e.svc.SetTasks(circuit.New(e.queue, func() time.Time { return e.now }))
+	caps := append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, testCaps...)
+	e.svc.RunnerSeen(e.ctx, "runner-1", caps, nil)
+	spaces := space.New(e.pool, time.Now, nil)
+	parent, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "product", Name: "Plataforma"})
+	require.NoError(t, err)
+	_, err = spaces.AddRepository(e.ctx, parent.ID, contracts.AddRepositoryRequest{Role: "source", URL: "https://git.example.com/platform.git"})
+	require.NoError(t, err)
+	sdk, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: &parent.ID, Type: "library", Name: "sdk"})
+	require.NoError(t, err)
+
+	// sdk has no source of its own: the parent's is not inherited.
+	idea := e.approvedIdea(sdk.ID)
+	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+	require.ErrorIs(t, err, planning.ErrInvalid)
+	assert.Contains(t, err.Error(), "El cuaderno sdk no tiene repositorio source")
+
+	_, err = spaces.AddRepository(e.ctx, sdk.ID, contracts.AddRepositoryRequest{Role: "source", URL: "git@git.example.com:sdk.git", DefaultBranch: "trunk"})
+	require.NoError(t, err)
+	_, err = spaces.AddRepository(e.ctx, sdk.ID, contracts.AddRepositoryRequest{Role: "docs", URL: "https://git.example.com/docs.git", Label: "manual"})
+	require.NoError(t, err)
+	_, err = spaces.AddRepository(e.ctx, sdk.ID, contracts.AddRepositoryRequest{Role: "design", URL: "https://git.example.com/design.git"})
+	require.NoError(t, err)
+	task, err := e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	assert.Equal(t, "git@git.example.com:sdk.git", task.RepoURL)
+	assert.Equal(t, "trunk", task.BaseRef)
+
+	claimed, err := e.queue.ClaimFor(e.ctx, "runner-1", caps)
+	require.NoError(t, err)
+	var action contracts.RunnerAction
+	require.NoError(t, json.Unmarshal(claimed.Payload, &action))
+	require.NotNil(t, action.Workspace)
+	assert.Equal(t, "git@git.example.com:sdk.git", action.Workspace.RepoURL)
+	assert.Equal(t, "trunk", action.Workspace.BaseRef)
+	assert.Equal(t, []contracts.ContextRepo{{Role: "docs", URL: "https://git.example.com/docs.git", Branch: "main", Label: "manual"}}, action.Workspace.ContextRepos)
+}
+
+func TestPlanRoundsReadTheNotebookSource(t *testing.T) {
+	e := setup(t)
+	spaces := space.New(e.pool, time.Now, nil)
+	nb, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "service", Name: "api"})
+	require.NoError(t, err)
+	_, err = spaces.AddRepository(e.ctx, nb.ID, contracts.AddRepositoryRequest{Role: "source", URL: "https://git.example.com/api.git"})
+	require.NoError(t, err)
+	_, err = spaces.AddRepository(e.ctx, nb.ID, contracts.AddRepositoryRequest{Role: "specs", URL: "https://git.example.com/specs.git"})
+	require.NoError(t, err)
+	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add Sub.", SpaceID: nb.ID, MaxRounds: 3})
+	require.NoError(t, err)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	_, action := e.claim(contracts.KindPlan)
+	require.NotNil(t, action.Workspace)
+	assert.True(t, action.Workspace.ReadOnly)
+	assert.Equal(t, "https://git.example.com/api.git", action.Workspace.RepoURL)
+	assert.Equal(t, "main", action.Workspace.BaseRef)
+	assert.Contains(t, action.Plan.Prompt, "https://git.example.com/api.git")
+	assert.Contains(t, action.Plan.Prompt, "https://git.example.com/specs.git")
 }

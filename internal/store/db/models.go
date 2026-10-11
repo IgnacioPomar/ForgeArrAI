@@ -5,9 +5,155 @@
 package db
 
 import (
+	"database/sql/driver"
 	"encoding/json"
+	"fmt"
 	"time"
 )
+
+type RepositoryRole string
+
+const (
+	RepositoryRoleSource RepositoryRole = "source"
+	RepositoryRoleDocs   RepositoryRole = "docs"
+	RepositoryRoleSpecs  RepositoryRole = "specs"
+	RepositoryRoleInfra  RepositoryRole = "infra"
+	RepositoryRoleDesign RepositoryRole = "design"
+	RepositoryRoleOther  RepositoryRole = "other"
+)
+
+func (e *RepositoryRole) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = RepositoryRole(s)
+	case string:
+		*e = RepositoryRole(s)
+	default:
+		return fmt.Errorf("unsupported scan type for RepositoryRole: %T", src)
+	}
+	return nil
+}
+
+type NullRepositoryRole struct {
+	RepositoryRole RepositoryRole
+	Valid          bool // Valid is true if RepositoryRole is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullRepositoryRole) Scan(value interface{}) error {
+	if value == nil {
+		ns.RepositoryRole, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.RepositoryRole.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullRepositoryRole) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.RepositoryRole), nil
+}
+
+type SpaceStatus string
+
+const (
+	SpaceStatusActive   SpaceStatus = "active"
+	SpaceStatusPaused   SpaceStatus = "paused"
+	SpaceStatusArchived SpaceStatus = "archived"
+)
+
+func (e *SpaceStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = SpaceStatus(s)
+	case string:
+		*e = SpaceStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for SpaceStatus: %T", src)
+	}
+	return nil
+}
+
+type NullSpaceStatus struct {
+	SpaceStatus SpaceStatus
+	Valid       bool // Valid is true if SpaceStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullSpaceStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.SpaceStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.SpaceStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullSpaceStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.SpaceStatus), nil
+}
+
+type SpaceType string
+
+const (
+	SpaceTypePersonal      SpaceType = "personal"
+	SpaceTypeCompany       SpaceType = "company"
+	SpaceTypeClient        SpaceType = "client"
+	SpaceTypeDepartment    SpaceType = "department"
+	SpaceTypeTeam          SpaceType = "team"
+	SpaceTypePortfolio     SpaceType = "portfolio"
+	SpaceTypeProduct       SpaceType = "product"
+	SpaceTypeProject       SpaceType = "project"
+	SpaceTypeService       SpaceType = "service"
+	SpaceTypeLibrary       SpaceType = "library"
+	SpaceTypeDocumentation SpaceType = "documentation"
+	SpaceTypeResearch      SpaceType = "research"
+	SpaceTypeOperations    SpaceType = "operations"
+	SpaceTypeSandbox       SpaceType = "sandbox"
+	SpaceTypeOther         SpaceType = "other"
+)
+
+func (e *SpaceType) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = SpaceType(s)
+	case string:
+		*e = SpaceType(s)
+	default:
+		return fmt.Errorf("unsupported scan type for SpaceType: %T", src)
+	}
+	return nil
+}
+
+type NullSpaceType struct {
+	SpaceType SpaceType
+	Valid     bool // Valid is true if SpaceType is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullSpaceType) Scan(value interface{}) error {
+	if value == nil {
+		ns.SpaceType, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.SpaceType.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullSpaceType) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.SpaceType), nil
+}
 
 type Answer struct {
 	ID          int64
@@ -59,6 +205,7 @@ type Idea struct {
 	UpdatedAt           time.Time
 	ExecutionTaskID     string
 	ExecutionModel      string
+	SpaceID             string
 }
 
 type IdeaVersion struct {
@@ -163,6 +310,42 @@ type Runner struct {
 	Capabilities []string
 	LastSeenAt   time.Time
 	Agents       json.RawMessage
+}
+
+type Space struct {
+	ID          string
+	ParentID    *string
+	Type        SpaceType
+	Name        string
+	Slug        string
+	Description *string
+	Status      SpaceStatus
+	Color       *string
+	Icon        *string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type SpaceRepository struct {
+	ID            string
+	SpaceID       string
+	Role          RepositoryRole
+	Url           string
+	DefaultBranch string
+	IsPrimary     bool
+	Label         *string
+}
+
+type SpaceTag struct {
+	SpaceID string
+	TagID   string
+}
+
+type Tag struct {
+	ID        string
+	Name      string
+	Color     *string
+	CreatedAt time.Time
 }
 
 type Task struct {

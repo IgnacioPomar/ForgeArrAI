@@ -5,11 +5,12 @@ import (
 	"time"
 )
 
-// CreateTaskRequest creates a development task: implement Spec in RepoPath,
-// run TestCommand on each delivered commit and correct up to MaxCorrections
-// times. Without Spec the task only runs TestCommand on BaseRef.
+// CreateTaskRequest creates a development task: implement Spec in RepoPath
+// (or in a clone of RepoURL), run TestCommand on each delivered commit and
+// correct up to MaxCorrections times. Without Spec the task only runs TestCommand on BaseRef.
 type CreateTaskRequest struct {
 	RepoPath       string   `json:"repo_path"`
+	RepoURL        string   `json:"repo_url,omitempty"` // cloned by the runner when RepoPath is empty
 	BaseRef        string   `json:"base_ref,omitempty"` // default HEAD
 	Spec           string   `json:"spec,omitempty"`
 	AgentType      string   `json:"agent_type,omitempty"`   // default implementer
@@ -20,6 +21,8 @@ type CreateTaskRequest struct {
 	MaxCorrections *int     `json:"max_corrections,omitempty"` // default 3
 	Model          string   `json:"model,omitempty"`           // agent model; "" is the CLI default
 	IdeaID         string   `json:"idea_id,omitempty"`         // idea whose approved plan is the Spec
+	// ContextRepos are passed to the agent as additional context.
+	ContextRepos []ContextRepo `json:"context_repos,omitempty"`
 }
 
 // Task statuses.
@@ -41,6 +44,7 @@ type TaskView struct {
 	Status         string          `json:"status"`
 	BlockedReason  string          `json:"blocked_reason,omitempty"`
 	RepoPath       string          `json:"repo_path"`
+	RepoURL        string          `json:"repo_url,omitempty"`
 	Branch         string          `json:"branch"`
 	BaseRef        string          `json:"base_ref"`
 	Round          int             `json:"round"`

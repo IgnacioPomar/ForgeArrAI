@@ -1,6 +1,6 @@
 -- name: InsertIdea :exec
-INSERT INTO ideas (id, title, status, repo_path, branch, model, review_model, round_mode, max_rounds, created_at, updated_at)
-VALUES (@id, @title, @status, @repo_path, @branch, @model, @review_model, @round_mode, @max_rounds, @now, @now);
+INSERT INTO ideas (id, title, status, repo_path, branch, model, review_model, round_mode, max_rounds, space_id, created_at, updated_at)
+VALUES (@id, @title, @status, @repo_path, @branch, @model, @review_model, @round_mode, @max_rounds, @space_id, @now, @now);
 
 -- name: GetIdea :one
 SELECT * FROM ideas WHERE id = @id;
@@ -188,3 +188,6 @@ DELETE FROM idea_versions WHERE idea_id = @idea_id;
 
 -- name: DeleteIdea :exec
 DELETE FROM ideas WHERE id = @id;
+
+-- name: SetIdeaSpace :exec
+UPDATE ideas SET space_id = @space_id, updated_at = @updated_at WHERE id = @id;

@@ -182,9 +182,13 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 		if err != nil {
 			return err
 		}
+		src, err := codeOf(ctx, q, idea)
+		if err != nil {
+			return err
+		}
 		rc := roundContext{
 			Title: idea.Title, Round: round, MaxRounds: int(idea.MaxRounds), IdeaVersion: int(idea.CurrentVersion), Idea: body.BodyMd,
-			RepoPath: idea.RepoPath, Branch: idea.Branch, BaseCommit: idea.BaseCommit,
+			RepoPath: src.RepoPath, RepoURL: src.RepoURL, Branch: src.Branch, BaseCommit: idea.BaseCommit, ContextRepos: src.Context,
 			History: answeredHistory(views, false), NewAnswers: answeredHistory(views, true), Findings: findings,
 		}
 		if prev != nil {
@@ -210,7 +214,7 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 			PermissionMode: "plan", DisallowedTools: s.cfg.DisallowedTools,
 			MaxBudgetUSD: s.cfg.MaxBudgetUSD, TimeoutSeconds: int(s.cfg.PlanTimeout.Seconds()),
 		}
-		action := contracts.RunnerAction{IdeaID: ideaID, Round: round, MaxCorrections: int(idea.MaxRounds), Plan: spec, Workspace: workspace(idea)}
+		action := contracts.RunnerAction{IdeaID: ideaID, Round: round, MaxCorrections: int(idea.MaxRounds), Plan: spec, Workspace: workspace(idea, src)}
 		input := map[string]any{"context": rc, "resume": resume, "session_id": sessionID, "prompt": prompt, "stateless_prompt": spec.StatelessPrompt}
 		run, err = s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
 			ID: runID, IdeaID: ideaID, Kind: contracts.KindPlan, Round: int32(round), RequestKey: keyPtr(requestKey),
@@ -231,18 +235,18 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 
 // workspace is a read-only checkout of the base commit (the branch until a
 // first run records it), or none for an idea without repository.
-func workspace(idea db.Idea) *contracts.Workspace {
-	if idea.RepoPath == "" {
+func workspace(idea db.Idea, src codeSource) *contracts.Workspace {
+	if !src.hasCode() {
 		return nil
 	}
 	ref := idea.BaseCommit
 	if ref == "" {
-		ref = idea.Branch
+		ref = src.Branch
 	}
 	if ref == "" {
 		ref = "HEAD"
 	}
-	return &contracts.Workspace{RepoPath: idea.RepoPath, Branch: idea.Branch, BaseRef: ref, ReadOnly: true}
+	return &contracts.Workspace{RepoPath: src.RepoPath, RepoURL: src.RepoURL, Branch: src.Branch, BaseRef: ref, ReadOnly: true, ContextRepos: src.Context}
 }
 
 func (s *Service) enqueueRun(ctx context.Context, q *db.Queries, idea db.Idea, action contracts.RunnerAction, run db.InsertRunParams, prompt, schema blob, itemSchema work.Schema, capability string, input any) (db.Run, error) {
@@ -462,6 +466,10 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 		if err != nil {
 			return err
 		}
+		src, err := codeOf(ctx, q, idea)
+		if err != nil {
+			return err
+		}
 		questions, err := q.ListQuestions(ctx, ideaID)
 		if err != nil {
 			return err
@@ -485,7 +493,7 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 			OutputSchema: json.RawMessage(reviewSchemaBlob.content), OutputSchemaRef: reviewSchemaBlob.ref(),
 			TimeoutSeconds: int(s.cfg.ReviewTimeout.Seconds()),
 		}
-		action := contracts.RunnerAction{IdeaID: ideaID, Round: int(plan.Version), Review: spec, Workspace: workspace(idea)}
+		action := contracts.RunnerAction{IdeaID: ideaID, Round: int(plan.Version), Review: spec, Workspace: workspace(idea, src)}
 		run, err = s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
 			ID: runID, IdeaID: ideaID, Kind: contracts.KindReview, Round: plan.Version, RequestKey: keyPtr(requestKey),
 			Provider: "codex", Model: model, IdeaVersion: plan.IdeaVersion, PlanVersion: ptr32(int(plan.Version)),
