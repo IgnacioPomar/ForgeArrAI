@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { api } from '../api'
 import { useSpaces } from '../stores/spaces'
 import type { SpaceView } from '../types'
 import SpaceNode from './SpaceNode.vue'
@@ -30,6 +31,16 @@ async function move(id: string, parent: SpaceView | null) {
   }
 }
 
+async function moveIdea(id: string, space: SpaceView) {
+  error.value = ''
+  try {
+    await api.updateIdea(id, { space_id: space.id })
+    window.dispatchEvent(new CustomEvent('forgearr:idea-moved'))
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+}
+
 function onRootDrop(e: DragEvent) {
   rootOver.value = false
   const id = e.dataTransfer?.getData('application/x-forgearr-space')
@@ -53,7 +64,7 @@ async function toggleArchived() {
       {{ w }} <button class="link small" @click="spaces.warnings = []">Entendido</button>
     </div>
     <ul v-if="spaces.roots">
-      <SpaceNode v-for="s in spaces.roots" :key="s.id" :space="s" :depth="0" @drop="move" />
+      <SpaceNode v-for="s in spaces.roots" :key="s.id" :space="s" :depth="0" @drop="move" @drop-idea="moveIdea" />
     </ul>
     <p v-else class="muted small">Cargando…</p>
     <div

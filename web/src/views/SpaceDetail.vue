@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, spacesApi } from '../api'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
@@ -51,6 +51,16 @@ async function loadIdeas() {
   ideas.value = await api.ideas(false, props.id, includeDescendants.value)
 }
 watch(includeDescendants, () => act(loadIdeas))
+
+function onIdeaDragStart(e: DragEvent, i: IdeaSummary) {
+  e.dataTransfer?.setData('application/x-forgearr-idea', i.id)
+  e.dataTransfer?.setData('text/plain', i.title)
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+}
+// The sidebar fires this once an idea has been dropped on a notebook.
+const reloadIdeas = () => loadIdeas().catch(() => {})
+onMounted(() => window.addEventListener('forgearr:idea-moved', reloadIdeas))
+onUnmounted(() => window.removeEventListener('forgearr:idea-moved', reloadIdeas))
 
 // --- tags ---------------------------------------------------------------
 const tagInput = ref('')
@@ -195,8 +205,8 @@ const isActive = computed(() => spaces.activeId === props.id)
         <table>
           <thead><tr><th>Idea</th><th>Estado</th><th>Actualizada</th></tr></thead>
           <tbody>
-            <tr v-for="i in ideas" :key="i.id" class="clickable" @click="router.push(`/ideas/${i.id}`)">
-              <td><router-link :to="`/ideas/${i.id}`" @click.stop>{{ i.title }}</router-link></td>
+            <tr v-for="i in ideas" :key="i.id" class="clickable" draggable="true" title="Arrastra a un cuaderno para moverla" @dragstart="onIdeaDragStart($event, i)" @click="router.push(`/ideas/${i.id}`)">
+              <td><router-link :to="`/ideas/${i.id}`" draggable="false" @click.stop>{{ i.title }}</router-link></td>
               <td><StatusBadge :status="i.status" /></td>
               <td class="small muted nowrap">{{ since(i.updated_at) }}</td>
             </tr>
