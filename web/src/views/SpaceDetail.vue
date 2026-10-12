@@ -47,10 +47,11 @@ async function act(fn: () => Promise<unknown>) {
 // --- work ---------------------------------------------------------------
 const ideas = ref<IdeaSummary[] | null>(null)
 const includeDescendants = ref(false)
+const showArchived = ref(false)
 async function loadIdeas() {
-  ideas.value = await api.ideas(false, props.id, includeDescendants.value)
+  ideas.value = await api.ideas(false, props.id, includeDescendants.value, showArchived.value)
 }
-watch(includeDescendants, () => act(loadIdeas))
+watch([includeDescendants, showArchived],() => act(loadIdeas))
 
 function onIdeaDragStart(e: DragEvent, i: IdeaSummary) {
   e.dataTransfer?.setData('application/x-forgearr-idea', i.id)
@@ -199,6 +200,7 @@ const isActive = computed(() => spaces.activeId === props.id)
     <section v-if="tab === 'work'">
       <div class="row spread" style="margin-bottom: 8px">
         <label class="small muted"><input v-model="includeDescendants" type="checkbox" /> Incluir subcuadernos</label>
+        <label class="small muted"><input v-model="showArchived" type="checkbox" /> Mostrar archivadas</label>
         <router-link :to="`/ideas/new?space=${space.id}`" class="button primary">Nueva idea aquí</router-link>
       </div>
       <div v-if="ideas && ideas.length" class="card table-wrap" style="padding: 0">
@@ -207,7 +209,7 @@ const isActive = computed(() => spaces.activeId === props.id)
           <tbody>
             <tr v-for="i in ideas" :key="i.id" class="clickable" draggable="true" title="Arrastra a un cuaderno para moverla" @dragstart="onIdeaDragStart($event, i)" @click="router.push(`/ideas/${i.id}`)">
               <td><router-link :to="`/ideas/${i.id}`" draggable="false" @click.stop>{{ i.title }}</router-link></td>
-              <td><StatusBadge :status="i.status" /></td>
+              <td><StatusBadge :status="i.status" /> <span v-if="i.archived" class="badge">Archivada</span></td>
               <td class="small muted nowrap">{{ since(i.updated_at) }}</td>
             </tr>
           </tbody>
