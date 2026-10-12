@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
-import { dateTime, duration, money } from '../format'
+import { dateTime, duration, money, runTitle } from '../format'
 import type { IdeaView } from '../types'
 import StatusBadge from './StatusBadge.vue'
 
@@ -21,14 +21,14 @@ const router = useRouter()
       <tbody>
         <tr v-for="r in [...idea.runs].reverse()" :key="r.id" class="clickable" @click="router.push(`/runs/${r.id}`)">
           <td>
-            <router-link :to="`/runs/${r.id}`" @click.stop>{{ r.kind === 'plan' ? `Ronda ${r.round}` : `Revisión v${r.plan_version}` }}</router-link>
+            <router-link :to="`/runs/${r.id}`" @click.stop>{{ runTitle(r) }}</router-link>
             <div class="small muted mono">{{ r.id }} · intento {{ r.attempt }}</div>
           </td>
           <td>
             <StatusBadge :status="r.status" kind="run" />
             <div v-if="r.error_kind" class="small" style="color: var(--bad)">{{ r.error_kind }}</div>
           </td>
-          <td class="small mono">{{ r.model || 'codex' }}<div v-if="r.models_used?.length" class="muted">{{ r.models_used.join(', ') }}</div></td>
+          <td class="small mono">{{ r.model || (r.kind === 'review' ? 'codex' : 'predeterminado') }}<div v-if="r.models_used?.length" class="muted">{{ r.models_used.join(', ') }}</div></td>
           <td class="hide-sm small">
             {{ r.mode_used || r.mode || '—' }}
             <div v-if="r.fallback" class="badge warn" :title="r.fallback">fallback</div>

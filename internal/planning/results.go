@@ -19,6 +19,13 @@ func isActive(status string) bool {
 
 // Leased marks the run of a leased work item as running.
 func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
+	if taskID := s.taskOf(lease.WorkItemID); taskID != "" {
+		err := s.q().MarkTaskRunLeased(ctx, db.MarkTaskRunLeasedParams{TaskID: taskID, RunnerID: lease.RunnerID, Attempt: int32(lease.Attempt), StartedAt: ptrTime(s.now())})
+		if err != nil {
+			s.log.Warn("implementation run not marked as running", "work_item_id", lease.WorkItemID, "error", err)
+		}
+		return
+	}
 	err := s.q().MarkRunLeased(ctx, db.MarkRunLeasedParams{ID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: int32(lease.Attempt), StartedAt: ptrTime(s.now())})
 	if err != nil {
 		s.log.Warn("run not marked as running", "work_item_id", lease.WorkItemID, "error", err)
@@ -27,8 +34,12 @@ func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
 
 // ResultAccepted applies a stored result. It is idempotent: a result for a
 // run that already ended (a replay, or a stale publication after a cancel)
-// changes nothing. Work items of other services are ignored.
+// changes nothing. Work items of other services are ignored, except the
+// steps of a development task, which may end its implementation run.
 func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output json.RawMessage) error {
+	if taskID := s.taskOf(workItemID); taskID != "" {
+		return s.syncTask(ctx, taskID)
+	}
 	var invalidErr error
 	err := s.tx(ctx, func(q *db.Queries) error {
 		r, err := q.GetRunByWorkItemForUpdate(ctx, workItemID)
@@ -38,7 +49,7 @@ func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output 
 		if err != nil {
 			return err
 		}
-		if !isActive(r.Status) {
+		if !isActive(r.Status) || r.Kind == contracts.KindImplementation {
 			s.log.Info("result for an ended run ignored", "run_id", r.ID, "status", r.Status)
 			return nil
 		}
@@ -163,6 +174,9 @@ func finishParams(r db.Run, status, sessionID, modeUsed, fallback, baseCommit, b
 // FailureRecorded applies a typed failure recorded by the queue. A
 // retryable failure puts the run back in the queue; a final one ends it.
 func (s *Service) FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error {
+	if taskID := s.taskOf(sub.WorkItemID); taskID != "" {
+		return s.syncTask(ctx, taskID)
+	}
 	item, err := s.queue.Get(ctx, sub.WorkItemID)
 	if errors.Is(err, work.ErrNotFound) {
 		return nil
@@ -193,7 +207,7 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 		if err != nil {
 			return err
 		}
-		if !isActive(r.Status) {
+		if !isActive(r.Status) || r.Kind == contracts.KindImplementation {
 			return nil
 		}
 		idea, err := lockIdea(ctx, q, r.IdeaID)
@@ -233,7 +247,8 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 
 // Reconcile repairs runs whose transition was lost: a result stored but not
 // applied (e.g. the server stopped in between), or a work item that failed
-// because its lease expired with no attempts left.
+// because its lease expired with no attempts left. Implementation runs also
+// fail when their runner stops sending heartbeats.
 func (s *Service) Reconcile(ctx context.Context) error {
 	q := s.q()
 	runs, err := q.ListActiveRuns(ctx)
@@ -242,6 +257,10 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	}
 	var errs []error
 	for _, r := range runs {
+		if r.Kind == contracts.KindImplementation {
+			errs = append(errs, s.reconcileImplementation(ctx, r))
+			continue
+		}
 		item, err := s.queue.Get(ctx, r.WorkItemID)
 		if err != nil {
 			errs = append(errs, err)

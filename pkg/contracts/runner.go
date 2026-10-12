@@ -130,6 +130,10 @@ type AgentOutput struct {
 	SessionID string          `json:"session_id"`
 	Handoff   json.RawMessage `json:"handoff"`
 	LogsRef   string          `json:"logs_ref,omitempty"`
+	// Metrics of the agent CLI, when it reported them.
+	CostUSD    *float64 `json:"cost_usd,omitempty"`
+	DurationMS *int64   `json:"duration_ms,omitempty"`
+	NumTurns   *int     `json:"num_turns,omitempty"`
 }
 
 type HeartbeatRequest struct {

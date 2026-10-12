@@ -3,6 +3,7 @@ import IdeaList from './views/IdeaList.vue'
 import IdeaNew from './views/IdeaNew.vue'
 import IdeaDetail from './views/IdeaDetail.vue'
 import RunDetail from './views/RunDetail.vue'
+import RunList from './views/RunList.vue'
 import SpaceDetail from './views/SpaceDetail.vue'
 import SpaceList from './views/SpaceList.vue'
 import SpaceNew from './views/SpaceNew.vue'
@@ -13,6 +14,7 @@ export const router = createRouter({
     { path: '/', component: IdeaList },
     { path: '/ideas/new', component: IdeaNew },
     { path: '/ideas/:id', component: IdeaDetail, props: true },
+    { path: '/runs', component: RunList },
     { path: '/runs/:id', component: RunDetail, props: true },
     { path: '/spaces', component: SpaceList },
     { path: '/spaces/new', component: SpaceNew },

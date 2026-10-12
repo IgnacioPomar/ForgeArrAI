@@ -16,15 +16,18 @@ import (
 type Tasks interface {
 	Create(ctx context.Context, req contracts.CreateTaskRequest) (contracts.TaskView, error)
 	Get(ctx context.Context, id string) (contracts.TaskView, error)
+	// TaskOfItem returns the task that owns a work item, or "".
+	TaskOfItem(workItemID string) string
 }
 
 // SetTasks enables Execute. Call it before serving.
 func (s *Service) SetTasks(t Tasks) { s.tasks = t }
 
 // Execute starts the implementation of the approved plan: a development task
-// whose spec is that plan, run by an agent on a runner that can run model.
-// A task that ended blocked may be executed again (new branch); one that
-// is running or delivered may not.
+// whose spec is that plan, run by an agent on a runner that can run model,
+// followed by an implementation run. The idea becomes IMPLEMENTING. An idea
+// whose implementation failed may be executed again (new branch, new run);
+// one that is implementing or delivered may not.
 func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.ExecuteRequest) (contracts.TaskView, error) {
 	if s.tasks == nil {
 		return contracts.TaskView{}, conflictf("task execution is not enabled")
@@ -35,7 +38,13 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if err != nil {
 			return err
 		}
-		if idea.Status != contracts.IdeaApproved || idea.ApprovedPlanVersion == nil {
+		if idea.ApprovedPlanVersion == nil || (idea.Status != contracts.IdeaApproved && idea.Status != contracts.IdeaImplementationFailed) {
+			switch idea.Status {
+			case contracts.IdeaImplementing:
+				return conflictf("the plan is already being executed (task %s)", idea.ExecutionTaskID)
+			case contracts.IdeaDelivered:
+				return conflictf("the plan was already delivered (task %s)", idea.ExecutionTaskID)
+			}
 			return conflictf("only an approved plan can be executed")
 		}
 		model := req.Model
@@ -48,7 +57,9 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if err := s.checkRunnable(ctx, q, contracts.CapabilityImplement, model); err != nil {
 			return err
 		}
-		if idea.ExecutionTaskID != "" {
+		// An idea approved before implementations were followed may still
+		// have a task of its own.
+		if idea.Status == contracts.IdeaApproved && idea.ExecutionTaskID != "" {
 			prev, err := s.tasks.Get(ctx, idea.ExecutionTaskID)
 			if err == nil && !strings.HasPrefix(prev.Status, "BLOCKED") {
 				return conflictf("the plan is already being executed (task %s, %s)", prev.ID, prev.Status)
@@ -90,7 +101,20 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if err != nil {
 			return err
 		}
-		return q.SetIdeaExecution(ctx, db.SetIdeaExecutionParams{ID: ideaID, ExecutionTaskID: task.ID, ExecutionModel: model, UpdatedAt: s.now()})
+		now := s.now()
+		run, err := s.insertImplementationRun(ctx, q, idea, task, plan.PlanMd, now)
+		if err != nil {
+			return err
+		}
+		p := ideaParams(idea)
+		if err := transitionImplementation(&p, contracts.IdeaImplementing, "", now); err != nil {
+			return err
+		}
+		p.LastRunID = run.ID
+		if err := q.UpdateIdea(ctx, p); err != nil {
+			return err
+		}
+		return q.SetIdeaExecution(ctx, db.SetIdeaExecutionParams{ID: ideaID, ExecutionTaskID: task.ID, ExecutionModel: model, UpdatedAt: now})
 	})
 	return task, err
 }

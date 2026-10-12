@@ -438,3 +438,11 @@ func newUUID() string {
 	h := hex.EncodeToString(b)
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
+
+// TaskOfItem returns the id of the task that owns a work item, or "" when
+// the item is not a task item.
+func (c *Circuit) TaskOfItem(workItemID string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.byItem[workItemID]
+}

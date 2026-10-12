@@ -9,12 +9,15 @@ import type { RunDetail } from '../types'
 const props = defineProps<{ id: string }>()
 const run = ref<RunDetail | null>(null)
 const error = ref('')
-const tab = ref<'transcript' | 'subagents' | 'prompt' | 'input' | 'output'>('transcript')
+const tab = ref<'result' | 'transcript' | 'subagents' | 'prompt' | 'input' | 'output'>('transcript')
 let timer: number | undefined
 
 async function load() {
   try {
+    const first = !run.value
     run.value = await api.run(props.id)
+    // An implementation opens on its result; the transcript loads when asked.
+    if (first && run.value.kind === 'implementation') tab.value = 'result'
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
@@ -26,6 +29,7 @@ onMounted(load)
 onUnmounted(() => window.clearTimeout(timer))
 
 const active = computed(() => run.value?.status === 'queued' || run.value?.status === 'running')
+const impl = computed(() => run.value?.implementation)
 const subagents = computed(() => run.value?.subagents ?? [])
 const input = computed(() => (run.value?.input ?? {}) as Record<string, unknown>)
 const json = (v: unknown) => JSON.stringify(v, null, 2)
@@ -44,9 +48,13 @@ async function cancel() {
   <div v-if="error && !run" class="alert bad">{{ error }}</div>
   <p v-else-if="!run" class="muted">Cargando…</p>
   <template v-else>
-    <p class="small"><router-link :to="`/ideas/${run.idea_id}`">← Idea {{ run.idea_id }}</router-link></p>
+    <p class="row small">
+      <router-link :to="`/ideas/${run.idea_id}`">← Idea {{ run.idea_id }}</router-link>
+      <router-link v-if="impl?.report_id" :to="{ path: `/ideas/${run.idea_id}`, query: { report: impl.report_id }, hash: '#informe' }">Informe de implementación</router-link>
+      <router-link :to="{ path: '/runs', query: { idea_id: run.idea_id } }">Ejecuciones de la idea</router-link>
+    </p>
     <div class="row spread">
-      <h1>{{ run.kind === 'plan' ? `Ronda ${run.round} del planificador` : `Revisión adversaria del plan v${run.plan_version}` }}</h1>
+      <h1>{{ run.kind === 'plan' ? `Ronda ${run.round} del planificador` : run.kind === 'review' ? `Revisión adversaria del plan v${run.plan_version}` : `Implementación #${run.round} del plan v${run.plan_version}` }}</h1>
       <div class="row">
         <StatusBadge :status="run.status" kind="run" />
         <button v-if="active" class="danger small" :disabled="run.cancel_requested" @click="cancel">{{ run.cancel_requested ? 'Cancelación solicitada' : 'Cancelar' }}</button>
@@ -55,7 +63,7 @@ async function cancel() {
     <div v-if="run.error_kind" class="alert bad" style="margin: 8px 0"><strong>{{ run.error_kind }}</strong>: {{ run.message }}</div>
     <div v-if="run.fallback" class="alert warn" style="margin: 8px 0">{{ run.fallback }} — se usó una sesión nueva con el contexto completo.</div>
 
-    <div class="card">
+    <div v-if="run.kind !== 'implementation'" class="card">
       <dl class="kv">
         <dt>Ejecución</dt><dd class="mono">{{ run.id }} · intento {{ run.attempt }}</dd>
         <dt>Proveedor / modelo</dt><dd>{{ run.provider }} · <span class="mono">{{ run.model || 'predeterminado' }}</span></dd>
@@ -74,7 +82,11 @@ async function cancel() {
       </dl>
     </div>
 
-    <nav class="tabs" style="margin-top: 20px">
+    <nav v-if="run.kind === 'implementation'" class="tabs" style="margin-top: 20px">
+      <button :class="{ active: tab === 'result' }" @click="tab = 'result'">Resultado</button>
+      <button :class="{ active: tab === 'transcript' }" @click="tab = 'transcript'">Transcripción</button>
+    </nav>
+    <nav v-else class="tabs" style="margin-top: 20px">
       <button :class="{ active: tab === 'transcript' }" @click="tab = 'transcript'">Transcript</button>
       <button v-if="run.kind === 'plan'" :class="{ active: tab === 'subagents' }" @click="tab = 'subagents'">Subagentes ({{ subagents.length }})</button>
       <button :class="{ active: tab === 'prompt' }" @click="tab = 'prompt'">Prompt y esquema</button>
@@ -82,7 +94,24 @@ async function cancel() {
       <button :class="{ active: tab === 'output' }" @click="tab = 'output'">Salida y uso</button>
     </nav>
 
-    <Transcript v-if="tab === 'transcript'" :run-id="run.id" @done="load" />
+    <div v-if="tab === 'result'" class="card">
+      <dl class="kv">
+        <dt>Estado</dt><dd><StatusBadge :status="run.status" kind="run" /><template v-if="impl?.task_status"> · tarea {{ impl.task_status }}</template></dd>
+        <dt>Duración</dt><dd>{{ duration(run.duration_ms) }}</dd>
+        <dt>Coste · turnos</dt><dd>{{ money(run.cost_usd) }} · {{ run.num_turns ?? '—' }}</dd>
+        <dt>Rama</dt><dd class="mono">{{ impl?.branch || '—' }}<template v-if="impl?.commit"> · {{ shortSha(impl.commit) }}</template></dd>
+        <dt>Error</dt><dd>{{ impl?.error || '—' }}</dd>
+        <dt>Informe</dt>
+        <dd>
+          <router-link v-if="impl?.report_id" :to="{ path: `/ideas/${run.idea_id}`, query: { report: impl.report_id }, hash: '#informe' }">Ver informe</router-link>
+          <span v-else class="muted">{{ active ? 'Se genera al terminar.' : 'Sin informe disponible.' }}</span>
+        </dd>
+        <dt>Modelo · runner</dt><dd><span class="mono">{{ run.model || 'predeterminado' }}</span> · {{ run.runner_id || '—' }} · intento {{ run.attempt }}</dd>
+        <dt>Tarea</dt><dd class="mono">{{ run.task_id }}</dd>
+        <dt>Creada · inicio · fin</dt><dd>{{ dateTime(run.created_at) }} · {{ dateTime(run.started_at) }} · {{ dateTime(run.ended_at) }}</dd>
+      </dl>
+    </div>
+    <Transcript v-else-if="tab === 'transcript'" :run-id="run.id" @done="load" />
     <div v-else-if="tab === 'subagents'">
       <p v-if="!subagents.length" class="muted">{{ active ? 'Se extraen del transcript al terminar.' : 'No se lanzaron subagentes.' }}</p>
       <div v-for="s in subagents" :key="s.tool_use_id" class="card stack">

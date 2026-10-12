@@ -6,6 +6,7 @@ import { useIdempotencyKey } from '../composables/idempotencyKey'
 import IdeaTab from '../components/IdeaTab.vue'
 import PlanTab from '../components/PlanTab.vue'
 import QuestionsTab from '../components/QuestionsTab.vue'
+import ReportSection from '../components/ReportSection.vue'
 import ReviewsTab from '../components/ReviewsTab.vue'
 import RunsTab from '../components/RunsTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
@@ -77,8 +78,14 @@ const active = computed(() => idea.value?.active_run)
 const openQuestions = computed(() => idea.value?.questions.filter((q) => q.status === 'open').length ?? 0)
 const pendingFindings = computed(() => idea.value?.reviews.flatMap((r) => r.findings).filter((f) => f.triage === 'pending').length ?? 0)
 const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING'].includes(task.value.status))
-const canExecute = computed(() => approved.value && !taskRunning.value && (!task.value || task.value.status.startsWith('BLOCKED')) && cfg.implement_models_available.includes(execModel.value))
-const approved = computed(() => idea.value?.status === 'APPROVED')
+// The plan loop is closed once the plan is approved, also while and after it
+// is implemented.
+const approved = computed(() => ['APPROVED', 'IMPLEMENTING', 'DELIVERED', 'IMPLEMENTATION_FAILED'].includes(idea.value?.status ?? ''))
+const implFailed = computed(() => idea.value?.status === 'IMPLEMENTATION_FAILED')
+// An approved plan runs once; a failed implementation may be launched again.
+const executable = computed(() => implFailed.value || (idea.value?.status === 'APPROVED' && !taskRunning.value && (!task.value || task.value.status.startsWith('BLOCKED'))))
+const canExecute = computed(() => executable.value && cfg.implement_models_available.includes(execModel.value))
+const statusAlert = computed(() => (idea.value?.status === 'FAILED' || implFailed.value ? 'bad' : 'warn'))
 const cancelled = computed(() => idea.value?.status === 'CANCELLED')
 const canCancelIdea = computed(() => !!idea.value && !active.value && !approved.value && !cancelled.value)
 const canDelete = computed(() => !!idea.value && !active.value && (idea.value.status === 'DRAFT' || cancelled.value))
@@ -112,6 +119,7 @@ const approve = () => {
 const execute = () => {
   if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value))
 }
+const toggleArchived = () => act(() => (idea.value!.archived ? api.unarchiveIdea(props.id) : api.archiveIdea(props.id)))
 const review = () => act(async () => {
   await api.startReview(props.id, await reviewKey.ensure(), latest.value!.version, reviewModel.value)
   await reviewKey.refresh()
@@ -156,11 +164,13 @@ const saveSettings = () => act(async () => {
         <h1>{{ idea.title }}</h1>
         <div class="row small muted">
           <StatusBadge :status="idea.status" />
+          <span v-if="idea.archived" class="badge" :title="`Archivada ${since(idea.archived_at)}`">Archivada</span>
           <span class="mono">{{ idea.id }}</span>
           <span>ronda {{ latest?.version ?? 0 }} de {{ idea.max_rounds }}</span>
           <span>{{ idea.model }} · {{ idea.round_mode }}</span>
           <span>coste {{ money(idea.total_cost_usd) }}</span>
           <button class="link small" @click="openSettings">Ajustes</button>
+          <button class="link small" :disabled="acting" @click="toggleArchived">{{ idea.archived ? 'Desarchivar' : 'Archivar' }}</button>
         </div>
         <div v-if="idea.repo_path" class="small muted mono" style="margin-top: 4px">
           {{ idea.repo_path }}<template v-if="idea.branch"> · {{ idea.branch }}</template> · base {{ shortSha(idea.base_commit) }}
@@ -169,7 +179,7 @@ const saveSettings = () => act(async () => {
       </div>
     </div>
 
-    <div v-if="idea.status_reason" class="alert" :class="idea.status === 'FAILED' ? 'bad' : 'warn'" style="margin-top: 12px">{{ idea.status_reason }}</div>
+    <div v-if="idea.status_reason" class="alert" :class="statusAlert" style="margin-top: 12px">{{ idea.status_reason }}</div>
     <div v-if="idea.stale" class="alert warn" style="margin-top: 12px">
       La rama avanzó desde el commit base ({{ shortSha(idea.base_commit) }} → {{ shortSha(idea.branch_head) }}): el plan se hizo sobre código anterior.
     </div>
@@ -190,7 +200,7 @@ const saveSettings = () => act(async () => {
     <div v-if="active" class="card active row" style="margin-top: 12px">
       <span class="pulse" />
       <div class="grow">
-        <strong>{{ active.kind === 'plan' ? `Ronda ${active.round} del planificador` : `Revisión adversaria del plan v${active.plan_version}` }}</strong>
+        <strong>{{ active.kind === 'plan' ? `Ronda ${active.round} del planificador` : active.kind === 'review' ? `Revisión adversaria del plan v${active.plan_version}` : `Implementación #${active.round} del plan v${active.plan_version}` }}</strong>
         <StatusBadge :status="active.status" kind="run" />
         <div class="small muted">
           {{ active.model || 'codex' }}<template v-if="active.mode"> · {{ active.mode }}</template>
@@ -238,8 +248,8 @@ const saveSettings = () => act(async () => {
     <div v-else class="alert ok" style="margin-top: 12px">
       <div>Plan v{{ idea.approved_plan_version }} aprobado {{ since(idea.approved_at) }}.</div>
       <div class="row action" style="margin-top: 8px">
-        <button class="primary" :disabled="!canExecute || acting" @click="execute">Ejecutar ahora</button>
-        <select v-model="execModel" :disabled="taskRunning || (!!task && !task.status.startsWith('BLOCKED'))" title="Modelo del agente implementador">
+        <button class="primary" :disabled="!canExecute || acting" @click="execute">{{ implFailed ? 'Relanzar implementación' : 'Ejecutar ahora' }}</button>
+        <select v-model="execModel" :disabled="!executable" title="Modelo del agente implementador">
           <option v-for="m in cfg.plan_models" :key="m" :value="m" :disabled="!cfg.implement_models_available.includes(m)">{{ modelLabel(m) }}{{ cfg.implement_models_available.includes(m) ? '' : ' (sin runner)' }}</option>
         </select>
       </div>
@@ -251,8 +261,12 @@ const saveSettings = () => act(async () => {
         <span v-if="task.model">{{ task.model }}</span>
       </div>
       <div v-if="task?.blocked_reason" class="small" style="margin-top: 4px">{{ task.blocked_reason }}</div>
+      <div v-if="idea.last_run_id" class="small" style="margin-top: 4px">
+        <router-link :to="`/runs/${idea.last_run_id}`">Ver la última ejecución de implementación</router-link>
+      </div>
       <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
     </div>
+    <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
 
     <nav class="tabs" style="margin-top: 20px">
       <button :class="{ active: tab === 'plan' }" @click="tab = 'plan'">Plan</button>

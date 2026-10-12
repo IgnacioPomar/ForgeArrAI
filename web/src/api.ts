@@ -2,10 +2,12 @@ import type {
   AnswerInput,
   IdeaSummary,
   IdeaView,
+  ImplementationReport,
   PlanningConfig,
   RoundMode,
   RunDetail,
   RunEventsPage,
+  RunListItem,
   RunnerView,
   RunSummary,
   SpaceDetail,
@@ -91,8 +93,16 @@ export const api = {
   idempotencyKey: () => request<{ key: string }>('GET', '/api/v1/idempotency-key').then((r) => r.key),
   config: () => request<PlanningConfig>('GET', '/api/v1/config'),
   runners: () => request<RunnerView[]>('GET', '/api/v1/runners'),
-  ideas: (includeCancelled = false, spaceId = '', includeDescendants = false) =>
-    request<IdeaSummary[]>('GET', `/api/v1/ideas${query({ include_cancelled: includeCancelled, space_id: spaceId, include_descendants: includeDescendants })}`),
+  ideas: (includeCancelled = false, spaceId = '', includeDescendants = false, includeArchived = false, status = '') =>
+    request<IdeaSummary[]>(
+      'GET',
+      `/api/v1/ideas${query({ include_cancelled: includeCancelled, space_id: spaceId, include_descendants: includeDescendants, include_archived: includeArchived, status })}`,
+    ),
+  archiveIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/archive`),
+  unarchiveIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/unarchive`),
+  reports: (ideaId: string) => request<ImplementationReport[]>('GET', `/api/v1/ideas/${ideaId}/reports`),
+  report: (id: string) => request<ImplementationReport>('GET', `/api/v1/reports/${id}`),
+  runs: (type = '', ideaId = '') => request<RunListItem[]>('GET', `/api/v1/runs${query({ type, idea_id: ideaId })}`),
   idea: (id: string) => request<IdeaView>('GET', `/api/v1/ideas/${id}`),
   createIdea: (req: {
     title: string
@@ -121,7 +131,7 @@ export const api = {
   triage: (findingId: string, decision: Exclude<Triage, 'pending'>, note?: string) =>
     request<void>('POST', `/api/v1/findings/${findingId}/triage`, { decision, note }),
   run: (id: string) => request<RunDetail>('GET', `/api/v1/runs/${id}`),
-  runEvents: (id: string, after: number, limit = 500) => request<RunEventsPage>('GET', `/api/v1/runs/${id}/events?after=${after}&limit=${limit}`),
+  runEvents: (id: string, cursor: number, limit = 500) => request<RunEventsPage>('GET', `/api/v1/runs/${id}/transcript?cursor=${cursor}&limit=${limit}`),
   cancelRun: (id: string) => request<void>('POST', `/api/v1/runs/${id}/cancel`),
   cancelIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/cancel`),
   deleteIdea: (id: string) => request<void>('DELETE', `/api/v1/ideas/${id}`),

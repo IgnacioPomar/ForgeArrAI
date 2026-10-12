@@ -206,12 +206,23 @@ type Idea struct {
 	ExecutionTaskID     string
 	ExecutionModel      string
 	SpaceID             string
+	ArchivedAt          *time.Time
+	LastRunID           string
 }
 
 type IdeaVersion struct {
 	IdeaID    string
 	Version   int32
 	BodyMd    string
+	CreatedAt time.Time
+}
+
+type ImplementationReport struct {
+	ID        string
+	IdeaID    string
+	RunID     string
+	Outcome   string
+	ContentMd string
 	CreatedAt time.Time
 }
 
@@ -293,16 +304,18 @@ type Run struct {
 	CreatedAt    time.Time
 	StartedAt    *time.Time
 	EndedAt      *time.Time
+	TaskID       string
 }
 
 type RunEvent struct {
-	RunID   string
-	Attempt int32
-	Seq     int32
-	Ts      time.Time
-	Stream  string
-	Line    string
-	ID      int64
+	RunID      string
+	Attempt    int32
+	Seq        int32
+	Ts         time.Time
+	Stream     string
+	Line       string
+	ID         int64
+	WorkItemID string
 }
 
 type Runner struct {

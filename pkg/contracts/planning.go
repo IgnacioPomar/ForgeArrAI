@@ -13,6 +13,9 @@ import (
 const (
 	KindPlan   = "plan"
 	KindReview = "review"
+	// KindImplementation is the run that follows the development task
+	// implementing an approved plan.
+	KindImplementation = "implementation"
 )
 
 // Capabilities a runner announces in next-action. Work items that require a

@@ -37,6 +37,7 @@ function login() {
       <div class="row">
         <router-link to="/" class="brand">ForgeArrAI <span class="muted">· ideas y planes</span></router-link>
         <router-link to="/spaces" class="small">Cuadernos</router-link>
+        <router-link to="/runs" class="small">Ejecuciones</router-link>
       </div>
       <div class="row small">
         <span

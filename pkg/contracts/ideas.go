@@ -16,6 +16,17 @@ const (
 	IdeaFailed          = "FAILED"      // the last planner round failed
 	IdeaApproved        = "APPROVED"
 	IdeaCancelled       = "CANCELLED" // dropped by the user; terminal
+
+	// Implementation of the approved plan (see the state machine in planning).
+	IdeaImplementing         = "IMPLEMENTING"
+	IdeaDelivered            = "DELIVERED" // delivered on a branch; archived automatically
+	IdeaImplementationFailed = "IMPLEMENTATION_FAILED"
+)
+
+// Outcomes of an implementation report.
+const (
+	ReportDelivered = "delivered"
+	ReportFailed    = "failed"
 )
 
 // Run statuses.
@@ -121,8 +132,14 @@ type IdeaSummary struct {
 	SpaceID      string      `json:"space_id"`
 	ActiveRun    *RunSummary `json:"active_run,omitempty"`
 	TotalCostUSD float64     `json:"total_cost_usd"`
-	CreatedAt    time.Time   `json:"created_at"`
-	UpdatedAt    time.Time   `json:"updated_at"`
+	// ArchivedAt hides the idea from the default list; it does not change
+	// the status. Archived is ArchivedAt != nil.
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	Archived   bool       `json:"archived"`
+	// LastRunID is the latest implementation run.
+	LastRunID string    `json:"last_run_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type IdeaView struct {
@@ -192,7 +209,9 @@ type AnswerView struct {
 
 type RunSummary struct {
 	ID              string     `json:"id"`
+	IdeaID          string     `json:"idea_id"`
 	Kind            string     `json:"kind"`
+	TaskID          string     `json:"task_id,omitempty"` // implementation runs
 	Round           int        `json:"round"`
 	Status          string     `json:"status"`
 	Provider        string     `json:"provider"`
@@ -225,7 +244,6 @@ type PromptView struct {
 // RunDetail is everything stored about a run for later analysis.
 type RunDetail struct {
 	RunSummary
-	IdeaID     string          `json:"idea_id"`
 	SessionID  string          `json:"session_id,omitempty"`
 	BaseCommit string          `json:"base_commit,omitempty"`
 	BranchHead string          `json:"branch_head,omitempty"`
@@ -236,6 +254,8 @@ type RunDetail struct {
 	Usage      json.RawMessage `json:"usage,omitempty"`
 	ModelUsage json.RawMessage `json:"model_usage,omitempty"`
 	Subagents  json.RawMessage `json:"subagents,omitempty"`
+	// Implementation is set on implementation runs.
+	Implementation *ImplementationResult `json:"implementation,omitempty"`
 }
 
 type ReviewView struct {
@@ -300,4 +320,37 @@ type RunnerView struct {
 	Agents       []AgentInfo `json:"agents"`
 	LastSeenAt   time.Time   `json:"last_seen_at"`
 	Online       bool        `json:"online"`
+}
+
+// ImplementationResult is what an implementation run produced: the branch
+// and commit delivered, the error if it failed, and its report.
+type ImplementationResult struct {
+	Branch     string `json:"branch,omitempty"`
+	Commit     string `json:"commit,omitempty"`
+	TaskStatus string `json:"task_status,omitempty"`
+	Error      string `json:"error,omitempty"`
+	ReportID   string `json:"report_id,omitempty"`
+}
+
+// RunListItem is a run in the list of every run.
+type RunListItem struct {
+	RunSummary
+	IdeaTitle string `json:"idea_title"`
+}
+
+// ImplementationReportView is the report of one implementation run.
+type ImplementationReportView struct {
+	ID        string    `json:"id"`
+	IdeaID    string    `json:"idea_id"`
+	RunID     string    `json:"run_id"`
+	Outcome   string    `json:"outcome"` // delivered | failed
+	ContentMD string    `json:"content_md"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// IdeaFilter selects the ideas of a list. Archived ideas are left out unless
+// IncludeArchived; empty Statuses keeps every status.
+type IdeaFilter struct {
+	IncludeArchived bool
+	Statuses        []string
 }

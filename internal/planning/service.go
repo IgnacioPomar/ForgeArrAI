@@ -57,7 +57,10 @@ type Config struct {
 	PlanTimeout        time.Duration
 	ReviewTimeout      time.Duration
 	ItemMaxAttempts    int
-	DisallowedTools    []string
+	// HeartbeatGrace is how long an implementation step may go without a
+	// heartbeat after its lease expired before its run fails.
+	HeartbeatGrace  time.Duration
+	DisallowedTools []string
 	// AuthRequired is only reported to the web UI.
 	AuthRequired bool
 }
@@ -74,6 +77,7 @@ func DefaultConfig() Config {
 		PlanTimeout:      45 * time.Minute,
 		ReviewTimeout:    30 * time.Minute,
 		ItemMaxAttempts:  2,
+		HeartbeatGrace:   5 * time.Minute,
 		DisallowedTools:  []string{"Edit", "Write", "NotebookEdit"},
 	}
 }
@@ -112,6 +116,9 @@ func New(pool *pgxpool.Pool, queue *work.Queue, cfg Config, clock func() time.Ti
 	}
 	if cfg.ItemMaxAttempts <= 0 {
 		cfg.ItemMaxAttempts = def.ItemMaxAttempts
+	}
+	if cfg.HeartbeatGrace <= 0 {
+		cfg.HeartbeatGrace = def.HeartbeatGrace
 	}
 	if cfg.DisallowedTools == nil {
 		cfg.DisallowedTools = def.DisallowedTools
@@ -290,7 +297,7 @@ func (s *Service) UpdateIdea(ctx context.Context, id string, req contracts.Updat
 		if idea.Status == contracts.IdeaCancelled {
 			return conflictf("the idea is cancelled")
 		}
-		if idea.Status == contracts.IdeaApproved && (req.Model != nil || req.RoundMode != nil || req.MaxRounds != nil) {
+		if (idea.Status == contracts.IdeaApproved || implementationStatus(idea.Status)) && (req.Model != nil || req.RoundMode != nil || req.MaxRounds != nil) {
 			return conflictf("the idea is approved")
 		}
 		p := ideaParams(idea)
@@ -432,6 +439,7 @@ func (s *Service) DeleteIdea(ctx context.Context, id string) error {
 			func() error { return q.DeleteQuestionsByIdea(ctx, id) },
 			func() error { return q.DeletePlanVersionsByIdea(ctx, id) },
 			func() error { return q.DeleteRunEventsByIdea(ctx, id) },
+			func() error { return q.DeleteReportsByIdea(ctx, id) },
 			func() error { return q.DeleteRunsByIdea(ctx, id) },
 			func() error { return q.DeleteWorkResults(ctx, items) },
 			func() error { return q.DeleteWorkItems(ctx, items) },
@@ -447,11 +455,11 @@ func (s *Service) DeleteIdea(ctx context.Context, id string) error {
 	})
 }
 
-// ListIdeas returns every idea, most recently updated first.
-func (s *Service) ListIdeas(ctx context.Context) ([]contracts.IdeaSummary, error) {
+// ListIdeas returns the ideas selected by f, most recently updated first.
+func (s *Service) ListIdeas(ctx context.Context, f contracts.IdeaFilter) ([]contracts.IdeaSummary, error) {
 	var out []contracts.IdeaSummary
 	err := store.Snapshot(ctx, s.pool, func(q *db.Queries) error {
-		ideas, err := q.ListIdeas(ctx)
+		ideas, err := q.ListIdeas(ctx, db.ListIdeasParams{IncludeArchived: f.IncludeArchived, Statuses: nonNil(f.Statuses)})
 		if err != nil {
 			return err
 		}
@@ -476,6 +484,7 @@ func (s *Service) summary(ctx context.Context, idea db.Idea, runs []db.Run, roun
 	sum := contracts.IdeaSummary{
 		ID: idea.ID, Title: idea.Title, Status: idea.Status, StatusReason: idea.StatusReason,
 		Round: round, MaxRounds: int(idea.MaxRounds), Model: idea.Model, RepoPath: idea.RepoPath, SpaceID: idea.SpaceID,
+		ArchivedAt: idea.ArchivedAt, Archived: idea.ArchivedAt != nil, LastRunID: idea.LastRunID,
 		CreatedAt: idea.CreatedAt, UpdatedAt: idea.UpdatedAt,
 	}
 	for _, r := range runs {
@@ -630,7 +639,7 @@ func reviewViews(runs []db.Run, reviews []db.Review, findings []db.Finding) []co
 
 func (s *Service) runSummary(ctx context.Context, r db.Run) contracts.RunSummary {
 	v := contracts.RunSummary{
-		ID: r.ID, Kind: r.Kind, Round: int(r.Round), Status: r.Status, Provider: r.Provider, Model: r.Model,
+		ID: r.ID, IdeaID: r.IdeaID, Kind: r.Kind, TaskID: r.TaskID, Round: int(r.Round), Status: r.Status, Provider: r.Provider, Model: r.Model,
 		Mode: r.Mode, ModeUsed: r.ModeUsed, Fallback: r.Fallback, IdeaVersion: int(r.IdeaVersion),
 		RunnerID: r.RunnerID, Attempt: int(r.Attempt), CostUSD: r.CostUsd, DurationMS: r.DurationMs,
 		ModelsUsed: r.ModelsUsed, ErrorKind: r.ErrorKind, Message: r.Message,
@@ -670,9 +679,8 @@ func (s *Service) GetRun(ctx context.Context, id string) (contracts.RunDetail, e
 	if err != nil {
 		return contracts.RunDetail{}, err
 	}
-	return contracts.RunDetail{
+	detail := contracts.RunDetail{
 		RunSummary: s.runSummary(ctx, r),
-		IdeaID:     r.IdeaID,
 		SessionID:  r.SessionID,
 		BaseCommit: r.BaseCommit,
 		BranchHead: r.BranchHead,
@@ -683,7 +691,11 @@ func (s *Service) GetRun(ctx context.Context, id string) (contracts.RunDetail, e
 		Usage:      r.Usage,
 		ModelUsage: r.ModelUsage,
 		Subagents:  r.Subagents,
-	}, nil
+	}
+	if r.Kind == contracts.KindImplementation {
+		detail.Implementation = s.implementationResult(ctx, q, r)
+	}
+	return detail, nil
 }
 
 // RunEvents returns transcript lines after the cursor.
@@ -712,11 +724,18 @@ func (s *Service) RunEvents(ctx context.Context, runID string, after int64, limi
 	return page, nil
 }
 
-// AppendEvents stores transcript lines published by the runner. Repeated
-// lines (same attempt and seq) are ignored.
+// AppendEvents stores transcript lines published by the runner, with
+// credentials masked. Repeated lines (same work item, attempt and seq) are
+// ignored. The lines of a task step go to the implementation run of the
+// task.
 func (s *Service) AppendEvents(ctx context.Context, workItemID string, attempt int, events []contracts.RunEvent) error {
 	return s.tx(ctx, func(q *db.Queries) error {
 		r, err := q.GetRunByWorkItem(ctx, workItemID)
+		if store.IsNoRows(err) {
+			if taskID := s.taskOf(workItemID); taskID != "" {
+				r, err = q.GetRunByTask(ctx, taskID)
+			}
+		}
 		if store.IsNoRows(err) {
 			return ErrNotFound
 		}
@@ -729,7 +748,8 @@ func (s *Service) AppendEvents(ctx context.Context, workItemID string, attempt i
 				stream = "agent"
 			}
 			if err := q.InsertRunEvent(ctx, db.InsertRunEventParams{
-				RunID: r.ID, Attempt: int32(attempt), Seq: int32(e.Seq), Ts: e.Time, Stream: stream, Line: strings.ToValidUTF8(strings.ReplaceAll(e.Line, "\x00", ""), "�"),
+				RunID: r.ID, WorkItemID: workItemID, Attempt: int32(attempt), Seq: int32(e.Seq), Ts: e.Time, Stream: stream,
+				Line: redactSecrets(strings.ToValidUTF8(strings.ReplaceAll(e.Line, "\x00", ""), "�")),
 			}); err != nil {
 				return err
 			}
@@ -788,7 +808,8 @@ func ideaParams(i db.Idea) db.UpdateIdeaParams {
 		ID: i.ID, Title: i.Title, Status: i.Status, StatusReason: i.StatusReason, BaseCommit: i.BaseCommit,
 		BranchHead: i.BranchHead, Model: i.Model, ReviewModel: i.ReviewModel, RoundMode: i.RoundMode,
 		MaxRounds: i.MaxRounds, CurrentVersion: i.CurrentVersion, SessionID: i.SessionID,
-		ApprovedPlanVersion: i.ApprovedPlanVersion, ApprovedAt: i.ApprovedAt, UpdatedAt: i.UpdatedAt,
+		ApprovedPlanVersion: i.ApprovedPlanVersion, ApprovedAt: i.ApprovedAt, ArchivedAt: i.ArchivedAt,
+		LastRunID: i.LastRunID, UpdatedAt: i.UpdatedAt,
 	}
 }
 

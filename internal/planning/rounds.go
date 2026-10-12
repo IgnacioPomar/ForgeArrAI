@@ -37,6 +37,9 @@ func checkOpen(idea db.Idea) error {
 	case contracts.IdeaCancelled:
 		return conflictf("the idea is cancelled")
 	}
+	if implementationStatus(idea.Status) {
+		return conflictf("the plan is approved and in implementation (%s)", idea.Status)
+	}
 	return nil
 }
 
@@ -547,6 +550,9 @@ func (s *Service) CancelRun(ctx context.Context, runID string) error {
 	}
 	if r.Status != contracts.RunQueued && r.Status != contracts.RunRunning {
 		return conflictf("the run already ended (%s)", r.Status)
+	}
+	if r.Kind == contracts.KindImplementation {
+		return s.cancelImplementation(ctx, r)
 	}
 	immediate, err := s.queue.Cancel(ctx, r.WorkItemID)
 	if err != nil {

@@ -46,6 +46,26 @@ export const ideaStatusLabel: Record<string, string> = {
   BLOCKED_CORRECTION_LIMIT: 'Bloqueada: límite de correcciones',
   BLOCKED_EXECUTION_ERROR: 'Bloqueada: error de ejecución',
   BLOCKED_FAILURE: 'Bloqueada: fallo',
+  IMPLEMENTATION_FAILED: 'Fallido',
+}
+
+// Statuses offered in the status filter of the idea list.
+export const ideaStatusFilter = [
+  'DRAFT', 'PLANNING', 'AWAITING_ANSWERS', 'PLAN_READY', 'ROUND_LIMIT', 'FAILED', 'APPROVED',
+  'IMPLEMENTING', 'DELIVERED', 'IMPLEMENTATION_FAILED', 'CANCELLED',
+]
+
+export const runKindLabel: Record<string, string> = {
+  plan: 'Planificación',
+  review: 'Revisión',
+  implementation: 'Implementación',
+}
+
+// runTitle names a run in lists and headings.
+export function runTitle(r: { kind: string; round: number; plan_version?: number }): string {
+  if (r.kind === 'plan') return `Ronda ${r.round}`
+  if (r.kind === 'review') return `Revisión v${r.plan_version}`
+  return `Implementación #${r.round}`
 }
 
 export const runStatusLabel: Record<string, string> = {

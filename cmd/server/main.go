@@ -38,6 +38,7 @@ func main() {
 	budget := flag.Float64("plan-budget-usd", def.MaxBudgetUSD, "maximum spend of one planner run (0: no limit)")
 	planTimeout := flag.Duration("plan-timeout", def.PlanTimeout, "maximum duration of a planner run")
 	reviewTimeout := flag.Duration("review-timeout", def.ReviewTimeout, "maximum duration of a review run")
+	heartbeatGrace := flag.Duration("heartbeat-grace", def.HeartbeatGrace, "how long an implementation step may go without heartbeats after its lease expired before its run fails")
 	apiToken := flag.String("api-token", os.Getenv("FORGE_API_TOKEN"), "bearer token required on /api/v1 (env FORGE_API_TOKEN)")
 	runnerToken := flag.String("runner-token", os.Getenv("FORGE_RUNNER_TOKEN"), "bearer token required on /runner/v1 (env FORGE_RUNNER_TOKEN)")
 	webDir := flag.String("web-dir", "web/dist", "built web UI to serve on /; ignored if missing")
@@ -78,6 +79,7 @@ func main() {
 		}
 		cfg.DefaultMaxRounds, cfg.DefaultRoundMode = *maxRounds, *roundMode
 		cfg.MaxBudgetUSD, cfg.PlanTimeout, cfg.ReviewTimeout = *budget, *planTimeout, *reviewTimeout
+		cfg.HeartbeatGrace = *heartbeatGrace
 		cfg.AuthRequired = *apiToken != ""
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans

@@ -168,8 +168,10 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			err = context.Canceled
 		}
 	case action.Kind == "agent" && action.Agent != nil:
+		sink := newEventSink(w.api, w.cfg.RunnerID, action)
 		var out contracts.AgentOutput
-		out, err = w.runAgent(execCtx, action)
+		out, err = w.runAgent(execCtx, action, sink)
+		sink.Close()
 		output = out
 		if err == nil {
 			w.hub.UpdateStatus(func(s *Status) {

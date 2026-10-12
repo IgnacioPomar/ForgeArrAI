@@ -30,13 +30,14 @@ type handoff struct {
 	Commit       string   `json:"commit"`
 	FilesChanged []string `json:"files_changed"`
 	Notes        string   `json:"notes"`
+	ReportMD     string   `json:"report_md,omitempty"`
 }
 
 // runAgent runs one agent intervention (implementation or correction) and
 // validates its delivery: a new commit on the task branch, a clean worktree
 // and a handoff whose commit is HEAD. Output on stdout is never parsed to
 // detect a delivery.
-func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction) (contracts.AgentOutput, error) {
+func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.AgentOutput, error) {
 	spec := action.Agent
 	dir, err := ensureWorktree(ctx, w.cfg.Workdir, action.TaskID, action.Workspace)
 	if err != nil {
@@ -76,7 +77,9 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction) (
 	w.hub.Line(PanelAgent, "")
 	w.hub.Line(PanelAgent, fmt.Sprintf("━━ %s · ronda %d · sesión %s", verb, action.Round, short(spec.SessionID)))
 
-	sessionID, err := w.runClaude(ctx, dir, spec.SessionID, spec.Model, resume, prompt, handoffPath, logFile)
+	runnerEvent(sink, map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "session_id": spec.SessionID, "resume": resume, "model": spec.Model, "dir": dir, "base_commit": before})
+	stream, err := w.runClaude(ctx, dir, spec.SessionID, spec.Model, resume, prompt, handoffPath, logFile, sink)
+	sessionID := stream.sessionID
 	if err != nil {
 		if ctx.Err() != nil {
 			return contracts.AgentOutput{}, ctx.Err()
@@ -113,12 +116,17 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction) (
 	normalized, _ := json.Marshal(obj)
 
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ entrega: commit %s — %s", short(after), h.Summary))
-	return contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath}, nil
+	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath}
+	if stream.done {
+		out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
+	}
+	return out, nil
 }
 
 // runClaude runs Claude Code headless in dir and streams its progress to the
-// agent panel. It returns the session id reported by the CLI.
-func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model string, resume bool, prompt, handoffPath string, log *os.File) (string, error) {
+// agent panel and to sink. The stream it returns holds the session id and the
+// metrics reported by the CLI.
+func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model string, resume bool, prompt, handoffPath string, log *os.File, sink *eventSink) (*claudeStream, error) {
 	args := []string{"-p", prompt, "--output-format", "stream-json", "--verbose"}
 	if resume {
 		args = append(args, "--resume", sessionID)
@@ -138,7 +146,7 @@ func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model string, re
 	cmd.WaitDelay = 15 * time.Second
 
 	stream := &claudeStream{hub: w.hub}
-	stdout := &lineWriter{hub: w.hub, panel: PanelAgent, file: log, transform: stream.render}
+	stdout := &lineWriter{hub: w.hub, panel: PanelAgent, file: log, transform: stream.render, observe: func(line string) { sink.Add("claude", line) }}
 	var stderr strings.Builder
 	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
@@ -152,14 +160,14 @@ func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model string, re
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return stream.sessionID, fmt.Errorf("claude exited with code %d: %s %s", exitErr.ExitCode(), stream.lastError, tail(stderr.String(), 2048))
+			return stream, fmt.Errorf("claude exited with code %d: %s %s", exitErr.ExitCode(), stream.lastError, tail(stderr.String(), 2048))
 		}
-		return stream.sessionID, err
+		return stream, err
 	}
 	if stream.isError {
-		return stream.sessionID, fmt.Errorf("claude reported an error: %s", stream.lastError)
+		return stream, fmt.Errorf("claude reported an error: %s", stream.lastError)
 	}
-	return stream.sessionID, nil
+	return stream, nil
 }
 
 // claudeStream renders `--output-format stream-json` events for the panel.
@@ -168,18 +176,24 @@ type claudeStream struct {
 	sessionID string
 	isError   bool
 	lastError string
+	// Metrics of the last turn, set once done.
+	done       bool
+	costUSD    float64
+	durationMS int64
+	numTurns   int
 }
 
 type claudeEvent struct {
-	Type      string  `json:"type"`
-	Subtype   string  `json:"subtype"`
-	SessionID string  `json:"session_id"`
-	Model     string  `json:"model"`
-	IsError   bool    `json:"is_error"`
-	Result    string  `json:"result"`
-	NumTurns  int     `json:"num_turns"`
-	CostUSD   float64 `json:"total_cost_usd"`
-	Message   struct {
+	Type       string  `json:"type"`
+	Subtype    string  `json:"subtype"`
+	SessionID  string  `json:"session_id"`
+	Model      string  `json:"model"`
+	IsError    bool    `json:"is_error"`
+	Result     string  `json:"result"`
+	NumTurns   int     `json:"num_turns"`
+	CostUSD    float64 `json:"total_cost_usd"`
+	DurationMS int64   `json:"duration_ms"`
+	Message    struct {
 		Content []struct {
 			Type    string          `json:"type"`
 			Text    string          `json:"text"`
@@ -223,6 +237,7 @@ func (s *claudeStream) render(line string) (string, bool) {
 		}
 	case "result":
 		s.isError = ev.IsError || ev.Subtype != "success"
+		s.done, s.costUSD, s.durationMS, s.numTurns = true, ev.CostUSD, ev.DurationMS, ev.NumTurns
 		if s.isError {
 			s.lastError = ev.Subtype + " " + ev.Result
 		}
@@ -291,7 +306,10 @@ func deliveryRules(action *contracts.RunnerAction, handoffPath string) string {
 1. Work only inside the current directory. Do not switch branches, rebase or push.
 2. When you are done, commit all your changes on the current branch with git. The working tree must be clean afterwards (no uncommitted or untracked files).
 3. Then write the handoff as a JSON object to this absolute path (outside the repository): %s
-   Fields: "summary" (what you did), "commit" (the full sha of HEAD after your commit), "files_changed" (array of paths), "notes" (risks, open points).
+   Fields: "summary" (what you did), "commit" (the full sha of HEAD after your commit), "files_changed" (array of paths), "notes" (risks, open points),
+   "report_md" (the implementation report in Markdown, written for the person who reviews the delivery, in the language of the specification, with exactly these sections:
+   "## Resumen", "## Cambios" (files and components), "## Decisiones y desviaciones respecto al plan", "## Verificación" (tests and commands you ran, with their result)
+   and "## Pendientes y riesgos"; the platform adds the links to the branch and the run).
    The same path is in the environment variable FORGE_HANDOFF_PATH.
 4. After writing the handoff, end your turn. Do not wait for the tests: the platform runs them on your commit (command: %s) and will come back to you in this same session if they fail.
 `, handoffPath, strings.Join(action.Agent.TestCommand, " "))

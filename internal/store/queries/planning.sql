@@ -9,14 +9,23 @@ SELECT * FROM ideas WHERE id = @id;
 SELECT * FROM ideas WHERE id = @id FOR UPDATE;
 
 -- name: ListIdeas :many
-SELECT * FROM ideas ORDER BY updated_at DESC;
+-- Archived ideas are left out unless include_archived; an empty statuses
+-- keeps every status.
+SELECT * FROM ideas
+WHERE (@include_archived::boolean OR archived_at IS NULL)
+  AND (cardinality(@statuses::text[]) = 0 OR status = ANY(@statuses::text[]))
+ORDER BY updated_at DESC;
 
 -- name: UpdateIdea :exec
 UPDATE ideas SET title = @title, status = @status, status_reason = @status_reason, base_commit = @base_commit,
     branch_head = @branch_head, model = @model, review_model = @review_model, round_mode = @round_mode,
     max_rounds = @max_rounds, current_version = @current_version, session_id = @session_id,
-    approved_plan_version = @approved_plan_version, approved_at = @approved_at, updated_at = @updated_at
+    approved_plan_version = @approved_plan_version, approved_at = @approved_at, archived_at = @archived_at,
+    last_run_id = @last_run_id, updated_at = @updated_at
 WHERE id = @id;
+
+-- name: SetIdeaArchived :exec
+UPDATE ideas SET archived_at = @archived_at WHERE id = @id;
 
 -- name: InsertIdeaVersion :exec
 INSERT INTO idea_versions (idea_id, version, body_md, created_at) VALUES (@idea_id, @version, @body_md, @created_at);
@@ -36,9 +45,9 @@ SELECT * FROM prompt_blobs WHERE sha256 = @sha256;
 
 -- name: InsertRun :exec
 INSERT INTO runs (id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode,
-    idea_version, plan_version, prompt_sha256, schema_sha256, input, created_at)
+    idea_version, plan_version, prompt_sha256, schema_sha256, input, task_id, created_at)
 VALUES (@id, @idea_id, @kind, @round, @work_item_id, @request_key, @status, @provider, @model, @mode,
-    @idea_version, @plan_version, @prompt_sha256, @schema_sha256, @input, @created_at);
+    @idea_version, @plan_version, @prompt_sha256, @schema_sha256, @input, @task_id, @created_at);
 
 -- name: GetRun :one
 SELECT * FROM runs WHERE id = @id;
@@ -79,8 +88,12 @@ UPDATE runs SET status = @status, session_id = @session_id, mode_used = @mode_us
 WHERE id = @id;
 
 -- name: InsertRunEvent :exec
-INSERT INTO run_events (run_id, attempt, seq, ts, stream, line) VALUES (@run_id, @attempt, @seq, @ts, @stream, @line)
-ON CONFLICT (run_id, attempt, seq) DO NOTHING;
+INSERT INTO run_events (run_id, work_item_id, attempt, seq, ts, stream, line)
+VALUES (@run_id, @work_item_id, @attempt, @seq, @ts, @stream, @line)
+ON CONFLICT (run_id, work_item_id, attempt, seq) DO NOTHING;
+
+-- name: ListLastRunEvents :many
+SELECT * FROM run_events WHERE run_id = @run_id ORDER BY id DESC LIMIT @max_rows;
 
 -- name: ListRunEvents :many
 SELECT * FROM run_events WHERE run_id = @run_id AND id > @after ORDER BY id LIMIT @max_rows;
@@ -173,6 +186,9 @@ DELETE FROM plan_versions WHERE idea_id = @idea_id;
 
 -- name: DeleteRunEventsByIdea :exec
 DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE idea_id = @idea_id);
+
+-- name: DeleteReportsByIdea :exec
+DELETE FROM implementation_reports WHERE idea_id = @idea_id;
 
 -- name: DeleteRunsByIdea :exec
 DELETE FROM runs WHERE idea_id = @idea_id;

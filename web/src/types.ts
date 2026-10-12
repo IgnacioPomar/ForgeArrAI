@@ -9,6 +9,12 @@ export type IdeaStatus =
   | 'FAILED'
   | 'APPROVED'
   | 'CANCELLED'
+  | 'IMPLEMENTING'
+  | 'DELIVERED'
+  | 'IMPLEMENTATION_FAILED'
+
+export type RunKind = 'plan' | 'review' | 'implementation'
+export type ReportOutcome = 'delivered' | 'failed'
 
 export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type QuestionStatus = 'open' | 'answered' | 'assumed' | 'obsolete'
@@ -17,7 +23,9 @@ export type RoundMode = 'resume' | 'stateless'
 
 export interface RunSummary {
   id: string
-  kind: 'plan' | 'review'
+  idea_id: string
+  kind: RunKind
+  task_id?: string
   round: number
   status: RunStatus
   provider: string
@@ -53,6 +61,9 @@ export interface IdeaSummary {
   space_id: string
   active_run?: RunSummary
   total_cost_usd: number
+  archived_at?: string
+  archived: boolean
+  last_run_id?: string
   created_at: string
   updated_at: string
 }
@@ -173,7 +184,6 @@ export interface SubagentUse {
 }
 
 export interface RunDetail extends RunSummary {
-  idea_id: string
   session_id?: string
   base_commit?: string
   branch_head?: string
@@ -184,6 +194,28 @@ export interface RunDetail extends RunSummary {
   usage?: unknown
   model_usage?: unknown
   subagents?: SubagentUse[] | null
+  implementation?: ImplementationResult
+}
+
+export interface ImplementationResult {
+  branch?: string
+  commit?: string
+  task_status?: string
+  error?: string
+  report_id?: string
+}
+
+export interface RunListItem extends RunSummary {
+  idea_title: string
+}
+
+export interface ImplementationReport {
+  id: string
+  idea_id: string
+  run_id: string
+  outcome: ReportOutcome
+  content_md: string
+  created_at: string
 }
 
 export interface RunEvent {

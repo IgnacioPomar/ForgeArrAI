@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"time"
 
@@ -103,7 +104,8 @@ func (s *eventSink) flush(ctx context.Context) error {
 		err := s.api.Events(callCtx, contracts.EventsRequest{RunnerID: s.runnerID, WorkItemID: s.workItemID, Attempt: s.attempt, Events: batch})
 		cancel()
 		var apiErr *client.APIError
-		if errors.As(err, &apiErr) && apiErr.Permanent() {
+		// A server without transcripts (501) will not take them later either.
+		if errors.As(err, &apiErr) && (apiErr.Permanent() || apiErr.Status == http.StatusNotImplemented) {
 			s.mu.Lock()
 			s.stopped, s.pending = true, nil
 			s.mu.Unlock()

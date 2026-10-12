@@ -26,7 +26,7 @@ type PlanningService interface {
 	Config(ctx context.Context) (contracts.PlanningConfigView, error)
 	Runners(ctx context.Context) ([]contracts.RunnerView, error)
 	CreateIdea(ctx context.Context, req contracts.CreateIdeaRequest) (contracts.IdeaView, error)
-	ListIdeas(ctx context.Context) ([]contracts.IdeaSummary, error)
+	ListIdeas(ctx context.Context, f contracts.IdeaFilter) ([]contracts.IdeaSummary, error)
 	GetIdea(ctx context.Context, id string) (contracts.IdeaView, error)
 	UpdateIdea(ctx context.Context, id string, req contracts.UpdateIdeaRequest) (contracts.IdeaView, error)
 	CancelIdea(ctx context.Context, id string) (contracts.IdeaView, error)
@@ -42,6 +42,10 @@ type PlanningService interface {
 	GetRun(ctx context.Context, id string) (contracts.RunDetail, error)
 	RunEvents(ctx context.Context, runID string, after int64, limit int) (contracts.RunEventsPage, error)
 	CancelRun(ctx context.Context, runID string) error
+	ArchiveIdea(ctx context.Context, id string, archived bool) (contracts.IdeaView, error)
+	ListReports(ctx context.Context, ideaID string) ([]contracts.ImplementationReportView, error)
+	GetReport(ctx context.Context, id string) (contracts.ImplementationReportView, error)
+	ListRuns(ctx context.Context, kind, ideaID string, limit int) ([]contracts.RunListItem, error)
 }
 
 const CodeConflict = "conflict"
@@ -79,8 +83,14 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		return err
 	}))
 	mux.HandleFunc("GET /api/v1/ideas", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		ideas, err := a.deps.Planning.ListIdeas(r.Context())
-		if err == nil && r.URL.Query().Get("include_cancelled") != "true" {
+		// Archived ideas are left out unless include_archived=true; status
+		// keeps the given statuses (comma separated).
+		filter := contracts.IdeaFilter{IncludeArchived: r.URL.Query().Get("include_archived") == "true"}
+		if st := r.URL.Query().Get("status"); st != "" {
+			filter.Statuses = strings.Split(st, ",")
+		}
+		ideas, err := a.deps.Planning.ListIdeas(r.Context(), filter)
+		if err == nil && r.URL.Query().Get("include_cancelled") != "true" && !slices.Contains(filter.Statuses, contracts.IdeaCancelled) {
 			ideas = slices.DeleteFunc(ideas, func(i contracts.IdeaSummary) bool { return i.Status == contracts.IdeaCancelled })
 		}
 		// space_id keeps the ideas of one notebook; include_descendants adds
@@ -237,6 +247,52 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		page, err := a.deps.Planning.RunEvents(r.Context(), r.PathValue("id"), after, limit)
 		if err == nil {
 			writeJSON(w, http.StatusOK, page)
+		}
+		return err
+	}))
+	// The transcript paged by cursor (the id of the last event received).
+	mux.HandleFunc("GET /api/v1/runs/{id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		cursor, _ := strconv.ParseInt(r.URL.Query().Get("cursor"), 10, 64)
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		page, err := a.deps.Planning.RunEvents(r.Context(), r.PathValue("id"), cursor, limit)
+		if err == nil {
+			writeJSON(w, http.StatusOK, page)
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /api/v1/runs", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		runs, err := a.deps.Planning.ListRuns(r.Context(), r.URL.Query().Get("type"), r.URL.Query().Get("idea_id"), limit)
+		if err == nil {
+			writeJSON(w, http.StatusOK, runs)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/archive", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		view, err := a.deps.Planning.ArchiveIdea(r.Context(), r.PathValue("id"), true)
+		if err == nil {
+			writeJSON(w, http.StatusOK, view)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/unarchive", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		view, err := a.deps.Planning.ArchiveIdea(r.Context(), r.PathValue("id"), false)
+		if err == nil {
+			writeJSON(w, http.StatusOK, view)
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /api/v1/ideas/{id}/reports", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		reports, err := a.deps.Planning.ListReports(r.Context(), r.PathValue("id"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, reports)
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /api/v1/reports/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		report, err := a.deps.Planning.GetReport(r.Context(), r.PathValue("id"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, report)
 		}
 		return err
 	}))

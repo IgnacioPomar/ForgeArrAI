@@ -27,7 +27,7 @@ scripts/demo-plan.sh          # servidor + web + runner; abre http://localhost:$
 scripts/spike-plan-mode.sh    # los CLI sin servidor
 ```
 
-Flags útiles: servidor `--db-schema`, `--plan-models`, `--review-models`, `--max-rounds`, `--plan-budget-usd`, `--plan-timeout`, `--api-token`, `--runner-token`; runner `--claude-bin`/`--codex-bin` (autodetectados si se omiten), `--claude-models`, `--codex-models`, `--codex-args` (por defecto `--sandbox read-only`), `--plan-claude-args`, `--token`. Desarrollo de la web: `cd web && npm run dev` (proxy de `/api` a `:$SERVER_API_PORT`). Puertos y arranque: [doc/uso_puertos_y_arranque.md](doc/uso_puertos_y_arranque.md).
+Flags útiles: servidor `--db-schema`, `--plan-models`, `--review-models`, `--max-rounds`, `--plan-budget-usd`, `--plan-timeout`, `--heartbeat-grace`, `--api-token`, `--runner-token`; runner `--claude-bin`/`--codex-bin` (autodetectados si se omiten), `--claude-models`, `--codex-models`, `--codex-args` (por defecto `--sandbox read-only`), `--plan-claude-args`, `--token`. Desarrollo de la web: `cd web && npm run dev` (proxy de `/api` a `:$SERVER_API_PORT`). Puertos y arranque: [doc/uso_puertos_y_arranque.md](doc/uso_puertos_y_arranque.md).
 
 Los tests de `internal/store`, `internal/planning` y los e2e de planificación de `internal/runner` necesitan `DATABASE_URL` (cada test crea y borra un esquema `test_*`); sin ella se omiten. Para usar el PostgreSQL compartido de la LAN: `DATABASE_URL="$FORGEARRAI_DATABASE_URL" scripts/demo-plan.sh` (no lances los tests contra él).
 
@@ -42,6 +42,13 @@ Todo el trabajo cuelga de un cuaderno (`space` en el código). Los cuadernos for
 - **Ciclos**: mover un cuaderno bajo sí mismo o bajo un descendiente se rechaza. Los movimientos se serializan en una transacción. Las consultas recursivas llevan `CYCLE`, así que un ciclo en los datos no las cuelga: se registra como error de integridad.
 
 API: `GET/POST /api/v1/spaces` (filtros `parent_id`, `type`, `status`, `tag`, `tree`, `include_descendants`), `GET/PATCH/DELETE /api/v1/spaces/{id}`, `POST …/move`, `…/archive` (`{"cascade":true}`), `…/unarchive`, `GET/POST …/repositories`, `PATCH/DELETE …/repositories/{repoId}`, `PUT/DELETE …/tags/{tagId}`, `GET/POST /api/v1/tags`, `PATCH/DELETE /api/v1/tags/{id}` y `GET /api/v1/meta/space-types`. `GET /api/v1/ideas?space_id=…&include_descendants=true` filtra las ideas por cuaderno. La migración crea el cuaderno raíz "Personal" y mueve las ideas que ya existían a Personal › Inbox.
+
+## Implementación de un plan aprobado: estado, archivado, informes y ejecuciones
+
+- **Estados**: `POST /api/v1/ideas/{id}/execute` pasa la idea de `APPROVED` (o de `IMPLEMENTATION_FAILED`, para reintentar) a `IMPLEMENTING`. Cuando la tarea entrega (sin tests o con tests en verde) pasa a `DELIVERED` y se archiva (`archived_at`). Si se bloquea, se cancela o el runner deja de enviar latidos más de `--heartbeat-grace` tras caducar su lease, pasa a `IMPLEMENTATION_FAILED` y no se archiva. Las transiciones están centralizadas en `planning.transitionImplementation`.
+- **Archivado**: `GET /api/v1/ideas` excluye las archivadas salvo con `include_archived=true`; `status=A,B` filtra por estado. `POST /api/v1/ideas/{id}/archive` y `…/unarchive` no cambian el estado. En la web, «Mostrar archivadas» se guarda en `?archived=1`.
+- **Ejecuciones**: cada implementación es un run `kind=implementation` que sigue a su tarea (`task_id`). La transcripción del agente se publica por `/runner/v1/events` (con credenciales enmascaradas). `GET /api/v1/runs?type=…&idea_id=…`, `GET /api/v1/runs/{id}` (con `implementation`: rama, commit, error e informe) y `GET /api/v1/runs/{id}/transcript?cursor=…`.
+- **Informes**: uno por run, también si falla. El implementador escribe `report_md` en su handoff; si no lo hace, la plataforma lo genera a partir del handoff y de la transcripción. `GET /api/v1/ideas/{id}/reports` (el más reciente primero) y `GET /api/v1/reports/{id}`.
 
 ## Circuito implementación → tests → corrección
 

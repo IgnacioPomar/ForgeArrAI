@@ -6,7 +6,7 @@ const props = defineProps<{ status: string; kind?: 'idea' | 'run' }>()
 const tone: Record<string, string> = {
   PLAN_READY: 'ok', APPROVED: 'ok', succeeded: 'ok',
   AWAITING_ANSWERS: 'warn', ROUND_LIMIT: 'warn', cancelled: 'warn', CANCELLED: 'warn',
-  FAILED: 'bad', failed: 'bad',
+  FAILED: 'bad', failed: 'bad', IMPLEMENTATION_FAILED: 'bad',
   DELIVERED: 'ok', TESTS_GREEN: 'ok',
   BLOCKED_CORRECTION_LIMIT: 'bad', BLOCKED_EXECUTION_ERROR: 'bad', BLOCKED_FAILURE: 'bad',
   IMPLEMENTING: 'accent', TESTING: 'accent', CORRECTING: 'accent',

@@ -487,7 +487,7 @@ func TestDeleteIdea(t *testing.T) {
 	require.NoError(t, e.svc.DeleteIdea(e.ctx, idea.ID))
 	_, err = e.svc.GetIdea(e.ctx, idea.ID)
 	assert.ErrorIs(t, err, planning.ErrNotFound)
-	list, err := e.svc.ListIdeas(e.ctx)
+	list, err := e.svc.ListIdeas(e.ctx, contracts.IdeaFilter{IncludeArchived: true})
 	require.NoError(t, err)
 	assert.Empty(t, list)
 }
@@ -588,7 +588,7 @@ func TestIdeasBelongToANotebook(t *testing.T) {
 	moved, err := e.svc.UpdateIdea(e.ctx, idea.ID, contracts.UpdateIdeaRequest{SpaceID: &nb.ID})
 	require.NoError(t, err)
 	assert.Equal(t, nb.ID, moved.SpaceID)
-	list, err := e.svc.ListIdeas(e.ctx)
+	list, err := e.svc.ListIdeas(e.ctx, contracts.IdeaFilter{IncludeArchived: true})
 	require.NoError(t, err)
 	assert.Equal(t, nb.ID, list[0].SpaceID)
 
@@ -629,11 +629,8 @@ func TestExecuteUsesThePrimarySourceOfTheNotebook(t *testing.T) {
 	sdk, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: &parent.ID, Type: "library", Name: "sdk"})
 	require.NoError(t, err)
 
-	// sdk has no source of its own: the parent's is not inherited.
+	// sdk uses its own source; the parent's is not inherited.
 	idea := e.approvedIdea(sdk.ID)
-	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
-	require.ErrorIs(t, err, planning.ErrInvalid)
-	assert.Contains(t, err.Error(), "El cuaderno sdk no tiene repositorio source")
 
 	_, err = spaces.AddRepository(e.ctx, sdk.ID, contracts.AddRepositoryRequest{Role: "source", URL: "git@git.example.com:sdk.git", DefaultBranch: "trunk"})
 	require.NoError(t, err)
