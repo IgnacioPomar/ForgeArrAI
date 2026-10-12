@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, spacesApi } from '../api'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
+import RunnersPanel from '../components/RunnersPanel.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { since } from '../format'
 import { PERSONAL_ID, roleLabels, statusLabels, typeIcons, useSpaces } from '../stores/spaces'
@@ -16,7 +17,7 @@ const space = ref<SpaceDetail | null>(null)
 const error = ref('')
 const actionError = ref('')
 const notice = ref<string[]>([])
-const tab = ref<'work' | 'children' | 'repos' | 'data'>('work')
+const tab = ref<'work' | 'children' | 'repos' | 'runners' | 'data'>('work')
 
 async function load() {
   try {
@@ -194,6 +195,7 @@ const isActive = computed(() => spaces.activeId === props.id)
       <button :class="{ active: tab === 'work' }" @click="tab = 'work'">Trabajo</button>
       <button :class="{ active: tab === 'children' }" @click="tab = 'children'">Subcuadernos ({{ space.child_count }})</button>
       <button :class="{ active: tab === 'repos' }" @click="tab = 'repos'">Repositorios ({{ space.repositories.length }})</button>
+      <button :class="{ active: tab === 'runners' }" @click="tab = 'runners'">Runners</button>
       <button :class="{ active: tab === 'data' }" @click="tab = 'data'">Datos</button>
     </div>
 
@@ -283,6 +285,10 @@ const isActive = computed(() => spaces.activeId === props.id)
           <button v-if="space.parent_id" type="button" @click="copyFromParent">Copiar repositorios del padre</button>
         </div>
       </form>
+    </section>
+
+    <section v-if="tab === 'runners'">
+      <RunnersPanel :space-id="space.id" />
     </section>
 
     <section v-if="tab === 'data'" class="stack">

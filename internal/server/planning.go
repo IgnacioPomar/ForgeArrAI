@@ -64,13 +64,21 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, map[string]string{"key": uuid.NewV7()})
 		return nil
 	}))
-	mux.HandleFunc("GET /api/v1/runners", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	// ?unassigned=true lists the registry instead (see registryRoutes).
+	planningRunners := a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		runners, err := a.deps.Planning.Runners(r.Context())
 		if err == nil {
 			writeJSON(w, http.StatusOK, runners)
 		}
 		return err
-	}))
+	})
+	mux.HandleFunc("GET /api/v1/runners", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("unassigned") {
+			a.unassignedRunners(w, r)
+			return
+		}
+		planningRunners(w, r)
+	})
 	mux.HandleFunc("POST /api/v1/ideas", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.CreateIdeaRequest
 		if err := decode(r, &req); err != nil {

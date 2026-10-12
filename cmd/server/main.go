@@ -19,6 +19,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/planning"
+	"dor/internal/registry"
 	"dor/internal/server"
 	"dor/internal/space"
 	"dor/internal/store"
@@ -41,6 +42,7 @@ func main() {
 	heartbeatGrace := flag.Duration("heartbeat-grace", def.HeartbeatGrace, "how long an implementation step may go without heartbeats after its lease expired before its run fails")
 	apiToken := flag.String("api-token", os.Getenv("FORGE_API_TOKEN"), "bearer token required on /api/v1 (env FORGE_API_TOKEN)")
 	runnerToken := flag.String("runner-token", os.Getenv("FORGE_RUNNER_TOKEN"), "bearer token required on /runner/v1 (env FORGE_RUNNER_TOKEN)")
+	runnerHeartbeat := flag.Duration("runner-heartbeat-interval", registry.DefaultConfig().HeartbeatInterval, "how often runners report they are alive; three missed heartbeats make a runner offline")
 	webDir := flag.String("web-dir", "web/dist", "built web UI to serve on /; ignored if missing")
 	flag.Parse()
 
@@ -84,6 +86,7 @@ func main() {
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
 		deps.Spaces = space.New(pool, time.Now, logger)
+		deps.Registry = registry.New(pool, registry.Config{HeartbeatInterval: *runnerHeartbeat}, time.Now, logger)
 		go reconcile(ctx, plans, logger)
 	}
 	deps.Queue = queue

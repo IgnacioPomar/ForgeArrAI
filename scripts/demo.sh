@@ -36,7 +36,7 @@ rm -rf "$workdir/tasks"
 
 bin/server --listen ":$port" >"$logs/server.log" 2>&1 &
 server_pid=$!
-bin/runner worker --server "http://localhost:$port" --id runner-local --workdir "$workdir" --claude-bin "$claude_bin" >"$logs/worker.log" 2>&1 &
+bin/runner worker --server "http://localhost:$port" --id runner-local --workdir "$workdir" --require-project=false --claude-bin "$claude_bin" >"$logs/worker.log" 2>&1 &
 worker_pid=$!
 trap 'kill $worker_pid 2>/dev/null; wait $worker_pid 2>/dev/null; kill $server_pid 2>/dev/null' EXIT
 

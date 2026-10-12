@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"dor/pkg/client"
@@ -36,6 +37,10 @@ type Config struct {
 	PollInterval time.Duration
 	// SocketPath is where viewers connect; empty disables the viewer socket.
 	SocketPath string
+	// Ready, when set, gates the claim of work: while it returns false the
+	// worker does not ask for actions (e.g. a runner not assigned to a
+	// project yet).
+	Ready func() bool
 }
 
 // DefaultSocketPath is the viewer socket inside a runner workdir.
@@ -48,6 +53,9 @@ type Worker struct {
 	api *client.Runner
 	hub *Hub
 	log *slog.Logger
+
+	mu      sync.Mutex
+	current string // task or work item being executed
 }
 
 func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
@@ -96,6 +104,11 @@ func (w *Worker) Run(ctx context.Context) error {
 	w.hub.UpdateStatus(func(s *Status) { *s = Status{State: "esperando trabajo"} })
 	backoff := w.cfg.PollInterval
 	for ctx.Err() == nil {
+		if w.cfg.Ready != nil && !w.cfg.Ready() {
+			w.hub.UpdateStatus(func(s *Status) { s.State = "sin proyecto asignado" })
+			sleep(ctx, w.cfg.PollInterval)
+			continue
+		}
 		action, err := w.api.NextAction(ctx, w.cfg.RunnerID)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -112,7 +125,9 @@ func (w *Worker) Run(ctx context.Context) error {
 			sleep(ctx, w.cfg.PollInterval)
 			continue
 		}
+		w.setCurrent(actionLabel(action))
 		w.handle(ctx, action)
+		w.setCurrent("")
 	}
 	w.log.Info("worker stopped")
 	return nil
@@ -341,4 +356,29 @@ func modelCapabilities(base string, agents []contracts.AgentInfo, cli string) []
 		}
 	}
 	return out
+}
+
+func (w *Worker) setCurrent(task string) {
+	w.mu.Lock()
+	w.current = task
+	w.mu.Unlock()
+}
+
+// Activity reports whether the worker is executing an action, and which.
+func (w *Worker) Activity() (busy bool, task string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.current != "", w.current
+}
+
+// actionLabel names an action for the registry: its task, idea or item.
+func actionLabel(a *contracts.RunnerAction) string {
+	switch {
+	case a.TaskID != "":
+		return a.TaskID
+	case a.IdeaID != "":
+		return a.IdeaID
+	default:
+		return a.ID
+	}
 }

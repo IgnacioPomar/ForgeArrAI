@@ -7,6 +7,7 @@ import RunList from './views/RunList.vue'
 import SpaceDetail from './views/SpaceDetail.vue'
 import SpaceList from './views/SpaceList.vue'
 import SpaceNew from './views/SpaceNew.vue'
+import UnassignedRunners from './views/UnassignedRunners.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -19,5 +20,6 @@ export const router = createRouter({
     { path: '/spaces', component: SpaceList },
     { path: '/spaces/new', component: SpaceNew },
     { path: '/spaces/:id', component: SpaceDetail, props: true },
+    { path: '/runners', component: UnassignedRunners },
   ],
 })

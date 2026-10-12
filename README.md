@@ -103,6 +103,25 @@ Evaluadores disponibles:
 
 Claude Code se lanza con `--dangerously-skip-permissions`; el contenedor de desarrollo hace de sandbox. Se puede cambiar con `--claude-args`.
 
+## Identidad del runner y asignación a un proyecto
+
+Al arrancar, `runner worker` averigua quién es y lo registra en el servidor, que resuelve el cuaderno (el «proyecto») para el que trabaja.
+
+| Nivel | ID | Dónde vive |
+|---|---|---|
+| Devcontainer | UUIDv7 | `FORGEARRAI_DEVCONTAINER_ID`, `/etc/forgearrai/devcontainer.uuid` o `$HOME/.forgearrai/devcontainer.uuid`. Lo crea el primer agente, de forma atómica (`link()`); se prefiere `/etc` porque `$HOME` puede compartirse por bind mount. `runner devcontainer-id` ejecutado como root (instalador, login) crea el de `/etc`. |
+| Copia de trabajo | sha256(devcontainer + raíz git) | Se calcula. |
+| Instancia | UUIDv7 | `<raíz git>/.forgearr/instances/<id>.json` (con `role`), excluido en `.git/info/exclude`. Un `flock` sobre `<id>.lock` garantiza un runner vivo por instancia. `--instance`/`FORGEARRAI_INSTANCE_ID` fija una; si no, se reutiliza la libre más antigua o se crea otra. `--role` guarda la función. |
+| Runner | UUIDv7 | Nuevo en cada arranque, solo en memoria (y en el lock mientras vive). |
+| Repositorio | `host/owner/repo` | Remote `origin` (o el primero) normalizado: sin esquema, usuario, puerto ni `.git`, en minúsculas. Las URL se envían y registran siempre sin credenciales (`pkg/gitremote`). |
+
+- **Registro**: `POST /runner/v1/runners/register`; latido `POST /runner/v1/runners/{id}/heartbeat` cada `heartbeat_interval_s` (`--runner-heartbeat-interval` en el servidor, 30 s); `POST …/deregister` en SIGTERM/SIGINT. Un runner pasa a offline al perder 3 latidos (se calcula al listar).
+- **Resolución**: el cuaderno cuyo repositorio `source` principal tiene la misma clave (si varios la comparten, el más antiguo) o, si no, el cuaderno al que se vinculó la instancia. Si no hay ninguno, el runner queda **sin asignar**: sigue conectado y visible pero no coge trabajo (`--require-project=false` mantiene el comportamiento anterior; los scripts de demo lo usan). Un servidor sin registro (sin base de datos) no bloquea al runner.
+- **Absorción** (manual): en la web, «Runners» → «Absorber», o `runner attach <cuaderno> [--instance …]`, o `POST /api/v1/spaces/{id}/absorb-runner {runner_id | instance_id}`. El cuaderno no puede tener repositorio `source` (409) y el repositorio no puede ser ya el `source` de otro cuaderno (409). El remote pasa a ser el `source` principal del cuaderno y la instancia queda vinculada; sin remote, solo se vincula la instancia. A partir de ahí cualquier runner de ese repositorio se asigna solo.
+- **Listados**: `GET /api/v1/spaces/{id}/runners` (árbol devcontainer → copia → instancia → runner, pestaña «Runners» del cuaderno), `GET /api/v1/runners?unassigned=true` (vista «Runners sin asignar»; sin el parámetro, la ruta sigue devolviendo los runners vistos por la cola) y `GET /api/v1/runner-processes` (todos los runners en línea).
+- **CLI**: `runner whoami`, `runner instances` (estado del lock de cada instancia), `runner attach`, `runner devcontainer-id`. `--id` es ahora opcional: por defecto el runner se identifica ante la cola con su `instance_id`, que sobrevive a los reinicios (las correcciones van al runner que tiene la sesión).
+- Si llega un registro con un `instance_id` vivo en otra copia de trabajo (un `.forgearr/` copiado), el servidor responde 409 `instance_conflict` y el runner descarta esa instancia y crea otra.
+
 ## Pendiente
 
 - Persistencia y recuperación de las tareas de desarrollo (la cola ya está en PostgreSQL).

@@ -28,7 +28,7 @@ go build -o bin/runner ./cmd/runner
 (cd web && { [[ -d node_modules/vue ]] || npm install --no-audit --no-fund; } && npm run build >/dev/null)
 repo="$(scripts/demo-repo.sh /tmp/forge-demo)"
 
-runner_args=(--server "http://localhost:$port" --id runner-local --workdir "$workdir")
+runner_args=(--server "http://localhost:$port" --id runner-local --workdir "$workdir" --require-project=false)
 [[ -n "${CLAUDE_BIN:-}" ]] && runner_args+=(--claude-bin "$CLAUDE_BIN")
 [[ -n "${CODEX_BIN:-}" ]] && runner_args+=(--codex-bin "$CODEX_BIN")
 runner_args+=(--codex-args "${CODEX_ARGS:---sandbox read-only}")

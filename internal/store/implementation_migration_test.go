@@ -81,8 +81,9 @@ func TestImplementationMigrationBackfillsIdeas(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'runs_kind_check' AND connamespace = $1::regnamespace`, schema).Scan(&def))
 	assert.Contains(t, def, "implementation")
 
-	// The migration can be rolled back and applied again.
-	_, err = provider.Down(ctx)
+	// The migration can be rolled back and applied again (later migrations
+	// go first).
+	_, err = provider.DownTo(ctx, 5)
 	require.NoError(t, err)
 	assert.Equal(t, "APPROVED", func() string {
 		var s string

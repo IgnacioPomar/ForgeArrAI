@@ -43,14 +43,18 @@ func NewRunner(rawURL string, httpClient *http.Client) (*Runner, error) {
 
 // APIError is a non-2xx response. Code comes from contracts.ErrorResponse.
 type APIError struct {
-	Op     string
-	Status int
-	Code   string
-	Body   string
+	Op      string
+	Status  int
+	Code    string
+	Message string
+	Body    string
 }
 
 func (e *APIError) Error() string {
 	if e.Code != "" {
+		if e.Message != "" {
+			return fmt.Sprintf("%s: HTTP %d: %s: %s", e.Op, e.Status, e.Code, e.Message)
+		}
 		return fmt.Sprintf("%s: HTTP %d: %s", e.Op, e.Status, e.Code)
 	}
 	return fmt.Sprintf("%s: HTTP %d: %s", e.Op, e.Status, e.Body)
@@ -90,6 +94,7 @@ func (c *Runner) post(ctx context.Context, op, path string, in any, headers map[
 		var e contracts.ErrorResponse
 		if json.Unmarshal(raw, &e) == nil {
 			apiErr.Code = e.Code
+			apiErr.Message = e.Message
 		}
 		return nil, apiErr
 	}
@@ -160,4 +165,70 @@ func (c *Runner) Events(ctx context.Context, req contracts.EventsRequest) error 
 		return err
 	}
 	return resp.Body.Close()
+}
+
+func decodeBody(resp *http.Response, out any) error {
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNoContent || out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// Register announces the runner process to the registry. A 409 with code
+// "instance_conflict" means the instance is alive in another working copy.
+func (c *Runner) Register(ctx context.Context, req contracts.RegisterRunnerRequest) (contracts.RegisterRunnerResponse, error) {
+	var out contracts.RegisterRunnerResponse
+	resp, err := c.post(ctx, "register", "/runner/v1/runners/register", req, nil)
+	if err != nil {
+		return out, err
+	}
+	return out, decodeBody(resp, &out)
+}
+
+// Presence is the periodic heartbeat of the runner process; a 404 means the
+// server forgot it and it must register again.
+func (c *Runner) Presence(ctx context.Context, runnerID string, req contracts.RunnerPresenceRequest) (contracts.RunnerPresenceResponse, error) {
+	var out contracts.RunnerPresenceResponse
+	resp, err := c.post(ctx, "presence", "/runner/v1/runners/"+url.PathEscape(runnerID)+"/heartbeat", req, nil)
+	if err != nil {
+		return out, err
+	}
+	return out, decodeBody(resp, &out)
+}
+
+// Deregister tells the registry the process is stopping.
+func (c *Runner) Deregister(ctx context.Context, runnerID string) error {
+	resp, err := c.post(ctx, "deregister", "/runner/v1/runners/"+url.PathEscape(runnerID)+"/deregister", struct{}{}, nil)
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
+}
+
+// API calls the user API (/api/v1) with the API token.
+type API struct{ c *Runner }
+
+func NewAPI(rawURL string, httpClient *http.Client) (*API, error) {
+	c, err := NewRunner(rawURL, httpClient)
+	if err != nil {
+		return nil, err
+	}
+	return &API{c: c}, nil
+}
+
+// WithToken sets the bearer token of the user API.
+func (a *API) WithToken(token string) *API {
+	a.c.WithToken(token)
+	return a
+}
+
+// AbsorbRunner absorbs a runner into a notebook without sources.
+func (a *API) AbsorbRunner(ctx context.Context, spaceID string, req contracts.AbsorbRunnerRequest) (contracts.AbsorbRunnerResponse, error) {
+	var out contracts.AbsorbRunnerResponse
+	resp, err := a.c.post(ctx, "absorb-runner", "/api/v1/spaces/"+url.PathEscape(spaceID)+"/absorb-runner", req, nil)
+	if err != nil {
+		return out, err
+	}
+	return out, decodeBody(resp, &out)
 }

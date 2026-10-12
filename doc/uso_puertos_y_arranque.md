@@ -37,7 +37,7 @@ go run ./cmd/server                        # escucha en :$SERVER_API_PORT
 curl localhost:$SERVER_API_PORT/healthz
 
 # Runner / cliente
-go run ./cmd/runner worker --id runner-local   # usa $CLIENT_API_URL
+go run ./cmd/runner worker   # usa $CLIENT_API_URL; sin proyecto asignado no coge trabajo (--require-project=false)
 
 # Web en desarrollo (hot reload) en :$SERVER_WEB_PORT, proxy de /api a la API
 cd web && npm install && npm run dev

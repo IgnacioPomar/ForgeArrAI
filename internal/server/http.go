@@ -82,6 +82,7 @@ type Deps struct {
 	Tasks    TaskService
 	Planning PlanningService
 	Spaces   SpaceService
+	Registry RegistryService
 	Logger   *slog.Logger
 	// RunnerToken and APIToken, when set, are required as bearer tokens on
 	// /runner/v1 and /api/v1 respectively.
@@ -125,6 +126,7 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
 	a.planningRoutes(mux)
 	a.spaceRoutes(mux)
+	a.registryRoutes(mux)
 	if deps.Web != nil {
 		mux.Handle("GET /", deps.Web)
 	}

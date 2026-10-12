@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"dor/internal/identity"
 	"dor/internal/runner"
 	"dor/internal/watch"
 	"dor/pkg/client"
@@ -22,8 +23,17 @@ import (
 )
 
 const usage = `usage:
-  runner worker --server URL --id RUNNER_ID [--workdir DIR] [--claude-bin PATH] [--codex-bin PATH] [--token TOKEN]
-  runner watch [--workdir DIR | --socket PATH]`
+  runner worker --server URL [--id QUEUE_ID] [--instance UUID] [--role NAME] [--require-project=false] [--workdir DIR] [--claude-bin PATH] [--codex-bin PATH] [--token TOKEN]
+  runner watch [--workdir DIR | --socket PATH]
+  runner whoami [--dir DIR] [--json]          identity of this devcontainer, working copy and its runners
+  runner instances [--dir DIR] [--json]       instances of the working copy and their locks
+  runner attach PROJECT_ID [--instance UUID] [--server URL] [--api-token TOKEN]
+                                              absorb the runner into a notebook without sources
+  runner devcontainer-id                      print (creating it if needed) the devcontainer UUID;
+                                              run it as root in the installer to create /etc/forgearrai/devcontainer.uuid`
+
+// version is set at build time (-ldflags "-X main.version=…").
+var version = "dev"
 
 func main() {
 	args := os.Args[1:]
@@ -40,6 +50,14 @@ func main() {
 		err = runWorker(ctx, args)
 	case "watch":
 		err = runWatch(ctx, args)
+	case "whoami":
+		err = runWhoami(ctx, args)
+	case "instances":
+		err = runInstances(args)
+	case "attach":
+		err = runAttach(ctx, args)
+	case "devcontainer-id":
+		err = runDevcontainerID()
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
@@ -61,7 +79,10 @@ func defaultWorkdir() string {
 func runWorker(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("worker", flag.ExitOnError)
 	serverURL := fs.String("server", envOr("CLIENT_API_URL", "http://localhost:8080"), "control plane URL (env CLIENT_API_URL)")
-	runnerID := fs.String("id", "", "unique runner identifier")
+	runnerID := fs.String("id", "", "runner identifier in the work queue (default: the instance id, stable across restarts)")
+	instanceID := fs.String("instance", os.Getenv(identity.EnvInstanceID), "instance to run as (env FORGEARRAI_INSTANCE_ID; default: the oldest free instance of the working copy, or a new one)")
+	role := fs.String("role", "", "function of the instance (planner, reviewer…), stored with it")
+	requireProject := fs.Bool("require-project", true, "take work only once the server assigned the runner to a project")
 	workdir := fs.String("workdir", defaultWorkdir(), "directory for worktrees, logs and the viewer socket")
 	claudeBin := fs.String("claude-bin", "", "Claude Code executable (empty: autodetect in PATH and editor extensions)")
 	claudeArgs := fs.String("claude-args", "--dangerously-skip-permissions", "extra arguments for Claude Code in development runs, space separated")
@@ -76,9 +97,15 @@ func runWorker(ctx context.Context, args []string) error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	*claudeBin = detectCLI(logger, "claude", *claudeBin, "resources/native-binary/claude", "anthropic.claude-code-*", "no planning (plan:claude) and no development runs")
 	*codexBin = detectCLI(logger, "codex", *codexBin, "bin/linux-x86_64/codex", "openai.chatgpt-*", "no adversarial reviews (review:codex)")
-	if *runnerID == "" {
-		return fmt.Errorf("runner ID is required (--id)")
+	id, err := identity.Resolve(ctx, identity.Options{InstanceID: *instanceID, Role: *role, Version: version})
+	if err != nil {
+		return fmt.Errorf("runner identity: %w", err)
 	}
+	defer id.Close()
+	if *runnerID == "" {
+		*runnerID = id.Instance.InstanceID
+	}
+	logIdentity(logger, id)
 	abs, err := filepath.Abs(*workdir)
 	if err != nil {
 		return err
@@ -95,6 +122,9 @@ func runWorker(ctx context.Context, args []string) error {
 		return err
 	}
 	api.WithToken(*token)
+	presence := runner.NewPresence(api, id, logger)
+	presence.ServerURL = *serverURL
+	presence.RequireProject = *requireProject
 	w := runner.NewWorker(runner.Config{
 		RunnerID:       *runnerID,
 		Workdir:        abs,
@@ -105,8 +135,19 @@ func runWorker(ctx context.Context, args []string) error {
 		CodexArgs:      strings.Fields(*codexArgs),
 		Agents:         agents,
 		SocketPath:     runner.DefaultSocketPath(abs),
+		Ready:          presence.Ready,
 	}, api, logger)
-	logger.Info("worker started", "runner_id", *runnerID, "server", *serverURL, "workdir", abs, "viewer_socket", runner.DefaultSocketPath(abs), "capabilities", w.Capabilities())
+	presence.Activity = w.Activity
+	if err := presence.Register(ctx); err != nil {
+		logger.Warn("runner registration failed; retrying in the background", "error", err)
+	}
+	go presence.Run(ctx)
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		presence.Deregister(dctx)
+	}()
+	logger.Info("worker started", "queue_id", *runnerID, "runner_id", id.RunnerID, "server", *serverURL, "workdir", abs, "viewer_socket", runner.DefaultSocketPath(abs), "capabilities", w.Capabilities())
 	return w.Run(ctx)
 }
 

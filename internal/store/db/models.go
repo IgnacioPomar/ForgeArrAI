@@ -167,6 +167,12 @@ type Answer struct {
 	CreatedAt   time.Time
 }
 
+type Devcontainer struct {
+	ID        string
+	FirstSeen time.Time
+	LastSeen  time.Time
+}
+
 type Finding struct {
 	ID          string
 	ReviewID    string
@@ -323,6 +329,36 @@ type Runner struct {
 	Capabilities []string
 	LastSeenAt   time.Time
 	Agents       json.RawMessage
+}
+
+type RunnerInstance struct {
+	ID             string
+	DevcontainerID string
+	WorkingCopyID  string
+	RootPath       string
+	Role           *string
+	ProjectID      *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type RunnerProcess struct {
+	ID              string
+	InstanceID      string
+	ProjectID       *string
+	RepoKey         *string
+	Repo            json.RawMessage
+	Cwd             string
+	Hostname        string
+	Os              string
+	Version         string
+	Activity        string
+	Task            string
+	Branch          string
+	Commit          string
+	StartedAt       time.Time
+	LastHeartbeatAt time.Time
+	EndedAt         *time.Time
 }
 
 type Space struct {

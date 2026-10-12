@@ -361,3 +361,81 @@ export interface SpaceFilter {
   tree?: boolean
   include_descendants?: boolean
 }
+
+// --- Runner registry --------------------------------------------------------
+
+export interface ProjectRef {
+  id: string
+  name: string
+}
+
+export interface GitRemote {
+  name: string
+  url: string
+}
+
+export interface RepoInfo {
+  key?: string
+  remotes: GitRemote[]
+  branch?: string
+  commit?: string
+  project_name?: string
+  default_branch?: string
+}
+
+export type RunnerProcessStatus = 'idle' | 'busy' | 'offline'
+
+export interface RunnerProcessView {
+  id: string
+  instance_id: string
+  role?: string
+  devcontainer_id: string
+  working_copy_id: string
+  root_path: string
+  cwd?: string
+  status: RunnerProcessStatus
+  task?: string
+  branch?: string
+  commit?: string
+  hostname?: string
+  version?: string
+  repo?: RepoInfo
+  project?: ProjectRef
+  started_at: string
+  last_heartbeat_at: string
+  ended_at?: string
+}
+
+export interface InstanceNode {
+  id: string
+  role?: string
+  runner: RunnerProcessView
+}
+
+export interface WorkingCopyNode {
+  id: string
+  root_path: string
+  hostname?: string
+  instances: InstanceNode[]
+}
+
+export interface DevcontainerNode {
+  id: string
+  working_copies: WorkingCopyNode[]
+}
+
+export interface ProjectRunners {
+  project: ProjectRef
+  devcontainers: DevcontainerNode[]
+}
+
+export interface RunnerList {
+  runners: RunnerProcessView[]
+  absorbable_projects?: ProjectRef[]
+}
+
+export interface AbsorbRunnerResponse {
+  project: ProjectRef
+  source_repository?: SpaceRepositoryView
+  instance_id: string
+}

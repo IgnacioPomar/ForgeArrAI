@@ -1,13 +1,16 @@
 import type {
+  AbsorbRunnerResponse,
   AnswerInput,
   IdeaSummary,
   IdeaView,
   ImplementationReport,
   PlanningConfig,
+  ProjectRunners,
   RoundMode,
   RunDetail,
   RunEventsPage,
   RunListItem,
+  RunnerList,
   RunnerView,
   RunSummary,
   SpaceDetail,
@@ -190,4 +193,12 @@ export const spacesApi = {
   deleteTag: (id: string) => request<void>('DELETE', `/api/v1/tags/${id}`),
   assignTag: (id: string, tagId: string) => request<void>('PUT', `/api/v1/spaces/${id}/tags/${tagId}`),
   unassignTag: (id: string, tagId: string) => request<void>('DELETE', `/api/v1/spaces/${id}/tags/${tagId}`),
+}
+
+// Runner registry: runners of a notebook, unassigned runners and absorption.
+export const runnersApi = {
+  ofSpace: (spaceId: string) => request<ProjectRunners>('GET', `/api/v1/spaces/${spaceId}/runners`),
+  unassigned: () => request<RunnerList>('GET', '/api/v1/runners?unassigned=true'),
+  absorb: (spaceId: string, runnerId: string) =>
+    request<AbsorbRunnerResponse>('POST', `/api/v1/spaces/${spaceId}/absorb-runner`, { runner_id: runnerId }),
 }
