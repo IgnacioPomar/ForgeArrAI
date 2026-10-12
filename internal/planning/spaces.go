@@ -65,9 +65,3 @@ func codeOf(ctx context.Context, q *db.Queries, idea db.Idea) (codeSource, error
 	}
 	return src, nil
 }
-
-// noSourceError is the error of a task that needs code in a notebook
-// without it.
-func noSourceError(src codeSource) error {
-	return invalidf("El cuaderno %s no tiene repositorio source", src.SpaceName)
-}

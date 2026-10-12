@@ -65,13 +65,11 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 			return err
 		}
 		// The code is the repo_path of the idea or the primary source
-		// repository of its notebook; a plan cannot be implemented without.
+		// repository of its notebook; with neither, the runner works on the
+		// repository it runs in.
 		src, err := codeOf(ctx, q, idea)
 		if err != nil {
 			return err
-		}
-		if !src.hasCode() {
-			return noSourceError(src)
 		}
 		baseRef := src.Branch
 		if baseRef == "" {

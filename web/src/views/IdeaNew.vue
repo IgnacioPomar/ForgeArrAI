@@ -81,8 +81,8 @@ async function submit() {
         </select>
       </label>
       <div v-if="selected && !selected.has_primary_source && !repoPath" class="alert warn small">
-        El cuaderno {{ selected.name }} no tiene repositorio source principal: el planificador trabajará sin código y el plan no se podrá ejecutar
-        hasta que lo añadas en el <router-link :to="`/spaces/`">cuaderno</router-link> o indiques una ruta abajo.
+        El cuaderno {{ selected.name }} no tiene repositorio source principal: el planificador trabajará sin código y el plan se ejecutará
+        sobre el repositorio del runner, salvo que lo añadas en el <router-link :to="`/spaces/`">cuaderno</router-link> o indiques una ruta abajo.
       </div>
     </div>
     <div class="card">
