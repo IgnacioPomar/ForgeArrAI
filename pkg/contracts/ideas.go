@@ -46,6 +46,7 @@ const (
 type CreateIdeaRequest struct {
 	Title       string `json:"title"`
 	Body        string `json:"body_md"`
+	SpaceID     string `json:"space_id,omitempty"` // notebook of the idea; empty: Personal
 	RepoPath    string `json:"repo_path,omitempty"`
 	Branch      string `json:"branch,omitempty"`
 	Model       string `json:"model,omitempty"`
@@ -57,6 +58,7 @@ type CreateIdeaRequest struct {
 // UpdateIdeaRequest changes the settings used by the next runs.
 type UpdateIdeaRequest struct {
 	Title       *string `json:"title,omitempty"`
+	SpaceID     *string `json:"space_id,omitempty"` // moves the idea to another notebook
 	Model       *string `json:"model,omitempty"`
 	ReviewModel *string `json:"review_model,omitempty"`
 	RoundMode   *string `json:"round_mode,omitempty"`
@@ -116,6 +118,7 @@ type IdeaSummary struct {
 	MaxRounds    int         `json:"max_rounds"`
 	Model        string      `json:"model"`
 	RepoPath     string      `json:"repo_path,omitempty"`
+	SpaceID      string      `json:"space_id"`
 	ActiveRun    *RunSummary `json:"active_run,omitempty"`
 	TotalCostUSD float64     `json:"total_cost_usd"`
 	CreatedAt    time.Time   `json:"created_at"`

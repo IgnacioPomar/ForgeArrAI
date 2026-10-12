@@ -112,6 +112,7 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		IdeaID:         req.IdeaID,
 		Model:          req.Model,
 		RepoPath:       req.RepoPath,
+		RepoURL:        req.RepoURL,
 		Branch:         "forge/" + id,
 		BaseRef:        req.BaseRef,
 		MaxCorrections: maxCorrections,
@@ -293,7 +294,7 @@ func (c *Circuit) lookup(workItemID string) (*task, *execution) {
 }
 
 func (c *Circuit) workspace(t *task) *contracts.Workspace {
-	return &contracts.Workspace{RepoPath: t.view.RepoPath, Branch: t.view.Branch, BaseRef: t.view.BaseRef}
+	return &contracts.Workspace{RepoPath: t.view.RepoPath, RepoURL: t.view.RepoURL, Branch: t.view.Branch, BaseRef: t.view.BaseRef, ContextRepos: t.req.ContextRepos}
 }
 
 func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step string, failed *contracts.ToolOutput) error {

@@ -64,16 +64,27 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 			}
 			return err
 		}
-		baseRef := idea.Branch
+		// The code is the repo_path of the idea or the primary source
+		// repository of its notebook; a plan cannot be implemented without.
+		src, err := codeOf(ctx, q, idea)
+		if err != nil {
+			return err
+		}
+		if !src.hasCode() {
+			return noSourceError(src)
+		}
+		baseRef := src.Branch
 		if baseRef == "" {
 			baseRef = "HEAD"
 		}
 		task, err = s.tasks.Create(ctx, contracts.CreateTaskRequest{
-			RepoPath: idea.RepoPath,
-			BaseRef:  baseRef,
-			Spec:     plan.PlanMd,
-			Model:    model,
-			IdeaID:   ideaID,
+			RepoPath:     src.RepoPath,
+			RepoURL:      src.RepoURL,
+			ContextRepos: src.Context,
+			BaseRef:      baseRef,
+			Spec:         plan.PlanMd,
+			Model:        model,
+			IdeaID:       ideaID,
 		})
 		if errors.Is(err, circuit.ErrInvalid) {
 			return invalidf("%v", err)

@@ -263,6 +263,7 @@ func implementPrompt(action *contracts.RunnerAction, handoffPath string) string 
 	b.WriteString(".\n\n## Specification\n\n")
 	b.WriteString(action.Agent.Spec)
 	b.WriteString("\n\n")
+	writeContextRepos(&b, action.Workspace.ContextRepos)
 	b.WriteString(deliveryRules(action, handoffPath))
 	return b.String()
 }
@@ -294,4 +295,21 @@ func deliveryRules(action *contracts.RunnerAction, handoffPath string) string {
    The same path is in the environment variable FORGE_HANDOFF_PATH.
 4. After writing the handoff, end your turn. Do not wait for the tests: the platform runs them on your commit (command: %s) and will come back to you in this same session if they fail.
 `, handoffPath, strings.Join(action.Agent.TestCommand, " "))
+}
+
+// writeContextRepos lists the docs and specs repositories of the notebook,
+// which the agent may read but must not change.
+func writeContextRepos(b *strings.Builder, repos []contracts.ContextRepo) {
+	if len(repos) == 0 {
+		return
+	}
+	b.WriteString("## Context repositories\n\nThe notebook of this task also has these repositories. Read them if you need to (clone them outside the current directory); do not change them.\n\n")
+	for _, r := range repos {
+		fmt.Fprintf(b, "- %s: %s (branch %s)", r.Role, r.URL, r.Branch)
+		if r.Label != "" {
+			fmt.Fprintf(b, " — %s", r.Label)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
 }

@@ -20,6 +20,7 @@ import (
 	"dor/internal/circuit"
 	"dor/internal/planning"
 	"dor/internal/server"
+	"dor/internal/space"
 	"dor/internal/store"
 	"dor/internal/work"
 )
@@ -80,6 +81,7 @@ func main() {
 		cfg.AuthRequired = *apiToken != ""
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
+		deps.Spaces = space.New(pool, time.Now, logger)
 		go reconcile(ctx, plans, logger)
 	}
 	deps.Queue = queue

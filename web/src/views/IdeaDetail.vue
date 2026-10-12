@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '../api'
+import { api, spacesApi } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import IdeaTab from '../components/IdeaTab.vue'
 import PlanTab from '../components/PlanTab.vue'
 import QuestionsTab from '../components/QuestionsTab.vue'
 import ReviewsTab from '../components/ReviewsTab.vue'
 import RunsTab from '../components/RunsTab.vue'
+import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { money, modelLabel, shortSha, since } from '../format'
 import { useSession } from '../stores/session'
-import type { IdeaView, RoundMode, TaskView } from '../types'
+import type { IdeaView, RoundMode, SpaceRef, TaskView } from '../types'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -33,6 +34,14 @@ const task = ref<TaskView | null>(null)
 const showSettings = ref(false)
 const settings = ref({ title: '', model: '', review_model: '', round_mode: 'resume' as RoundMode, max_rounds: 5 })
 let timer: number | undefined
+// The notebook of the idea, for the breadcrumb.
+const spacePath = ref<SpaceRef[]>([])
+watch(
+  () => idea.value?.space_id,
+  async (id) => {
+    spacePath.value = id ? await spacesApi.ancestors(id).catch(() => []) : []
+  },
+)
 
 async function load() {
   try {
@@ -138,7 +147,10 @@ const saveSettings = () => act(async () => {
   <div v-if="error && !idea" class="alert bad">{{ error }}</div>
   <p v-else-if="!idea" class="muted">Cargando…</p>
   <template v-else>
-    <p class="small"><router-link to="/">← Ideas</router-link></p>
+    <div class="row small">
+      <router-link to="/">← Ideas</router-link>
+      <SpaceBreadcrumb v-if="spacePath.length" :path="spacePath" />
+    </div>
     <div class="row spread" style="align-items: flex-start">
       <div class="grow">
         <h1>{{ idea.title }}</h1>
@@ -153,7 +165,7 @@ const saveSettings = () => act(async () => {
         <div v-if="idea.repo_path" class="small muted mono" style="margin-top: 4px">
           {{ idea.repo_path }}<template v-if="idea.branch"> · {{ idea.branch }}</template> · base {{ shortSha(idea.base_commit) }}
         </div>
-        <div v-else class="small muted" style="margin-top: 4px">Sin repositorio: se planifica solo desde la idea.</div>
+        <div v-else class="small muted" style="margin-top: 4px">Código: el repositorio source principal del cuaderno<template v-if="idea.branch"> (rama {{ idea.branch }})</template>, si lo tiene · base {{ shortSha(idea.base_commit) }}</div>
       </div>
     </div>
 

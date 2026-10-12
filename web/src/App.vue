@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import SpaceTree from './components/SpaceTree.vue'
 import { useSession } from './stores/session'
 import type { RunnerView } from './types'
 
@@ -33,7 +34,10 @@ function login() {
 <template>
   <header class="topbar">
     <div class="container row spread">
-      <router-link to="/" class="brand">ForgeArrAI <span class="muted">· ideas y planes</span></router-link>
+      <div class="row">
+        <router-link to="/" class="brand">ForgeArrAI <span class="muted">· ideas y planes</span></router-link>
+        <router-link to="/spaces" class="small">Cuadernos</router-link>
+      </div>
       <div class="row small">
         <span
           class="badge"
@@ -58,7 +62,10 @@ function login() {
         <button class="primary" :disabled="!tokenInput">Entrar</button>
       </div>
     </form>
-    <router-view v-else-if="session.config" />
+    <div v-else-if="session.config" class="layout">
+      <aside class="sidebar card"><SpaceTree /></aside>
+      <section class="content"><router-view /></section>
+    </div>
   </main>
 </template>
 
@@ -68,4 +75,10 @@ function login() {
 .brand { font-weight: 700; color: var(--text); font-size: 15px; }
 .brand:hover { text-decoration: none; }
 .login { max-width: 460px; margin: 40px auto; }
+.layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 20px; align-items: start; }
+.sidebar { padding: 10px; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  .sidebar { position: static; max-height: 40vh; }
+}
 </style>

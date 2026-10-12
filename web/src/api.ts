@@ -8,6 +8,13 @@ import type {
   RunEventsPage,
   RunnerView,
   RunSummary,
+  SpaceDetail,
+  SpaceFilter,
+  SpaceRef,
+  SpaceRepositoryView,
+  SpaceTypesMeta,
+  SpaceView,
+  TagView,
   Triage,
   TaskView,
 } from './types'
@@ -84,11 +91,13 @@ export const api = {
   idempotencyKey: () => request<{ key: string }>('GET', '/api/v1/idempotency-key').then((r) => r.key),
   config: () => request<PlanningConfig>('GET', '/api/v1/config'),
   runners: () => request<RunnerView[]>('GET', '/api/v1/runners'),
-  ideas: (includeCancelled = false) => request<IdeaSummary[]>('GET', `/api/v1/ideas${includeCancelled ? '?include_cancelled=true' : ''}`),
+  ideas: (includeCancelled = false, spaceId = '', includeDescendants = false) =>
+    request<IdeaSummary[]>('GET', `/api/v1/ideas${query({ include_cancelled: includeCancelled, space_id: spaceId, include_descendants: includeDescendants })}`),
   idea: (id: string) => request<IdeaView>('GET', `/api/v1/ideas/${id}`),
   createIdea: (req: {
     title: string
     body_md: string
+    space_id?: string
     repo_path?: string
     branch?: string
     model?: string
@@ -96,7 +105,7 @@ export const api = {
     round_mode?: RoundMode
     max_rounds?: number
   }) => request<IdeaView>('POST', '/api/v1/ideas', req),
-  updateIdea: (id: string, req: { title?: string; model?: string; review_model?: string; round_mode?: RoundMode; max_rounds?: number }) =>
+  updateIdea: (id: string, req: { title?: string; space_id?: string; model?: string; review_model?: string; round_mode?: RoundMode; max_rounds?: number }) =>
     request<IdeaView>('PATCH', `/api/v1/ideas/${id}`, req),
   addVersion: (id: string, body_md: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/versions`, { body_md }),
   startRound: (id: string, key: string, req: { model?: string; mode?: RoundMode } = {}) =>
@@ -116,4 +125,59 @@ export const api = {
   cancelRun: (id: string) => request<void>('POST', `/api/v1/runs/${id}/cancel`),
   cancelIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/cancel`),
   deleteIdea: (id: string) => request<void>('DELETE', `/api/v1/ideas/${id}`),
+}
+
+// query builds a query string from the set values (false and '' are left out).
+function query(params: Record<string, string | boolean | undefined>): string {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === '' || v === false) continue
+    q.set(k, String(v))
+  }
+  const s = q.toString()
+  return s ? `?${s}` : ''
+}
+
+export interface SpaceInput {
+  parent_id?: string | null
+  type?: string
+  name?: string
+  slug?: string
+  description?: string
+  status?: string
+  color?: string
+  icon?: string
+}
+
+export interface RepositoryInput {
+  role?: string
+  url?: string
+  default_branch?: string
+  is_primary?: boolean
+  label?: string
+}
+
+export const spacesApi = {
+  meta: () => request<SpaceTypesMeta>('GET', '/api/v1/meta/space-types'),
+  list: (f: SpaceFilter = {}) => request<SpaceView[]>('GET', `/api/v1/spaces${query({ ...f })}`),
+  get: (id: string) => request<SpaceDetail>('GET', `/api/v1/spaces/${id}`),
+  ancestors: (id: string) => request<SpaceRef[]>('GET', `/api/v1/spaces/${id}/ancestors`),
+  create: (req: SpaceInput) => request<SpaceDetail>('POST', '/api/v1/spaces', req),
+  update: (id: string, req: SpaceInput) => request<SpaceDetail>('PATCH', `/api/v1/spaces/${id}`, req),
+  remove: (id: string) => request<void>('DELETE', `/api/v1/spaces/${id}`),
+  move: (id: string, parentId: string | null) => request<SpaceDetail>('POST', `/api/v1/spaces/${id}/move`, { parent_id: parentId }),
+  archive: (id: string, cascade: boolean) => request<SpaceDetail>('POST', `/api/v1/spaces/${id}/archive`, { cascade }),
+  unarchive: (id: string) => request<SpaceDetail>('POST', `/api/v1/spaces/${id}/unarchive`),
+  repositories: (id: string) => request<SpaceRepositoryView[]>('GET', `/api/v1/spaces/${id}/repositories`),
+  addRepository: (id: string, req: RepositoryInput) => request<SpaceRepositoryView>('POST', `/api/v1/spaces/${id}/repositories`, req),
+  updateRepository: (id: string, repoId: string, req: RepositoryInput) =>
+    request<SpaceRepositoryView>('PATCH', `/api/v1/spaces/${id}/repositories/${repoId}`, req),
+  removeRepository: (id: string, repoId: string) => request<void>('DELETE', `/api/v1/spaces/${id}/repositories/${repoId}`),
+  copyParentRepositories: (id: string) => request<SpaceRepositoryView[]>('POST', `/api/v1/spaces/${id}/repositories/copy-from-parent`),
+  tags: (q = '', limit = 0) => request<TagView[]>('GET', `/api/v1/tags${query({ q, limit: limit ? String(limit) : undefined })}`),
+  createTag: (name: string, color?: string) => request<TagView>('POST', '/api/v1/tags', { name, color }),
+  updateTag: (id: string, req: { name?: string; color?: string }) => request<TagView>('PATCH', `/api/v1/tags/${id}`, req),
+  deleteTag: (id: string) => request<void>('DELETE', `/api/v1/tags/${id}`),
+  assignTag: (id: string, tagId: string) => request<void>('PUT', `/api/v1/spaces/${id}/tags/${tagId}`),
+  unassignTag: (id: string, tagId: string) => request<void>('DELETE', `/api/v1/spaces/${id}/tags/${tagId}`),
 }
