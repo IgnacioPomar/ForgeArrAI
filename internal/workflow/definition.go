@@ -1,11 +1,17 @@
-// Package workflow parses, validates and evaluates the versioned phase
-// workflows stored in workflow_definitions.definition_json. Evaluation is
-// deterministic: it never runs code contained in the definition.
+// Package workflow parses, validates and evaluates the versioned workflows
+// stored in definition_json. Two schemas are understood: v1 (a phase_type and
+// a flat list of steps) and v2 (development flows with a "unit" stage that
+// repeats per unit of development, a "final" stage that runs once, and the
+// tools they run). Evaluation is deterministic: it never runs code contained
+// in a definition, and "when" is a closed set of predicates.
 package workflow
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -14,8 +20,11 @@ var (
 	ErrInvalidDefinition = errors.New("workflow: invalid definition_json")
 )
 
-// SchemaVersion is the only definition_json schema version understood.
-const SchemaVersion = 1
+// Schema versions understood. SchemaVersion is the current one.
+const (
+	SchemaVersionPhases = 1
+	SchemaVersion       = 2
+)
 
 type Kind string
 
@@ -23,6 +32,8 @@ const (
 	KindAgent Kind = "agent"
 	KindHuman Kind = "human"
 	KindTool  Kind = "tool"
+	// KindIntegrate (v2, final stage only) integrates the delivered commits.
+	KindIntegrate Kind = "integrate"
 )
 
 type PhaseType string
@@ -38,21 +49,49 @@ const (
 // PhaseTypes lists the phase types a workflow or plan may reference.
 var PhaseTypes = []PhaseType{PhaseDesign, PhasePlanning, PhaseSpecification, PhaseDevelopment, PhaseDocumentation}
 
-// Predicate is a named, server-evaluated condition allowed in "when".
-type Predicate string
+// Stage of a v2 definition. "unit" repeats for every approved unit of
+// development; "final" runs once after the last unit.
+type Stage string
 
 const (
-	PredBlockingQuestionsOpen Predicate = "blocking_questions_open"
-	PredQuestionsAnswered     Predicate = "questions_answered"
-	PredDependenciesDone      Predicate = "dependencies_done"
-	PredRequiredTestsGreen    Predicate = "required_tests_green"
-	PredRequiredTestsFailed   Predicate = "required_tests_failed"
+	StageUnit  Stage = "unit"
+	StageFinal Stage = "final"
 )
 
+// Session policies of an agent step.
+const (
+	// SessionUnit shares the single session of the unit.
+	SessionUnit = "unit"
+	// SessionNew starts a fresh session (the default).
+	SessionNew = "new"
+)
+
+// OutputFindings marks an agent whose output is a validated list of findings.
+const OutputFindings = "findings"
+
+// Severities of a finding. Without an explicit list, on_findings reacts to
+// DefaultFindingSeverities.
+const (
+	SeverityBlocker = "blocker"
+	SeverityShould  = "should"
+	SeverityNit     = "nit"
+)
+
+var (
+	FindingSeverities        = []string{SeverityBlocker, SeverityShould, SeverityNit}
+	DefaultFindingSeverities = []string{SeverityBlocker, SeverityShould}
+)
+
+// Definition is definition_json. v1 uses PhaseType and Steps; v2 uses Unit,
+// Final and Tools. Mixing both is rejected by Validate.
 type Definition struct {
 	SchemaVersion int       `json:"schema_version"`
-	PhaseType     PhaseType `json:"phase_type"`
-	Steps         []Step    `json:"steps"`
+	PhaseType     PhaseType `json:"phase_type,omitempty"`
+	Steps         []Step    `json:"steps,omitempty"`
+
+	Unit  []Step             `json:"unit,omitempty"`
+	Final []Step             `json:"final,omitempty"`
+	Tools map[string]ToolDef `json:"tools,omitempty"`
 }
 
 type Step struct {
@@ -65,6 +104,52 @@ type Step struct {
 	Inputs      []string  `json:"inputs,omitempty"`
 	Outputs     []string  `json:"outputs,omitempty"`
 	MaxAttempts int       `json:"max_attempts,omitempty"`
+
+	// v2 only.
+
+	// Prompt is "key@version" of a published prompt (agent).
+	Prompt string `json:"prompt,omitempty"`
+	// Session is SessionUnit or SessionNew (agent; default new).
+	Session string `json:"session,omitempty"`
+	// Output is OutputFindings for an adversary (agent).
+	Output string `json:"output,omitempty"`
+	// Model is "unit" (the model approved in the plan, the default), or a
+	// fixed model. ModelByComplexity maps low|medium|high to a model or
+	// "unit". They are mutually exclusive (agent).
+	Model             string            `json:"model,omitempty"`
+	ModelByComplexity map[string]string `json:"model_by_complexity,omitempty"`
+	// Optional steps do not hold back the flow when they fail.
+	Optional bool `json:"optional,omitempty"`
+	// OnFail sends a failing tool's diagnostics back to an agent (tool).
+	OnFail *OnFail `json:"on_fail,omitempty"`
+	// OnFindings sends the blocking findings of an adversary back to an
+	// agent (agent with Output findings).
+	OnFindings *OnFindings `json:"on_findings,omitempty"`
+}
+
+// OnFail resumes the session of FeedbackTo with the diagnostics of the
+// failing tool, at most MaxAttempts times.
+type OnFail struct {
+	FeedbackTo  string `json:"feedback_to"`
+	MaxAttempts int    `json:"max_attempts"`
+}
+
+// OnFindings resumes the session of FeedbackTo with the findings whose
+// severity is listed (DefaultFindingSeverities when empty).
+type OnFindings struct {
+	FeedbackTo  string   `json:"feedback_to"`
+	MaxAttempts int      `json:"max_attempts"`
+	Severity    []string `json:"severity,omitempty"`
+}
+
+// ToolDef is a command run by the runner without AI. Command is split into
+// arguments by SplitCommand; it never goes through a shell.
+type ToolDef struct {
+	Command        string `json:"command"`
+	Evaluator      string `json:"evaluator,omitempty"` // default exit-code
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+	// Commit marks tools that modify the tree: their changes are committed.
+	Commit bool `json:"commit,omitempty"`
 }
 
 type IssueCode string
@@ -74,6 +159,7 @@ const (
 	IssueUnknownPhaseType  IssueCode = "unknown_phase_type"
 	IssueNoSteps           IssueCode = "no_steps"
 	IssueMissingStepID     IssueCode = "missing_step_id"
+	IssueInvalidStepID     IssueCode = "invalid_step_id"
 	IssueDuplicateStep     IssueCode = "duplicate_step"
 	IssueUnknownKind       IssueCode = "unknown_kind"
 	IssueMissingAgentType  IssueCode = "missing_agent_type"
@@ -83,12 +169,33 @@ const (
 	IssueSelfDependency    IssueCode = "self_dependency"
 	IssueCycle             IssueCode = "cycle"
 	IssueInvalidAttempts   IssueCode = "invalid_max_attempts"
+
+	// v2.
+	IssueFieldNotInSchema      IssueCode = "field_not_in_schema"
+	IssueFieldNotForKind       IssueCode = "field_not_for_kind"
+	IssueMisplacedStep         IssueCode = "misplaced_step"
+	IssueCrossStageDependency  IssueCode = "cross_stage_dependency"
+	IssueMissingPrompt         IssueCode = "missing_prompt"
+	IssueInvalidPrompt         IssueCode = "invalid_prompt"
+	IssueInvalidSession        IssueCode = "invalid_session"
+	IssueInvalidOutput         IssueCode = "invalid_output"
+	IssueInvalidModel          IssueCode = "invalid_model"
+	IssueUnknownTool           IssueCode = "unknown_tool"
+	IssueInvalidTool           IssueCode = "invalid_tool"
+	IssueMissingFeedbackTarget IssueCode = "missing_feedback_target"
+	IssueUnknownFeedbackTarget IssueCode = "unknown_feedback_target"
+	IssueInvalidFeedbackTarget IssueCode = "invalid_feedback_target"
+	IssueFeedbackWithoutOutput IssueCode = "feedback_without_findings_output"
+	IssueInvalidSeverity       IssueCode = "invalid_severity"
 )
 
+// Issue is one validation problem. StepID locates it in a step; Tool in an
+// entry of "tools"; both are empty for problems of the definition itself.
 type Issue struct {
 	StepID string
 	Code   IssueCode
 	Detail string
+	Tool   string
 }
 
 // ValidationError reports every problem found, not only the first one.
@@ -101,20 +208,81 @@ func (e *ValidationError) Unwrap() error { return ErrInvalidDefinition }
 func (e *ValidationError) Error() string {
 	parts := make([]string, 0, len(e.Issues))
 	for _, issue := range e.Issues {
-		parts = append(parts, fmt.Sprintf("%s(%s)", issue.Code, issue.StepID))
+		where := issue.StepID
+		if where == "" && issue.Tool != "" {
+			where = "tool:" + issue.Tool
+		}
+		parts = append(parts, fmt.Sprintf("%s(%s)", issue.Code, where))
 	}
 	return "invalid workflow: " + strings.Join(parts, ", ")
 }
 
-// Parse decodes definition_json strictly: unknown fields are rejected so no
-// executable or unreviewed content can hide in a definition. Decoding errors
-// wrap ErrInvalidDefinition.
+// Parse decodes definition_json strictly: unknown fields and trailing data
+// are rejected so no executable or unreviewed content can hide in a
+// definition. Decoding errors wrap ErrInvalidDefinition.
 func Parse(data []byte) (Definition, error) {
-	return Definition{}, ErrNotImplemented
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var def Definition
+	if err := dec.Decode(&def); err != nil {
+		return Definition{}, fmt.Errorf("%w: %v", ErrInvalidDefinition, err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return Definition{}, fmt.Errorf("%w: unexpected data after the definition", ErrInvalidDefinition)
+	}
+	return def, nil
 }
 
-// Validate checks schema version, phase type, step kinds, predicates,
-// references and the absence of cycles. It returns *ValidationError.
-func Validate(def Definition) error {
-	return ErrNotImplemented
+// StageSteps returns the steps of a stage. v1 definitions have a single flat
+// list that is returned whatever the stage.
+func (d Definition) StageSteps(stage Stage) []Step {
+	if d.SchemaVersion == SchemaVersionPhases {
+		return d.Steps
+	}
+	if stage == StageFinal {
+		return d.Final
+	}
+	return d.Unit
+}
+
+// Step looks a step up by id across all stages.
+func (d Definition) Step(id string) (Step, Stage, bool) {
+	for _, group := range d.stages() {
+		for _, s := range group.steps {
+			if s.ID == id {
+				return s, group.name, true
+			}
+		}
+	}
+	return Step{}, "", false
+}
+
+// HasTests reports whether the flow runs tests: a tool step whose evaluator
+// reads test results or that sends its failure back to an agent. The UI
+// marks flows without them as "delivery without tests".
+func (d Definition) HasTests() bool {
+	for _, group := range d.stages() {
+		for _, s := range group.steps {
+			if s.Kind != KindTool {
+				continue
+			}
+			if s.OnFail != nil || d.Tools[s.Tool].Evaluator == evaluatorGoTestJSON {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type stageSteps struct {
+	name  Stage
+	steps []Step
+}
+
+// stages lists the step groups of the definition in execution order.
+func (d Definition) stages() []stageSteps {
+	if d.SchemaVersion == SchemaVersionPhases {
+		return []stageSteps{{"", d.Steps}}
+	}
+	return []stageSteps{{StageUnit, d.Unit}, {StageFinal, d.Final}}
 }

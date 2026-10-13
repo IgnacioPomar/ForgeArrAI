@@ -1,0 +1,14 @@
+{
+  "schema_version": 2,
+  "unit": [
+    {"id": "implement", "kind": "agent", "prompt": "implementer@1", "session": "unit"},
+    {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["implement"],
+     "on_fail": {"feedback_to": "implement", "max_attempts": 3}}
+  ],
+  "final": [
+    {"id": "integrate", "kind": "integrate"}
+  ],
+  "tools": {
+    "unit-tests": {"command": "go test -json ./...", "evaluator": "go-test-json"}
+  }
+}

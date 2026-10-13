@@ -1,0 +1,25 @@
+{
+  "schema_version": 2,
+  "unit": [
+    {"id": "implement", "kind": "agent", "prompt": "implementer@3", "session": "unit"},
+    {"id": "fmt", "kind": "tool", "tool": "format", "after": ["implement"]},
+    {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["fmt"],
+     "on_fail": {"feedback_to": "implement", "max_attempts": 3}},
+    {"id": "style", "kind": "agent", "prompt": "style-fixer@1", "session": "new", "after": ["unit_tests"],
+     "when": "changed_files_match:*.go", "optional": true, "model": "claude-haiku-5-5"},
+    {"id": "adversary", "kind": "agent", "prompt": "adversary@2", "after": ["unit_tests"], "output": "findings",
+     "model_by_complexity": {"low": "claude-sonnet-5-5", "high": "unit"},
+     "on_findings": {"feedback_to": "implement", "max_attempts": 2, "severity": ["blocker", "should"]}}
+  ],
+  "final": [
+    {"id": "integration", "kind": "tool", "tool": "integration-tests"},
+    {"id": "mutation", "kind": "tool", "tool": "mutation", "when": "risk:high"},
+    {"id": "integrate", "kind": "integrate", "after": ["integration", "mutation"]}
+  ],
+  "tools": {
+    "format": {"command": "gofmt -w .", "evaluator": "exit-code", "commit": true},
+    "unit-tests": {"command": "go test -json ./...", "evaluator": "go-test-json", "timeout_seconds": 600},
+    "integration-tests": {"command": "go test -tags=integration -json ./...", "evaluator": "go-test-json"},
+    "mutation": {"command": "go-mutesting ./...", "timeout_seconds": 1800}
+  }
+}

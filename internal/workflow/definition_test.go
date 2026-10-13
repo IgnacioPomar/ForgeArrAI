@@ -86,7 +86,7 @@ func TestValidateRejects(t *testing.T) {
 		def  workflow.Definition
 		want workflow.IssueCode
 	}{
-		{"schema version", workflow.Definition{SchemaVersion: 2, PhaseType: workflow.PhaseDesign, Steps: []workflow.Step{agent("a")}}, workflow.IssueUnsupportedSchema},
+		{"schema version", workflow.Definition{SchemaVersion: 3, PhaseType: workflow.PhaseDesign, Steps: []workflow.Step{agent("a")}}, workflow.IssueUnsupportedSchema},
 		{"phase type", workflow.Definition{SchemaVersion: 1, PhaseType: "deploy", Steps: []workflow.Step{agent("a")}}, workflow.IssueUnknownPhaseType},
 		{"no steps", base(), workflow.IssueNoSteps},
 		{"missing id", base(workflow.Step{Kind: workflow.KindHuman}), workflow.IssueMissingStepID},
