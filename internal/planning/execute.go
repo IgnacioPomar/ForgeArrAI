@@ -3,6 +3,8 @@ package planning
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 
 	"dor/internal/circuit"
@@ -55,9 +57,6 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if err := s.checkModel(model); err != nil {
 			return err
 		}
-		if err := s.checkRunnable(ctx, q, contracts.CapabilityImplement, model); err != nil {
-			return err
-		}
 		// An idea approved before implementations were followed may still
 		// have a task of its own.
 		if idea.Status == contracts.IdeaApproved && idea.ExecutionTaskID != "" {
@@ -74,6 +73,18 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 			if store.IsNoRows(err) {
 				return conflictf("the approved plan version is missing")
 			}
+			return err
+		}
+		// Each unit of the plan runs with its own model and effort; the model
+		// of the execution is the default, also for a unit whose model is no
+		// longer allowed.
+		units, models, warnings := s.taskUnits(planUnits(plan.Units), model)
+		for _, m := range models {
+			if err := s.checkRunnable(ctx, q, contracts.CapabilityImplement, m); err != nil {
+				return err
+			}
+		}
+		if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, models); err != nil {
 			return err
 		}
 		// The code is the repo_path of the idea or the primary source
@@ -108,6 +119,7 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 			IdeaID:       ideaID,
 			Integrate:    src.hasCode(),
 			Branch:       branch,
+			Units:        units,
 		})
 		if errors.Is(err, circuit.ErrInvalid) {
 			return invalidf("%v", err)
@@ -115,7 +127,7 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if err != nil {
 			return err
 		}
-		run, err := s.insertImplementationRun(ctx, q, idea, task, plan.PlanMd, now)
+		run, err := s.insertImplementationRun(ctx, q, idea, task, plan.PlanMd, warnings, now)
 		if err != nil {
 			return err
 		}
@@ -130,4 +142,43 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		return q.SetIdeaExecution(ctx, db.SetIdeaExecutionParams{ID: ideaID, ExecutionTaskID: task.ID, ExecutionModel: model, UpdatedAt: now})
 	})
 	return task, err
+}
+
+// taskUnits turns the units of the approved plan into the units of the task.
+// A unit without a model, or with one that is not allowed, uses model (the
+// model of the execution) and leaves a warning for the report. models lists
+// every distinct model of the task, model first.
+func (s *Service) taskUnits(plan []contracts.PlanUnit, model string) (units []contracts.TaskUnit, models, warnings []string) {
+	models = []string{model}
+	if len(plan) > 0 {
+		models = nil
+	}
+	for i, u := range plan {
+		m := u.Model
+		if m != "" && s.checkModel(m) != nil {
+			warnings = append(warnings, fmt.Sprintf("unidad %d (%s): el modelo %q no está permitido; se usa %q", i+1, u.Title, m, model))
+			m = ""
+		}
+		if m == "" {
+			m = model
+		}
+		if !slices.Contains(models, m) {
+			models = append(models, m)
+		}
+		units = append(units, contracts.TaskUnit{ID: u.ID, Title: u.Title, Spec: unitSpec(u), Model: m, Effort: u.Effort})
+	}
+	return units, models, warnings
+}
+
+// unitSpec is the scope of a unit given to the agent.
+func unitSpec(u contracts.PlanUnit) string {
+	var b strings.Builder
+	if u.Goal != "" {
+		fmt.Fprintf(&b, "Goal: %s\n\n", u.Goal)
+	}
+	if u.ScopeMarkdown != "" {
+		b.WriteString(u.ScopeMarkdown)
+		b.WriteString("\n")
+	}
+	return strings.TrimSpace(b.String())
 }

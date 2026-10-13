@@ -203,6 +203,33 @@ func (s *Service) checkRunnable(ctx context.Context, q *db.Queries, base, model 
 	return nil
 }
 
+// checkRunnableAll rejects a set of models that no single online runner can
+// run: the units of a task after the first run on the runner that owns its
+// worktree, which must offer every model of the task.
+func (s *Service) checkRunnableAll(ctx context.Context, q *db.Queries, base string, models []string) error {
+	if len(models) < 2 {
+		return nil
+	}
+	rows, err := q.ListRunners(ctx)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	for _, r := range rows {
+		if now.Sub(r.LastSeenAt) >= runnerOnlineWindow {
+			continue
+		}
+		all := true
+		for _, m := range models {
+			all = all && slices.Contains(r.Capabilities, contracts.ModelCapability(base, m))
+		}
+		if all {
+			return nil
+		}
+	}
+	return conflictf("no online runner offers every model of the units (%s): %s", base, strings.Join(models, ", "))
+}
+
 func (s *Service) checkModel(model string) error {
 	if !slices.Contains(s.cfg.PlanModels, model) {
 		return invalidf("model %q is not allowed (allowed: %s)", model, strings.Join(s.cfg.PlanModels, ", "))

@@ -87,8 +87,9 @@ var implementSchemaBlob = blob{"implement/agent_output.schema.json", `{
 `}
 
 // insertImplementationRun records the run that follows task. Its prompt is
-// the approved plan given to the agent as the spec.
-func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, idea db.Idea, task contracts.TaskView, spec string, now time.Time) (db.Run, error) {
+// the approved plan given to the agent as the spec. warnings are kept in
+// its input for the report (e.g. a unit whose model fell back to the default).
+func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, idea db.Idea, task contracts.TaskView, spec string, warnings []string, now time.Time) (db.Run, error) {
 	if len(task.Executions) == 0 {
 		return db.Run{}, fmt.Errorf("task %s has no work item", task.ID)
 	}
@@ -105,6 +106,7 @@ func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, id
 	input, err := json.Marshal(map[string]any{
 		"task_id": task.ID, "branch": task.Branch, "base_ref": task.BaseRef, "repo_path": task.RepoPath,
 		"repo_url": task.RepoURL, "model": task.Model, "plan_version": idea.ApprovedPlanVersion,
+		"models": taskModels(task), "units": len(task.Units), "warnings": nonNil(warnings),
 	})
 	if err != nil {
 		return db.Run{}, err
@@ -208,17 +210,18 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 			d := now.Sub(*r.StartedAt).Milliseconds()
 			dur = &d
 		}
-		models := []string{}
-		if view.Model != "" {
-			models = append(models, view.Model)
-		}
+		models := taskModels(view)
 		if err := q.FinishRun(ctx, db.FinishRunParams{
 			ID: r.ID, Status: status, SessionID: view.SessionID, BranchHead: view.LastCommit, CostUsd: cost, DurationMs: dur,
 			NumTurns: turns, ModelsUsed: models, Output: output, ErrorKind: errKind, Message: message, EndedAt: &now,
 		}); err != nil {
 			return err
 		}
-		content := buildReport(reportInput{Outcome: outcome, Task: view, RunID: r.ID, ErrorKind: errKind, Reason: message, LastAgentMessage: last})
+		var input struct {
+			Warnings []string `json:"warnings"`
+		}
+		_ = json.Unmarshal(r.Input, &input)
+		content := buildReport(reportInput{Outcome: outcome, Task: view, RunID: r.ID, ErrorKind: errKind, Reason: message, LastAgentMessage: last, Warnings: input.Warnings})
 		if err := q.InsertImplementationReport(ctx, db.InsertImplementationReportParams{
 			ID: newID("IR"), IdeaID: idea.ID, RunID: r.ID, Outcome: outcome, ContentMd: content, CreatedAt: now,
 		}); err != nil {
@@ -253,7 +256,7 @@ func (s *Service) legacyRun(ctx context.Context, q *db.Queries, idea db.Idea, vi
 	if err != nil {
 		return db.Run{}, err
 	}
-	r, err := s.insertImplementationRun(ctx, q, idea, view, plan.PlanMd, now)
+	r, err := s.insertImplementationRun(ctx, q, idea, view, plan.PlanMd, nil, now)
 	if err != nil {
 		return db.Run{}, err
 	}
@@ -317,6 +320,40 @@ func agentMetrics(view contracts.TaskView) (*float64, *int32) {
 		return nil, nil
 	}
 	return &cost, &turns
+}
+
+// taskModels lists the models a task runs its agents with: those of its
+// units (the model of the task for a unit without one), or the model of the
+// task.
+func taskModels(view contracts.TaskView) []string {
+	models := []string{}
+	add := func(m string) {
+		if m != "" && !slices.Contains(models, m) {
+			models = append(models, m)
+		}
+	}
+	for _, u := range view.Units {
+		add(orDefault(u.Model, view.Model))
+	}
+	if len(view.Units) == 0 {
+		add(view.Model)
+	}
+	return models
+}
+
+// unitCosts adds up the cost the agent reported on each unit, by unit id.
+func unitCosts(view contracts.TaskView) map[string]float64 {
+	costs := map[string]float64{}
+	for _, ex := range view.Executions {
+		if ex.Kind != "agent" || ex.Unit == "" || len(ex.Output) == 0 {
+			continue
+		}
+		var out contracts.AgentOutput
+		if json.Unmarshal(ex.Output, &out) == nil && out.CostUSD != nil {
+			costs[ex.Unit] += *out.CostUSD
+		}
+	}
+	return costs
 }
 
 // reconcileImplementation ends the run of a task that reached a final

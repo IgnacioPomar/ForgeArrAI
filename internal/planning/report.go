@@ -17,6 +17,9 @@ type reportInput struct {
 	Reason    string
 	// LastAgentMessage is the final message of the agent in the transcript.
 	LastAgentMessage string
+	// Warnings of the execution (e.g. a unit model that fell back to the
+	// default).
+	Warnings []string
 }
 
 // agentHandoff is the handoff the implementer writes; report_md is the
@@ -41,6 +44,8 @@ func buildReport(in reportInput) string {
 	switch {
 	case in.Outcome == contracts.ReportFailed:
 		failedReport(&b, in, h)
+	case len(in.Task.Units) > 0:
+		unitsReport(&b, in)
 	case strings.TrimSpace(h.ReportMD) != "":
 		b.WriteString(strings.TrimSpace(h.ReportMD))
 		b.WriteString("\n\n")
@@ -94,12 +99,24 @@ func failedReport(b *strings.Builder, in reportInput, h agentHandoff) {
 	if in.Reason != "" {
 		fmt.Fprintf(b, ": %s", tail(in.Reason, 1000))
 	}
-	b.WriteString(".\n\n## Qué se intentó\n\n")
+	b.WriteString(".\n\n")
+	if u, k := failedUnit(in.Task); u != nil {
+		fmt.Fprintf(b, "Falló la unidad %d/%d: %s.", k, len(in.Task.Units), u.Title)
+		switch {
+		case k == 2:
+			fmt.Fprintf(b, " La unidad anterior queda como commit en la rama `%s`.", in.Task.Branch)
+		case k > 2:
+			fmt.Fprintf(b, " Las %d unidades anteriores quedan como commits en la rama `%s`.", k-1, in.Task.Branch)
+		}
+		b.WriteString("\n\n")
+	}
+	writeWarnings(b, in.Warnings)
+	b.WriteString("## Qué se intentó\n\n")
 	if len(in.Task.Executions) == 0 {
 		b.WriteString("Ningún paso llegó a ejecutarse.\n")
 	}
 	for _, ex := range in.Task.Executions {
-		fmt.Fprintf(b, "- %s", stepLabel(ex))
+		fmt.Fprintf(b, "- %s", unitStepLabel(in.Task, ex))
 		if ex.Outcome != "" {
 			fmt.Fprintf(b, ": %s", ex.Outcome)
 		} else if ex.Status != "" {
@@ -115,6 +132,10 @@ func failedReport(b *strings.Builder, in reportInput, h agentHandoff) {
 	}
 	if strings.TrimSpace(h.Summary) != "" {
 		fmt.Fprintf(b, "\nÚltima entrega del agente: %s\n", strings.TrimSpace(h.Summary))
+	}
+	if len(in.Task.Units) > 0 {
+		b.WriteString("\n")
+		unitSections(b, in.Task)
 	}
 	b.WriteString("\n## Por qué falló\n\n")
 	if in.Reason != "" {
@@ -139,7 +160,7 @@ func verification(b *strings.Builder, t contracts.TaskView) {
 			continue
 		}
 		tested = true
-		fmt.Fprintf(b, "- %s: %s\n", stepLabel(ex), orDefault(ex.Outcome, ex.Status))
+		fmt.Fprintf(b, "- %s: %s\n", unitStepLabel(t, ex), orDefault(ex.Outcome, ex.Status))
 	}
 	if !tested {
 		b.WriteString("La tarea no tiene tests configurados: la plataforma no probó la entrega.\n")
@@ -224,4 +245,105 @@ func integrationLine(t contracts.TaskView) string {
 		line += ": " + in.Reason
 	}
 	return line
+}
+
+// unitsReport is the report of a task delivered in units of development:
+// a summary and, per unit, its commit, model, effort, cost and the report
+// its agent wrote.
+func unitsReport(b *strings.Builder, in reportInput) {
+	t := in.Task
+	b.WriteString("## Resumen\n\n")
+	fmt.Fprintf(b, "El plan se implementó en %d unidades de desarrollo, un commit por unidad.", len(t.Units))
+	if t.Integration != nil && t.Integration.Mode == contracts.IntegrateModeBranch {
+		fmt.Fprintf(b, " La rama `%s` queda pendiente de integrar a mano: %s no se ha tocado.", t.Branch, orDefault(t.BaseRef, "la rama base"))
+	}
+	b.WriteString("\n\n")
+	writeWarnings(b, in.Warnings)
+	unitSections(b, t)
+	b.WriteString("## Verificación\n\n")
+	verification(b, t)
+	b.WriteString("\n")
+}
+
+// unitSections writes one "### Unidad k: título" section per unit.
+func unitSections(b *strings.Builder, t contracts.TaskView) {
+	costs := unitCosts(t)
+	b.WriteString("## Unidades\n\n")
+	for i, u := range t.Units {
+		fmt.Fprintf(b, "### Unidad %d: %s\n\n", i+1, u.Title)
+		fmt.Fprintf(b, "- Estado: %s", u.Status)
+		if u.Round > 0 {
+			fmt.Fprintf(b, " (%d correcciones)", u.Round)
+		}
+		b.WriteString("\n")
+		if u.Commit != "" {
+			fmt.Fprintf(b, "- Commit: `%.10s`\n", u.Commit)
+		}
+		fmt.Fprintf(b, "- Modelo: %s · esfuerzo: %s\n", orDefault(orDefault(u.Model, t.Model), "por defecto"), orDefault(u.Effort, "por defecto"))
+		if c, ok := costs[u.ID]; ok {
+			fmt.Fprintf(b, "- Coste: $%.4f\n", c)
+		}
+		var h agentHandoff
+		if len(u.Handoff) > 0 {
+			_ = json.Unmarshal(u.Handoff, &h)
+		}
+		switch {
+		case strings.TrimSpace(h.ReportMD) != "":
+			b.WriteString("\n")
+			b.WriteString(demoteHeadings(strings.TrimSpace(h.ReportMD)))
+			b.WriteString("\n")
+		case strings.TrimSpace(h.Summary) != "":
+			fmt.Fprintf(b, "\n%s\n", strings.TrimSpace(h.Summary))
+		}
+		b.WriteString("\n")
+	}
+}
+
+// demoteHeadings moves the headings of a unit report below "### Unidad k".
+func demoteHeadings(md string) string {
+	lines := strings.Split(md, "\n")
+	fence := false
+	for i, l := range lines {
+		if strings.HasPrefix(l, "```") {
+			fence = !fence
+		}
+		if !fence && strings.HasPrefix(l, "#") {
+			lines[i] = "##" + l
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func writeWarnings(b *strings.Builder, warnings []string) {
+	if len(warnings) == 0 {
+		return
+	}
+	b.WriteString("Avisos:\n\n")
+	for _, w := range warnings {
+		fmt.Fprintf(b, "- %s\n", w)
+	}
+	b.WriteString("\n")
+}
+
+// failedUnit returns the unit that failed and its 1-based index.
+func failedUnit(t contracts.TaskView) (*contracts.TaskUnitView, int) {
+	for i := range t.Units {
+		if t.Units[i].Status == contracts.UnitFailed {
+			return &t.Units[i], i + 1
+		}
+	}
+	return nil, 0
+}
+
+// unitStepLabel is stepLabel prefixed with the unit of the step.
+func unitStepLabel(t contracts.TaskView, ex contracts.ExecutionView) string {
+	if ex.Unit == "" {
+		return stepLabel(ex)
+	}
+	for i, u := range t.Units {
+		if u.ID == ex.Unit {
+			return fmt.Sprintf("Unidad %d · %s", i+1, stepLabel(ex))
+		}
+	}
+	return stepLabel(ex)
 }

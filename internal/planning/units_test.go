@@ -57,3 +57,45 @@ func TestPromptListsAllowedModels(t *testing.T) {
 	assert.Contains(t, p, "`claude-opus-5-5`, `claude-haiku-5-5`")
 	assert.Contains(t, p, "`low`, `medium`, `high`, `xhigh`, `max`")
 }
+
+// A unit model that is no longer allowed falls back to the execution model
+// with a warning; no units is one implicit unit with the execution model.
+func TestTaskUnitsDefaultModel(t *testing.T) {
+	s := &Service{cfg: Config{PlanModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}}}
+	units, models, warnings := s.taskUnits([]contracts.PlanUnit{
+		{ID: "a", Title: "A", Goal: "g", ScopeMarkdown: "s", Model: "claude-opus-5-5", Effort: "high"},
+		{ID: "b", Title: "B", Model: "gone-model"},
+		{ID: "c", Title: "C"},
+	}, "claude-haiku-5-5")
+	require.Len(t, units, 3)
+	assert.Equal(t, contracts.TaskUnit{ID: "a", Title: "A", Spec: "Goal: g\n\ns", Model: "claude-opus-5-5", Effort: "high"}, units[0])
+	assert.Equal(t, "claude-haiku-5-5", units[1].Model)
+	assert.Equal(t, "claude-haiku-5-5", units[2].Model)
+	assert.Equal(t, []string{"claude-opus-5-5", "claude-haiku-5-5"}, models)
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0], `"gone-model" no está permitido`)
+
+	units, models, warnings = s.taskUnits(nil, "claude-haiku-5-5")
+	assert.Empty(t, units)
+	assert.Equal(t, []string{"claude-haiku-5-5"}, models)
+	assert.Empty(t, warnings)
+}
+
+// A failure names the unit that failed and keeps the earlier ones.
+func TestFailedReportNamesTheUnit(t *testing.T) {
+	task := contracts.TaskView{ID: "T-1", Branch: "forge/x", Model: "m", Status: contracts.TaskBlockedCorrectionLimit,
+		Units: []contracts.TaskUnitView{
+			{ID: "a", Title: "A", Status: contracts.UnitDone, Commit: "c1c1c1c1c1c1", Effort: "low"},
+			{ID: "b", Title: "B", Status: contracts.UnitFailed, Round: 3, Model: "big"},
+		},
+		Executions: []contracts.ExecutionView{{StepID: "implement", Unit: "a", Kind: "agent"}, {StepID: "tests", Unit: "b", Outcome: "tests_failed"}},
+	}
+	md := buildReport(reportInput{Outcome: contracts.ReportFailed, Task: task, RunID: "R-1", Reason: "unit 2/2 (B): tests still failing", Warnings: []string{"aviso x"}})
+	assert.Contains(t, md, "Falló la unidad 2/2: B. La unidad anterior queda como commit en la rama `forge/x`.")
+	assert.Contains(t, md, "- Unidad 1 · Implementación")
+	assert.Contains(t, md, "- Unidad 2 · Tests: tests_failed")
+	assert.Contains(t, md, "### Unidad 1: A")
+	assert.Contains(t, md, "- Modelo: m · esfuerzo: low")
+	assert.Contains(t, md, "- Estado: failed (3 correcciones)")
+	assert.Contains(t, md, "- aviso x")
+}
