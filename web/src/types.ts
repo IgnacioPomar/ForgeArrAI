@@ -107,6 +107,14 @@ export interface Answer {
   created_at: string
 }
 
+export interface Note {
+  id: number
+  round: number
+  text: string
+  used_in_round?: number
+  created_at: string
+}
+
 export interface Question {
   id: string
   round: number
@@ -163,6 +171,7 @@ export interface IdeaView extends IdeaSummary {
   versions: IdeaVersion[]
   plans: PlanVersion[]
   questions: Question[]
+  notes: Note[]
   runs: RunSummary[]
   reviews: Review[]
 }

@@ -1,6 +1,8 @@
 package server_test
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -8,8 +10,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"dor/internal/planning"
 	"dor/internal/server"
 	"dor/internal/space"
+	"dor/internal/store"
+	"dor/internal/store/storetest"
+	"dor/internal/work"
 	"dor/pkg/contracts"
 )
 
@@ -122,4 +128,45 @@ func TestArchivedIdeasAPI(t *testing.T) {
 	assertError(t, rec, http.StatusNotFound, server.CodeNotFound)
 	rec = do(t, h, http.MethodGet, "/api/v1/ideas/archived?space_id="+parent.ID+"&offset=-1", "", nil)
 	assertError(t, rec, http.StatusBadRequest, server.CodeInvalidRequest)
+}
+
+func TestAnswersWithNotesStartRound(t *testing.T) {
+	ctx := context.Background()
+	pool := storetest.New(t)
+	queue := work.New(store.NewWorkStore(pool), time.Now, time.Minute)
+	svc := planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5"}}, time.Now, nil)
+	caps := []string{contracts.CapabilityPlanClaude, "plan:claude/claude-opus-5-5"}
+	svc.RunnerSeen(ctx, "runner-1", caps, nil)
+	h := server.NewHandler(server.Deps{Planning: svc, NewRequestID: func() string { return "req-1" }})
+
+	rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	idea := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+
+	// A first plan, ready, as the runner would report it.
+	_, err := svc.StartRound(ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, err := queue.ClaimFor(ctx, "runner-1", caps)
+	require.NoError(t, err)
+	require.NotNil(t, lease)
+	svc.Leased(ctx, lease)
+	raw, err := json.Marshal(contracts.PlanOutput{
+		Outcome: contracts.OutcomePlanned, SessionID: "s1", ModeUsed: contracts.RoundModeResume,
+		Result: contracts.PlanResult{Status: contracts.PlanReady, Summary: "s", PlanMarkdown: "# Plan", Questions: []contracts.PlanQuestion{}, Assumptions: []string{}},
+	})
+	require.NoError(t, err)
+	_, err = queue.Complete(ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt, InputGitCommit: lease.InputGitCommit, IdempotencyKey: "r1", Output: raw})
+	require.NoError(t, err)
+	require.NoError(t, svc.ResultAccepted(ctx, lease.WorkItemID, raw))
+
+	rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+idea.ID+"/answers", `{"round":1,"answers":[],"notes":["Use Cobra"],"start_next_round":true}`, map[string]string{"Idempotency-Key": "k1"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	view := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+	require.Len(t, view.Notes, 1)
+	assert.Equal(t, "Use Cobra", view.Notes[0].Text)
+	require.NotNil(t, view.Notes[0].UsedInRound)
+	assert.Equal(t, 2, *view.Notes[0].UsedInRound)
+	assert.Equal(t, contracts.IdeaPlanning, view.Status)
+	require.NotEmpty(t, view.Runs)
+	assert.Equal(t, contracts.RunQueued, view.Runs[len(view.Runs)-1].Status)
 }

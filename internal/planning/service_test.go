@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,10 +150,10 @@ func TestRoundLoopUntilApproval(t *testing.T) {
 		{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "other", Selected: []string{"args"}}}},
 	}
 	for _, req := range bad {
-		assert.ErrorIs(t, e.svc.SubmitAnswers(e.ctx, idea.ID, req), planning.ErrInvalid)
+		assert.ErrorIs(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", req), planning.ErrInvalid)
 	}
-	assert.ErrorIs(t, e.svc.SubmitAnswers(e.ctx, idea.ID, contracts.AnswersRequest{Round: 2, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}), planning.ErrConflict, "answers to a round that is not the latest")
-	require.NoError(t, e.svc.SubmitAnswers(e.ctx, idea.ID, contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"flags"}, FreeText: "like -a 1"}}}))
+	assert.ErrorIs(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", contracts.AnswersRequest{Round: 2, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}), planning.ErrConflict, "answers to a round that is not the latest")
+	require.NoError(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"flags"}, FreeText: "like -a 1"}}}))
 	assert.Equal(t, contracts.QuestionAnswered, e.get(idea.ID).Questions[0].Status)
 
 	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{Model: "claude-haiku-5-5"})
@@ -474,13 +475,14 @@ func TestDeleteIdea(t *testing.T) {
 	assert.ErrorIs(t, err, planning.ErrNotFound)
 	assert.ErrorIs(t, e.svc.DeleteIdea(e.ctx, draft.ID), planning.ErrNotFound)
 
-	// An idea with plans, questions and a review is only deletable once
+	// An idea with plans, questions, notes and a review is only deletable once
 	// cancelled.
 	idea := e.idea(5)
 	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	e.publish(lease, planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion))
+	require.NoError(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", contracts.AnswersRequest{Round: 1, Notes: []string{"a note"}}))
 	assert.ErrorIs(t, e.svc.DeleteIdea(e.ctx, idea.ID), planning.ErrConflict, "AWAITING_ANSWERS")
 	_, err = e.svc.CancelIdea(e.ctx, idea.ID)
 	require.NoError(t, err)
@@ -705,4 +707,69 @@ func TestListArchivedIdeas(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, page.Total)
 	assert.NotNil(t, page.Items)
+}
+
+func TestNotes(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	note := func(key string, round int, notes ...string) error {
+		return e.svc.SubmitAnswers(e.ctx, idea.ID, key, contracts.AnswersRequest{Round: round, Notes: notes})
+	}
+	assert.ErrorIs(t, note("", 0, "too early"), planning.ErrConflict, "a note needs a plan")
+
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	e.publish(lease, planOutput("s1", contracts.PlanReady))
+	assert.Equal(t, contracts.IdeaPlanReady, e.get(idea.ID).Status)
+	assert.NotNil(t, e.get(idea.ID).Notes, "always an array")
+
+	assert.ErrorIs(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", contracts.AnswersRequest{Round: 1}), planning.ErrInvalid, "no answers or notes")
+	assert.ErrorIs(t, note("", 1, "  "), planning.ErrInvalid, "an empty note")
+	assert.ErrorIs(t, note("", 1, strings.Repeat("x", 10001)), planning.ErrInvalid, "a note too long")
+	assert.ErrorIs(t, note("", 1, make([]string, 21)...), planning.ErrInvalid, "empty notes are dropped")
+	many := make([]string, 21)
+	for i := range many {
+		many[i] = "n"
+	}
+	assert.ErrorIs(t, note("", 1, many...), planning.ErrInvalid, "too many notes")
+	assert.ErrorIs(t, note("", 2, "wrong round"), planning.ErrConflict)
+
+	require.NoError(t, note("k1", 1, " Use Cobra ", "Why no tests?"))
+	require.NoError(t, note("k1", 1, " Use Cobra ", "Why no tests?"), "a retry")
+	notes := e.get(idea.ID).Notes
+	require.Len(t, notes, 2, "a retry does not duplicate")
+	assert.Equal(t, "Use Cobra", notes[0].Text)
+	assert.Equal(t, 1, notes[0].Round)
+	assert.Nil(t, notes[0].UsedInRound)
+
+	run, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, action := e.claim(contracts.KindPlan)
+	assert.Contains(t, action.Plan.Prompt, "New notes of the user")
+	assert.Contains(t, action.Plan.Prompt, "- (after round 1) Use Cobra")
+	assert.NotContains(t, action.Plan.Prompt, "without new input")
+	assert.Contains(t, action.Plan.StatelessPrompt, "Notes of the user")
+	detail, err := e.svc.GetRun(e.ctx, run.ID)
+	require.NoError(t, err)
+	var input struct {
+		Context struct {
+			NewNotes []struct{ Text string } `json:"new_notes"`
+		} `json:"context"`
+	}
+	require.NoError(t, json.Unmarshal(detail.Input, &input))
+	require.Len(t, input.Context.NewNotes, 2)
+	e.publish(lease, planOutput("s1", contracts.PlanReady))
+	for _, n := range e.get(idea.ID).Notes {
+		require.NotNil(t, n.UsedInRound)
+		assert.Equal(t, 2, *n.UsedInRound)
+	}
+
+	// The next round still has the notes in the full context, not as new.
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	_, action = e.claim(contracts.KindPlan)
+	assert.NotContains(t, action.Plan.Prompt, "Use Cobra")
+	assert.Contains(t, action.Plan.Prompt, "without new input")
+	assert.Contains(t, action.Plan.StatelessPrompt, "Use Cobra")
 }

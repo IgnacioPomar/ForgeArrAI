@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 
 	"dor/internal/store"
 	"dor/internal/store/db"
@@ -163,6 +164,21 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 		if err := q.MarkAnswersUsed(ctx, db.MarkAnswersUsedParams{IdeaID: ideaID, UsedInRound: ptr32(round)}); err != nil {
 			return err
 		}
+		noteRows, err := q.ListNotes(ctx, ideaID)
+		if err != nil {
+			return err
+		}
+		notes, newNotes := []noteContext{}, []noteContext{}
+		for _, n := range noteRows {
+			nc := noteContext{Round: int(n.Round), Text: n.Text}
+			notes = append(notes, nc)
+			if n.UsedInRound == nil {
+				newNotes = append(newNotes, nc)
+			}
+		}
+		if err := q.MarkNotesUsed(ctx, db.MarkNotesUsedParams{IdeaID: ideaID, UsedInRound: ptr32(round)}); err != nil {
+			return err
+		}
 
 		reviews, err := q.ListReviews(ctx, ideaID)
 		if err != nil {
@@ -193,6 +209,7 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 			Title: idea.Title, Round: round, MaxRounds: int(idea.MaxRounds), IdeaVersion: int(idea.CurrentVersion), Idea: body.BodyMd,
 			RepoPath: src.RepoPath, RepoURL: src.RepoURL, Branch: src.Branch, BaseCommit: idea.BaseCommit, ContextRepos: src.Context,
 			History: answeredHistory(views, false), NewAnswers: answeredHistory(views, true), Findings: findings,
+			Notes: notes, NewNotes: newNotes,
 		}
 		if prev != nil {
 			rc.PrevPlan = &prevPlan{Version: int(prev.Version), Status: prev.Status, Markdown: prev.PlanMd}
@@ -290,9 +307,34 @@ func (s *Service) enqueueRun(ctx context.Context, q *db.Queries, idea db.Idea, a
 	return q.GetRun(ctx, run.ID)
 }
 
-// SubmitAnswers stores answers to questions of the latest round. Answers
-// are immutable: answering again adds a newer answer.
-func (s *Service) SubmitAnswers(ctx context.Context, ideaID string, req contracts.AnswersRequest) error {
+// Limits of the notes of one submission.
+const (
+	maxNotes   = 20
+	maxNoteLen = 10000
+)
+
+// SubmitAnswers stores answers to questions of the latest round and notes
+// the user adds on their own. Answers and notes are immutable: answering
+// again adds a newer answer. A retry with the same request key does not
+// duplicate the notes.
+func (s *Service) SubmitAnswers(ctx context.Context, ideaID, requestKey string, req contracts.AnswersRequest) error {
+	notes := []string{}
+	for _, n := range req.Notes {
+		if n = strings.TrimSpace(n); n != "" {
+			notes = append(notes, n)
+		}
+	}
+	if len(req.Answers) == 0 && len(notes) == 0 {
+		return invalidf("no answers or notes")
+	}
+	if len(notes) > maxNotes {
+		return invalidf("at most %d notes per submission", maxNotes)
+	}
+	for _, n := range notes {
+		if utf8.RuneCountInString(n) > maxNoteLen {
+			return invalidf("a note is longer than %d characters", maxNoteLen)
+		}
+	}
 	return s.tx(ctx, func(q *db.Queries) error {
 		idea, err := lockIdea(ctx, q, ideaID)
 		if err != nil {
@@ -310,9 +352,6 @@ func (s *Service) SubmitAnswers(ctx context.Context, ideaID string, req contract
 		}
 		if prev == nil || int(prev.Version) != req.Round {
 			return conflictf("answers must refer to the latest round")
-		}
-		if len(req.Answers) == 0 {
-			return invalidf("no answers")
 		}
 		questions, err := q.ListQuestions(ctx, ideaID)
 		if err != nil {
@@ -343,6 +382,11 @@ func (s *Service) SubmitAnswers(ctx context.Context, ideaID string, req contract
 				selected = []string{}
 			}
 			if err := q.InsertAnswer(ctx, db.InsertAnswerParams{IdeaID: ideaID, Round: int32(req.Round), QuestionKey: a.QuestionID, Selected: selected, FreeText: strings.TrimSpace(a.FreeText), CreatedAt: now}); err != nil {
+				return err
+			}
+		}
+		for i, n := range notes {
+			if err := q.InsertNote(ctx, db.InsertNoteParams{IdeaID: ideaID, Round: int32(req.Round), Position: int32(i), Text: n, RequestKey: keyPtr(requestKey), CreatedAt: now}); err != nil {
 				return err
 			}
 		}
@@ -488,8 +532,19 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 				decisions = append(decisions, a)
 			}
 		}
+		noteRows, err := q.ListNotes(ctx, ideaID)
+		if err != nil {
+			return err
+		}
+		var notes []noteContext
+		for _, n := range noteRows {
+			// Likewise, only the notes used up to this plan.
+			if n.UsedInRound != nil && int(*n.UsedInRound) <= int(plan.Version) {
+				notes = append(notes, noteContext{Round: int(n.Round), Text: n.Text})
+			}
+		}
 		runID := newID("R")
-		input := reviewInput(idea.Title, int(plan.IdeaVersion), body.BodyMd, decisions, int(plan.Version), plan.PlanMd)
+		input := reviewInput(idea.Title, int(plan.IdeaVersion), body.BodyMd, decisions, notes, int(plan.Version), plan.PlanMd)
 		spec := &contracts.ReviewSpec{
 			RunID: runID, Provider: "codex", Model: model,
 			Prompt: reviewPromptBlob.content, PromptRef: reviewPromptBlob.ref(), Input: input,

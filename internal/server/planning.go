@@ -34,7 +34,7 @@ type PlanningService interface {
 	DeleteIdea(ctx context.Context, id string) error
 	AddVersion(ctx context.Context, id string, req contracts.NewIdeaVersionRequest) (contracts.IdeaView, error)
 	StartRound(ctx context.Context, id, requestKey string, req contracts.StartRoundRequest) (contracts.RunSummary, error)
-	SubmitAnswers(ctx context.Context, id string, req contracts.AnswersRequest) error
+	SubmitAnswers(ctx context.Context, id, requestKey string, req contracts.AnswersRequest) error
 	ForceReady(ctx context.Context, id string, version int) error
 	Approve(ctx context.Context, id string, version int) error
 	Execute(ctx context.Context, id string, req contracts.ExecuteRequest) (contracts.TaskView, error)
@@ -222,7 +222,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 			return badRequest(err)
 		}
 		id := r.PathValue("id")
-		if err := a.deps.Planning.SubmitAnswers(r.Context(), id, req); err != nil {
+		if err := a.deps.Planning.SubmitAnswers(r.Context(), id, r.Header.Get("Idempotency-Key"), req); err != nil {
 			return err
 		}
 		if req.StartNextRound {

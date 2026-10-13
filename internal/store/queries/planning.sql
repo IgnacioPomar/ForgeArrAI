@@ -144,6 +144,17 @@ SELECT * FROM answers WHERE idea_id = @idea_id ORDER BY id;
 -- name: MarkAnswersUsed :exec
 UPDATE answers SET used_in_round = @used_in_round WHERE idea_id = @idea_id AND used_in_round IS NULL;
 
+-- name: InsertNote :exec
+INSERT INTO idea_notes (idea_id, round, position, text, request_key, created_at)
+VALUES (@idea_id, @round, @position, @text, @request_key, @created_at)
+ON CONFLICT (idea_id, request_key, position) WHERE request_key IS NOT NULL DO NOTHING;
+
+-- name: ListNotes :many
+SELECT * FROM idea_notes WHERE idea_id = @idea_id ORDER BY id;
+
+-- name: MarkNotesUsed :exec
+UPDATE idea_notes SET used_in_round = @used_in_round WHERE idea_id = @idea_id AND used_in_round IS NULL;
+
 -- name: InsertReview :exec
 INSERT INTO reviews (id, idea_id, plan_version, run_id, summary, created_at)
 VALUES (@id, @idea_id, @plan_version, @run_id, @summary, @created_at);
@@ -187,6 +198,9 @@ DELETE FROM reviews WHERE idea_id = @idea_id;
 
 -- name: DeleteAnswersByIdea :exec
 DELETE FROM answers WHERE idea_id = @idea_id;
+
+-- name: DeleteNotesByIdea :exec
+DELETE FROM idea_notes WHERE idea_id = @idea_id;
 
 -- name: DeleteQuestionsByIdea :exec
 DELETE FROM questions WHERE idea_id = @idea_id;

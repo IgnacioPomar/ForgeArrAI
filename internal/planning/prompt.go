@@ -58,6 +58,8 @@ type roundContext struct {
 	History      []answeredQ             `json:"history"`     // every answered or assumed question
 	NewAnswers   []answeredQ             `json:"new_answers"` // answers not yet seen by the planner
 	Findings     []findingContext        `json:"findings"`    // review findings sent to the planner
+	Notes        []noteContext           `json:"notes"`       // every note the user added on their own
+	NewNotes     []noteContext           `json:"new_notes"`   // notes not yet seen by the planner
 }
 
 type prevPlan struct {
@@ -73,6 +75,12 @@ type answeredQ struct {
 	Selected []string `json:"selected"` // option labels
 	FreeText string   `json:"free_text,omitempty"`
 	Assumed  bool     `json:"assumed"`
+}
+
+// noteContext is a note the user added on their own after plan round Round.
+type noteContext struct {
+	Round int    `json:"round"`
+	Text  string `json:"text"`
 }
 
 type findingContext struct {
@@ -106,6 +114,12 @@ func (a answeredQ) answer() string {
 func writeAnswers(b *strings.Builder, answers []answeredQ) {
 	for _, a := range answers {
 		fmt.Fprintf(b, "- **%s** (round %d) %s\n  → %s\n", a.ID, a.Round, a.Text, a.answer())
+	}
+}
+
+func writeNotes(b *strings.Builder, notes []noteContext) {
+	for _, n := range notes {
+		fmt.Fprintf(b, "- (after round %d) %s\n", n.Round, n.Text)
 	}
 }
 
@@ -178,6 +192,11 @@ func statelessPrompt(c roundContext) string {
 		writeAnswers(&b, c.History)
 		b.WriteString("\n")
 	}
+	if len(c.Notes) > 0 {
+		b.WriteString("## Notes of the user (requests and questions added on their own)\n\n")
+		writeNotes(&b, c.Notes)
+		b.WriteString("\n")
+	}
 	if len(c.Findings) > 0 {
 		b.WriteString("## Review findings to resolve\n\n")
 		writeFindings(&b, c.Findings)
@@ -199,12 +218,17 @@ func resumePrompt(c roundContext) string {
 		writeAnswers(&b, c.NewAnswers)
 		b.WriteString("\n")
 	}
+	if len(c.NewNotes) > 0 {
+		b.WriteString("## New notes of the user\n\n")
+		writeNotes(&b, c.NewNotes)
+		b.WriteString("\n")
+	}
 	if len(c.Findings) > 0 {
 		b.WriteString("## Review findings to resolve\n\nAn adversarial reviewer found these problems in your plan. Resolve them or reject them with a reason in the plan.\n\n")
 		writeFindings(&b, c.Findings)
 		b.WriteString("\n")
 	}
-	if !c.IdeaChanged && len(c.NewAnswers) == 0 && len(c.Findings) == 0 {
+	if !c.IdeaChanged && len(c.NewAnswers) == 0 && len(c.Findings) == 0 && len(c.NewNotes) == 0 {
 		b.WriteString("The user asked for another round without new input: review your plan, improve it and return it complete.\n\n")
 	}
 	writeTask(&b, c)
@@ -213,12 +237,19 @@ func resumePrompt(c roundContext) string {
 
 // reviewInput is the pinned material given to the reviewer: the idea, the
 // user's decisions and the plan, never the planner's reasoning.
-func reviewInput(title string, ideaVersion int, idea string, history []answeredQ, planVersion int, plan string) string {
+func reviewInput(title string, ideaVersion int, idea string, history []answeredQ, notes []noteContext, planVersion int, plan string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Idea: %s (version %d)\n\n%s\n\n", title, ideaVersion, strings.TrimSpace(idea))
-	if len(history) > 0 {
+	if len(history) > 0 || len(notes) > 0 {
 		b.WriteString("# Decisions of the user\n\n")
 		writeAnswers(&b, history)
+		if len(notes) > 0 {
+			if len(history) > 0 {
+				b.WriteString("\n")
+			}
+			b.WriteString("## Notes\n\nQuestions and change requests the user added on their own; the most recent wins.\n\n")
+			writeNotes(&b, notes)
+		}
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "# Plan to review (version %d)\n\n%s\n", planVersion, strings.TrimSpace(plan))

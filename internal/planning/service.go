@@ -436,6 +436,7 @@ func (s *Service) DeleteIdea(ctx context.Context, id string) error {
 			func() error { return q.DeleteFindingsByIdea(ctx, id) },
 			func() error { return q.DeleteReviewsByIdea(ctx, id) },
 			func() error { return q.DeleteAnswersByIdea(ctx, id) },
+			func() error { return q.DeleteNotesByIdea(ctx, id) },
 			func() error { return q.DeleteQuestionsByIdea(ctx, id) },
 			func() error { return q.DeletePlanVersionsByIdea(ctx, id) },
 			func() error { return q.DeleteRunEventsByIdea(ctx, id) },
@@ -560,6 +561,10 @@ func (s *Service) ideaView(ctx context.Context, q *db.Queries, id string) (contr
 	if err != nil {
 		return contracts.IdeaView{}, err
 	}
+	notes, err := q.ListNotes(ctx, id)
+	if err != nil {
+		return contracts.IdeaView{}, err
+	}
 	runs, err := q.ListRunsByIdea(ctx, id)
 	if err != nil {
 		return contracts.IdeaView{}, err
@@ -598,6 +603,15 @@ func (s *Service) ideaView(ctx context.Context, q *db.Queries, id string) (contr
 	}
 	for _, v := range versions {
 		view.Versions = append(view.Versions, contracts.IdeaVersionView{Version: int(v.Version), Body: v.BodyMd, CreatedAt: v.CreatedAt})
+	}
+	view.Notes = []contracts.NoteView{}
+	for _, n := range notes {
+		nv := contracts.NoteView{ID: n.ID, Round: int(n.Round), Text: n.Text, CreatedAt: n.CreatedAt}
+		if n.UsedInRound != nil {
+			r := int(*n.UsedInRound)
+			nv.UsedInRound = &r
+		}
+		view.Notes = append(view.Notes, nv)
 	}
 	view.Plans = []contracts.PlanVersionView{}
 	for _, p := range plans {

@@ -159,3 +159,31 @@ func TestPrompts(t *testing.T) {
 	rc.IdeaChanged, rc.NewAnswers, rc.Findings = false, nil, nil
 	assert.True(t, strings.Contains(resumePrompt(rc), "without new input"))
 }
+
+func TestPromptsNotes(t *testing.T) {
+	rc := roundContext{
+		Title: "CLI", Round: 3, MaxRounds: 5, IdeaVersion: 1, Idea: "Add a CLI",
+		PrevPlan: &prevPlan{Version: 2, Status: contracts.PlanReady, Markdown: "# Draft"},
+		Notes:    []noteContext{{Round: 1, Text: "Use Cobra"}, {Round: 2, Text: "Why no tests?"}},
+		NewNotes: []noteContext{{Round: 2, Text: "Why no tests?"}},
+	}
+	full := statelessPrompt(rc)
+	assert.Contains(t, full, "## Notes of the user")
+	assert.Contains(t, full, "- (after round 1) Use Cobra")
+	assert.Contains(t, full, "- (after round 2) Why no tests?")
+
+	delta := resumePrompt(rc)
+	assert.Contains(t, delta, "## New notes of the user")
+	assert.Contains(t, delta, "Why no tests?")
+	assert.NotContains(t, delta, "Use Cobra", "only the new notes")
+	assert.NotContains(t, delta, "without new input")
+
+	rc.NewNotes = nil
+	assert.Contains(t, resumePrompt(rc), "without new input")
+	assert.NotContains(t, resumePrompt(rc), "New notes")
+
+	review := reviewInput("CLI", 1, "Add a CLI", nil, rc.Notes, 2, "# Plan")
+	assert.Contains(t, review, "# Decisions of the user")
+	assert.Contains(t, review, "## Notes")
+	assert.Contains(t, review, "Use Cobra")
+}

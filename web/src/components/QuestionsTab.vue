@@ -15,13 +15,18 @@ interface Draft {
 }
 const drafts = reactive<Record<string, Draft>>({})
 const error = ref('')
+const note = ref('')
 const sending = ref(false)
 
+const closedStatuses = ['CANCELLED', 'IMPLEMENTING', 'DELIVERED', 'IMPLEMENTATION_FAILED']
 const latestRound = computed(() => props.idea.plans.at(-1)?.version ?? 0)
 const open = computed(() => props.idea.questions.filter((q) => q.round === latestRound.value && q.status === 'open'))
 const answeredNow = computed(() => props.idea.questions.filter((q) => q.round === latestRound.value && q.status === 'answered'))
 const history = computed(() => props.idea.questions.filter((q) => !(q.round === latestRound.value && q.status === 'open')))
 const canAnswer = computed(() => !props.busy && props.idea.status !== 'APPROVED' && props.idea.status !== 'PLANNING')
+// A note needs a plan to refer to and an idea still in planning.
+const canNote = computed(() => canAnswer.value && latestRound.value > 0 && !closedStatuses.includes(props.idea.status))
+const noteText = computed(() => note.value.trim())
 
 watch(open, (qs) => {
   for (const q of qs) drafts[q.id] ??= { selected: [], free: '' }
@@ -44,10 +49,12 @@ async function send(next: boolean) {
   sending.value = true
   try {
     const answers = filled.value.map((q) => ({ question_id: q.id, selected: drafts[q.id]!.selected, free_text: drafts[q.id]!.free.trim() || undefined }))
-    if (answers.length) await api.answer(props.idea.id, await answerKey.ensure(), latestRound.value, answers, next)
+    const notes = canNote.value && noteText.value ? [noteText.value] : []
+    if (answers.length || notes.length) await api.answer(props.idea.id, await answerKey.ensure(), latestRound.value, answers, next, notes)
     else if (next) await api.startRound(props.idea.id, await roundKey.ensure())
     await Promise.all([answerKey.refresh(), roundKey.refresh()])
     for (const q of filled.value) delete drafts[q.id]
+    note.value = ''
     emit('changed')
   } catch (e) {
     error.value = (e as Error).message
@@ -67,7 +74,7 @@ const statusLabel: Record<string, string> = { open: 'abierta', answered: 'respon
 
 <template>
   <div class="stack">
-    <div v-if="!idea.questions.length" class="muted">El planificador no ha hecho preguntas.</div>
+    <div v-if="!idea.questions.length && !idea.notes.length" class="muted">El planificador no ha hecho preguntas.</div>
 
     <template v-if="open.length">
       <div class="row spread">
@@ -99,13 +106,27 @@ const statusLabel: Record<string, string> = { open: 'abierta', answered: 'respon
         <textarea v-if="q.allow_free_text && drafts[q.id]" v-model="drafts[q.id]!.free" rows="2" placeholder="Respuesta libre (opcional)" :disabled="!canAnswer" />
       </div>
       <p class="small muted">Las preguntas que no respondas se registran como «asumidas»: la siguiente ronda aplica la opción recomendada o decide el planificador.</p>
+    </template>
+    <div v-else-if="answeredNow.length && idea.status === 'AWAITING_ANSWERS'" class="alert ok">Preguntas de la ronda {{ latestRound }} respondidas. Ejecuta la siguiente ronda.</div>
+
+    <div v-if="canNote" class="card stack">
+      <h2>Añadir una nota</h2>
+      <textarea v-model="note" rows="3" maxlength="10000" placeholder="Escribe una duda o un cambio para el plan" :disabled="sending" />
+      <p class="small muted">Una duda o un cambio que quieras que el planificador tenga en cuenta en la siguiente ronda. Las notas no se pueden editar ni borrar una vez guardadas.</p>
+      <div v-if="!open.length" class="row">
+        <button class="primary" :disabled="sending || !noteText" @click="send(true)">Enviar nota y ejecutar nueva ronda</button>
+        <button :disabled="sending || !noteText" @click="send(false)">Solo guardar</button>
+      </div>
+    </div>
+
+    <template v-if="open.length">
       <div v-if="error" class="alert bad">{{ error }}</div>
       <div class="row">
         <button class="primary" :disabled="!canAnswer || sending" @click="send(true)">Enviar y ejecutar la siguiente ronda</button>
-        <button :disabled="!canAnswer || sending || !filled.length" @click="send(false)">Solo guardar ({{ filled.length }}/{{ open.length }})</button>
+        <button :disabled="!canAnswer || sending || (!filled.length && !(canNote && noteText))" @click="send(false)">Solo guardar ({{ filled.length }}/{{ open.length }})</button>
       </div>
     </template>
-    <div v-else-if="answeredNow.length && idea.status === 'AWAITING_ANSWERS'" class="alert ok">Preguntas de la ronda {{ latestRound }} respondidas. Ejecuta la siguiente ronda.</div>
+    <div v-else-if="error" class="alert bad">{{ error }}</div>
 
     <template v-if="history.length">
       <h2>Historial</h2>
@@ -120,6 +141,25 @@ const statusLabel: Record<string, string> = { open: 'abierta', answered: 'respon
               <td class="hide-sm small muted nowrap">
                 preguntada en {{ q.first_round === q.round ? q.round : `${q.first_round}–${q.round}` }}
                 <template v-if="q.answer?.used_in_round"><br />usada en {{ q.answer.used_in_round }}</template>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+
+    <template v-if="idea.notes.length">
+      <h2>Tus notas</h2>
+      <div class="card table-wrap" style="padding: 0">
+        <table>
+          <thead><tr><th>Nota</th><th>Rondas</th></tr></thead>
+          <tbody>
+            <tr v-for="n in idea.notes" :key="n.id">
+              <td style="white-space: pre-wrap">{{ n.text }}</td>
+              <td class="small muted nowrap">
+                escrita tras la ronda {{ n.round }}<br />
+                <template v-if="n.used_in_round">usada en la ronda {{ n.used_in_round }}</template>
+                <span v-else class="badge warn">pendiente</span>
               </td>
             </tr>
           </tbody>

@@ -216,6 +216,17 @@ type Idea struct {
 	LastRunID           string
 }
 
+type IdeaNote struct {
+	ID          int64
+	IdeaID      string
+	Round       int32
+	Position    int32
+	Text        string
+	RequestKey  *string
+	UsedInRound *int32
+	CreatedAt   time.Time
+}
+
 type IdeaVersion struct {
 	IdeaID    string
 	Version   int32

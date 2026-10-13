@@ -97,6 +97,7 @@ type AnswerInput struct {
 type AnswersRequest struct {
 	Round          int           `json:"round"`
 	Answers        []AnswerInput `json:"answers"`
+	Notes          []string      `json:"notes,omitempty"` // questions or change requests added on their own
 	StartNextRound bool          `json:"start_next_round,omitempty"`
 }
 
@@ -161,6 +162,7 @@ type IdeaView struct {
 	Versions  []IdeaVersionView `json:"versions"`
 	Plans     []PlanVersionView `json:"plans"`
 	Questions []QuestionView    `json:"questions"`
+	Notes     []NoteView        `json:"notes"`
 	Runs      []RunSummary      `json:"runs"`
 	Reviews   []ReviewView      `json:"reviews"`
 }
@@ -365,4 +367,14 @@ type IdeaFilter struct {
 type IdeaPage struct {
 	Items []IdeaSummary `json:"items"`
 	Total int           `json:"total"`
+}
+
+// NoteView is a note the user added on their own after plan round Round.
+// Notes are immutable; UsedInRound is the round that first got it.
+type NoteView struct {
+	ID          int64     `json:"id"`
+	Round       int       `json:"round"`
+	Text        string    `json:"text"`
+	UsedInRound *int      `json:"used_in_round,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 }

@@ -88,6 +88,15 @@ func (q *Queries) DeleteIdeaVersionsByIdea(ctx context.Context, ideaID string) e
 	return err
 }
 
+const deleteNotesByIdea = `-- name: DeleteNotesByIdea :exec
+DELETE FROM idea_notes WHERE idea_id = $1
+`
+
+func (q *Queries) DeleteNotesByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deleteNotesByIdea, ideaID)
+	return err
+}
+
 const deletePlanVersionsByIdea = `-- name: DeletePlanVersionsByIdea :exec
 DELETE FROM plan_versions WHERE idea_id = $1
 `
@@ -720,6 +729,33 @@ func (q *Queries) InsertIdeaVersion(ctx context.Context, arg InsertIdeaVersionPa
 	return err
 }
 
+const insertNote = `-- name: InsertNote :exec
+INSERT INTO idea_notes (idea_id, round, position, text, request_key, created_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (idea_id, request_key, position) WHERE request_key IS NOT NULL DO NOTHING
+`
+
+type InsertNoteParams struct {
+	IdeaID     string
+	Round      int32
+	Position   int32
+	Text       string
+	RequestKey *string
+	CreatedAt  time.Time
+}
+
+func (q *Queries) InsertNote(ctx context.Context, arg InsertNoteParams) error {
+	_, err := q.db.Exec(ctx, insertNote,
+		arg.IdeaID,
+		arg.Round,
+		arg.Position,
+		arg.Text,
+		arg.RequestKey,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const insertPlanVersion = `-- name: InsertPlanVersion :exec
 INSERT INTO plan_versions (idea_id, version, run_id, status, summary, plan_md, assumptions, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -1244,6 +1280,39 @@ func (q *Queries) ListLastRunEvents(ctx context.Context, arg ListLastRunEventsPa
 	return items, nil
 }
 
+const listNotes = `-- name: ListNotes :many
+SELECT id, idea_id, round, position, text, request_key, used_in_round, created_at FROM idea_notes WHERE idea_id = $1 ORDER BY id
+`
+
+func (q *Queries) ListNotes(ctx context.Context, ideaID string) ([]IdeaNote, error) {
+	rows, err := q.db.Query(ctx, listNotes, ideaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdeaNote
+	for rows.Next() {
+		var i IdeaNote
+		if err := rows.Scan(
+			&i.ID,
+			&i.IdeaID,
+			&i.Round,
+			&i.Position,
+			&i.Text,
+			&i.RequestKey,
+			&i.UsedInRound,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlanVersions = `-- name: ListPlanVersions :many
 SELECT p.idea_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
 WHERE p.idea_id = $1 ORDER BY p.version
@@ -1543,6 +1612,20 @@ func (q *Queries) MarkFindingsSent(ctx context.Context, arg MarkFindingsSentPara
 		return nil, err
 	}
 	return items, nil
+}
+
+const markNotesUsed = `-- name: MarkNotesUsed :exec
+UPDATE idea_notes SET used_in_round = $1 WHERE idea_id = $2 AND used_in_round IS NULL
+`
+
+type MarkNotesUsedParams struct {
+	UsedInRound *int32
+	IdeaID      string
+}
+
+func (q *Queries) MarkNotesUsed(ctx context.Context, arg MarkNotesUsedParams) error {
+	_, err := q.db.Exec(ctx, markNotesUsed, arg.UsedInRound, arg.IdeaID)
+	return err
 }
 
 const markRunLeased = `-- name: MarkRunLeased :exec
