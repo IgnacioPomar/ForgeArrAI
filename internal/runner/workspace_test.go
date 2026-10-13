@@ -209,3 +209,24 @@ func TestWorkspaceLeftByAnOlderRunner(t *testing.T) {
 	require.Error(t, err)
 	assert.FileExists(t, filepath.Join(ideaCheckout, "a.txt"))
 }
+
+// A unit replanned after a redesign starts over on the last green commit:
+// the abandoned commits stay reachable, uncommitted changes go.
+func TestResetWorktreeKeepsTheAbandonedCommits(t *testing.T) {
+	isolateGit(t)
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	green := commitFile(t, dir, "a.txt", "one\n")
+	wip := commitFile(t, dir, "b.txt", "two\n")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "c.txt"), []byte("draft\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("edited\n"), 0o644))
+
+	require.NoError(t, resetWorktree(context.Background(), dir, "T-1", green))
+	assert.Equal(t, green, mustGit(t, dir, "rev-parse", "HEAD"))
+	assert.Empty(t, mustGit(t, dir, "status", "--porcelain"))
+	assert.Equal(t, wip, mustGit(t, dir, "rev-parse", "refs/forge/abandoned/T-1/"+wip))
+
+	// Already there: nothing to keep.
+	require.NoError(t, resetWorktree(context.Background(), dir, "T-1", green))
+	assert.Equal(t, green, mustGit(t, dir, "rev-parse", "HEAD"))
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"dor/internal/workflow"
@@ -64,6 +65,9 @@ func (c *Circuit) Respond(ctx context.Context, id string, resp contracts.TaskHum
 	if !ok {
 		return contracts.TaskView{}, ErrNotFound
 	}
+	if t.view.Status == contracts.TaskAwaitingPlan {
+		return c.awaitingPlanResponse(ctx, t, resp)
+	}
 	if t.view.Status != contracts.TaskWaitingHuman || t.view.Pause == nil {
 		return contracts.TaskView{}, fmt.Errorf("%w: task %s is not waiting for a person (%s)", ErrConflict, id, t.view.Status)
 	}
@@ -74,6 +78,11 @@ func (c *Circuit) Respond(ctx context.Context, id string, resp contracts.TaskHum
 	step, ok := t.flow.stepOK(p.StepID)
 	if !ok {
 		return contracts.TaskView{}, fmt.Errorf("%w: step %q is not in the flow of the task", ErrConflict, p.StepID)
+	}
+	if resp.Decision == contracts.DecisionContinue {
+		if err := t.checkContinue(); err != nil {
+			return contracts.TaskView{}, err
+		}
 	}
 	now := c.clock()
 	t.view.UpdatedAt = now
@@ -112,10 +121,14 @@ func checkResponse(p contracts.TaskPause, resp *contracts.TaskHumanResponse) err
 	if resp.Decision == contracts.DecisionStop {
 		return nil
 	}
-	valid := map[string]string{contracts.PauseRedesign: contracts.DecisionReject, contracts.PauseGate: contracts.DecisionApprove, contracts.PauseLimit: contracts.DecisionRetry}
+	valid := map[string][]string{
+		contracts.PauseRedesign: {contracts.DecisionReject, contracts.DecisionContinue, contracts.DecisionRestart},
+		contracts.PauseGate:     {contracts.DecisionApprove},
+		contracts.PauseLimit:    {contracts.DecisionRetry},
+	}
 	if p.Reason != contracts.PauseQuestions {
-		if resp.Decision != valid[p.Reason] {
-			return invalid("a %s pause takes the decision %q or %q", p.Reason, valid[p.Reason], contracts.DecisionStop)
+		if !slices.Contains(valid[p.Reason], resp.Decision) {
+			return invalid("a %s pause takes the decision \"%s\" or %q", p.Reason, strings.Join(valid[p.Reason], `", "`), contracts.DecisionStop)
 		}
 		return nil
 	}
@@ -150,6 +163,10 @@ func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p con
 			t.view.BlockedReason += ": " + resp.Note
 		}
 		t.failUnit()
+		return nil
+	}
+	if redesignDecision(resp.Decision) {
+		t.awaitPlan(resp.Decision)
 		return nil
 	}
 	switch p.Reason {

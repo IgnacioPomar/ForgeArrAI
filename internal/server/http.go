@@ -471,7 +471,8 @@ func (a *api) getTask(w http.ResponseWriter, r *http.Request) {
 
 // respondTask applies the answers or the decision of a person to a task
 // waiting for one, and lets planning follow the idea of the task (PAUSED →
-// IMPLEMENTING, or its end).
+// IMPLEMENTING, or its end). Accepting a redesign (continue or restart)
+// goes through planning, which opens a new planner round for the idea.
 func (a *api) respondTask(w http.ResponseWriter, r *http.Request) {
 	if a.deps.Tasks == nil {
 		a.fail(w, http.StatusNotImplemented, "not_implemented")
@@ -483,6 +484,18 @@ func (a *api) respondTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	if d := strings.ToLower(strings.TrimSpace(req.Decision)); d == contracts.DecisionContinue || d == contracts.DecisionRestart {
+		// Accepting a redesign brings the idea back to planning, which
+		// applies the decision to the task.
+		a.planning(func(w http.ResponseWriter, r *http.Request) error {
+			view, err := a.deps.Planning.AcceptRedesign(r.Context(), id, req)
+			if err == nil {
+				writeJSON(w, http.StatusOK, view)
+			}
+			return err
+		})(w, r)
+		return
+	}
 	view, err := a.deps.Tasks.Respond(r.Context(), id, req)
 	switch {
 	case errors.Is(err, circuit.ErrNotFound):

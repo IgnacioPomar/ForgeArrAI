@@ -170,6 +170,11 @@ type AgentSpec struct {
 	// person, rendered by the server. TestedCommit is then where the agent
 	// stopped.
 	HumanReply string `json:"human_reply,omitempty"`
+	// ResetTo, on the agent that starts a unit after a redesign, is the
+	// commit the worktree goes back to before the agent runs (UnitBase,
+	// the last green commit). What the worktree held past it stays under
+	// refs/forge/abandoned/<task>/.
+	ResetTo string `json:"reset_to,omitempty"`
 }
 
 // Tool outcomes. A failed test is a valid tool result, not a runner failure.

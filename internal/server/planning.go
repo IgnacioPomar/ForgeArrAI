@@ -50,6 +50,9 @@ type PlanningService interface {
 	// TaskChanged follows a development task changed outside a result (a
 	// person responded to its pause).
 	TaskChanged(ctx context.Context, taskID string) error
+	// AcceptRedesign applies continue or restart to the redesign requested
+	// by a task: a new planner round, and the task waits for its plan.
+	AcceptRedesign(ctx context.Context, taskID string, resp contracts.TaskHumanResponse) (contracts.TaskView, error)
 }
 
 const CodeConflict = "conflict"

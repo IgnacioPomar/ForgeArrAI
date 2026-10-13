@@ -91,7 +91,8 @@ var implementSchemaBlob = blob{"implement/agent_output.schema.json", `{
 // insertImplementationRun records the run that follows task. Its prompt is
 // the approved plan given to the agent as the spec. warnings are kept in
 // its input for the report (e.g. a unit whose model fell back to the default),
-// with the flow pinned in the task.
+// with the flow pinned in the task. Its work item is the latest of the task:
+// a task continued after a redesign gets a new run.
 func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, idea db.Idea, task contracts.TaskView, flow *contracts.FlowRef, spec string, warnings []string, now time.Time) (db.Run, error) {
 	if len(task.Executions) == 0 {
 		return db.Run{}, fmt.Errorf("task %s has no work item", task.ID)
@@ -116,7 +117,7 @@ func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, id
 	}
 	id := newID("R")
 	if err := q.InsertRun(ctx, db.InsertRunParams{
-		ID: id, IdeaID: idea.ID, Kind: contracts.KindImplementation, Round: int32(n) + 1, WorkItemID: task.Executions[0].WorkItemID,
+		ID: id, IdeaID: idea.ID, Kind: contracts.KindImplementation, Round: int32(n) + 1, WorkItemID: task.Executions[len(task.Executions)-1].WorkItemID,
 		Status: contracts.RunQueued, Provider: "claude", Model: task.Model, IdeaVersion: idea.CurrentVersion,
 		PlanVersion: idea.ApprovedPlanVersion, PromptSha256: prompt.ref().SHA256, SchemaSha256: implementSchemaBlob.ref().SHA256,
 		Input: input, TaskID: task.ID, CreatedAt: now,

@@ -53,6 +53,8 @@ export const ideaStatusLabel: Record<string, string> = {
   PAUSED: 'En pausa',
   WAITING_HUMAN: 'Esperando a una persona',
   BLOCKED_HUMAN_STEP: 'Detenida por una persona',
+  AWAITING_PLAN: 'Esperando el nuevo plan',
+  SUPERSEDED: 'Sustituida',
   TESTING: 'Probando',
   CORRECTING: 'Corrigiendo',
   INTEGRATING: 'Integrando',

@@ -86,12 +86,19 @@ La tarea se pausa, sin encolar nada (el runner sigue con otras tareas), cuando e
 curl -X POST localhost:$SERVER_API_PORT/api/v1/tasks/<id>/respond -H 'Content-Type: application/json' \
   -d '{"answers": ["Postgres", "8080"]}'      # preguntas: una respuesta por pregunta
 # {"decision": "reject", "note": "…"}  rediseño: seguir con el plan
+# {"decision": "continue"}             rediseño: nuevo plan y seguir desde la unidad afectada
+# {"decision": "restart"}              rediseño: nuevo plan y tarea nueva desde la rama base
 # {"decision": "approve"}              paso human: continuar
 # {"decision": "retry"}                tope: nuevo presupuesto y se envía la corrección pendiente
 # {"decision": "stop"}                 cualquiera: la tarea termina bloqueada
 ```
 
 Las respuestas y el rechazo de un rediseño reanudan la misma sesión del agente en el runner que la tiene, en el commit donde se detuvo. `409` si la tarea no está esperando.
+
+Aceptar un rediseño (`continue` o `restart`) cierra el run de implementación (`cancelled`, `error_kind: redesign`), devuelve la idea a `PLANNING` con una ronda nueva cuya nota es la propuesta (aunque supere `max_rounds`) y deja la tarea en `AWAITING_PLAN`, sin encolar nada. Con `continue` el planner recibe las unidades ya hechas para conservarlas. Mientras se planifica, `continue`/`restart` cambian la elección (`redesign_mode`) y `stop` la detiene; cancelar la idea también. Al aprobar el plan nuevo:
+
+- `continue`: la misma tarea conserva las unidades completadas y sus commits, y sustituye las restantes (las del plan cuyo id no es de una unidad hecha) desde la unidad afectada, en sesión nueva, sobre el último commit verde. El runner devuelve el worktree a ese commit (`reset_to`; lo abandonado queda en `refs/forge/abandoned/<tarea>/`). `replans` anota cada cambio, con avisos si el plan modifica o quita unidades hechas. Se abre un run nuevo. Requiere unidades: sin ellas, solo `restart`.
+- `restart`: se crea una tarea nueva sobre la rama base y la anterior queda `SUPERSEDED` (`superseded_by`).
 
 ### Demo
 

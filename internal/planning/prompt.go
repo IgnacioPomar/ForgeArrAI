@@ -62,6 +62,17 @@ type roundContext struct {
 	NewNotes     []noteContext           `json:"new_notes"`   // notes not yet seen by the planner
 	// Models are the implementation models a unit may use.
 	Models []string `json:"models,omitempty"`
+	// Completed are the units the task of the idea already implemented,
+	// when it continues after a redesign: the new plan keeps them.
+	Completed []completedUnit `json:"completed_units,omitempty"`
+}
+
+// completedUnit is a unit of the approved plan already implemented and
+// committed.
+type completedUnit struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Commit string `json:"commit"`
 }
 
 type prevPlan struct {
@@ -172,7 +183,20 @@ func writeContextRepos(b *strings.Builder, repos []contracts.ContextRepo) {
 	b.WriteString("\n")
 }
 
+// writeCompleted lists the units already implemented, which the plan keeps.
+func writeCompleted(b *strings.Builder, units []completedUnit) {
+	if len(units) == 0 {
+		return
+	}
+	b.WriteString("## Units already implemented\n\nThe implementation of the approved plan stopped for a redesign and goes on from where it stopped. These units are implemented and committed: keep them first in `units`, unchanged and with the same ids, and replan only the units after them.\n\n")
+	for i, u := range units {
+		fmt.Fprintf(b, "%d. **%s** (`%s`), commit `%s`\n", i+1, u.Title, u.ID, u.Commit)
+	}
+	b.WriteString("\n")
+}
+
 func writeTask(b *strings.Builder, c roundContext) {
+	writeCompleted(b, c.Completed)
 	fmt.Fprintf(b, "## Task\n\nThis is planner round %d of at most %d. Return the complete plan in the structured result.", c.Round, c.MaxRounds)
 	if c.Round >= c.MaxRounds {
 		b.WriteString(" This is the last round: avoid new questions unless the plan would be wrong without them.")

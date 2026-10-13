@@ -80,6 +80,13 @@ const (
 	TaskWaitingHuman = "WAITING_HUMAN"
 	// TaskBlockedHumanStep ends a task that a person stopped at a pause.
 	TaskBlockedHumanStep = "BLOCKED_HUMAN_STEP"
+	// TaskAwaitingPlan is a task whose redesign a person accepted: nothing
+	// of it runs until the new plan of its idea is approved (see
+	// TaskView.RedesignMode).
+	TaskAwaitingPlan = "AWAITING_PLAN"
+	// TaskSuperseded ends a task replaced by a new one after a redesign
+	// accepted with restart (TaskView.SupersededBy).
+	TaskSuperseded = "SUPERSEDED"
 )
 
 // Reasons of a pause (TaskPause.Reason).
@@ -97,6 +104,12 @@ const (
 	DecisionReject  = "reject"  // redesign: go on with the plan as it is
 	DecisionRetry   = "retry"   // limit: grant the step a new budget
 	DecisionStop    = "stop"    // any pause: end the task as blocked
+	// DecisionContinue accepts a redesign: a new plan is made and, once
+	// approved, the task keeps the completed units and replaces the rest.
+	DecisionContinue = "continue"
+	// DecisionRestart accepts a redesign: a new plan is made and, once
+	// approved, a new task implements it from the base branch.
+	DecisionRestart = "restart"
 )
 
 // TaskPause is why a task waits for a person and what it waits on. StepID is
@@ -127,7 +140,9 @@ type TaskPause struct {
 // TaskHumanResponse resumes a task waiting for a person: Answers (one per
 // question, in order) for questions, or a Decision for the other reasons
 // (stop is valid on any pause). Note is passed on to the agent, or kept as
-// the reason of a stop.
+// the reason of a stop. A redesign takes reject, continue or restart; while
+// the task awaits the new plan, continue or restart change the choice and
+// stop ends it.
 type TaskHumanResponse struct {
 	Answers  []string `json:"answers,omitempty"`
 	Decision string   `json:"decision,omitempty"`
@@ -161,11 +176,34 @@ type TaskView struct {
 	Flow *TaskFlowView `json:"flow,omitempty"`
 	// Pause is set while the task is WAITING_HUMAN; PauseHistory keeps the
 	// earlier pauses with their responses, oldest first.
-	Pause        *TaskPause      `json:"pause,omitempty"`
-	PauseHistory []TaskPause     `json:"pause_history,omitempty"`
-	CreatedAt    time.Time       `json:"created_at"`
-	UpdatedAt    time.Time       `json:"updated_at"`
-	Executions   []ExecutionView `json:"executions"`
+	Pause        *TaskPause  `json:"pause,omitempty"`
+	PauseHistory []TaskPause `json:"pause_history,omitempty"`
+	// RedesignMode is the latest choice of a person on an accepted
+	// redesign (continue or restart); Replans records each new plan the
+	// task continued with, and SupersededBy the task that replaced it.
+	RedesignMode string       `json:"redesign_mode,omitempty"`
+	Replans      []TaskReplan `json:"replans,omitempty"`
+	SupersededBy string       `json:"superseded_by,omitempty"`
+	// ResetTo is the commit the worktree goes back to when the next unit
+	// starts: the last green commit, after a redesign.
+	ResetTo    string          `json:"reset_to,omitempty"`
+	CreatedAt  time.Time       `json:"created_at"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+	Executions []ExecutionView `json:"executions"`
+}
+
+// TaskReplan is a new plan a task continued with after a redesign: it kept
+// the first Kept units (their commits) and replaced the rest, from FromUnit
+// on, with Units units that start again on BaseCommit. Warnings name the
+// completed units the new plan changes or drops: their commits stay as
+// they are.
+type TaskReplan struct {
+	FromUnit   string    `json:"from_unit,omitempty"`
+	Kept       int       `json:"kept"`
+	Units      int       `json:"units"`
+	BaseCommit string    `json:"base_commit"`
+	Warnings   []string  `json:"warnings,omitempty"`
+	At         time.Time `json:"at"`
 }
 
 // ExecutionView is one work item of a task with its latest attempt. Earlier

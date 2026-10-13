@@ -312,13 +312,29 @@ export interface TaskView {
   // Set while the task is WAITING_HUMAN; earlier pauses with their responses.
   pause?: TaskPause
   pause_history?: TaskPause[] | null
+  // After an accepted redesign: the choice (continue | restart), each new
+  // plan the task continued with and the task that replaced it.
+  redesign_mode?: PauseDecision
+  replans?: TaskReplan[] | null
+  superseded_by?: string
   created_at: string
   updated_at: string
   executions?: TaskExecution[] | null
 }
 
 export type PauseReason = 'questions' | 'redesign' | 'limit' | 'gate'
-export type PauseDecision = 'approve' | 'reject' | 'retry' | 'stop'
+// continue and restart accept a redesign: the idea gets a new plan first.
+export type PauseDecision = 'approve' | 'reject' | 'retry' | 'stop' | 'continue' | 'restart'
+
+// A new plan a task continued with after a redesign (pkg/contracts/tasks.go TaskReplan).
+export interface TaskReplan {
+  from_unit?: string
+  kept: number
+  units: number
+  base_commit: string
+  warnings?: string[] | null
+  at: string
+}
 
 // Why a task waits for a person (pkg/contracts/tasks.go TaskPause).
 export interface TaskPause {

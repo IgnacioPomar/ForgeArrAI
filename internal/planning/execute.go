@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"dor/internal/circuit"
 	"dor/internal/flows"
@@ -25,6 +26,10 @@ type Tasks interface {
 	TaskOfItem(workItemID string) string
 	// Respond applies the response of a person to a task waiting for one.
 	Respond(ctx context.Context, id string, resp contracts.TaskHumanResponse) (contracts.TaskView, error)
+	// Replan continues a task waiting for a new plan with the approved one;
+	// Supersede closes it for the task by.
+	Replan(ctx context.Context, id, spec string, units []contracts.TaskUnit) (contracts.TaskView, error)
+	Supersede(ctx context.Context, id, by string) (contracts.TaskView, error)
 }
 
 // SetTasks enables Execute. Call it before serving.
@@ -77,95 +82,113 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		// have a task of its own.
 		if idea.Status == contracts.IdeaApproved && idea.ExecutionTaskID != "" {
 			prev, err := s.tasks.Get(ctx, idea.ExecutionTaskID)
-			if err == nil && !strings.HasPrefix(prev.Status, "BLOCKED") {
+			if err == nil && !strings.HasPrefix(prev.Status, "BLOCKED") && prev.Status != contracts.TaskSuperseded {
 				return conflictf("the plan is already being executed (task %s, %s)", prev.ID, prev.Status)
 			}
 			if err != nil && !errors.Is(err, circuit.ErrNotFound) {
 				return err
 			}
 		}
-		plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: ideaID, Version: *idea.ApprovedPlanVersion})
-		if err != nil {
-			if store.IsNoRows(err) {
-				return conflictf("the approved plan version is missing")
-			}
-			return err
-		}
-		// Each unit of the plan runs with its own model and effort; the model
-		// of the execution is the default, also for a unit whose model is no
-		// longer allowed.
-		units, models, warnings := s.taskUnits(planUnits(plan.Units), model)
-		// The flow is pinned now: later edits never change a running task. Its
-		// agent steps may fix models of their own.
-		flow, err := s.pinFlow(ctx, ideaID)
-		if err != nil {
-			return err
-		}
-		models = flowModels(flow, units, model, models)
-		for _, m := range models {
-			if err := s.checkRunnable(ctx, q, contracts.CapabilityImplement, m); err != nil {
-				return err
-			}
-		}
-		if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, models); err != nil {
-			return err
-		}
-		// The code is the repo_path of the idea or the primary source
-		// repository of its notebook; with neither, the runner works on the
-		// repository it runs in.
-		src, err := codeOf(ctx, q, idea)
-		if err != nil {
-			return err
-		}
-		baseRef := src.Branch
-		if baseRef == "" {
-			baseRef = "HEAD"
-		}
-		// The branch of the task comes from the branch proposed by the
-		// planner or else from the title; with neither, the circuit names
-		// it after the task.
-		// NOTE: the title/branch proposal piggybacks on the planner round for now.
-		// If ideas are restructured (e.g. an idea tree), move this proposal to
-		// wherever ideas are created or reorganized.
-		now := s.now()
-		branch := gitname.BranchName(plan.ProposedBranch, now)
-		if branch == "" {
-			branch = gitname.BranchName(idea.Title, now)
-		}
-		task, err = s.tasks.Create(ctx, contracts.CreateTaskRequest{
-			RepoPath:     src.RepoPath,
-			RepoURL:      src.RepoURL,
-			ContextRepos: src.Context,
-			BaseRef:      baseRef,
-			Spec:         plan.PlanMd,
-			Model:        model,
-			IdeaID:       ideaID,
-			Integrate:    src.hasCode(),
-			Branch:       branch,
-			Units:        units,
-			Flow:         flow,
-		})
-		if errors.Is(err, circuit.ErrInvalid) {
-			return invalidf("%v", err)
-		}
-		if err != nil {
-			return err
-		}
-		run, err := s.insertImplementationRun(ctx, q, idea, task, flow, plan.PlanMd, warnings, now)
-		if err != nil {
-			return err
-		}
-		p := ideaParams(idea)
-		if err := transitionImplementation(&p, contracts.IdeaImplementing, "", now); err != nil {
-			return err
-		}
-		p.LastRunID = run.ID
-		if err := q.UpdateIdea(ctx, p); err != nil {
-			return err
-		}
-		return q.SetIdeaExecution(ctx, db.SetIdeaExecutionParams{ID: ideaID, ExecutionTaskID: task.ID, ExecutionModel: model, UpdatedAt: now})
+		task, err = s.launch(ctx, q, idea, model)
+		return err
 	})
 	return task, err
+}
+
+// launch creates the task that implements the approved plan of a locked
+// idea with model, and its implementation run; the idea becomes
+// IMPLEMENTING.
+func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model string) (contracts.TaskView, error) {
+	ideaID := idea.ID
+	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: ideaID, Version: *idea.ApprovedPlanVersion})
+	if err != nil {
+		if store.IsNoRows(err) {
+			return contracts.TaskView{}, conflictf("the approved plan version is missing")
+		}
+		return contracts.TaskView{}, err
+	}
+	// Each unit of the plan runs with its own model and effort; the model
+	// of the execution is the default, also for a unit whose model is no
+	// longer allowed.
+	units, models, warnings := s.taskUnits(planUnits(plan.Units), model)
+	// The flow is pinned now: later edits never change a running task. Its
+	// agent steps may fix models of their own.
+	flow, err := s.pinFlow(ctx, ideaID)
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	models = flowModels(flow, units, model, models)
+	for _, m := range models {
+		if err := s.checkRunnable(ctx, q, contracts.CapabilityImplement, m); err != nil {
+			return contracts.TaskView{}, err
+		}
+	}
+	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, models); err != nil {
+		return contracts.TaskView{}, err
+	}
+	// The code is the repo_path of the idea or the primary source
+	// repository of its notebook; with neither, the runner works on the
+	// repository it runs in.
+	src, err := codeOf(ctx, q, idea)
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	baseRef := src.Branch
+	if baseRef == "" {
+		baseRef = "HEAD"
+	}
+	// The branch of the task comes from the branch proposed by the
+	// planner or else from the title; with neither, the circuit names
+	// it after the task.
+	// NOTE: the title/branch proposal piggybacks on the planner round for now.
+	// If ideas are restructured (e.g. an idea tree), move this proposal to
+	// wherever ideas are created or reorganized.
+	now := s.now()
+	branch := gitname.BranchName(plan.ProposedBranch, now)
+	if branch == "" {
+		branch = gitname.BranchName(idea.Title, now)
+	}
+	task, err := s.tasks.Create(ctx, contracts.CreateTaskRequest{
+		RepoPath:     src.RepoPath,
+		RepoURL:      src.RepoURL,
+		ContextRepos: src.Context,
+		BaseRef:      baseRef,
+		Spec:         plan.PlanMd,
+		Model:        model,
+		IdeaID:       ideaID,
+		Integrate:    src.hasCode(),
+		Branch:       branch,
+		Units:        units,
+		Flow:         flow,
+	})
+	if errors.Is(err, circuit.ErrInvalid) {
+		return contracts.TaskView{}, invalidf("%v", err)
+	}
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	if err := s.startImplementation(ctx, q, idea, task, flow, plan.PlanMd, model, warnings, now); err != nil {
+		return contracts.TaskView{}, err
+	}
+	return task, nil
+}
+
+// startImplementation records the run that follows task and moves the idea
+// to IMPLEMENTING with it.
+func (s *Service) startImplementation(ctx context.Context, q *db.Queries, idea db.Idea, task contracts.TaskView, flow *contracts.FlowRef, spec, model string, warnings []string, now time.Time) error {
+	run, err := s.insertImplementationRun(ctx, q, idea, task, flow, spec, warnings, now)
+	if err != nil {
+		return err
+	}
+	p := ideaParams(idea)
+	if err := transitionImplementation(&p, contracts.IdeaImplementing, "", now); err != nil {
+		return err
+	}
+	p.LastRunID = run.ID
+	if err := q.UpdateIdea(ctx, p); err != nil {
+		return err
+	}
+	return q.SetIdeaExecution(ctx, db.SetIdeaExecutionParams{ID: idea.ID, ExecutionTaskID: task.ID, ExecutionModel: model, UpdatedAt: now})
 }
 
 // taskUnits turns the units of the approved plan into the units of the task.

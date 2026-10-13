@@ -356,6 +356,11 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 		spec.Unit = &contracts.AgentUnit{ID: u.ID, Title: u.Title, Index: t.view.CurrentUnit + 1, Total: len(t.view.Units), Spec: t.req.Units[t.view.CurrentUnit].Spec}
 		spec.UnitBase = u.BaseCommit
 		spec.PreviousUnits = previousUnits(t, t.view.CurrentUnit)
+		if fb == nil && t.view.ResetTo != "" {
+			// The first agent of a unit replanned after a redesign
+			// drops what the worktree holds past the last green commit.
+			spec.ResetTo, t.view.ResetTo = t.view.ResetTo, ""
+		}
 	}
 	extra := execution{}
 	if fb != nil {

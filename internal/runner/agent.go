@@ -114,6 +114,14 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	if err != nil {
 		return contracts.AgentOutput{}, workspaceError(err)
 	}
+	if spec.ResetTo != "" && !spec.Resume && action.Attempt == 1 {
+		// A unit replanned after a redesign starts over on the last
+		// green commit.
+		if err := resetWorktree(ctx, dir, action.TaskID, spec.ResetTo); err != nil {
+			return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
+		}
+		w.hub.Line(PanelAgent, "↺ rediseño: el worktree vuelve a "+short(spec.ResetTo))
+	}
 	before, err := headCommit(ctx, dir)
 	if err != nil {
 		return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}

@@ -100,158 +100,174 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 		if err := checkNoActiveRun(ctx, q, ideaID); err != nil {
 			return err
 		}
-		prev, err := latestPlan(ctx, q, ideaID)
+		completed, err := s.redesignUnits(ctx, idea)
 		if err != nil {
 			return err
 		}
-		round := 1
-		if prev != nil {
-			round = int(prev.Version) + 1
-		}
-		if round > int(idea.MaxRounds) {
-			return conflictf("round limit reached (%d): raise max_rounds or force the plan as ready", idea.MaxRounds)
-		}
-		model, mode := req.Model, req.Mode
-		if model == "" {
-			model = idea.Model
-		}
-		if mode == "" {
-			mode = idea.RoundMode
-		}
-		if err := s.checkModel(model); err != nil {
-			return err
-		}
-		if err := s.checkRunnable(ctx, q, contracts.CapabilityPlanClaude, model); err != nil {
-			return err
-		}
-		if err := checkMode(mode); err != nil {
-			return err
-		}
-		now := s.now()
-
-		// Unanswered questions of the previous round become assumed
-		// decisions, so every round has a complete record.
-		questions, err := q.ListQuestions(ctx, ideaID)
-		if err != nil {
-			return err
-		}
-		answers, err := q.ListAnswers(ctx, ideaID)
-		if err != nil {
-			return err
-		}
-		if prev != nil {
-			for _, v := range questionViews(questions, answers, int(prev.Version)) {
-				if v.Status != contracts.QuestionOpen {
-					continue
-				}
-				selected := []string{}
-				if v.Recommended != "" {
-					selected = append(selected, v.Recommended)
-				}
-				if err := q.InsertAnswer(ctx, db.InsertAnswerParams{IdeaID: ideaID, Round: int32(v.Round), QuestionKey: v.ID, Selected: selected, Assumed: true, CreatedAt: now}); err != nil {
-					return err
-				}
-			}
-			if answers, err = q.ListAnswers(ctx, ideaID); err != nil {
-				return err
-			}
-		}
-		latestRound := 0
-		if prev != nil {
-			latestRound = int(prev.Version)
-		}
-		views := questionViews(questions, answers, latestRound)
-		if err := q.MarkAnswersUsed(ctx, db.MarkAnswersUsedParams{IdeaID: ideaID, UsedInRound: ptr32(round)}); err != nil {
-			return err
-		}
-		noteRows, err := q.ListNotes(ctx, ideaID)
-		if err != nil {
-			return err
-		}
-		notes, newNotes := []noteContext{}, []noteContext{}
-		for _, n := range noteRows {
-			nc := noteContext{Round: int(n.Round), Text: n.Text}
-			notes = append(notes, nc)
-			if n.UsedInRound == nil {
-				newNotes = append(newNotes, nc)
-			}
-		}
-		if err := q.MarkNotesUsed(ctx, db.MarkNotesUsedParams{IdeaID: ideaID, UsedInRound: ptr32(round)}); err != nil {
-			return err
-		}
-
-		reviews, err := q.ListReviews(ctx, ideaID)
-		if err != nil {
-			return err
-		}
-		reviewPlan := map[string]int{}
-		for _, r := range reviews {
-			reviewPlan[r.ID] = int(r.PlanVersion)
-		}
-		sent, err := q.MarkFindingsSent(ctx, db.MarkFindingsSentParams{IdeaID: ideaID, Round: ptr32(round)})
-		if err != nil {
-			return err
-		}
-		findings := []findingContext{}
-		for _, f := range sent {
-			findings = append(findings, findingContext{PlanVersion: reviewPlan[f.ReviewID], Severity: f.Severity, Section: f.PlanSection, Title: f.Title, Detail: f.Detail, Suggestion: f.Suggestion, Note: f.TriageNote})
-		}
-
-		body, err := q.GetIdeaVersion(ctx, db.GetIdeaVersionParams{IdeaID: ideaID, Version: idea.CurrentVersion})
-		if err != nil {
-			return err
-		}
-		src, err := codeOf(ctx, q, idea)
-		if err != nil {
-			return err
-		}
-		rc := roundContext{
-			Title: idea.Title, Round: round, MaxRounds: int(idea.MaxRounds), IdeaVersion: int(idea.CurrentVersion), Idea: body.BodyMd,
-			RepoPath: src.RepoPath, RepoURL: src.RepoURL, Branch: src.Branch, BaseCommit: idea.BaseCommit, ContextRepos: src.Context,
-			History: answeredHistory(views, false), NewAnswers: answeredHistory(views, true), Findings: findings,
-			Notes: notes, NewNotes: newNotes,
-			Models: s.cfg.PlanModels,
-		}
-		if prev != nil {
-			rc.PrevPlan = &prevPlan{Version: int(prev.Version), Status: prev.Status, Markdown: prev.PlanMd}
-			rc.IdeaChanged = prev.IdeaVersion != idea.CurrentVersion
-		}
-
-		// The first round and stateless rounds start a new session; a
-		// resumed round continues the session of the previous plan.
-		resume := mode == contracts.RoundModeResume && prev != nil && idea.SessionID != ""
-		sessionID := newUUID()
-		prompt := statelessPrompt(rc)
-		if resume {
-			sessionID = idea.SessionID
-			prompt = resumePrompt(rc)
-		}
-		runID := newID("R")
-		spec := &contracts.PlanSpec{
-			RunID: runID, Model: model, Mode: mode, SessionID: sessionID, Resume: resume,
-			Prompt: prompt, StatelessPrompt: statelessPrompt(rc),
-			SystemPrompt: planPromptBlob.content, SystemPromptRef: planPromptBlob.ref(),
-			OutputSchema: json.RawMessage(planSchemaBlob.content), OutputSchemaRef: planSchemaBlob.ref(),
-			PermissionMode: "plan", DisallowedTools: s.cfg.DisallowedTools,
-			MaxBudgetUSD: s.cfg.MaxBudgetUSD, TimeoutSeconds: int(s.cfg.PlanTimeout.Seconds()),
-		}
-		action := contracts.RunnerAction{IdeaID: ideaID, Round: round, MaxCorrections: int(idea.MaxRounds), Plan: spec, Workspace: workspace(idea, src)}
-		input := map[string]any{"context": rc, "resume": resume, "session_id": sessionID, "prompt": prompt, "stateless_prompt": spec.StatelessPrompt}
-		run, err = s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
-			ID: runID, IdeaID: ideaID, Kind: contracts.KindPlan, Round: int32(round), RequestKey: keyPtr(requestKey),
-			Provider: "claude", Model: model, Mode: mode, IdeaVersion: idea.CurrentVersion,
-		}, planPromptBlob, planSchemaBlob, planItemSchema, contracts.ModelCapability(contracts.CapabilityPlanClaude, model), input)
-		if err != nil {
-			return err
-		}
-		p := ideaParams(idea)
-		p.Status, p.StatusReason, p.UpdatedAt = contracts.IdeaPlanning, "", now
-		return q.UpdateIdea(ctx, p)
+		run, err = s.startRound(ctx, q, idea, requestKey, req, completed)
+		return err
 	})
 	if err != nil {
 		return contracts.RunSummary{}, err
 	}
 	return s.runSummary(ctx, run), nil
+}
+
+// startRound enqueues the next planner round of a locked idea that may
+// start one. completed are the units its task already implemented, when the
+// task continues after a redesign.
+func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, requestKey string, req contracts.StartRoundRequest, completed []completedUnit) (db.Run, error) {
+	ideaID := idea.ID
+	prev, err := latestPlan(ctx, q, ideaID)
+	if err != nil {
+		return db.Run{}, err
+	}
+	round := 1
+	if prev != nil {
+		round = int(prev.Version) + 1
+	}
+	if round > int(idea.MaxRounds) {
+		return db.Run{}, conflictf("round limit reached (%d): raise max_rounds or force the plan as ready", idea.MaxRounds)
+	}
+	model, mode := req.Model, req.Mode
+	if model == "" {
+		model = idea.Model
+	}
+	if mode == "" {
+		mode = idea.RoundMode
+	}
+	if err := s.checkModel(model); err != nil {
+		return db.Run{}, err
+	}
+	if err := s.checkRunnable(ctx, q, contracts.CapabilityPlanClaude, model); err != nil {
+		return db.Run{}, err
+	}
+	if err := checkMode(mode); err != nil {
+		return db.Run{}, err
+	}
+	now := s.now()
+
+	// Unanswered questions of the previous round become assumed
+	// decisions, so every round has a complete record.
+	questions, err := q.ListQuestions(ctx, ideaID)
+	if err != nil {
+		return db.Run{}, err
+	}
+	answers, err := q.ListAnswers(ctx, ideaID)
+	if err != nil {
+		return db.Run{}, err
+	}
+	if prev != nil {
+		for _, v := range questionViews(questions, answers, int(prev.Version)) {
+			if v.Status != contracts.QuestionOpen {
+				continue
+			}
+			selected := []string{}
+			if v.Recommended != "" {
+				selected = append(selected, v.Recommended)
+			}
+			if err := q.InsertAnswer(ctx, db.InsertAnswerParams{IdeaID: ideaID, Round: int32(v.Round), QuestionKey: v.ID, Selected: selected, Assumed: true, CreatedAt: now}); err != nil {
+				return db.Run{}, err
+			}
+		}
+		if answers, err = q.ListAnswers(ctx, ideaID); err != nil {
+			return db.Run{}, err
+		}
+	}
+	latestRound := 0
+	if prev != nil {
+		latestRound = int(prev.Version)
+	}
+	views := questionViews(questions, answers, latestRound)
+	if err := q.MarkAnswersUsed(ctx, db.MarkAnswersUsedParams{IdeaID: ideaID, UsedInRound: ptr32(round)}); err != nil {
+		return db.Run{}, err
+	}
+	noteRows, err := q.ListNotes(ctx, ideaID)
+	if err != nil {
+		return db.Run{}, err
+	}
+	notes, newNotes := []noteContext{}, []noteContext{}
+	for _, n := range noteRows {
+		nc := noteContext{Round: int(n.Round), Text: n.Text}
+		notes = append(notes, nc)
+		if n.UsedInRound == nil {
+			newNotes = append(newNotes, nc)
+		}
+	}
+	if err := q.MarkNotesUsed(ctx, db.MarkNotesUsedParams{IdeaID: ideaID, UsedInRound: ptr32(round)}); err != nil {
+		return db.Run{}, err
+	}
+
+	reviews, err := q.ListReviews(ctx, ideaID)
+	if err != nil {
+		return db.Run{}, err
+	}
+	reviewPlan := map[string]int{}
+	for _, r := range reviews {
+		reviewPlan[r.ID] = int(r.PlanVersion)
+	}
+	sent, err := q.MarkFindingsSent(ctx, db.MarkFindingsSentParams{IdeaID: ideaID, Round: ptr32(round)})
+	if err != nil {
+		return db.Run{}, err
+	}
+	findings := []findingContext{}
+	for _, f := range sent {
+		findings = append(findings, findingContext{PlanVersion: reviewPlan[f.ReviewID], Severity: f.Severity, Section: f.PlanSection, Title: f.Title, Detail: f.Detail, Suggestion: f.Suggestion, Note: f.TriageNote})
+	}
+
+	body, err := q.GetIdeaVersion(ctx, db.GetIdeaVersionParams{IdeaID: ideaID, Version: idea.CurrentVersion})
+	if err != nil {
+		return db.Run{}, err
+	}
+	src, err := codeOf(ctx, q, idea)
+	if err != nil {
+		return db.Run{}, err
+	}
+	rc := roundContext{
+		Title: idea.Title, Round: round, MaxRounds: int(idea.MaxRounds), IdeaVersion: int(idea.CurrentVersion), Idea: body.BodyMd,
+		RepoPath: src.RepoPath, RepoURL: src.RepoURL, Branch: src.Branch, BaseCommit: idea.BaseCommit, ContextRepos: src.Context,
+		History: answeredHistory(views, false), NewAnswers: answeredHistory(views, true), Findings: findings,
+		Notes: notes, NewNotes: newNotes,
+		Models: s.cfg.PlanModels, Completed: completed,
+	}
+	if prev != nil {
+		rc.PrevPlan = &prevPlan{Version: int(prev.Version), Status: prev.Status, Markdown: prev.PlanMd}
+		rc.IdeaChanged = prev.IdeaVersion != idea.CurrentVersion
+	}
+
+	// The first round and stateless rounds start a new session; a
+	// resumed round continues the session of the previous plan.
+	resume := mode == contracts.RoundModeResume && prev != nil && idea.SessionID != ""
+	sessionID := newUUID()
+	prompt := statelessPrompt(rc)
+	if resume {
+		sessionID = idea.SessionID
+		prompt = resumePrompt(rc)
+	}
+	runID := newID("R")
+	spec := &contracts.PlanSpec{
+		RunID: runID, Model: model, Mode: mode, SessionID: sessionID, Resume: resume,
+		Prompt: prompt, StatelessPrompt: statelessPrompt(rc),
+		SystemPrompt: planPromptBlob.content, SystemPromptRef: planPromptBlob.ref(),
+		OutputSchema: json.RawMessage(planSchemaBlob.content), OutputSchemaRef: planSchemaBlob.ref(),
+		PermissionMode: "plan", DisallowedTools: s.cfg.DisallowedTools,
+		MaxBudgetUSD: s.cfg.MaxBudgetUSD, TimeoutSeconds: int(s.cfg.PlanTimeout.Seconds()),
+	}
+	action := contracts.RunnerAction{IdeaID: ideaID, Round: round, MaxCorrections: int(idea.MaxRounds), Plan: spec, Workspace: workspace(idea, src)}
+	input := map[string]any{"context": rc, "resume": resume, "session_id": sessionID, "prompt": prompt, "stateless_prompt": spec.StatelessPrompt}
+	run, err := s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
+		ID: runID, IdeaID: ideaID, Kind: contracts.KindPlan, Round: int32(round), RequestKey: keyPtr(requestKey),
+		Provider: "claude", Model: model, Mode: mode, IdeaVersion: idea.CurrentVersion,
+	}, planPromptBlob, planSchemaBlob, planItemSchema, contracts.ModelCapability(contracts.CapabilityPlanClaude, model), input)
+	if err != nil {
+		return db.Run{}, err
+	}
+	p := ideaParams(idea)
+	p.Status, p.StatusReason, p.UpdatedAt = contracts.IdeaPlanning, "", now
+	if err := q.UpdateIdea(ctx, p); err != nil {
+		return db.Run{}, err
+	}
+	return run, nil
 }
 
 // workspace is a read-only checkout of the base commit (the branch until a
@@ -430,7 +446,9 @@ func (s *Service) ForceReady(ctx context.Context, ideaID string, version int) er
 // Approve approves a concrete plan version: the latest one, ready (or
 // forced), with no run active and every finding of its reviews triaged
 // and none sent back to the planner. Reviews of another version do not
-// count for this one.
+// count for this one. When the task of the idea waits for a new plan after
+// a redesign, approving it continues or restarts the task (see
+// applyRedesign).
 func (s *Service) Approve(ctx context.Context, ideaID string, version int) error {
 	return s.tx(ctx, func(q *db.Queries) error {
 		idea, err := lockIdea(ctx, q, ideaID)
@@ -467,7 +485,14 @@ func (s *Service) Approve(ctx context.Context, ideaID string, version int) error
 		p := ideaParams(idea)
 		p.Status, p.StatusReason = contracts.IdeaApproved, ""
 		p.ApprovedPlanVersion, p.ApprovedAt, p.UpdatedAt = ptr32(version), &now, now
-		return q.UpdateIdea(ctx, p)
+		if err := q.UpdateIdea(ctx, p); err != nil {
+			return err
+		}
+		// The new plan of a task that requested a redesign applies at once.
+		if idea, err = lockIdea(ctx, q, ideaID); err != nil {
+			return err
+		}
+		return s.applyRedesign(ctx, q, idea, *prev)
 	})
 }
 

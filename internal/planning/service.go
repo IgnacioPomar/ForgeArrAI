@@ -435,7 +435,11 @@ func (s *Service) CancelIdea(ctx context.Context, id string) (contracts.IdeaView
 		}
 		p := ideaParams(idea)
 		p.Status, p.StatusReason, p.UpdatedAt = contracts.IdeaCancelled, "", s.now()
-		return q.UpdateIdea(ctx, p)
+		if err := q.UpdateIdea(ctx, p); err != nil {
+			return err
+		}
+		// A task waiting for the new plan of the idea will not get one.
+		return s.stopAwaitingTask(ctx, idea)
 	})
 	if err != nil {
 		return contracts.IdeaView{}, err
