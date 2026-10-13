@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, spacesApi } from '../api'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
+import FlowSelect from '../components/FlowSelect.vue'
 import RunnersPanel from '../components/RunnersPanel.vue'
 import IdeaTable from '../components/IdeaTable.vue'
 import RecentArchived from '../components/RecentArchived.vue'
@@ -197,6 +198,8 @@ const isActive = computed(() => spaces.activeId === props.id)
       <button :class="{ active: tab === 'runners' }" @click="tab = 'runners'">Runners</button>
       <button :class="{ active: tab === 'data' }" @click="tab = 'data'">Datos</button>
     </div>
+
+    <FlowSelect scope="space" :id="id" style="margin-bottom: 12px" />
 
     <section v-if="tab === 'work'">
       <div class="row spread" style="margin-bottom: 8px">

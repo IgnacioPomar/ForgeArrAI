@@ -3,6 +3,7 @@ import FlowList from './views/FlowList.vue'
 import IdeaList from './views/IdeaList.vue'
 import IdeaNew from './views/IdeaNew.vue'
 import IdeaDetail from './views/IdeaDetail.vue'
+import PromptList from './views/PromptList.vue'
 import RunDetail from './views/RunDetail.vue'
 import RunList from './views/RunList.vue'
 import SpaceArchivedIdeas from './views/SpaceArchivedIdeas.vue'
@@ -26,6 +27,8 @@ export const router = createRouter({
     { path: '/spaces/:id/archived', component: SpaceArchivedIdeas, props: true },
     { path: '/tasks/:id', component: TaskDetail, props: true },
     { path: '/runners', component: UnassignedRunners },
+    { path: '/prompts', component: PromptList },
+    { path: '/prompts/:promptKey', component: () => import('./views/PromptEdit.vue'), props: true },
     { path: '/flows', component: FlowList },
     { path: '/flows/:id', component: () => import('./views/FlowEdit.vue'), props: true },
   ],

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, spacesApi } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
+import FlowSelect from '../components/FlowSelect.vue'
 import IdeaTab from '../components/IdeaTab.vue'
 import PlanTab from '../components/PlanTab.vue'
 import QuestionsTab from '../components/QuestionsTab.vue'
@@ -178,6 +179,8 @@ const saveSettings = () => act(async () => {
         <div v-else class="small muted" style="margin-top: 4px">Código: el repositorio source principal del cuaderno<template v-if="idea.branch"> (rama {{ idea.branch }})</template>, si lo tiene · base {{ shortSha(idea.base_commit) }}</div>
       </div>
     </div>
+
+    <FlowSelect scope="idea" :id="props.id" style="margin-top: 12px" />
 
     <div v-if="idea.status_reason" class="alert" :class="statusAlert" style="margin-top: 12px">{{ idea.status_reason }}</div>
     <div v-if="idea.stale" class="alert warn" style="margin-top: 12px">

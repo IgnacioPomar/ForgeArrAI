@@ -647,3 +647,25 @@ export interface PromptTemplateView {
   has_draft: boolean
   created_at: string
 }
+
+export interface PromptVersionView {
+  key: string
+  version: number
+  status: VersionStatus
+  sha256: string
+  content: string
+  output_schema?: string
+  variables: string[]
+  created_at: string
+  published_at?: string
+}
+
+export interface PromptDetail extends PromptTemplateView {
+  versions: PromptVersionView[]
+}
+
+export interface RenderPromptResponse {
+  text: string
+  sha256: string
+  missing: string[]
+}

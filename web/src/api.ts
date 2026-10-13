@@ -11,7 +11,11 @@ import type {
   ImplementationReport,
   PlanningConfig,
   ProjectRunners,
+  PromptDetail,
   PromptTemplateView,
+  PromptVersionView,
+  RenderPromptResponse,
+  ResolvedFlow,
   RoundMode,
   RunDetail,
   RunEventsPage,
@@ -239,4 +243,19 @@ export const flowsApi = {
   makeDefault: (id: string) => request<void>('POST', `/api/v1/flows/${id}/make-default`),
   validate: (definition: unknown) => request<ValidateFlowResponse>('POST', '/api/v1/flows/validate', { definition }),
   prompts: () => request<PromptTemplateView[]>('GET', '/api/v1/prompts'),
+  prompt: (key: string) => request<PromptDetail>('GET', `/api/v1/prompts/${key}`),
+  createPrompt: (req: { key: string; name: string; role: string; content: string; output_schema?: string }) =>
+    request<PromptDetail>('POST', '/api/v1/prompts', req),
+  savePromptDraft: (key: string, content: string, output_schema?: string) =>
+    request<PromptVersionView>('PUT', `/api/v1/prompts/${key}/draft`, { content, output_schema }),
+  publishPrompt: (key: string) => request<PromptVersionView>('POST', `/api/v1/prompts/${key}/publish`),
+  duplicatePrompt: (key: string, version: number) =>
+    request<PromptVersionView>('POST', `/api/v1/prompts/${key}/versions/${version}/duplicate`),
+  renderPrompt: (key: string, version: number, variables: Record<string, string>) =>
+    request<RenderPromptResponse>('POST', `/api/v1/prompts/${key}/versions/${version}/render`, { variables }),
+  // Flow assignment: a notebook's default and an idea's override (null clears).
+  spaceFlow: (id: string) => request<ResolvedFlow>('GET', `/api/v1/spaces/${id}/flow`),
+  setSpaceFlow: (id: string, flowId: string | null) => request<ResolvedFlow>('PUT', `/api/v1/spaces/${id}/flow`, { flow_id: flowId }),
+  ideaFlow: (id: string) => request<ResolvedFlow>('GET', `/api/v1/ideas/${id}/flow`),
+  setIdeaFlow: (id: string, flowId: string | null) => request<ResolvedFlow>('PUT', `/api/v1/ideas/${id}/flow`, { flow_id: flowId }),
 }
