@@ -40,6 +40,7 @@ function login() {
         <router-link to="/spaces" class="small">Cuadernos</router-link>
         <router-link to="/runs" class="small">Ejecuciones</router-link>
         <router-link to="/runners" class="small">Runners</router-link>
+        <router-link to="/flows" class="small">Flujos</router-link>
       </div>
       <div class="row small">
         <span

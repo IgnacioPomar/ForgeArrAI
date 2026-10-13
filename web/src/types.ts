@@ -585,3 +585,65 @@ export interface AbsorbRunnerResponse {
   source_repository?: SpaceRepositoryView
   instance_id: string
 }
+
+// Mirrors pkg/contracts/flows.go.
+export type VersionStatus = 'draft' | 'published'
+
+export interface FlowView {
+  id: string
+  space_id: string | null
+  name: string
+  global_default: boolean
+  published_version: number
+  has_draft: boolean
+  has_tests: boolean
+  created_at: string
+  updated_at: string
+}
+
+// definition is definition_json; layout holds the editor's node positions.
+export interface FlowVersionView {
+  flow_id: string
+  version: number
+  status: VersionStatus
+  definition: unknown
+  layout?: unknown
+  has_tests: boolean
+  created_at: string
+  published_at?: string
+}
+
+export interface FlowDetail extends FlowView {
+  versions: FlowVersionView[]
+}
+
+export interface FlowIssue {
+  step_id?: string
+  tool?: string
+  code: string
+  detail?: string
+}
+
+export interface ValidateFlowResponse {
+  valid: boolean
+  has_tests: boolean
+  issues: FlowIssue[]
+}
+
+export interface ResolvedFlow {
+  flow_id: string
+  name: string
+  version: number
+  source: 'idea' | 'space' | 'global'
+  source_space_id?: string
+  has_tests: boolean
+}
+
+export interface PromptTemplateView {
+  key: string
+  name: string
+  role: string
+  published_version: number
+  has_draft: boolean
+  created_at: string
+}

@@ -1,12 +1,17 @@
 import type {
   AbsorbRunnerResponse,
   AnswerInput,
+  FlowDetail,
+  FlowIssue,
+  FlowVersionView,
+  FlowView,
   IdeaPage,
   IdeaSummary,
   IdeaView,
   ImplementationReport,
   PlanningConfig,
   ProjectRunners,
+  PromptTemplateView,
   RoundMode,
   RunDetail,
   RunEventsPage,
@@ -24,6 +29,7 @@ import type {
   Triage,
   TaskHumanResponse,
   TaskView,
+  ValidateFlowResponse,
 } from './types'
 
 const TOKEN_KEY = 'forgearrai.token'
@@ -50,6 +56,8 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
+    // Issues of a flow that does not validate (422 invalid_flow).
+    public issues: FlowIssue[] = [],
   ) {
     super(message)
   }
@@ -76,14 +84,16 @@ async function request<T>(method: string, path: string, body?: unknown, headers:
   if (!res.ok) {
     let code = 'http_' + res.status
     let message = res.statusText
+    let issues: FlowIssue[] = []
     try {
       const e = await res.json()
       code = e.code ?? code
       message = e.message || e.code || message
+      issues = e.issues ?? []
     } catch {
       // not a JSON error body
     }
-    throw new ApiError(res.status, code, message)
+    throw new ApiError(res.status, code, message, issues)
   }
   if (res.status === 204) return undefined as T
   const text = await res.text()
@@ -211,4 +221,22 @@ export const runnersApi = {
   all: () => request<RunnerList>('GET', '/api/v1/runner-processes'),
   absorb: (spaceId: string, runnerId: string, role?: string) =>
     request<AbsorbRunnerResponse>('POST', `/api/v1/spaces/${spaceId}/absorb-runner`, { runner_id: runnerId, role }),
+}
+
+// Flows: versioned definitions (one draft, immutable published versions) and
+// the prompts their agent steps reference.
+export const flowsApi = {
+  list: (spaceId = '') => request<FlowView[]>('GET', `/api/v1/flows${query({ space_id: spaceId })}`),
+  get: (id: string) => request<FlowDetail>('GET', `/api/v1/flows/${id}`),
+  create: (req: { name: string; space_id?: string | null; definition: unknown; layout?: unknown }) =>
+    request<FlowDetail>('POST', '/api/v1/flows', req),
+  rename: (id: string, name: string) => request<FlowDetail>('PATCH', `/api/v1/flows/${id}`, { name }),
+  saveDraft: (id: string, definition: unknown, layout?: unknown) =>
+    request<FlowVersionView>('PUT', `/api/v1/flows/${id}/draft`, { definition, layout }),
+  discardDraft: (id: string) => request<void>('DELETE', `/api/v1/flows/${id}/draft`),
+  publish: (id: string) => request<FlowVersionView>('POST', `/api/v1/flows/${id}/publish`),
+  duplicate: (id: string, version: number) => request<FlowVersionView>('POST', `/api/v1/flows/${id}/versions/${version}/duplicate`),
+  makeDefault: (id: string) => request<void>('POST', `/api/v1/flows/${id}/make-default`),
+  validate: (definition: unknown) => request<ValidateFlowResponse>('POST', '/api/v1/flows/validate', { definition }),
+  prompts: () => request<PromptTemplateView[]>('GET', '/api/v1/prompts'),
 }

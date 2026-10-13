@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import FlowList from './views/FlowList.vue'
 import IdeaList from './views/IdeaList.vue'
 import IdeaNew from './views/IdeaNew.vue'
 import IdeaDetail from './views/IdeaDetail.vue'
@@ -25,5 +26,7 @@ export const router = createRouter({
     { path: '/spaces/:id/archived', component: SpaceArchivedIdeas, props: true },
     { path: '/tasks/:id', component: TaskDetail, props: true },
     { path: '/runners', component: UnassignedRunners },
+    { path: '/flows', component: FlowList },
+    { path: '/flows/:id', component: () => import('./views/FlowEdit.vue'), props: true },
   ],
 })
