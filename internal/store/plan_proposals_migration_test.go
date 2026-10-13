@@ -48,7 +48,7 @@ func TestPlanProposalsMigration(t *testing.T) {
 	}
 	want := map[string]string{"proposed_title": "''::text", "proposed_branch": "''::text"}
 	assert.Equal(t, want, columns())
-	_, err = provider.DownTo(ctx, 7)
+	_, err = provider.DownTo(ctx, 8)
 	require.NoError(t, err)
 	assert.Empty(t, columns())
 	_, err = provider.Up(ctx)
