@@ -174,16 +174,16 @@ type IdeaVersionView struct {
 }
 
 type PlanVersionView struct {
-	Version        int       `json:"version"`
-	RunID          string    `json:"run_id"`
-	IdeaVersion    int       `json:"idea_version"`
-	Status         string    `json:"status"`
-	ForcedReady    bool      `json:"forced_ready"`
-	Summary        string    `json:"summary"`
-	PlanMarkdown   string    `json:"plan_md"`
-	Assumptions    []string  `json:"assumptions"`
-	ProposedTitle  string    `json:"proposed_title"`
-	ProposedBranch string    `json:"proposed_branch"` // slug, without the forge/ prefix
+	Version        int      `json:"version"`
+	RunID          string   `json:"run_id"`
+	IdeaVersion    int      `json:"idea_version"`
+	Status         string   `json:"status"`
+	ForcedReady    bool     `json:"forced_ready"`
+	Summary        string   `json:"summary"`
+	PlanMarkdown   string   `json:"plan_md"`
+	Assumptions    []string `json:"assumptions"`
+	ProposedTitle  string   `json:"proposed_title"`
+	ProposedBranch string   `json:"proposed_branch"` // slug, without the forge/ prefix
 	// Units of development of the plan and parts proposed as separate ideas.
 	Units            []PlanUnit        `json:"units"`
 	SplitSuggestions []SplitSuggestion `json:"split_suggestions"`
