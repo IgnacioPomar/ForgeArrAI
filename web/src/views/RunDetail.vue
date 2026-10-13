@@ -52,6 +52,7 @@ async function cancel() {
       <router-link :to="`/ideas/${run.idea_id}`">← Idea {{ run.idea_id }}</router-link>
       <router-link v-if="impl?.report_id" :to="{ path: `/ideas/${run.idea_id}`, query: { report: impl.report_id }, hash: '#informe' }">Informe de implementación</router-link>
       <router-link :to="{ path: '/runs', query: { idea_id: run.idea_id } }">Ejecuciones de la idea</router-link>
+      <router-link v-if="run.kind === 'implementation' && run.task_id" :to="`/tasks/${run.task_id}`">Tarea {{ run.task_id }}</router-link>
     </p>
     <div class="row spread">
       <h1>{{ run.kind === 'plan' ? `Ronda ${run.round} del planificador` : run.kind === 'review' ? `Revisión adversaria del plan v${run.plan_version}` : `Implementación #${run.round} del plan v${run.plan_version}` }}</h1>
@@ -107,7 +108,7 @@ async function cancel() {
           <span v-else class="muted">{{ active ? 'Se genera al terminar.' : 'Sin informe disponible.' }}</span>
         </dd>
         <dt>Modelo · runner</dt><dd><span class="mono">{{ run.model || 'predeterminado' }}</span> · {{ run.runner_id || '—' }} · intento {{ run.attempt }}</dd>
-        <dt>Tarea</dt><dd class="mono">{{ run.task_id }}</dd>
+        <dt>Tarea</dt><dd class="mono"><router-link v-if="run.task_id" :to="`/tasks/${run.task_id}`">{{ run.task_id }}</router-link><template v-else>—</template></dd>
         <dt>Creada · inicio · fin</dt><dd>{{ dateTime(run.created_at) }} · {{ dateTime(run.started_at) }} · {{ dateTime(run.ended_at) }}</dd>
       </dl>
     </div>

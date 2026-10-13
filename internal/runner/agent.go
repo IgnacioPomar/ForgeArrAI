@@ -254,21 +254,33 @@ func (s *claudeStream) render(line string) (string, bool) {
 	return lines[len(lines)-1], true
 }
 
-func toolSummary(input json.RawMessage) string {
+// toolArgKeys are the tool inputs worth showing, with their console name.
+var toolArgKeys = []struct{ input, name string }{
+	{"command", "cmd"}, {"file_path", "file"}, {"path", "path"}, {"pattern", "pattern"}, {"description", "desc"},
+}
+
+// toolArg returns the most telling input of a tool call (its command, file,
+// pattern…) on one line, and the name the console gives it.
+func toolArg(input json.RawMessage) (name, value string) {
 	var in map[string]any
 	if json.Unmarshal(input, &in) != nil {
-		return ""
+		return "", ""
 	}
-	for _, key := range []string{"command", "file_path", "path", "pattern", "description"} {
-		if v, ok := in[key].(string); ok {
+	for _, k := range toolArgKeys {
+		if v, ok := in[k.input].(string); ok {
 			v = strings.ReplaceAll(v, "\n", " ")
 			if len(v) > 120 {
 				v = v[:120] + "…"
 			}
-			return v
+			return k.name, v
 		}
 	}
-	return ""
+	return "", ""
+}
+
+func toolSummary(input json.RawMessage) string {
+	_, v := toolArg(input)
+	return v
 }
 
 func implementPrompt(action *contracts.RunnerAction, handoffPath string) string {

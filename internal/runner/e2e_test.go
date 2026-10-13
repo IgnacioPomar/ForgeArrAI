@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -62,6 +63,18 @@ type env struct {
 
 func start(t *testing.T) env {
 	t.Helper()
+	return startWith(t, startOpts{})
+}
+
+// startOpts customize the runner and the server of an end-to-end test.
+type startOpts struct {
+	log    *slog.Logger                    // default: discarded
+	config func(*runner.Config)            // adjusts the worker configuration
+	wrap   func(http.Handler) http.Handler // wraps the server handler
+}
+
+func startWith(t *testing.T, opts startOpts) env {
+	t.Helper()
 	// Isolate git from the developer configuration (signing, hooks).
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -72,19 +85,31 @@ func start(t *testing.T) env {
 
 	queue := work.New(work.NewMemStore(), time.Now, 5*time.Second)
 	tasks := circuit.New(queue, time.Now)
-	ts := httptest.NewServer(server.NewHandler(server.Deps{Queue: queue, Tasks: tasks}))
+	var handler http.Handler = server.NewHandler(server.Deps{Queue: queue, Tasks: tasks})
+	if opts.wrap != nil {
+		handler = opts.wrap(handler)
+	}
+	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
 	fake, err := filepath.Abs("testdata/fake-claude.sh")
 	require.NoError(t, err)
 	api, err := client.NewRunner(ts.URL, ts.Client())
 	require.NoError(t, err)
-	w := runner.NewWorker(runner.Config{
+	cfg := runner.Config{
 		RunnerID:     "runner-test",
 		Workdir:      t.TempDir(),
 		ClaudeBin:    fake,
 		PollInterval: 20 * time.Millisecond,
-	}, api, slog.New(slog.DiscardHandler))
+	}
+	if opts.config != nil {
+		opts.config(&cfg)
+	}
+	log := opts.log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	w := runner.NewWorker(cfg, api, log)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -226,4 +251,86 @@ func TestDeliveryWithoutCommitIsRejected(t *testing.T) {
 	assert.Equal(t, contracts.TaskBlockedFailure, view.Status)
 	assert.Equal(t, "agent_delivery_invalid", view.Executions[0].ErrorKind)
 	assert.Len(t, view.Executions, 1, "no tests are enabled without a valid delivery")
+}
+
+// syncBuffer is a console the worker writes to from several goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestProgressOnConsoleAndTestOutputInTranscript(t *testing.T) {
+	console := &syncBuffer{}
+	var (
+		mu     sync.Mutex
+		events []contracts.EventsRequest
+	)
+	e := startWith(t, startOpts{
+		log: slog.New(slog.NewTextHandler(console, nil)),
+		config: func(c *runner.Config) {
+			c.ProgressInterval = 20 * time.Millisecond
+		},
+		// The memory server has no transcripts: record them here instead.
+		wrap: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/runner/v1/events" {
+					next.ServeHTTP(w, r)
+					return
+				}
+				var req contracts.EventsRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				events = append(events, req)
+				mu.Unlock()
+				w.WriteHeader(http.StatusNoContent)
+			})
+		},
+	})
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoPath: e.repo, Spec: "Implement Sum(a, b int) int returning a + b.",
+		TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(3),
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskBlockedCorrectionLimit)
+	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+
+	out := console.String()
+	assert.Contains(t, out, `msg="action started"`)
+	assert.Contains(t, out, `msg="still running"`)
+	assert.Contains(t, out, `msg="action finished"`)
+	assert.Contains(t, out, `tool=Write file=sum.go`)
+	assert.Contains(t, out, "status=tests_failed")
+	assert.Contains(t, out, "status=tests_passed")
+	assert.Contains(t, out, "task_id="+task.ID)
+
+	mu.Lock()
+	defer mu.Unlock()
+	streams := map[string]int{}
+	testItems := map[string]bool{}
+	for _, req := range events {
+		for _, ev := range req.Events {
+			streams[ev.Stream]++
+			if ev.Stream == "tool-stdout" {
+				testItems[req.WorkItemID] = true
+			}
+		}
+	}
+	assert.Positive(t, streams["claude"])
+	assert.Positive(t, streams["tool-stdout"])
+	assert.Positive(t, streams["runner"])
+	assert.Len(t, testItems, 2, "both test steps published their output")
 }

@@ -225,6 +225,8 @@ export interface RunEvent {
   ts: string
   stream: string
   line: string
+  // The step (work item) that published the line; a task run has several.
+  work_item_id?: string
 }
 
 export interface RunEventsPage {
@@ -245,9 +247,28 @@ export interface TaskView {
   base_ref: string
   round: number
   max_corrections: number
+  green_commit?: string
   last_commit?: string
   created_at: string
   updated_at: string
+  executions?: TaskExecution[] | null
+}
+
+// One step (work item) of a task with its latest attempt.
+export interface TaskExecution {
+  work_item_id: string
+  step_id: string
+  kind: string
+  round: number
+  status: string
+  runner_id?: string
+  attempt: number
+  target_commit?: string
+  outcome?: string
+  error_kind?: string
+  message?: string
+  created_at: string
+  ended_at?: string
 }
 
 export interface PlanningConfig {

@@ -41,6 +41,14 @@ type Config struct {
 	// worker does not ask for actions (e.g. a runner not assigned to a
 	// project yet).
 	Ready func() bool
+	// Progress is how much the console tells while an action runs: events
+	// (default), heartbeat or quiet. ProgressInterval is the silence after
+	// which a heartbeat is logged (default 30s).
+	Progress         string
+	ProgressInterval time.Duration
+	// ToolOutputLimit caps the test output published to the transcript per
+	// step, in bytes (default 2 MiB); the local logs keep all of it.
+	ToolOutputLimit int
 }
 
 // DefaultSocketPath is the viewer socket inside a runner workdir.
@@ -64,6 +72,12 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 	}
 	if cfg.ClaudeBin == "" {
 		cfg.ClaudeBin = "claude"
+	}
+	if !ValidProgressMode(cfg.Progress) {
+		cfg.Progress = ProgressEvents
+	}
+	if cfg.ToolOutputLimit <= 0 {
+		cfg.ToolOutputLimit = defaultToolOutputLimit
 	}
 	if cfg.Capabilities == nil {
 		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool}
@@ -135,7 +149,12 @@ func (w *Worker) Run(ctx context.Context) error {
 
 func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	log := w.log.With("work_item_id", action.ID, "attempt", action.Attempt, "task_id", action.TaskID, "idea_id", action.IdeaID, "step", action.StepID)
-	log.Info("action leased", "kind", action.Kind, "lease_expires_at", action.LeaseExpiresAt)
+	progress := newProgress(log, w.cfg.Progress, w.cfg.ProgressInterval, time.Now)
+	progress.Start("kind", action.Kind, "lease_expires_at", action.LeaseExpiresAt)
+	status := "failed"
+	defer func() { progress.Finish(status) }()
+	// Every line of the transcript also goes to the console progress.
+	newSink := func() *eventSink { return newEventSink(w.api, w.cfg.RunnerID, action, log, progress.Observe) }
 	w.hub.UpdateStatus(func(s *Status) {
 		s.TaskID, s.StepID, s.Round, s.MaxCorrections = action.TaskID, action.StepID, action.Round, action.MaxCorrections
 		if action.IdeaID != "" {
@@ -173,7 +192,9 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	)
 	switch {
 	case action.Kind == "tool" && action.Tool != nil && len(action.Tool.Command) > 0:
-		out := w.runTool(execCtx, action)
+		sink := newSink()
+		out := w.runTool(execCtx, action, sink)
+		sink.Close()
 		output = out
 		w.hub.UpdateStatus(func(s *Status) {
 			s.ToolState = out.Outcome
@@ -183,7 +204,7 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			err = context.Canceled
 		}
 	case action.Kind == "agent" && action.Agent != nil:
-		sink := newEventSink(w.api, w.cfg.RunnerID, action)
+		sink := newSink()
 		var out contracts.AgentOutput
 		out, err = w.runAgent(execCtx, action, sink)
 		sink.Close()
@@ -198,14 +219,14 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			w.hub.UpdateStatus(func(s *Status) { s.AgentState = "fallo: " + err.Error() })
 		}
 	case action.Kind == contracts.KindPlan && action.Plan != nil:
-		sink := newEventSink(w.api, w.cfg.RunnerID, action)
+		sink := newSink()
 		var out contracts.PlanOutput
 		out, err = w.runPlan(execCtx, action, sink)
 		sink.Close()
 		output = out
 		w.agentDone(err, "plan "+out.Result.Status)
 	case action.Kind == contracts.KindReview && action.Review != nil:
-		sink := newEventSink(w.api, w.cfg.RunnerID, action)
+		sink := newSink()
 		var out contracts.ReviewOutput
 		out, err = w.runReview(execCtx, action, sink)
 		sink.Close()
@@ -218,10 +239,12 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	select {
 	case <-lost:
 		log.Warn("lease lost; result discarded")
+		status = "lease_lost"
 		w.hub.UpdateStatus(func(s *Status) { s.State = "lease perdido" })
 		return
 	case <-cancelled:
 		log.Info("action cancelled by the server")
+		status = "cancelled"
 		w.publishFailure(action, "cancelled", false, "cancelled by the user", log)
 		w.hub.UpdateStatus(func(s *Status) { s.State = "cancelado"; s.AgentState = "cancelado" })
 		return
@@ -231,12 +254,18 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	var dErr *deliveryError
 	switch {
 	case err == nil:
+		status = "succeeded"
+		if out, ok := output.(contracts.ToolOutput); ok {
+			status = out.Outcome
+		}
 		raw, _ := json.Marshal(output)
 		w.publishResult(action, raw, log)
 	case errors.As(err, &dErr):
+		status = "failed: " + dErr.kind
 		log.Error("action failed", "error_kind", dErr.kind, "error", dErr.msg)
 		w.publishFailure(action, dErr.kind, false, dErr.msg, log)
 	case ctx.Err() != nil:
+		status = "interrupted"
 		// The worker is stopping: the attempt can be retried later.
 		w.publishFailure(action, "cancelled", true, "runner stopped", log)
 	default:

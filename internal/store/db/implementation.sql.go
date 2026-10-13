@@ -214,13 +214,15 @@ func (q *Queries) ListImplementationReports(ctx context.Context, ideaID string) 
 const listRuns = `-- name: ListRuns :many
 SELECT r.id, r.idea_id, r.kind, r.round, r.work_item_id, r.request_key, r.status, r.provider, r.model, r.mode, r.idea_version, r.plan_version, r.prompt_sha256, r.schema_sha256, r.input, r.runner_id, r.attempt, r.session_id, r.mode_used, r.fallback, r.base_commit, r.branch_head, r.cost_usd, r.duration_ms, r.num_turns, r.usage, r.model_usage, r.models_used, r.subagents, r.output, r.error_kind, r.message, r.created_at, r.started_at, r.ended_at, r.task_id, i.title AS idea_title FROM runs r JOIN ideas i ON i.id = r.idea_id
 WHERE ($1::text = '' OR r.kind = $1::text) AND ($2::text = '' OR r.idea_id = $2::text)
+  AND ($3::text = '' OR r.task_id = $3::text)
 ORDER BY r.created_at DESC, r.id DESC
-LIMIT $3
+LIMIT $4
 `
 
 type ListRunsParams struct {
 	Kind    string
 	IdeaID  string
+	TaskID  string
 	MaxRows int32
 }
 
@@ -229,9 +231,14 @@ type ListRunsRow struct {
 	IdeaTitle string
 }
 
-// Runs of every idea, newest first. Empty kind or idea_id match any.
+// Runs of every idea, newest first. Empty kind, idea_id or task_id match any.
 func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]ListRunsRow, error) {
-	rows, err := q.db.Query(ctx, listRuns, arg.Kind, arg.IdeaID, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listRuns,
+		arg.Kind,
+		arg.IdeaID,
+		arg.TaskID,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}

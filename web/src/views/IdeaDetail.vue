@@ -255,7 +255,7 @@ const saveSettings = () => act(async () => {
       </div>
       <div v-if="task" class="row small" style="margin-top: 8px">
         <StatusBadge :status="task.status" />
-        <span class="mono">{{ task.id }}</span>
+        <router-link class="mono" :to="`/tasks/${task.id}`" title="Progreso de la tarea">{{ task.id }}</router-link>
         <span class="mono">{{ task.branch }}</span>
         <span v-if="task.last_commit" class="mono">{{ shortSha(task.last_commit) }}</span>
         <span v-if="task.model">{{ task.model }}</span>

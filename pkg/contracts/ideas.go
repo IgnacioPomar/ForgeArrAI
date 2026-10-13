@@ -290,6 +290,9 @@ type RunEventView struct {
 	Time    time.Time `json:"ts"`
 	Stream  string    `json:"stream"`
 	Line    string    `json:"line"`
+	// WorkItemID is the step (work item) that published the line: a task run
+	// has lines of its implement, test and fix steps.
+	WorkItemID string `json:"work_item_id"`
 }
 
 type RunEventsPage struct {

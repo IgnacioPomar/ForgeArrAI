@@ -8,18 +8,24 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"dor/pkg/contracts"
 )
 
-const defaultToolTimeout = 30 * time.Minute
+const (
+	defaultToolTimeout = 30 * time.Minute
+	// defaultToolOutputLimit caps the test output published per step.
+	defaultToolOutputLimit = 2 << 20
+)
 
 // runTool runs a tool action in the task worktree and normalizes its result.
 // Test failures are results; only problems running the command are
-// execution errors.
-func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction) contracts.ToolOutput {
+// execution errors. The output goes to the tools panel, to the local logs and,
+// up to the configured limit, to the transcript through sink.
+func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) contracts.ToolOutput {
 	spec := action.Tool
 	out := contracts.ToolOutput{Command: spec.Command, TargetCommit: spec.TargetCommit, StartedAt: time.Now(), ExitCode: -1}
 	execErr := func(classification, msg string) contracts.ToolOutput {
@@ -77,12 +83,14 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction) co
 	if spec.Evaluator == contracts.EvaluatorGoTestJSON {
 		transform = goTestDisplay
 	}
-	stdoutW := &lineWriter{hub: w.hub, panel: PanelTools, file: stdoutFile, transform: transform}
-	stderrW := &lineWriter{hub: w.hub, panel: PanelTools, file: stderrFile}
+	publish := toolPublisher(sink, w.cfg.ToolOutputLimit)
+	stdoutW := &lineWriter{hub: w.hub, panel: PanelTools, file: stdoutFile, transform: transform, observe: publish(streamToolStdout)}
+	stderrW := &lineWriter{hub: w.hub, panel: PanelTools, file: stderrFile, observe: publish(streamToolStderr)}
 
 	w.hub.Line(PanelTools, "")
 	w.hub.Line(PanelTools, fmt.Sprintf("━━ %s · ronda %d · commit %s", action.StepID, action.Round, short(head)))
 	w.hub.Line(PanelTools, "$ "+strings.Join(spec.Command, " "))
+	runnerEvent(sink, map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "command": strings.Join(spec.Command, " "), "dir": spec.Dir, "target_commit": head})
 
 	cmd := exec.CommandContext(runCtx, spec.Command[0], spec.Command[1:]...)
 	cmd.Dir = filepath.Join(dir, spec.Dir)
@@ -133,4 +141,31 @@ func short(sha string) string {
 		return sha[:10]
 	}
 	return sha
+}
+
+// toolPublisher returns, per stream, a function that publishes output lines
+// to the transcript until limit bytes were sent between both streams; then
+// it adds one "output truncated" runner line and drops the rest.
+func toolPublisher(sink *eventSink, limit int) func(stream string) func(string) {
+	var (
+		mu        sync.Mutex
+		sent      int
+		truncated bool
+	)
+	return func(stream string) func(string) {
+		return func(line string) {
+			mu.Lock()
+			sent += len(line) + 1
+			over := sent > limit
+			first := over && !truncated
+			truncated = truncated || over
+			mu.Unlock()
+			switch {
+			case first:
+				runnerEvent(sink, map[string]any{"msg": "output truncated", "limit_bytes": limit})
+			case !over:
+				sink.Add(stream, line)
+			}
+		}
+	}
 }

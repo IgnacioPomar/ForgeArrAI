@@ -105,7 +105,7 @@ export const api = {
   unarchiveIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/unarchive`),
   reports: (ideaId: string) => request<ImplementationReport[]>('GET', `/api/v1/ideas/${ideaId}/reports`),
   report: (id: string) => request<ImplementationReport>('GET', `/api/v1/reports/${id}`),
-  runs: (type = '', ideaId = '') => request<RunListItem[]>('GET', `/api/v1/runs${query({ type, idea_id: ideaId })}`),
+  runs: (type = '', ideaId = '', taskId = '') => request<RunListItem[]>('GET', `/api/v1/runs${query({ type, idea_id: ideaId, task_id: taskId })}`),
   idea: (id: string) => request<IdeaView>('GET', `/api/v1/ideas/${id}`),
   createIdea: (req: {
     title: string

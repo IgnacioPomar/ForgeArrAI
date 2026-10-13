@@ -4,7 +4,8 @@ import { api } from '../api'
 import type { RunEvent } from '../types'
 
 const props = defineProps<{ runId: string }>()
-const emit = defineEmits<{ done: [] }>()
+// activity carries the time of the newest line, e.g. for "última actividad".
+const emit = defineEmits<{ done: []; activity: [ts: string] }>()
 
 const events = ref<RunEvent[]>([])
 const done = ref(false)
@@ -21,6 +22,7 @@ async function poll() {
     for (;;) {
       const page = await api.runEvents(props.runId, cursor, 1000)
       events.value.push(...page.events)
+      if (page.events.length) emit('activity', page.events[page.events.length - 1].ts)
       cursor = page.next
       if (page.done) {
         if (!done.value) emit('done')
@@ -56,6 +58,8 @@ function summarize(input: Record<string, unknown> | undefined): string {
 
 function rowsOf(e: RunEvent): Row[] {
   const base = { key: e.id, stream: e.stream, sub: false }
+  // Test output is plain text (or go test -json, shown as its output).
+  if (e.stream === 'tool-stdout' || e.stream === 'tool-stderr') return toolRows(e, base)
   let ev: any
   try {
     ev = JSON.parse(e.line)
@@ -67,7 +71,9 @@ function rowsOf(e: RunEvent): Row[] {
   const push = (kind: string, text: string) => out.push({ ...base, key: e.id * 100 + out.length, kind, sub, text })
   switch (ev.type) {
     case 'runner':
-      push('runner', `▶ ${ev.invocation}${ev.session_id ? ` · sesión ${ev.session_id}` : ''}${ev.resume ? ' · resume' : ''}${ev.model ? ` · ${ev.model}` : ''}`)
+      if (ev.msg) push('runner', `· ${ev.msg}`)
+      else if (ev.command) push('runner', `▶ ${ev.invocation} · $ ${ev.command}`)
+      else push('runner', `▶ ${ev.invocation}${ev.session_id ? ` · sesión ${ev.session_id}` : ''}${ev.resume ? ' · resume' : ''}${ev.model ? ` · ${ev.model}` : ''}`)
       break
     case 'system':
       if (ev.subtype === 'init') push('meta', `sesión ${ev.session_id} · modelo ${ev.model} · permisos ${ev.permissionMode ?? '—'}`)
@@ -105,7 +111,44 @@ function rowsOf(e: RunEvent): Row[] {
   return out
 }
 
-const rows = computed(() => events.value.flatMap(rowsOf).filter((r) => showSubagents.value || !r.sub))
+function toolRows(e: RunEvent, base: Omit<Row, 'kind' | 'text'>): Row[] {
+  const kind = e.stream === 'tool-stderr' ? 'stderr' : 'stdout'
+  let text = e.line
+  if (text.startsWith('{')) {
+    try {
+      const ev = JSON.parse(text)
+      if (typeof ev.Action === 'string') {
+        if (ev.Action !== 'output' && ev.Action !== 'build-output') return []
+        text = String(ev.Output ?? '').replace(/\n$/, '')
+      }
+    } catch {
+      // not JSON: shown as is
+    }
+  }
+  return text.trim() ? [{ ...base, kind, text }] : []
+}
+
+// Task steps have work item ids like T-1234-implement-r0; design runs (plan,
+// review) have one item and get no headers.
+const stepPattern = /-([a-z]+)-r(\d+)$/
+
+function stepHeader(e: RunEvent): string {
+  const m = stepPattern.exec(e.work_item_id ?? '')
+  return m ? `${m[1]} · r${m[2]} · intento ${e.attempt}` : ''
+}
+
+// A header row opens every step (and every new attempt of a step).
+const rows = computed(() => {
+  const out: Row[] = []
+  let last = ''
+  for (const e of events.value) {
+    const header = stepHeader(e)
+    if (header && header !== last) out.push({ key: -e.id, kind: 'step', sub: false, text: header, stream: e.stream })
+    if (header) last = header
+    out.push(...rowsOf(e).filter((r) => showSubagents.value || !r.sub))
+  }
+  return out
+})
 
 watch(() => events.value.length, async () => {
   if (!follow.value) return
@@ -127,7 +170,7 @@ watch(() => events.value.length, async () => {
     <div v-if="error" class="alert bad">{{ error }}</div>
     <div ref="box" class="transcript">
       <template v-if="raw">
-        <div v-for="e in events" :key="e.id" class="raw"><span class="muted">{{ e.stream }}#{{ e.attempt }}.{{ e.seq }}</span> {{ e.line }}</div>
+        <div v-for="e in events" :key="e.id" class="raw"><span class="muted"><template v-if="e.work_item_id">{{ e.work_item_id }} · </template>{{ e.stream }}#{{ e.attempt }}.{{ e.seq }}</span> {{ e.line }}</div>
       </template>
       <template v-else>
         <div v-for="r in rows" :key="r.key" class="line" :class="[r.kind, { sub: r.sub }]">{{ r.text }}</div>
@@ -146,5 +189,9 @@ watch(() => events.value.length, async () => {
 .line.result { font-weight: 600; }
 .line.error { color: var(--bad); }
 .line.text { font-family: system-ui, sans-serif; font-size: 13.5px; }
+.line.step { margin: 12px 0 4px; padding: 4px 8px; border-radius: 4px; background: var(--surface); font-weight: 600; }
+.line.step:first-child { margin-top: 0; }
+.line.stdout { color: var(--text); }
+.line.stderr { color: var(--warn); }
 .raw { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 0; border-bottom: 1px solid var(--border); }
 </style>

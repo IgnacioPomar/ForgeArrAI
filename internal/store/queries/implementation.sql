@@ -1,7 +1,8 @@
 -- name: ListRuns :many
--- Runs of every idea, newest first. Empty kind or idea_id match any.
+-- Runs of every idea, newest first. Empty kind, idea_id or task_id match any.
 SELECT sqlc.embed(r), i.title AS idea_title FROM runs r JOIN ideas i ON i.id = r.idea_id
 WHERE (@kind::text = '' OR r.kind = @kind::text) AND (@idea_id::text = '' OR r.idea_id = @idea_id::text)
+  AND (@task_id::text = '' OR r.task_id = @task_id::text)
 ORDER BY r.created_at DESC, r.id DESC
 LIMIT @max_rows;
 

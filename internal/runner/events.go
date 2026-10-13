@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -16,6 +17,14 @@ const (
 	eventBatchLines    = 200
 	eventBatchBytes    = 2 << 20
 	eventMaxLine       = 4 << 20
+	// eventWarnEvery spaces the warnings about a failing flush.
+	eventWarnEvery = time.Minute
+)
+
+// Streams of the test output in the transcript.
+const (
+	streamToolStdout = "tool-stdout"
+	streamToolStderr = "tool-stderr"
 )
 
 // eventSink publishes the raw transcript of an attempt to the server in
@@ -27,26 +36,34 @@ type eventSink struct {
 	runnerID   string
 	workItemID string
 	attempt    int
+	log        *slog.Logger
+	// tee, when set, also receives every line (e.g. the console progress).
+	tee func(stream, line string)
 
-	mu      sync.Mutex
-	pending []contracts.RunEvent
-	size    int
-	seq     int
-	stopped bool
-	wake    chan struct{}
-	done    chan struct{}
-	cancel  context.CancelFunc
+	mu       sync.Mutex
+	pending  []contracts.RunEvent
+	size     int
+	seq      int
+	stopped  bool
+	lastWarn time.Time
+	wake     chan struct{}
+	done     chan struct{}
+	cancel   context.CancelFunc
 }
 
-func newEventSink(api *client.Runner, runnerID string, action *contracts.RunnerAction) *eventSink {
+func newEventSink(api *client.Runner, runnerID string, action *contracts.RunnerAction, log *slog.Logger, tee func(stream, line string)) *eventSink {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &eventSink{api: api, runnerID: runnerID, workItemID: action.ID, attempt: action.Attempt, wake: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel}
+	s := &eventSink{api: api, runnerID: runnerID, workItemID: action.ID, attempt: action.Attempt, log: log, tee: tee, wake: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel}
 	go s.loop(ctx)
 	return s
 }
 
-// Add queues one line of a stream (claude, codex or runner).
+// Add queues one line of a stream (claude, codex, runner, tool-stdout or
+// tool-stderr).
 func (s *eventSink) Add(stream, line string) {
+	if s.tee != nil {
+		s.tee(stream, line)
+	}
 	if len(line) > eventMaxLine {
 		line = line[:eventMaxLine] + "…[truncated by the runner]"
 	}
@@ -109,9 +126,11 @@ func (s *eventSink) flush(ctx context.Context) error {
 			s.mu.Lock()
 			s.stopped, s.pending = true, nil
 			s.mu.Unlock()
+			s.warnStopped(apiErr)
 			return err
 		}
 		if err != nil {
+			s.warnFailed(ctx, err)
 			return err
 		}
 		s.mu.Lock()
@@ -128,9 +147,43 @@ func (s *eventSink) Close() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for ctx.Err() == nil {
-		if s.flush(ctx) == nil {
+		if s.flush(ctx) == nil || s.isStopped() {
 			return
 		}
 		sleep(ctx, 2*time.Second)
 	}
+}
+
+// warnStopped tells, once per sink, that the transcript of the attempt will
+// not be published.
+func (s *eventSink) warnStopped(apiErr *client.APIError) {
+	if apiErr.Status == http.StatusNotImplemented {
+		s.log.Warn("transcript not published: the server does not store transcripts (is DATABASE_URL set?)", "status", apiErr.Status)
+		return
+	}
+	s.log.Warn("transcript not published: the server rejected it; the rest of the attempt is not sent", "status", apiErr.Status, "code", apiErr.Code, "error", apiErr)
+}
+
+// warnFailed reports a failed flush at most once per eventWarnEvery; the
+// lines stay queued. Flushes cut short by Close are not reported.
+func (s *eventSink) warnFailed(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	s.mu.Lock()
+	now := time.Now()
+	if !s.lastWarn.IsZero() && now.Sub(s.lastWarn) < eventWarnEvery {
+		s.mu.Unlock()
+		return
+	}
+	s.lastWarn = now
+	pending := len(s.pending)
+	s.mu.Unlock()
+	s.log.Warn("transcript flush failed; retrying", "error", err, "pending_lines", pending)
+}
+
+func (s *eventSink) isStopped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopped
 }

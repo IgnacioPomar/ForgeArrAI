@@ -24,6 +24,7 @@ import (
 
 const usage = `usage:
   runner worker --server URL [--id QUEUE_ID] [--instance UUID] [--role NAME] [--require-project=false] [--workdir DIR] [--claude-bin PATH] [--codex-bin PATH] [--token TOKEN]
+                [--progress events|heartbeat|quiet] [--progress-interval 30s] [--tool-output-limit BYTES]
   runner watch [--workdir DIR | --socket PATH]
   runner whoami [--dir DIR] [--json]          identity of this devcontainer, working copy and its runners
   runner instances [--dir DIR] [--json]       instances of the working copy and their locks
@@ -92,7 +93,16 @@ func runWorker(ctx context.Context, args []string) error {
 	codexModels := fs.String("codex-models", "", "models offered through Codex, comma separated (empty: the CLI default)")
 	codexArgs := fs.String("codex-args", "--sandbox read-only", "sandbox arguments for codex exec, space separated")
 	token := fs.String("token", os.Getenv("FORGE_RUNNER_TOKEN"), "bearer token of the runner API (env FORGE_RUNNER_TOKEN)")
+	progress := fs.String("progress", runner.ProgressEvents, "console progress of each action: events (summarized events and heartbeat), heartbeat (only the heartbeat) or quiet (only start and end)")
+	progressInterval := fs.Duration("progress-interval", runner.DefaultProgressInterval, "silence after which the console logs a \"still running\" heartbeat")
+	toolOutputLimit := fs.Int("tool-output-limit", 2<<20, "bytes of test output published to the transcript per step (the local logs keep all of it)")
 	_ = fs.Parse(args)
+	if !runner.ValidProgressMode(*progress) {
+		return fmt.Errorf("invalid --progress %q: use events, heartbeat or quiet", *progress)
+	}
+	if *progressInterval <= 0 {
+		return fmt.Errorf("invalid --progress-interval %s: it must be positive", *progressInterval)
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	*claudeBin = detectCLI(logger, "claude", *claudeBin, "resources/native-binary/claude", "anthropic.claude-code-*", "no planning (plan:claude) and no development runs")
@@ -126,16 +136,19 @@ func runWorker(ctx context.Context, args []string) error {
 	presence.ServerURL = *serverURL
 	presence.RequireProject = *requireProject
 	w := runner.NewWorker(runner.Config{
-		RunnerID:       *runnerID,
-		Workdir:        abs,
-		ClaudeBin:      *claudeBin,
-		ClaudeArgs:     strings.Fields(*claudeArgs),
-		PlanClaudeArgs: strings.Fields(*planClaudeArgs),
-		CodexBin:       *codexBin,
-		CodexArgs:      strings.Fields(*codexArgs),
-		Agents:         agents,
-		SocketPath:     runner.DefaultSocketPath(abs),
-		Ready:          presence.Ready,
+		RunnerID:         *runnerID,
+		Workdir:          abs,
+		ClaudeBin:        *claudeBin,
+		ClaudeArgs:       strings.Fields(*claudeArgs),
+		PlanClaudeArgs:   strings.Fields(*planClaudeArgs),
+		CodexBin:         *codexBin,
+		CodexArgs:        strings.Fields(*codexArgs),
+		Agents:           agents,
+		SocketPath:       runner.DefaultSocketPath(abs),
+		Ready:            presence.Ready,
+		Progress:         *progress,
+		ProgressInterval: *progressInterval,
+		ToolOutputLimit:  *toolOutputLimit,
 	}, api, logger)
 	presence.Activity = w.Activity
 	if err := presence.Register(ctx); err != nil {

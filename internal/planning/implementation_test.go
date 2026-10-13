@@ -117,16 +117,26 @@ func TestImplementationDeliveredIsArchived(t *testing.T) {
 	require.NoError(t, e.svc.AppendEvents(e.ctx, lease.WorkItemID, lease.Attempt, []contracts.RunEvent{
 		{Seq: 1, Time: e.now, Stream: "claude", Line: `{"type":"assistant","message":{"content":[{"type":"text","text":"export GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789"}]}}`},
 		{Seq: 2, Time: e.now, Stream: "claude", Line: `{"type":"result","subtype":"success","result":"Hecho: Sub añadido."}`},
+		// Test output streams are accepted as any other stream.
+		{Seq: 3, Time: e.now, Stream: "tool-stdout", Line: "ok  calc 0.01s"},
+		{Seq: 4, Time: e.now, Stream: "tool-stderr", Line: "warning"},
 	}))
 	page, err := e.svc.RunEvents(e.ctx, run.ID, 0, 1)
 	require.NoError(t, err)
 	require.Len(t, page.Events, 1)
+	assert.Equal(t, lease.WorkItemID, page.Events[0].WorkItemID)
 	assert.NotContains(t, page.Events[0].Line, "ghp_abcdefghijklmnop")
 	assert.Contains(t, page.Events[0].Line, "[REDACTED]")
 	assert.False(t, page.Done)
 	page, err = e.svc.RunEvents(e.ctx, run.ID, page.Next, 1)
 	require.NoError(t, err)
 	require.Len(t, page.Events, 1)
+	page, err = e.svc.RunEvents(e.ctx, run.ID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, page.Events, 4)
+	assert.Equal(t, "tool-stdout", page.Events[2].Stream)
+	assert.Equal(t, "tool-stderr", page.Events[3].Stream)
+	assert.Equal(t, lease.WorkItemID, page.Events[3].WorkItemID)
 
 	e.deliver(lease, map[string]any{"summary": "Sub added", "commit": "abc123def456", "files_changed": []string{"calc.go"},
 		"report_md": "## Resumen\n\nSub añadido.\n\n## Cambios\n\n- calc.go"})
@@ -174,15 +184,22 @@ func TestImplementationDeliveredIsArchived(t *testing.T) {
 	assert.Equal(t, contracts.IdeaDraft, view.Status)
 
 	// The run is listed with the other runs.
-	runs, err := e.svc.ListRuns(e.ctx, contracts.KindImplementation, "", 0)
+	runs, err := e.svc.ListRuns(e.ctx, contracts.KindImplementation, "", "", 0)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	assert.Equal(t, run.ID, runs[0].ID)
 	assert.Equal(t, idea.Title, runs[0].IdeaTitle)
-	all, err := e.svc.ListRuns(e.ctx, "", idea.ID, 0)
+	all, err := e.svc.ListRuns(e.ctx, "", idea.ID, "", 0)
 	require.NoError(t, err)
 	assert.Len(t, all, 2) // the planner round and the implementation
-	_, err = e.svc.ListRuns(e.ctx, "nope", "", 0)
+	byTask, err := e.svc.ListRuns(e.ctx, "", "", task.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, byTask, 1)
+	assert.Equal(t, run.ID, byTask[0].ID)
+	none, err := e.svc.ListRuns(e.ctx, "", "", "T-unknown", 0)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+	_, err = e.svc.ListRuns(e.ctx, "nope", "", "", 0)
 	assert.ErrorIs(t, err, planning.ErrInvalid)
 
 	// A delivered plan is not executed again; the plan loop is closed.

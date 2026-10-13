@@ -717,7 +717,7 @@ func (s *Service) RunEvents(ctx context.Context, runID string, after int64, limi
 	}
 	page := contracts.RunEventsPage{Events: make([]contracts.RunEventView, 0, len(rows)), Next: after}
 	for _, e := range rows {
-		page.Events = append(page.Events, contracts.RunEventView{ID: e.ID, Attempt: int(e.Attempt), Seq: int(e.Seq), Time: e.Ts, Stream: e.Stream, Line: e.Line})
+		page.Events = append(page.Events, contracts.RunEventView{ID: e.ID, Attempt: int(e.Attempt), Seq: int(e.Seq), Time: e.Ts, Stream: e.Stream, Line: e.Line, WorkItemID: e.WorkItemID})
 		page.Next = e.ID
 	}
 	page.Done = len(rows) < limit && r.Status != contracts.RunQueued && r.Status != contracts.RunRunning

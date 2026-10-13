@@ -45,7 +45,7 @@ type PlanningService interface {
 	ArchiveIdea(ctx context.Context, id string, archived bool) (contracts.IdeaView, error)
 	ListReports(ctx context.Context, ideaID string) ([]contracts.ImplementationReportView, error)
 	GetReport(ctx context.Context, id string) (contracts.ImplementationReportView, error)
-	ListRuns(ctx context.Context, kind, ideaID string, limit int) ([]contracts.RunListItem, error)
+	ListRuns(ctx context.Context, kind, ideaID, taskID string, limit int) ([]contracts.RunListItem, error)
 }
 
 const CodeConflict = "conflict"
@@ -270,7 +270,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET /api/v1/runs", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		runs, err := a.deps.Planning.ListRuns(r.Context(), r.URL.Query().Get("type"), r.URL.Query().Get("idea_id"), limit)
+		runs, err := a.deps.Planning.ListRuns(r.Context(), r.URL.Query().Get("type"), r.URL.Query().Get("idea_id"), r.URL.Query().Get("task_id"), limit)
 		if err == nil {
 			writeJSON(w, http.StatusOK, runs)
 		}
