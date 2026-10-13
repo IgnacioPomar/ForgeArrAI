@@ -47,7 +47,7 @@ API: `GET/POST /api/v1/spaces` (filtros `parent_id`, `type`, `status`, `tag`, `t
 
 ## Implementación de un plan aprobado: estado, archivado, informes y ejecuciones
 
-- **Estados**: `POST /api/v1/ideas/{id}/execute` pasa la idea de `APPROVED` (o de `IMPLEMENTATION_FAILED`, para reintentar) a `IMPLEMENTING`. Cuando la tarea entrega (sin tests o con tests en verde) pasa a `DELIVERED` y se archiva (`archived_at`). Si se bloquea, se cancela o el runner deja de enviar latidos más de `--heartbeat-grace` tras caducar su lease, pasa a `IMPLEMENTATION_FAILED` y no se archiva. Las transiciones están centralizadas en `planning.transitionImplementation`.
+- **Estados**: `POST /api/v1/ideas/{id}/execute` pasa la idea de `APPROVED` (o de `IMPLEMENTATION_FAILED`, para reintentar) a `IMPLEMENTING`. Cuando la tarea entrega (sin tests o con tests en verde) pasa a `DELIVERED` y se archiva (`archived_at`). Mientras su tarea espera a una persona (`WAITING_HUMAN`) la idea queda en `PAUSED`, con el motivo, y vuelve a `IMPLEMENTING` al responder. Si se bloquea, se cancela o el runner deja de enviar latidos más de `--heartbeat-grace` tras caducar su lease, pasa a `IMPLEMENTATION_FAILED` y no se archiva. Cancelar el run de una idea en pausa detiene la tarea. Las transiciones están centralizadas en `planning.transitionImplementation`.
 - **Archivado**: `GET /api/v1/ideas` excluye las archivadas salvo con `include_archived=true`; `status=A,B` filtra por estado. `POST /api/v1/ideas/{id}/archive` y `…/unarchive` no cambian el estado. En la web, «Mostrar archivadas» se guarda en `?archived=1`.
 - **Ejecuciones**: cada implementación es un run `kind=implementation` que sigue a su tarea (`task_id`). La transcripción del agente se publica por `/runner/v1/events` (con credenciales enmascaradas). `GET /api/v1/runs?type=…&idea_id=…`, `GET /api/v1/runs/{id}` (con `implementation`: rama, commit, error e informe) y `GET /api/v1/runs/{id}/transcript?cursor=…`.
 - **Informes**: uno por run, también si falla. El implementador escribe `report_md` en su handoff; si no lo hace, la plataforma lo genera a partir del handoff y de la transcripción. `GET /api/v1/ideas/{id}/reports` (el más reciente primero) y `GET /api/v1/reports/{id}`.
@@ -60,7 +60,7 @@ POST /api/v1/tasks
   → tests sobre el commit entregado
       ├─ tests_passed   → [integrate] → TESTS_GREEN (pendiente de revisión humana)
       ├─ tests_failed   → fix (claude --resume, misma sesión) → tests …
-      │                   hasta max_corrections → BLOCKED_CORRECTION_LIMIT
+      │                   hasta max_corrections → WAITING_HUMAN (límite)
       └─ execution_error → BLOCKED_EXECUTION_ERROR
   (sin test_command: implement → [integrate] → DELIVERED)
 
@@ -77,6 +77,21 @@ Una entrega del agente solo es válida si se cumplen tres condiciones:
 - el handoff JSON, escrito en `$FORGE_HANDOFF_PATH`, nombra ese commit.
 
 Las correcciones van al runner que tiene la sesión.
+
+### Pausas: `WAITING_HUMAN`
+
+La tarea se pausa, sin encolar nada (el runner sigue con otras tareas), cuando el agente escribe un handoff `"outcome": "needs_human"` con `questions` o `redesign_request`, cuando el flujo llega a un paso `human` o cuando se agota un tope de correcciones o intentos. `pause` describe el motivo (`questions`, `redesign`, `limit`, `gate`) y `pause_history` guarda las anteriores con su respuesta.
+
+```sh
+curl -X POST localhost:$SERVER_API_PORT/api/v1/tasks/<id>/respond -H 'Content-Type: application/json' \
+  -d '{"answers": ["Postgres", "8080"]}'      # preguntas: una respuesta por pregunta
+# {"decision": "reject", "note": "…"}  rediseño: seguir con el plan
+# {"decision": "approve"}              paso human: continuar
+# {"decision": "retry"}                tope: nuevo presupuesto y se envía la corrección pendiente
+# {"decision": "stop"}                 cualquiera: la tarea termina bloqueada
+```
+
+Las respuestas y el rechazo de un rediseño reanudan la misma sesión del agente en el runner que la tiene, en el commit donde se detuvo. `409` si la tarea no está esperando.
 
 ### Demo
 

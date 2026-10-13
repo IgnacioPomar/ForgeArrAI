@@ -23,6 +23,8 @@ type Tasks interface {
 	Get(ctx context.Context, id string) (contracts.TaskView, error)
 	// TaskOfItem returns the task that owns a work item, or "".
 	TaskOfItem(workItemID string) string
+	// Respond applies the response of a person to a task waiting for one.
+	Respond(ctx context.Context, id string, resp contracts.TaskHumanResponse) (contracts.TaskView, error)
 }
 
 // SetTasks enables Execute. Call it before serving.
@@ -57,6 +59,8 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 			switch idea.Status {
 			case contracts.IdeaImplementing:
 				return conflictf("the plan is already being executed (task %s)", idea.ExecutionTaskID)
+			case contracts.IdeaPaused:
+				return conflictf("the execution of the plan waits for a person (task %s)", idea.ExecutionTaskID)
 			case contracts.IdeaDelivered:
 				return conflictf("the plan was already delivered (task %s)", idea.ExecutionTaskID)
 			}

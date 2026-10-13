@@ -31,9 +31,9 @@ const unitCost = computed(() => {
   return costs
 })
 const unitStatus: Record<string, string> = {
-  pending: 'pendiente', implementing: 'implementando', testing: 'tests', correcting: 'corrigiendo', done: 'hecha', failed: 'fallida',
+  pending: 'pendiente', implementing: 'implementando', testing: 'tests', correcting: 'corrigiendo', waiting: 'en pausa', done: 'hecha', failed: 'fallida',
 }
-const unitClass: Record<string, string> = { done: 'ok', failed: 'bad', implementing: 'accent', testing: 'accent', correcting: 'warn' }
+const unitClass: Record<string, string> = { done: 'ok', failed: 'bad', implementing: 'accent', testing: 'accent', correcting: 'warn', waiting: 'warn' }
 const done = computed(() => units.value.filter((u) => u.status === 'done').length)
 </script>
 

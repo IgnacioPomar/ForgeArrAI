@@ -10,6 +10,7 @@ export type IdeaStatus =
   | 'APPROVED'
   | 'CANCELLED'
   | 'IMPLEMENTING'
+  | 'PAUSED'
   | 'DELIVERED'
   | 'IMPLEMENTATION_FAILED'
 
@@ -308,12 +309,44 @@ export interface TaskView {
   // Units of development, when the task has them, and the current one.
   units?: TaskUnit[] | null
   current_unit?: number
+  // Set while the task is WAITING_HUMAN; earlier pauses with their responses.
+  pause?: TaskPause
+  pause_history?: TaskPause[] | null
   created_at: string
   updated_at: string
   executions?: TaskExecution[] | null
 }
 
-export type UnitStatus = 'pending' | 'implementing' | 'testing' | 'correcting' | 'done' | 'failed'
+export type PauseReason = 'questions' | 'redesign' | 'limit' | 'gate'
+export type PauseDecision = 'approve' | 'reject' | 'retry' | 'stop'
+
+// Why a task waits for a person (pkg/contracts/tasks.go TaskPause).
+export interface TaskPause {
+  reason: PauseReason
+  stage: string
+  step_id: string
+  unit?: string
+  message: string
+  questions?: string[]
+  redesign_request?: { reason: string; proposal: string }
+  commit?: string
+  feedback_to?: string
+  tested_commit?: string
+  diagnostics?: string
+  findings?: string
+  created_at: string
+  response?: TaskHumanResponse
+  responded_at?: string
+}
+
+// Answers (one per question) or a decision; stop is valid on any pause.
+export interface TaskHumanResponse {
+  answers?: string[]
+  decision?: PauseDecision
+  note?: string
+}
+
+export type UnitStatus = 'pending' | 'implementing' | 'testing' | 'correcting' | 'waiting' | 'done' | 'failed'
 
 export interface TaskUnit {
   id: string

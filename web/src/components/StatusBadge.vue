@@ -5,10 +5,10 @@ import { ideaStatusLabel, runStatusLabel } from '../format'
 const props = defineProps<{ status: string; kind?: 'idea' | 'run' }>()
 const tone: Record<string, string> = {
   PLAN_READY: 'ok', APPROVED: 'ok', succeeded: 'ok',
-  AWAITING_ANSWERS: 'warn', ROUND_LIMIT: 'warn', cancelled: 'warn', CANCELLED: 'warn',
+  AWAITING_ANSWERS: 'warn', ROUND_LIMIT: 'warn', PAUSED: 'warn', WAITING_HUMAN: 'warn', cancelled: 'warn', CANCELLED: 'warn',
   FAILED: 'bad', failed: 'bad', IMPLEMENTATION_FAILED: 'bad',
   DELIVERED: 'ok', TESTS_GREEN: 'ok',
-  BLOCKED_CORRECTION_LIMIT: 'bad', BLOCKED_EXECUTION_ERROR: 'bad', BLOCKED_FAILURE: 'bad',
+  BLOCKED_CORRECTION_LIMIT: 'bad', BLOCKED_EXECUTION_ERROR: 'bad', BLOCKED_FAILURE: 'bad', BLOCKED_HUMAN_STEP: 'bad',
   IMPLEMENTING: 'accent', TESTING: 'accent', CORRECTING: 'accent', INTEGRATING: 'accent',
   PLANNING: 'accent', running: 'accent', queued: 'accent',
 }

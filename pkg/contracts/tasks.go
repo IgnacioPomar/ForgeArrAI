@@ -73,10 +73,66 @@ const (
 	TaskBlockedCorrectionLimit = "BLOCKED_CORRECTION_LIMIT"
 	TaskBlockedExecutionError  = "BLOCKED_EXECUTION_ERROR"
 	TaskBlockedFailure         = "BLOCKED_FAILURE"
-	// TaskBlockedHumanStep stops at a human step of the flow; pausing and
-	// resuming it is not available yet.
+	// TaskWaitingHuman is a task paused until a person answers (see
+	// TaskView.Pause): an agent asked questions or a redesign, the flow
+	// reached a human step, or a correction limit ran out. Nothing of the
+	// task is queued meanwhile.
+	TaskWaitingHuman = "WAITING_HUMAN"
+	// TaskBlockedHumanStep ends a task that a person stopped at a pause.
 	TaskBlockedHumanStep = "BLOCKED_HUMAN_STEP"
 )
+
+// Reasons of a pause (TaskPause.Reason).
+const (
+	PauseQuestions = "questions" // the agent asked questions
+	PauseRedesign  = "redesign"  // the agent requested a redesign of the plan
+	PauseLimit     = "limit"     // a correction or attempt limit ran out
+	PauseGate      = "gate"      // a human step of the flow
+)
+
+// Decisions of a person on a pause (TaskHumanResponse.Decision). Questions
+// are answered with Answers and no decision.
+const (
+	DecisionApprove = "approve" // gate: the step passes
+	DecisionReject  = "reject"  // redesign: go on with the plan as it is
+	DecisionRetry   = "retry"   // limit: grant the step a new budget
+	DecisionStop    = "stop"    // any pause: end the task as blocked
+)
+
+// TaskPause is why a task waits for a person and what it waits on. StepID is
+// the step that paused (the agent that asked, the human step, the step out
+// of corrections), in Stage and, in the unit stage, in Unit. Commit is where
+// the agent that asked stopped. For a limit on a feedback edge, FeedbackTo,
+// TestedCommit, Diagnostics and Findings are the correction that was not
+// sent: a retry sends it.
+type TaskPause struct {
+	Reason       string           `json:"reason"`
+	Stage        string           `json:"stage"`
+	StepID       string           `json:"step_id"`
+	Unit         string           `json:"unit,omitempty"`
+	Message      string           `json:"message"`
+	Questions    []string         `json:"questions,omitempty"`
+	Redesign     *RedesignRequest `json:"redesign_request,omitempty"`
+	Commit       string           `json:"commit,omitempty"`
+	FeedbackTo   string           `json:"feedback_to,omitempty"`
+	TestedCommit string           `json:"tested_commit,omitempty"`
+	Diagnostics  string           `json:"diagnostics,omitempty"`
+	Findings     string           `json:"findings,omitempty"`
+	CreatedAt    time.Time        `json:"created_at"`
+	// Response is what the person decided, once they did.
+	Response    *TaskHumanResponse `json:"response,omitempty"`
+	RespondedAt *time.Time         `json:"responded_at,omitempty"`
+}
+
+// TaskHumanResponse resumes a task waiting for a person: Answers (one per
+// question, in order) for questions, or a Decision for the other reasons
+// (stop is valid on any pause). Note is passed on to the agent, or kept as
+// the reason of a stop.
+type TaskHumanResponse struct {
+	Answers  []string `json:"answers,omitempty"`
+	Decision string   `json:"decision,omitempty"`
+	Note     string   `json:"note,omitempty"`
+}
 
 type TaskView struct {
 	ID             string          `json:"id"`
@@ -102,10 +158,14 @@ type TaskView struct {
 	Units       []TaskUnitView `json:"units,omitempty"`
 	CurrentUnit int            `json:"current_unit"`
 	// Flow is the progress of the flow the task runs.
-	Flow       *TaskFlowView   `json:"flow,omitempty"`
-	CreatedAt  time.Time       `json:"created_at"`
-	UpdatedAt  time.Time       `json:"updated_at"`
-	Executions []ExecutionView `json:"executions"`
+	Flow *TaskFlowView `json:"flow,omitempty"`
+	// Pause is set while the task is WAITING_HUMAN; PauseHistory keeps the
+	// earlier pauses with their responses, oldest first.
+	Pause        *TaskPause      `json:"pause,omitempty"`
+	PauseHistory []TaskPause     `json:"pause_history,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+	Executions   []ExecutionView `json:"executions"`
 }
 
 // ExecutionView is one work item of a task with its latest attempt. Earlier
@@ -125,7 +185,8 @@ type ExecutionView struct {
 	ErrorKind    string          `json:"error_kind,omitempty"`
 	Message      string          `json:"message,omitempty"`
 	// FeedbackFrom is the step whose failure or findings this agent
-	// execution corrects, in the same session.
+	// execution corrects, in the same session; "human" when it resumes the
+	// session with the response of a person to a pause.
 	FeedbackFrom string `json:"feedback_from,omitempty"`
 	// PromptRef and PromptSha256 identify the prompt template the agent
 	// received (empty: the built-in prompt of the runner).
@@ -182,6 +243,7 @@ const (
 	UnitImplementing = "implementing"
 	UnitTesting      = "testing"
 	UnitCorrecting   = "correcting"
+	UnitWaiting      = "waiting" // the task waits for a person on this unit
 	UnitDone         = "done"
 	UnitFailed       = "failed"
 )

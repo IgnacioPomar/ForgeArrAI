@@ -1,0 +1,222 @@
+package circuit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"dor/internal/workflow"
+	"dor/pkg/contracts"
+)
+
+// ErrConflict is a response to a task that is not waiting for a person.
+var ErrConflict = errors.New("circuit: conflict")
+
+// feedbackFromHuman marks the agent execution that resumes a session with the
+// response of a person.
+const feedbackFromHuman = "human"
+
+// pause stops the task until a person responds: nothing of it is queued
+// meanwhile, so the runners go on with other tasks. The step that paused
+// keeps its status (running for an agent that asked or a human step, failed
+// for a limit).
+func (t *task) pause(p contracts.TaskPause) {
+	p.Stage = t.view.Flow.Stage
+	if u := t.unit(); u != nil {
+		p.Unit = u.ID
+	}
+	p.CreatedAt = t.view.UpdatedAt // the time of the transition
+	t.view.Status = contracts.TaskWaitingHuman
+	t.view.BlockedReason = unitPrefix(t) + p.Message
+	t.view.Pause = &p
+	if u := t.unit(); u != nil {
+		u.Status = contracts.UnitWaiting
+	}
+}
+
+// askHuman pauses the task on the questions or the redesign request of an
+// agent step. Commit is where the agent stopped: its session resumes there.
+func (t *task) askHuman(step workflow.Step, out contracts.AgentOutput) {
+	p := contracts.TaskPause{Reason: contracts.PauseQuestions, StepID: step.ID, Commit: out.Commit}
+	n := out.NeedsHuman
+	if n != nil && n.Redesign != nil {
+		p.Reason, p.Redesign = contracts.PauseRedesign, n.Redesign
+		p.Message = fmt.Sprintf("%s requests a redesign: %s", step.ID, n.Redesign.Reason)
+	} else {
+		if n != nil {
+			p.Questions = n.Questions
+		}
+		p.Message = fmt.Sprintf("%s asks %d question(s)", step.ID, len(p.Questions))
+	}
+	t.pause(p)
+}
+
+// Respond applies the response of a person to a task waiting for one:
+// answers to questions or the rejection of a redesign resume the session of
+// the agent that asked (on the runner that holds it), an approval passes a
+// human step, a retry gives the step out of corrections a new budget, and a
+// stop ends the task as blocked.
+func (c *Circuit) Respond(ctx context.Context, id string, resp contracts.TaskHumanResponse) (contracts.TaskView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[id]
+	if !ok {
+		return contracts.TaskView{}, ErrNotFound
+	}
+	if t.view.Status != contracts.TaskWaitingHuman || t.view.Pause == nil {
+		return contracts.TaskView{}, fmt.Errorf("%w: task %s is not waiting for a person (%s)", ErrConflict, id, t.view.Status)
+	}
+	p := *t.view.Pause
+	if err := checkResponse(p, &resp); err != nil {
+		return contracts.TaskView{}, err
+	}
+	step, ok := t.flow.stepOK(p.StepID)
+	if !ok {
+		return contracts.TaskView{}, fmt.Errorf("%w: step %q is not in the flow of the task", ErrConflict, p.StepID)
+	}
+	now := c.clock()
+	t.view.UpdatedAt = now
+	p.Response, p.RespondedAt = &resp, &now
+	t.view.PauseHistory = append(t.view.PauseHistory, p)
+	t.view.Pause, t.view.BlockedReason = nil, ""
+	err := c.resume(ctx, t, step, p, resp)
+	if serr := c.save(ctx, t); err == nil {
+		err = serr
+	}
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	return c.viewLocked(ctx, t), nil
+}
+
+// stepOK finds a step of the flow; false also without a flow.
+func (f *flowRun) stepOK(id string) (workflow.Step, bool) {
+	if f == nil {
+		return workflow.Step{}, false
+	}
+	return f.step(id)
+}
+
+// checkResponse validates a response against the pause and normalizes its
+// decision.
+func checkResponse(p contracts.TaskPause, resp *contracts.TaskHumanResponse) error {
+	invalid := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+	}
+	resp.Decision = strings.ToLower(strings.TrimSpace(resp.Decision))
+	resp.Note = strings.TrimSpace(resp.Note)
+	if resp.Decision != "" && len(resp.Answers) > 0 {
+		return invalid("answers and a decision are exclusive")
+	}
+	if resp.Decision == contracts.DecisionStop {
+		return nil
+	}
+	valid := map[string]string{contracts.PauseRedesign: contracts.DecisionReject, contracts.PauseGate: contracts.DecisionApprove, contracts.PauseLimit: contracts.DecisionRetry}
+	if p.Reason != contracts.PauseQuestions {
+		if resp.Decision != valid[p.Reason] {
+			return invalid("a %s pause takes the decision %q or %q", p.Reason, valid[p.Reason], contracts.DecisionStop)
+		}
+		return nil
+	}
+	if resp.Decision != "" {
+		return invalid("questions take answers, or the decision %q", contracts.DecisionStop)
+	}
+	if len(resp.Answers) != len(p.Questions) {
+		return invalid("%d answers for %d questions", len(resp.Answers), len(p.Questions))
+	}
+	for i, a := range resp.Answers {
+		if strings.TrimSpace(a) == "" {
+			return invalid("answer %d is empty", i+1)
+		}
+	}
+	if len(p.Questions) == 0 && resp.Note == "" {
+		return invalid("the agent asked no explicit question: write a note")
+	}
+	return nil
+}
+
+// resume applies a valid response to the task paused at step.
+func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p contracts.TaskPause, resp contracts.TaskHumanResponse) error {
+	st := t.flowStep(step.ID)
+	if resp.Decision == contracts.DecisionStop {
+		st.Status = string(workflow.StepFailed)
+		t.view.Status = contracts.TaskBlockedHumanStep
+		if p.Reason == contracts.PauseLimit {
+			t.view.Status = contracts.TaskBlockedCorrectionLimit
+		}
+		t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("stopped by a person at %s (%s)", step.ID, p.Message)
+		if resp.Note != "" {
+			t.view.BlockedReason += ": " + resp.Note
+		}
+		t.failUnit()
+		return nil
+	}
+	switch p.Reason {
+	case contracts.PauseQuestions, contracts.PauseRedesign:
+		fb := feedback{from: feedbackFromHuman, testedCommit: p.Commit}
+		if p.Reason == contracts.PauseQuestions {
+			fb.answers = answersText(p.Questions, resp)
+		} else {
+			fb.decision = rejectionText(p.Redesign, resp.Note)
+		}
+		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
+		t.view.Status = contracts.TaskImplementing
+		if u := t.unit(); u != nil {
+			u.Status = contracts.UnitImplementing
+		}
+		return c.enqueueAgent(ctx, t, step, &fb)
+	case contracts.PauseGate:
+		st.Status = string(workflow.StepDone)
+		return c.advance(ctx, t)
+	case contracts.PauseLimit:
+		if p.FeedbackTo != "" {
+			// A new budget of corrections for the unit (or the final
+			// stage), and the correction that was not sent.
+			for i := range t.view.Flow.Steps {
+				if s := &t.view.Flow.Steps[i]; s.Stage == t.view.Flow.Stage {
+					s.Feedbacks = 0
+				}
+			}
+			return c.sendFeedback(ctx, t, step, p.FeedbackTo, maxFeedbacks(step), feedback{
+				testedCommit: p.TestedCommit, diagnostics: p.Diagnostics, findings: p.Findings,
+			})
+		}
+		// A step out of attempts runs again with all of them.
+		st.Status, st.Runs = string(workflow.StepPending), 0
+		return c.advance(ctx, t)
+	}
+	return fmt.Errorf("circuit: unknown pause reason %q", p.Reason)
+}
+
+// answersText renders the answers of a person for the agent that asked.
+func answersText(questions []string, resp contracts.TaskHumanResponse) string {
+	var b strings.Builder
+	if len(questions) > 0 {
+		b.WriteString("The person answered your questions:\n\n")
+		for i, q := range questions {
+			fmt.Fprintf(&b, "%d. %s\n   Answer: %s\n", i+1, strings.TrimSpace(q), strings.TrimSpace(resp.Answers[i]))
+		}
+	}
+	if resp.Note != "" {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("Note from the person: " + resp.Note + "\n")
+	}
+	return b.String()
+}
+
+// rejectionText renders the rejection of a redesign request.
+func rejectionText(r *contracts.RedesignRequest, note string) string {
+	var b strings.Builder
+	b.WriteString("The person rejected your redesign request")
+	if r != nil && r.Reason != "" {
+		fmt.Fprintf(&b, " (%s)", strings.TrimSpace(r.Reason))
+	}
+	b.WriteString(". Go on with the plan as it is written.\n")
+	if note != "" {
+		b.WriteString("Note from the person: " + note + "\n")
+	}
+	return b.String()
+}

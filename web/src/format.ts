@@ -50,6 +50,9 @@ export const ideaStatusLabel: Record<string, string> = {
   APPROVED: 'Aprobado',
   CANCELLED: 'Cancelada',
   IMPLEMENTING: 'Implementando',
+  PAUSED: 'En pausa',
+  WAITING_HUMAN: 'Esperando a una persona',
+  BLOCKED_HUMAN_STEP: 'Detenida por una persona',
   TESTING: 'Probando',
   CORRECTING: 'Corrigiendo',
   INTEGRATING: 'Integrando',
@@ -64,7 +67,7 @@ export const ideaStatusLabel: Record<string, string> = {
 // Statuses offered in the status filter of the idea list.
 export const ideaStatusFilter = [
   'DRAFT', 'PLANNING', 'AWAITING_ANSWERS', 'PLAN_READY', 'ROUND_LIMIT', 'FAILED', 'APPROVED',
-  'IMPLEMENTING', 'DELIVERED', 'IMPLEMENTATION_FAILED', 'CANCELLED',
+  'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'IMPLEMENTATION_FAILED', 'CANCELLED',
 ]
 
 export const runKindLabel: Record<string, string> = {

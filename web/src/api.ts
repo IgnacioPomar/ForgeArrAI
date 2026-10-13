@@ -22,6 +22,7 @@ import type {
   SpaceView,
   TagView,
   Triage,
+  TaskHumanResponse,
   TaskView,
 } from './types'
 
@@ -136,6 +137,7 @@ export const api = {
   approve: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/approve`, { plan_version }),
   execute: (id: string, model: string) => request<TaskView>('POST', `/api/v1/ideas/${id}/execute`, { model }),
   task: (id: string) => request<TaskView>('GET', `/api/v1/tasks/${id}`),
+  respondTask: (id: string, resp: TaskHumanResponse) => request<TaskView>('POST', `/api/v1/tasks/${id}/respond`, resp),
   startReview: (id: string, key: string, plan_version: number, model?: string) =>
     request<RunSummary>('POST', `/api/v1/ideas/${id}/reviews`, { plan_version, model }, idem(key)),
   triage: (findingId: string, decision: Exclude<Triage, 'pending'>, note?: string) =>

@@ -240,9 +240,13 @@ func TestFlowFeedbackLimitBlocks(t *testing.T) {
 		step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return tested(contracts.OutcomeTestsFailed, commit) })
 	}
 	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskBlockedCorrectionLimit, got.Status)
+	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
 	assert.Equal(t, "unit 1/2 (Add Sub): unit_tests still failing after 2 corrections; human intervention required", got.BlockedReason)
-	assert.Equal(t, contracts.UnitFailed, got.Units[0].Status)
+	assert.Equal(t, contracts.UnitWaiting, got.Units[0].Status)
+	require.NotNil(t, got.Pause)
+	assert.Equal(t, contracts.TaskPause{Reason: contracts.PauseLimit, Stage: "unit", StepID: "unit_tests", Unit: "sub", Message: "unit_tests still failing after 2 corrections; human intervention required",
+		FeedbackTo: "implement", TestedCommit: "c3", Diagnostics: got.Pause.Diagnostics, CreatedAt: got.Pause.CreatedAt}, *got.Pause)
+	assert.Contains(t, got.Pause.Diagnostics, "Exit code: 1")
 	assert.Equal(t, 2, got.Flow.Steps[2].Feedbacks)
 	_, err = q.Claim(ctx, "r1")
 	assert.ErrorIs(t, err, work.ErrNoWork)
@@ -276,20 +280,20 @@ func TestFlowRetriesAndOptionalSteps(t *testing.T) {
 	complete(t, c, q, lease, tested(contracts.OutcomeTestsFailed, "c1"))
 
 	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskBlockedCorrectionLimit, got.Status)
+	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
 	assert.Equal(t, "flaky failed after 2 attempts; human intervention required", got.BlockedReason)
 	assert.Equal(t, "FAILED", flowStatus(t, got)["lint"])
 }
 
 // A step whose condition cannot be evaluated (the risk of the task is
-// unknown) blocks the task unless it is optional; a human step blocks it.
+// unknown) blocks the task unless it is optional; a human step pauses it.
 func TestFlowUnevaluableConditionAndHumanStep(t *testing.T) {
 	for _, tc := range []struct {
 		name, unit, status string
 	}{
 		{"optional is skipped", `{"id": "mut", "kind": "tool", "tool": "t", "after": ["implement"], "when": "risk:high", "optional": true}`, contracts.TaskDelivered},
 		{"required blocks", `{"id": "mut", "kind": "tool", "tool": "t", "after": ["implement"], "when": "risk:high"}`, contracts.TaskBlockedExecutionError},
-		{"human gate", `{"id": "mut", "kind": "human", "after": ["implement"]}`, contracts.TaskBlockedHumanStep},
+		{"human gate", `{"id": "mut", "kind": "human", "after": ["implement"]}`, contracts.TaskWaitingHuman},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			def := `{"schema_version": 2, "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1"}, ` + tc.unit + `],
@@ -410,13 +414,13 @@ func TestFlowGlobalCorrectionLimit(t *testing.T) {
 		step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return tested(contracts.OutcomeTestsFailed, commit) })
 	}
 	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskBlockedCorrectionLimit, got.Status)
+	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
 	assert.Equal(t, 1, got.Round)
 }
 
 // The runner learns from the action what the step is: the base of the unit for
 // a tool that commits (it squashes into the unit) and the findings output of an
-// adversary; an agent that asks a person stops the task on a human step.
+// adversary; an agent that asks a person pauses the task.
 func TestFlowActionsCarryWhatTheRunnerNeeds(t *testing.T) {
 	def := `{"schema_version": 2, "unit": [
 	  {"id": "implement", "kind": "agent", "prompt": "implementer@1"},
@@ -452,7 +456,7 @@ func TestFlowActionsCarryWhatTheRunnerNeeds(t *testing.T) {
 	})
 	assert.Equal(t, "findings", action.Agent.Output)
 	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskBlockedHumanStep, got.Status)
-	assert.Contains(t, got.BlockedReason, "adversary needs a human")
-	assert.Equal(t, "FAILED", flowStatus(t, got)["adversary"])
+	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	assert.Contains(t, got.BlockedReason, "adversary asks 1 question(s)")
+	assert.Equal(t, "RUNNING", flowStatus(t, got)["adversary"], "the session waits for the answer")
 }

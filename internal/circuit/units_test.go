@@ -140,7 +140,7 @@ func TestUnitsRunInSeriesWithTheirModel(t *testing.T) {
 	assert.Equal(t, "", got.Executions[len(got.Executions)-1].Unit, "integrate belongs to no unit")
 }
 
-// The correction limit applies to each unit; a failing unit blocks the task
+// The correction limit applies to each unit; a failing unit pauses the task
 // and keeps the earlier ones done.
 func TestUnitCorrectionLimitIsPerUnit(t *testing.T) {
 	c, q := setup(t)
@@ -162,10 +162,10 @@ func TestUnitCorrectionLimitIsPerUnit(t *testing.T) {
 	step("c2b", contracts.OutcomeTestsFailed)
 
 	got, _ = c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskBlockedCorrectionLimit, got.Status)
+	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
 	assert.Contains(t, got.BlockedReason, "unit 2/3 (Add the CLI)")
 	assert.Equal(t, contracts.UnitDone, got.Units[0].Status)
-	assert.Equal(t, contracts.UnitFailed, got.Units[1].Status)
+	assert.Equal(t, contracts.UnitWaiting, got.Units[1].Status)
 	assert.Equal(t, contracts.UnitPending, got.Units[2].Status)
 }
 

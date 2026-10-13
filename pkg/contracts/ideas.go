@@ -19,6 +19,7 @@ const (
 
 	// Implementation of the approved plan (see the state machine in planning).
 	IdeaImplementing         = "IMPLEMENTING"
+	IdeaPaused               = "PAUSED"    // its task waits for a person (TaskView.Pause)
 	IdeaDelivered            = "DELIVERED" // delivered on a branch; archived automatically
 	IdeaImplementationFailed = "IMPLEMENTATION_FAILED"
 )

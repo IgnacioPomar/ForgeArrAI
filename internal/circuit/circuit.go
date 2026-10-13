@@ -332,7 +332,8 @@ func (c *Circuit) workspace(t *task) *contracts.Workspace {
 }
 
 // enqueueAgent queues an agent step. With fb it resumes the session of the
-// step with the feedback of a failing tool or the findings of an adversary.
+// step with the feedback of a failing tool, the findings of an adversary or
+// the response of a person.
 func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step, fb *feedback) error {
 	agentType := step.AgentType
 	if agentType == "" {
@@ -362,6 +363,7 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 		spec.PreviousHandoff = t.view.LastHandoff
 		spec.TestedCommit = fb.testedCommit
 		spec.Diagnostics = fb.diagnostics
+		spec.HumanReply = fb.reply()
 		input = fb.testedCommit
 		affinity = t.view.OwnerRunner // the session lives on this runner
 		extra.feedbackFrom = fb.from
@@ -522,6 +524,11 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 		view.Executions = append(view.Executions, ev)
 	}
 	view.Units = slices.Clone(t.view.Units)
+	if t.view.Pause != nil {
+		p := *t.view.Pause
+		view.Pause = &p
+	}
+	view.PauseHistory = slices.Clone(t.view.PauseHistory)
 	if t.view.Flow != nil {
 		f := *t.view.Flow
 		f.Steps = slices.Clone(f.Steps)

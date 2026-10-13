@@ -165,6 +165,11 @@ type AgentSpec struct {
 	// delivery: "findings" (an adversary: the handoff carries findings and
 	// the agent may deliver without a new commit). Empty: a plain delivery.
 	Output string `json:"output,omitempty"`
+	// HumanReply is set, with Resume, when the session goes on after the
+	// agent stopped with needs_human: the answers or the decision of the
+	// person, rendered by the server. TestedCommit is then where the agent
+	// stopped.
+	HumanReply string `json:"human_reply,omitempty"`
 }
 
 // Tool outcomes. A failed test is a valid tool result, not a runner failure.

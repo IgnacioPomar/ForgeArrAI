@@ -21,6 +21,11 @@ func (t *task) renderPrompt(step workflow.Step, spec *contracts.AgentSpec, fb *f
 	if step.Prompt == "" {
 		return
 	}
+	if fb.reply() != "" {
+		// The runner wraps the response of the person in its own resume
+		// prompt; the "-fix" template is for corrections.
+		return
+	}
 	p, ok := t.flow.prompts[step.Prompt]
 	if fb != nil {
 		p, ok = t.flow.resume[step.Prompt]
@@ -74,6 +79,8 @@ func (t *task) promptVars(spec *contracts.AgentSpec, fb *feedback) map[string]st
 		vars["max_corrections"] = strconv.Itoa(fb.max)
 		vars["diagnostics"] = fb.diagnostics
 		vars["findings"] = fb.findings
+		vars["answers"] = fb.answers
+		vars["decision"] = fb.decision
 		if len(spec.PreviousHandoff) > 0 {
 			vars["previous_handoff"] = "## Your previous handoff\n\n```json\n" + string(spec.PreviousHandoff) + "\n```\n"
 		}

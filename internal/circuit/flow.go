@@ -34,6 +34,18 @@ type feedback struct {
 	testedCommit string
 	diagnostics  string
 	findings     string
+	// answers or decision resume the session of an agent that stopped
+	// with needs_human (from is then "human").
+	answers  string
+	decision string
+}
+
+// reply is the response of a person to the agent, "" for a correction.
+func (fb *feedback) reply() string {
+	if fb == nil {
+		return ""
+	}
+	return fb.answers + fb.decision
 }
 
 // newFlowRun builds the flow of a request: the pinned flow, or the built-in
@@ -405,8 +417,8 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 		t.view.Status = contracts.TaskIntegrating
 		return true, c.enqueueIntegrate(ctx, t, step)
 	case workflow.KindHuman:
-		t.view.Status = contracts.TaskBlockedHumanStep
-		t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("step %s waits for a human", step.ID)
+		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
+		t.pause(contracts.TaskPause{Reason: contracts.PauseGate, StepID: step.ID, Message: fmt.Sprintf("step %s waits for a person", step.ID)})
 		return true, nil
 	}
 	return false, fmt.Errorf("circuit: step %s has unknown kind %q", step.ID, step.Kind)
@@ -416,14 +428,6 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, runnerID string, out contracts.AgentOutput) error {
 	st := t.flowStep(step.ID)
 	t.view.OwnerRunner = runnerID
-	if out.Outcome == contracts.OutcomeNeedsHuman {
-		// Pausing and resuming is not available yet: the task stops here
-		// and the question stays in the execution.
-		st.Status = string(workflow.StepFailed)
-		t.view.Status = contracts.TaskBlockedHumanStep
-		t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("step %s needs a human", step.ID)
-		return nil
-	}
 	if out.SessionID != "" {
 		if t.sharesUnitSession(step) {
 			t.view.SessionID = out.SessionID
@@ -434,6 +438,14 @@ func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, ru
 	u := t.unit()
 	if u != nil && t.sharesUnitSession(step) {
 		u.SessionID = t.view.SessionID
+	}
+	if out.Outcome == contracts.OutcomeNeedsHuman {
+		// The session waits for the person; the step stays running.
+		if u != nil && u.BaseCommit == "" {
+			u.BaseCommit = out.UnitBase
+		}
+		t.askHuman(step, out)
+		return nil
 	}
 	reviewer := step.Output == workflow.OutputFindings
 	if !reviewer || out.Commit != "" && out.Commit != t.view.LastCommit {
@@ -507,16 +519,26 @@ func (c *Circuit) toolDone(ctx context.Context, t *task, step workflow.Step, out
 
 // feedback resumes the session of the agent step to with the failure or
 // findings of from, within the limit of the edge and the global limit of
-// the unit. The steps after to run again on the corrected commit.
+// the unit. The steps after to run again on the corrected commit. Out of
+// corrections, the task waits for a person with the correction it did not
+// send.
 func (c *Circuit) feedback(ctx context.Context, t *task, from workflow.Step, to string, limit int, fb feedback) error {
 	st := t.flowStep(from.ID)
 	st.Status = string(workflow.StepFailed)
 	if st.Feedbacks >= limit || t.stageFeedbacks() >= t.view.MaxCorrections {
-		t.view.Status = contracts.TaskBlockedCorrectionLimit
-		t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("%s still failing after %d corrections; human intervention required", from.ID, t.view.Round)
-		t.failUnit()
+		t.pause(contracts.TaskPause{
+			Reason: contracts.PauseLimit, StepID: from.ID,
+			Message:    fmt.Sprintf("%s still failing after %d corrections; human intervention required", from.ID, t.view.Round),
+			FeedbackTo: to, TestedCommit: fb.testedCommit, Diagnostics: fb.diagnostics, Findings: fb.findings,
+		})
 		return nil
 	}
+	return c.sendFeedback(ctx, t, from, to, limit, fb)
+}
+
+// sendFeedback resumes the session of to with fb, without checking limits.
+func (c *Circuit) sendFeedback(ctx context.Context, t *task, from workflow.Step, to string, limit int, fb feedback) error {
+	st := t.flowStep(from.ID)
 	target, ok := t.flow.step(to)
 	if !ok || target.Kind != workflow.KindAgent {
 		return fmt.Errorf("circuit: step %s feeds back to %q, which is not an agent", from.ID, to)
@@ -572,19 +594,18 @@ func (t *task) dependents(id string) []string {
 	return out
 }
 
-// blockStep stops the task on a failed step that cannot run again.
+// blockStep pauses the task on a failed step that cannot run again, until a
+// person retries or stops it. A command-only task just fails.
 func (t *task) blockStep(step workflow.Step, why workflow.BlockReason) {
 	if t.req.Spec == "" {
-		t.view.Status = TaskTestsFailed // a command-only task
+		t.view.Status = TaskTestsFailed
 		return
 	}
 	msg := fmt.Sprintf("%s failed and has no feedback nor retries; human intervention required", step.ID)
 	if why == workflow.BlockAttemptLimit {
 		msg = fmt.Sprintf("%s failed after %d attempts; human intervention required", step.ID, t.flowStep(step.ID).Runs)
 	}
-	t.view.Status = contracts.TaskBlockedCorrectionLimit
-	t.view.BlockedReason = unitPrefix(t) + msg
-	t.failUnit()
+	t.pause(contracts.TaskPause{Reason: contracts.PauseLimit, StepID: step.ID, Message: msg})
 }
 
 func blockingFindings(findings []contracts.Finding, severities []string) []contracts.Finding {

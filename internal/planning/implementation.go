@@ -22,7 +22,9 @@ import (
 var implementationTransitions = map[string][]string{
 	contracts.IdeaApproved:             {contracts.IdeaImplementing},
 	contracts.IdeaImplementationFailed: {contracts.IdeaImplementing}, // retry
-	contracts.IdeaImplementing:         {contracts.IdeaDelivered, contracts.IdeaImplementationFailed},
+	contracts.IdeaImplementing:         {contracts.IdeaDelivered, contracts.IdeaImplementationFailed, contracts.IdeaPaused},
+	// The task waits for a person, then goes on or ends.
+	contracts.IdeaPaused: {contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaImplementationFailed},
 }
 
 // transitionImplementation moves p to status to. A delivery archives the
@@ -46,7 +48,7 @@ func transitionImplementation(p *db.UpdateIdeaParams, to, reason string, now tim
 // plan: the plan loop is closed.
 func implementationStatus(status string) bool {
 	switch status {
-	case contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaImplementationFailed:
+	case contracts.IdeaImplementing, contracts.IdeaPaused, contracts.IdeaDelivered, contracts.IdeaImplementationFailed:
 		return true
 	}
 	return false
@@ -154,7 +156,7 @@ func (s *Service) syncTask(ctx context.Context, taskID string) error {
 	}
 	outcome := taskOutcome(view.Status)
 	if outcome == "" {
-		return nil
+		return s.followPause(ctx, view)
 	}
 	kind := ""
 	for _, ex := range view.Executions {
@@ -167,6 +169,47 @@ func (s *Service) syncTask(ctx context.Context, taskID string) error {
 		}
 	}
 	return s.finishImplementation(ctx, view, outcome, kind, view.BlockedReason)
+}
+
+// TaskChanged follows a task changed outside a result: a person responded to
+// its pause, so its idea goes on implementing or ends.
+func (s *Service) TaskChanged(ctx context.Context, taskID string) error {
+	if s.tasks == nil {
+		return nil
+	}
+	return s.syncTask(ctx, taskID)
+}
+
+// followPause moves the idea of a task waiting for a person to PAUSED, with
+// the reason of the pause, and back to IMPLEMENTING when the task goes on.
+// Only the task the idea executes moves it; its run stays active meanwhile.
+func (s *Service) followPause(ctx context.Context, view contracts.TaskView) error {
+	if view.IdeaID == "" {
+		return nil
+	}
+	waiting := view.Status == contracts.TaskWaitingHuman
+	return s.tx(ctx, func(q *db.Queries) error {
+		idea, err := lockIdea(ctx, q, view.IdeaID)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil || idea.ExecutionTaskID != view.ID {
+			return err
+		}
+		p := ideaParams(idea)
+		switch {
+		case waiting && idea.Status == contracts.IdeaImplementing:
+			err = transitionImplementation(&p, contracts.IdeaPaused, view.BlockedReason, s.now())
+		case !waiting && idea.Status == contracts.IdeaPaused:
+			err = transitionImplementation(&p, contracts.IdeaImplementing, "", s.now())
+		default:
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return q.UpdateIdea(ctx, p)
+	})
 }
 
 // finishImplementation ends the run of the task in one transaction: its
@@ -381,7 +424,7 @@ func (s *Service) reconcileImplementation(ctx context.Context, r db.Run) error {
 	if err != nil {
 		return err
 	}
-	if taskOutcome(view.Status) != "" {
+	if taskOutcome(view.Status) != "" || view.Status == contracts.TaskWaitingHuman {
 		return s.syncTask(ctx, view.ID)
 	}
 	if len(view.Executions) == 0 {
@@ -412,6 +455,14 @@ func (s *Service) cancelImplementation(ctx context.Context, r db.Run) error {
 	view, err := s.tasks.Get(ctx, r.TaskID)
 	if err != nil {
 		return err
+	}
+	if view.Status == contracts.TaskWaitingHuman {
+		// Nothing runs: the person stops the task instead of answering.
+		stopped, err := s.tasks.Respond(ctx, view.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionStop, Note: "the run was cancelled"})
+		if err != nil {
+			return err
+		}
+		return s.finishImplementation(ctx, stopped, contracts.ReportFailed, "cancelled", stopped.BlockedReason)
 	}
 	for _, ex := range view.Executions {
 		if ex.Status == strings.ToLower(string(work.ItemReady)) || ex.Status == strings.ToLower(string(work.ItemLeased)) {

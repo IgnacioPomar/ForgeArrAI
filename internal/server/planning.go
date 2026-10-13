@@ -47,6 +47,9 @@ type PlanningService interface {
 	ListReports(ctx context.Context, ideaID string) ([]contracts.ImplementationReportView, error)
 	GetReport(ctx context.Context, id string) (contracts.ImplementationReportView, error)
 	ListRuns(ctx context.Context, kind, ideaID, taskID string, limit int) ([]contracts.RunListItem, error)
+	// TaskChanged follows a development task changed outside a result (a
+	// person responded to its pause).
+	TaskChanged(ctx context.Context, taskID string) error
 }
 
 const CodeConflict = "conflict"

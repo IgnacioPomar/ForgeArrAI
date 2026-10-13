@@ -37,7 +37,7 @@ func TestUnitsEndToEnd(t *testing.T) {
 			{ID: "unit2", Title: "Add Unit2", Spec: "Add Unit2.", Effort: "high"},
 		},
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError)
+	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError, contracts.TaskWaitingHuman)
 	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
 	require.Len(t, view.Units, 2)
 	for _, u := range view.Units {
@@ -103,7 +103,7 @@ func TestFlowWithFormatterAndAdversaryEndToEnd(t *testing.T) {
 			},
 		},
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError, contracts.TaskBlockedHumanStep)
+	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError, contracts.TaskBlockedHumanStep, contracts.TaskWaitingHuman)
 	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
 
 	var steps []string

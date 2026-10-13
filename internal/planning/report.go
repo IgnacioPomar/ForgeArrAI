@@ -223,6 +223,8 @@ func retryHint(kind, taskStatus string) string {
 		return "El runner no pudo preparar el repositorio. Revisa el repositorio source del cuaderno y su rama base."
 	case taskStatus == "BLOCKED_CORRECTION_LIMIT":
 		return "Los tests siguieron fallando tras las correcciones. Revisa el diagnóstico, ajusta el plan si hace falta y relanza."
+	case taskStatus == "BLOCKED_HUMAN_STEP":
+		return "Una persona detuvo la tarea en una pausa. Ajusta el plan si hace falta y relanza."
 	}
 	return "Revisa la transcripción y relanza la implementación."
 }

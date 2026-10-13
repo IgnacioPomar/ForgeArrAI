@@ -144,6 +144,8 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	switch {
 	case spec.Prompt != "":
 		prompt = withOutputRules(serverPrompt(spec.Prompt, handoffPath), spec, handoffPath)
+	case spec.Resume && spec.HumanReply != "":
+		prompt = replyPrompt(action, handoffPath)
 	case spec.Resume:
 		prompt = fixPrompt(action, handoffPath)
 	}
@@ -161,7 +163,10 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	defer logFile.Close()
 
 	verb := "implementación"
-	if spec.Resume {
+	switch {
+	case spec.HumanReply != "":
+		verb = "reanudación con la respuesta"
+	case spec.Resume:
 		verb = "corrección"
 	}
 	w.hub.Line(PanelAgent, "")
@@ -201,6 +206,9 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		}
 		w.hub.Line(PanelAgent, "⏸ el agente necesita a una persona: "+needsHumanLine(ask))
 		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask}
+		if spec.Unit != nil {
+			out.UnitBase = unitBase
+		}
 		if stream.done {
 			out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
 		}
@@ -457,6 +465,21 @@ func fixPrompt(action *contracts.RunnerAction, handoffPath string) string {
 	if u := action.Agent.Unit; u != nil {
 		fmt.Fprintf(&b, "You are still on unit %d/%d (%s): fix it without starting later units.\n\n", u.Index, u.Total, u.Title)
 	}
+	b.WriteString(deliveryRules(action, handoffPath))
+	return b.String()
+}
+
+// replyPrompt resumes the session of an agent that stopped to ask a person,
+// with their response.
+func replyPrompt(action *contracts.RunnerAction, handoffPath string) string {
+	var b strings.Builder
+	b.WriteString("You stopped to ask a person before going on. This is their response:\n\n")
+	b.WriteString(strings.TrimSpace(action.Agent.HumanReply))
+	b.WriteString("\n\nGo on from where you stopped, taking it into account.")
+	if u := action.Agent.Unit; u != nil {
+		fmt.Fprintf(&b, " You are still on unit %d/%d (%s): finish it without starting later units.", u.Index, u.Total, u.Title)
+	}
+	b.WriteString("\n\n")
 	b.WriteString(deliveryRules(action, handoffPath))
 	return b.String()
 }

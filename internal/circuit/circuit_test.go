@@ -133,8 +133,10 @@ func TestCorrectionLimitBlocks(t *testing.T) {
 
 	got, err := c.Get(ctx, task.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskBlockedCorrectionLimit, got.Status)
+	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
 	assert.NotEmpty(t, got.BlockedReason)
+	require.NotNil(t, got.Pause)
+	assert.Equal(t, contracts.PauseLimit, got.Pause.Reason)
 	_, err = q.Claim(ctx, "r1")
 	assert.ErrorIs(t, err, work.ErrNoWork)
 }

@@ -74,6 +74,9 @@ type TaskService interface {
 	List(ctx context.Context) []contracts.TaskView
 	ResultAccepted(ctx context.Context, workItemID string, output json.RawMessage) error
 	FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error
+	// Respond applies the response of a person to a task waiting for one;
+	// it returns circuit.ErrConflict when the task is not waiting.
+	Respond(ctx context.Context, id string, resp contracts.TaskHumanResponse) (contracts.TaskView, error)
 }
 
 type Deps struct {
@@ -125,6 +128,7 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
+	mux.HandleFunc("POST /api/v1/tasks/{id}/respond", a.respondTask)
 	a.planningRoutes(mux)
 	a.spaceRoutes(mux)
 	a.registryRoutes(mux)
@@ -461,6 +465,44 @@ func (a *api) getTask(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.fail(w, http.StatusInternalServerError, CodeInternal)
 		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+// respondTask applies the answers or the decision of a person to a task
+// waiting for one, and lets planning follow the idea of the task (PAUSED →
+// IMPLEMENTING, or its end).
+func (a *api) respondTask(w http.ResponseWriter, r *http.Request) {
+	if a.deps.Tasks == nil {
+		a.fail(w, http.StatusNotImplemented, "not_implemented")
+		return
+	}
+	var req contracts.TaskHumanResponse
+	if err := decode(r, &req); err != nil {
+		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
+		return
+	}
+	id := r.PathValue("id")
+	view, err := a.deps.Tasks.Respond(r.Context(), id, req)
+	switch {
+	case errors.Is(err, circuit.ErrNotFound):
+		a.fail(w, http.StatusNotFound, CodeNotFound)
+		return
+	case errors.Is(err, circuit.ErrInvalid):
+		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, err.Error(), requestID(a.deps))
+		return
+	case errors.Is(err, circuit.ErrConflict):
+		writeErrorMessage(w, http.StatusConflict, CodeConflict, err.Error(), requestID(a.deps))
+		return
+	case err != nil:
+		a.log.Error("task response failed", "task_id", id, "error", err)
+		a.fail(w, http.StatusInternalServerError, CodeInternal)
+		return
+	}
+	if a.deps.Planning != nil {
+		if err := a.deps.Planning.TaskChanged(r.Context(), id); err != nil {
+			a.log.Warn("idea not updated after a task response", "task_id", id, "error", err)
+		}
 	}
 	writeJSON(w, http.StatusOK, view)
 }

@@ -18,7 +18,7 @@ const error = ref('')
 const note = ref('')
 const sending = ref(false)
 
-const closedStatuses = ['CANCELLED', 'IMPLEMENTING', 'DELIVERED', 'IMPLEMENTATION_FAILED']
+const closedStatuses = ['CANCELLED', 'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'IMPLEMENTATION_FAILED']
 const latestRound = computed(() => props.idea.plans.at(-1)?.version ?? 0)
 const open = computed(() => props.idea.questions.filter((q) => q.round === latestRound.value && q.status === 'open'))
 const answeredNow = computed(() => props.idea.questions.filter((q) => q.round === latestRound.value && q.status === 'answered'))
