@@ -357,7 +357,7 @@ func (q *Queries) GetIdeaVersion(ctx context.Context, arg GetIdeaVersionParams) 
 }
 
 const getPlanVersion = `-- name: GetPlanVersion :one
-SELECT p.idea_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+SELECT p.idea_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, p.units, p.split_suggestions, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
 WHERE p.idea_id = $1 AND p.version = $2
 `
 
@@ -367,18 +367,20 @@ type GetPlanVersionParams struct {
 }
 
 type GetPlanVersionRow struct {
-	IdeaID         string
-	Version        int32
-	RunID          string
-	Status         string
-	ForcedReady    bool
-	Summary        string
-	PlanMd         string
-	Assumptions    json.RawMessage
-	CreatedAt      time.Time
-	ProposedTitle  string
-	ProposedBranch string
-	IdeaVersion    int32
+	IdeaID           string
+	Version          int32
+	RunID            string
+	Status           string
+	ForcedReady      bool
+	Summary          string
+	PlanMd           string
+	Assumptions      json.RawMessage
+	CreatedAt        time.Time
+	ProposedTitle    string
+	ProposedBranch   string
+	Units            json.RawMessage
+	SplitSuggestions json.RawMessage
+	IdeaVersion      int32
 }
 
 func (q *Queries) GetPlanVersion(ctx context.Context, arg GetPlanVersionParams) (GetPlanVersionRow, error) {
@@ -396,6 +398,8 @@ func (q *Queries) GetPlanVersion(ctx context.Context, arg GetPlanVersionParams) 
 		&i.CreatedAt,
 		&i.ProposedTitle,
 		&i.ProposedBranch,
+		&i.Units,
+		&i.SplitSuggestions,
 		&i.IdeaVersion,
 	)
 	return i, err
@@ -761,21 +765,23 @@ func (q *Queries) InsertNote(ctx context.Context, arg InsertNoteParams) error {
 }
 
 const insertPlanVersion = `-- name: InsertPlanVersion :exec
-INSERT INTO plan_versions (idea_id, version, run_id, status, summary, plan_md, assumptions, proposed_title, proposed_branch, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO plan_versions (idea_id, version, run_id, status, summary, plan_md, assumptions, proposed_title, proposed_branch, units, split_suggestions, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 `
 
 type InsertPlanVersionParams struct {
-	IdeaID         string
-	Version        int32
-	RunID          string
-	Status         string
-	Summary        string
-	PlanMd         string
-	Assumptions    json.RawMessage
-	ProposedTitle  string
-	ProposedBranch string
-	CreatedAt      time.Time
+	IdeaID           string
+	Version          int32
+	RunID            string
+	Status           string
+	Summary          string
+	PlanMd           string
+	Assumptions      json.RawMessage
+	ProposedTitle    string
+	ProposedBranch   string
+	Units            json.RawMessage
+	SplitSuggestions json.RawMessage
+	CreatedAt        time.Time
 }
 
 func (q *Queries) InsertPlanVersion(ctx context.Context, arg InsertPlanVersionParams) error {
@@ -789,6 +795,8 @@ func (q *Queries) InsertPlanVersion(ctx context.Context, arg InsertPlanVersionPa
 		arg.Assumptions,
 		arg.ProposedTitle,
 		arg.ProposedBranch,
+		arg.Units,
+		arg.SplitSuggestions,
 		arg.CreatedAt,
 	)
 	return err
@@ -936,23 +944,25 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 }
 
 const latestPlanVersion = `-- name: LatestPlanVersion :one
-SELECT p.idea_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+SELECT p.idea_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, p.units, p.split_suggestions, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
 WHERE p.idea_id = $1 ORDER BY p.version DESC LIMIT 1
 `
 
 type LatestPlanVersionRow struct {
-	IdeaID         string
-	Version        int32
-	RunID          string
-	Status         string
-	ForcedReady    bool
-	Summary        string
-	PlanMd         string
-	Assumptions    json.RawMessage
-	CreatedAt      time.Time
-	ProposedTitle  string
-	ProposedBranch string
-	IdeaVersion    int32
+	IdeaID           string
+	Version          int32
+	RunID            string
+	Status           string
+	ForcedReady      bool
+	Summary          string
+	PlanMd           string
+	Assumptions      json.RawMessage
+	CreatedAt        time.Time
+	ProposedTitle    string
+	ProposedBranch   string
+	Units            json.RawMessage
+	SplitSuggestions json.RawMessage
+	IdeaVersion      int32
 }
 
 func (q *Queries) LatestPlanVersion(ctx context.Context, ideaID string) (LatestPlanVersionRow, error) {
@@ -970,6 +980,8 @@ func (q *Queries) LatestPlanVersion(ctx context.Context, ideaID string) (LatestP
 		&i.CreatedAt,
 		&i.ProposedTitle,
 		&i.ProposedBranch,
+		&i.Units,
+		&i.SplitSuggestions,
 		&i.IdeaVersion,
 	)
 	return i, err
@@ -1326,23 +1338,25 @@ func (q *Queries) ListNotes(ctx context.Context, ideaID string) ([]IdeaNote, err
 }
 
 const listPlanVersions = `-- name: ListPlanVersions :many
-SELECT p.idea_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+SELECT p.idea_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, p.units, p.split_suggestions, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
 WHERE p.idea_id = $1 ORDER BY p.version
 `
 
 type ListPlanVersionsRow struct {
-	IdeaID         string
-	Version        int32
-	RunID          string
-	Status         string
-	ForcedReady    bool
-	Summary        string
-	PlanMd         string
-	Assumptions    json.RawMessage
-	CreatedAt      time.Time
-	ProposedTitle  string
-	ProposedBranch string
-	IdeaVersion    int32
+	IdeaID           string
+	Version          int32
+	RunID            string
+	Status           string
+	ForcedReady      bool
+	Summary          string
+	PlanMd           string
+	Assumptions      json.RawMessage
+	CreatedAt        time.Time
+	ProposedTitle    string
+	ProposedBranch   string
+	Units            json.RawMessage
+	SplitSuggestions json.RawMessage
+	IdeaVersion      int32
 }
 
 func (q *Queries) ListPlanVersions(ctx context.Context, ideaID string) ([]ListPlanVersionsRow, error) {
@@ -1366,6 +1380,8 @@ func (q *Queries) ListPlanVersions(ctx context.Context, ideaID string) ([]ListPl
 			&i.CreatedAt,
 			&i.ProposedTitle,
 			&i.ProposedBranch,
+			&i.Units,
+			&i.SplitSuggestions,
 			&i.IdeaVersion,
 		); err != nil {
 			return nil, err

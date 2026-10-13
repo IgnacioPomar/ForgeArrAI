@@ -109,8 +109,8 @@ SELECT * FROM run_events WHERE run_id = @run_id ORDER BY id DESC LIMIT @max_rows
 SELECT * FROM run_events WHERE run_id = @run_id AND id > @after ORDER BY id LIMIT @max_rows;
 
 -- name: InsertPlanVersion :exec
-INSERT INTO plan_versions (idea_id, version, run_id, status, summary, plan_md, assumptions, proposed_title, proposed_branch, created_at)
-VALUES (@idea_id, @version, @run_id, @status, @summary, @plan_md, @assumptions, @proposed_title, @proposed_branch, @created_at);
+INSERT INTO plan_versions (idea_id, version, run_id, status, summary, plan_md, assumptions, proposed_title, proposed_branch, units, split_suggestions, created_at)
+VALUES (@idea_id, @version, @run_id, @status, @summary, @plan_md, @assumptions, @proposed_title, @proposed_branch, @units, @split_suggestions, @created_at);
 
 -- name: ListPlanVersions :many
 SELECT p.*, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id

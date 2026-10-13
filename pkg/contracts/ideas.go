@@ -184,7 +184,10 @@ type PlanVersionView struct {
 	Assumptions    []string  `json:"assumptions"`
 	ProposedTitle  string    `json:"proposed_title"`
 	ProposedBranch string    `json:"proposed_branch"` // slug, without the forge/ prefix
-	CreatedAt      time.Time `json:"created_at"`
+	// Units of development of the plan and parts proposed as separate ideas.
+	Units            []PlanUnit        `json:"units"`
+	SplitSuggestions []SplitSuggestion `json:"split_suggestions"`
+	CreatedAt        time.Time         `json:"created_at"`
 }
 
 type QuestionView struct {

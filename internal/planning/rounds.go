@@ -210,6 +210,7 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 			RepoPath: src.RepoPath, RepoURL: src.RepoURL, Branch: src.Branch, BaseCommit: idea.BaseCommit, ContextRepos: src.Context,
 			History: answeredHistory(views, false), NewAnswers: answeredHistory(views, true), Findings: findings,
 			Notes: notes, NewNotes: newNotes,
+			Models: s.cfg.PlanModels,
 		}
 		if prev != nil {
 			rc.PrevPlan = &prevPlan{Version: int(prev.Version), Status: prev.Status, Markdown: prev.PlanMd}
@@ -544,7 +545,7 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 			}
 		}
 		runID := newID("R")
-		input := reviewInput(idea.Title, int(plan.IdeaVersion), body.BodyMd, decisions, notes, int(plan.Version), plan.PlanMd)
+		input := reviewInput(idea.Title, int(plan.IdeaVersion), body.BodyMd, decisions, notes, int(plan.Version), plan.PlanMd, planUnits(plan.Units), planSplits(plan.SplitSuggestions))
 		spec := &contracts.ReviewSpec{
 			RunID: runID, Provider: "codex", Model: model,
 			Prompt: reviewPromptBlob.content, PromptRef: reviewPromptBlob.ref(), Input: input,

@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["status", "summary", "plan_markdown", "questions", "assumptions", "proposed_title", "proposed_branch"],
+  "required": ["status", "summary", "plan_markdown", "questions", "assumptions", "proposed_title", "proposed_branch", "units", "split_suggestions"],
   "properties": {
     "status": {
       "type": "string",
@@ -47,6 +47,39 @@
       "description": "Decisions taken without asking, including defaults assumed for unanswered questions."
     },
     "proposed_title": {"type": "string", "description": "Short, clear title for the idea, in its language, at most 60 characters; empty string when the current title is already good."},
-    "proposed_branch": {"type": "string", "description": "Branch slug: lowercase ascii words joined by underscores, at most 40 characters, without prefix or date."}
+    "proposed_branch": {"type": "string", "description": "Branch slug: lowercase ascii words joined by underscores, at most 40 characters, without prefix or date."},
+    "units": {
+      "type": "array",
+      "description": "Ordered units of development that split the plan, as many as the work needs (no maximum). Each one leaves the tree building and the tests green and is delivered as one commit.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "goal", "scope_md", "complexity", "complexity_reason", "model", "effort"],
+        "properties": {
+          "id": {"type": "string", "description": "Stable slug of the unit, unique in the plan."},
+          "title": {"type": "string"},
+          "goal": {"type": "string", "description": "What the unit achieves, in one or two sentences."},
+          "scope_md": {"type": "string", "description": "Files, components and tests the unit touches, in Markdown."},
+          "complexity": {"type": "string", "enum": ["low", "medium", "high"]},
+          "complexity_reason": {"type": "string", "description": "Why the unit has that complexity."},
+          "model": {"type": "string", "description": "Implementation model for the unit, one of the allowed models."},
+          "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]}
+        }
+      }
+    },
+    "split_suggestions": {
+      "type": "array",
+      "description": "Parts of the idea unrelated to the rest, proposed as separate ideas. Empty when everything is related.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "body_md", "reason"],
+        "properties": {
+          "title": {"type": "string"},
+          "body_md": {"type": "string", "description": "The text of the new idea."},
+          "reason": {"type": "string", "description": "Why it is unrelated to the rest of the plan."}
+        }
+      }
+    }
   }
 }

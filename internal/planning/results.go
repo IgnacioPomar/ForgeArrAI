@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,13 +88,20 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 	}
 	now := s.now()
 	assumptions, _ := json.Marshal(nonNil(out.Result.Assumptions))
+	units, splits, warnings := normalizeUnits(out.Result.Units, out.Result.SplitSuggestions, s.cfg.PlanModels)
+	for _, w := range warnings {
+		s.log.Warn("plan units corrected", "idea_id", idea.ID, "round", r.Round, "warning", w)
+	}
+	unitsJSON, _ := json.Marshal(units)
+	splitsJSON, _ := json.Marshal(splits)
 	// NOTE: the title/branch proposal piggybacks on the planner round for now.
 	// If ideas are restructured (e.g. an idea tree), move this proposal to
 	// wherever ideas are created or reorganized.
 	if err := q.InsertPlanVersion(ctx, db.InsertPlanVersionParams{
 		IdeaID: idea.ID, Version: r.Round, RunID: r.ID, Status: out.Result.Status, Summary: out.Result.Summary,
 		PlanMd: out.Result.PlanMarkdown, Assumptions: assumptions,
-		ProposedTitle: strings.TrimSpace(out.Result.ProposedTitle), ProposedBranch: gitname.Slug(out.Result.ProposedBranch), CreatedAt: now,
+		ProposedTitle: strings.TrimSpace(out.Result.ProposedTitle), ProposedBranch: gitname.Slug(out.Result.ProposedBranch),
+		Units: unitsJSON, SplitSuggestions: splitsJSON, CreatedAt: now,
 	}); err != nil {
 		return err
 	}
@@ -315,4 +323,84 @@ func tail(s string, n int) string {
 		return s
 	}
 	return "…" + s[len(s)-n:]
+}
+
+// normalizeUnits cleans the units of development and split suggestions of
+// a planner result. There is no limit on their number. A unit without a
+// title is dropped; ids become unique slugs; an unknown complexity or effort
+// is left empty, and so is a model outside models (the execution model will
+// be used). Nothing here fails the round: each correction is a warning.
+func normalizeUnits(units []contracts.PlanUnit, splits []contracts.SplitSuggestion, models []string) ([]contracts.PlanUnit, []contracts.SplitSuggestion, []string) {
+	var warnings []string
+	outUnits := []contracts.PlanUnit{}
+	seen := map[string]bool{}
+	for i, u := range units {
+		u.Title = strings.TrimSpace(u.Title)
+		if u.Title == "" {
+			warnings = append(warnings, fmt.Sprintf("unit %d dropped: no title", i+1))
+			continue
+		}
+		id := gitname.Slug(u.ID)
+		if id == "" {
+			id = gitname.Slug(u.Title)
+		}
+		if id == "" {
+			id = fmt.Sprintf("unit_%d", len(outUnits)+1)
+		}
+		base := id
+		for n := 2; seen[id]; n++ {
+			id = fmt.Sprintf("%s_%d", base, n)
+		}
+		seen[id] = true
+		u.ID = id
+		u.Goal = strings.TrimSpace(u.Goal)
+		u.ScopeMarkdown = strings.TrimSpace(u.ScopeMarkdown)
+		u.ComplexityReason = strings.TrimSpace(u.ComplexityReason)
+		u.Complexity = strings.ToLower(strings.TrimSpace(u.Complexity))
+		if u.Complexity != "" && !slices.Contains(contracts.UnitComplexities, u.Complexity) {
+			warnings = append(warnings, fmt.Sprintf("unit %q: unknown complexity %q", id, u.Complexity))
+			u.Complexity = ""
+		}
+		u.Effort = strings.ToLower(strings.TrimSpace(u.Effort))
+		if u.Effort != "" && !slices.Contains(contracts.EffortLevels, u.Effort) {
+			warnings = append(warnings, fmt.Sprintf("unit %q: unknown effort %q", id, u.Effort))
+			u.Effort = ""
+		}
+		u.Model = strings.TrimSpace(u.Model)
+		if u.Model != "" && !slices.Contains(models, u.Model) {
+			warnings = append(warnings, fmt.Sprintf("unit %q: model %q is not allowed; the execution model will be used", id, u.Model))
+			u.Model = ""
+		}
+		outUnits = append(outUnits, u)
+	}
+	outSplits := []contracts.SplitSuggestion{}
+	for i, s := range splits {
+		s.Title, s.Body, s.Reason = strings.TrimSpace(s.Title), strings.TrimSpace(s.Body), strings.TrimSpace(s.Reason)
+		if s.Title == "" || s.Body == "" {
+			warnings = append(warnings, fmt.Sprintf("split suggestion %d dropped: no title or text", i+1))
+			continue
+		}
+		outSplits = append(outSplits, s)
+	}
+	return outUnits, outSplits, warnings
+}
+
+// planUnits decodes the units stored with a plan version.
+func planUnits(raw json.RawMessage) []contracts.PlanUnit {
+	units := []contracts.PlanUnit{}
+	_ = json.Unmarshal(raw, &units)
+	if units == nil {
+		units = []contracts.PlanUnit{}
+	}
+	return units
+}
+
+// planSplits decodes the split suggestions stored with a plan version.
+func planSplits(raw json.RawMessage) []contracts.SplitSuggestion {
+	splits := []contracts.SplitSuggestion{}
+	_ = json.Unmarshal(raw, &splits)
+	if splits == nil {
+		splits = []contracts.SplitSuggestion{}
+	}
+	return splits
 }

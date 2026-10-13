@@ -182,7 +182,7 @@ func TestPromptsNotes(t *testing.T) {
 	assert.Contains(t, resumePrompt(rc), "without new input")
 	assert.NotContains(t, resumePrompt(rc), "New notes")
 
-	review := reviewInput("CLI", 1, "Add a CLI", nil, rc.Notes, 2, "# Plan")
+	review := reviewInput("CLI", 1, "Add a CLI", nil, rc.Notes, 2, "# Plan", nil, nil)
 	assert.Contains(t, review, "# Decisions of the user")
 	assert.Contains(t, review, "## Notes")
 	assert.Contains(t, review, "Use Cobra")

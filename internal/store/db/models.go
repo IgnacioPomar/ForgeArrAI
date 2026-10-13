@@ -244,17 +244,19 @@ type ImplementationReport struct {
 }
 
 type PlanVersion struct {
-	IdeaID         string
-	Version        int32
-	RunID          string
-	Status         string
-	ForcedReady    bool
-	Summary        string
-	PlanMd         string
-	Assumptions    json.RawMessage
-	CreatedAt      time.Time
-	ProposedTitle  string
-	ProposedBranch string
+	IdeaID           string
+	Version          int32
+	RunID            string
+	Status           string
+	ForcedReady      bool
+	Summary          string
+	PlanMd           string
+	Assumptions      json.RawMessage
+	CreatedAt        time.Time
+	ProposedTitle    string
+	ProposedBranch   string
+	Units            json.RawMessage
+	SplitSuggestions json.RawMessage
 }
 
 type PromptBlob struct {

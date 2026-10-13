@@ -113,6 +113,41 @@ type PlanResult struct {
 	// planners that predate them.
 	ProposedTitle  string `json:"proposed_title,omitempty"`
 	ProposedBranch string `json:"proposed_branch,omitempty"`
+	// Units split the plan into ordered units of development, one commit
+	// each; SplitSuggestions are unrelated parts that should be ideas of
+	// their own. Both are empty in results of planners that predate them.
+	Units            []PlanUnit        `json:"units,omitempty"`
+	SplitSuggestions []SplitSuggestion `json:"split_suggestions,omitempty"`
+}
+
+// Complexity levels of a unit of development.
+var UnitComplexities = []string{"low", "medium", "high"}
+
+// EffortLevels of the implementation agent (Claude Code effort).
+var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// PlanUnit is a unit of development of a plan: a small, ordered part that
+// leaves the tree building and the tests green, delivered as one commit.
+// Model and Effort are those of its implementation; empty means the model
+// of the execution and the default effort of the CLI.
+type PlanUnit struct {
+	ID               string `json:"id"`
+	Title            string `json:"title"`
+	Goal             string `json:"goal"`
+	ScopeMarkdown    string `json:"scope_md"`
+	Complexity       string `json:"complexity"`
+	ComplexityReason string `json:"complexity_reason"`
+	Model            string `json:"model"`
+	Effort           string `json:"effort"`
+}
+
+// SplitSuggestion is a part of the idea unrelated to the rest, proposed as
+// a separate idea. It is informative: no idea is created from it
+// automatically.
+type SplitSuggestion struct {
+	Title  string `json:"title"`
+	Body   string `json:"body_md"`
+	Reason string `json:"reason"`
 }
 
 var slugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)

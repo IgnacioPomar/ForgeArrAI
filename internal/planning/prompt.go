@@ -60,6 +60,8 @@ type roundContext struct {
 	Findings     []findingContext        `json:"findings"`    // review findings sent to the planner
 	Notes        []noteContext           `json:"notes"`       // every note the user added on their own
 	NewNotes     []noteContext           `json:"new_notes"`   // notes not yet seen by the planner
+	// Models are the implementation models a unit may use.
+	Models []string `json:"models,omitempty"`
 }
 
 type prevPlan struct {
@@ -176,6 +178,7 @@ func writeTask(b *strings.Builder, c roundContext) {
 		b.WriteString(" This is the last round: avoid new questions unless the plan would be wrong without them.")
 	}
 	b.WriteString("\n")
+	writeUnitGuide(b, c.Models)
 }
 
 // statelessPrompt contains the whole versioned context: it is used for a
@@ -237,7 +240,7 @@ func resumePrompt(c roundContext) string {
 
 // reviewInput is the pinned material given to the reviewer: the idea, the
 // user's decisions and the plan, never the planner's reasoning.
-func reviewInput(title string, ideaVersion int, idea string, history []answeredQ, notes []noteContext, planVersion int, plan string) string {
+func reviewInput(title string, ideaVersion int, idea string, history []answeredQ, notes []noteContext, planVersion int, plan string, units []contracts.PlanUnit, splits []contracts.SplitSuggestion) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Idea: %s (version %d)\n\n%s\n\n", title, ideaVersion, strings.TrimSpace(idea))
 	if len(history) > 0 || len(notes) > 0 {
@@ -253,5 +256,43 @@ func reviewInput(title string, ideaVersion int, idea string, history []answeredQ
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "# Plan to review (version %d)\n\n%s\n", planVersion, strings.TrimSpace(plan))
+	writeUnits(&b, units, splits)
 	return b.String()
+}
+
+// writeUnitGuide lists the models and effort levels a unit of development
+// may use.
+func writeUnitGuide(b *strings.Builder, models []string) {
+	b.WriteString("\n## Units of development\n\nSplit the plan into `units` (as many as needed, no maximum) and move unrelated parts to `split_suggestions`.")
+	if len(models) > 0 {
+		fmt.Fprintf(b, " Allowed implementation models for `model`: %s.", "`"+strings.Join(models, "`, `")+"`")
+	}
+	fmt.Fprintf(b, " Effort levels for `effort`: %s. Use a cheap model and low effort for mechanical units, a strong model and high effort for delicate or risky ones.\n", "`"+strings.Join(contracts.EffortLevels, "`, `")+"`")
+}
+
+// writeUnits renders the units of development and the split suggestions of
+// a plan for the reviewer.
+func writeUnits(b *strings.Builder, units []contracts.PlanUnit, splits []contracts.SplitSuggestion) {
+	if len(units) > 0 {
+		b.WriteString("\n## Units\n\n")
+		for i, u := range units {
+			fmt.Fprintf(b, "%d. **%s** (`%s`) — complexity %s (%s); model `%s`, effort `%s`\n   Goal: %s\n", i+1, u.Title, u.ID, orDash(u.Complexity), u.ComplexityReason, orDash(u.Model), orDash(u.Effort), u.Goal)
+			if s := strings.TrimSpace(u.ScopeMarkdown); s != "" {
+				fmt.Fprintf(b, "   Scope: %s\n", strings.ReplaceAll(s, "\n", "\n   "))
+			}
+		}
+	}
+	if len(splits) > 0 {
+		b.WriteString("\n## Proposed as separate ideas\n\n")
+		for _, s := range splits {
+			fmt.Fprintf(b, "- **%s**: %s\n", s.Title, s.Reason)
+		}
+	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
