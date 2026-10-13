@@ -190,6 +190,25 @@ type Finding struct {
 	Position    int32
 }
 
+type Flow struct {
+	ID            string
+	SpaceID       *string
+	Name          string
+	GlobalDefault bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type FlowVersion struct {
+	FlowID         string
+	Version        int32
+	Status         string
+	DefinitionJson json.RawMessage
+	LayoutJson     json.RawMessage
+	CreatedAt      time.Time
+	PublishedAt    *time.Time
+}
+
 type Idea struct {
 	ID                  string
 	Title               string
@@ -214,6 +233,7 @@ type Idea struct {
 	SpaceID             string
 	ArchivedAt          *time.Time
 	LastRunID           string
+	FlowID              *string
 }
 
 type IdeaNote struct {
@@ -264,6 +284,23 @@ type PromptBlob struct {
 	Name      string
 	Content   string
 	CreatedAt time.Time
+}
+
+type PromptTemplate struct {
+	Key       string
+	Name      string
+	Role      string
+	CreatedAt time.Time
+}
+
+type PromptVersion struct {
+	Key          string
+	Version      int32
+	Status       string
+	Sha256       string
+	SchemaSha256 *string
+	CreatedAt    time.Time
+	PublishedAt  *time.Time
 }
 
 type Question struct {
@@ -377,17 +414,18 @@ type RunnerProcess struct {
 }
 
 type Space struct {
-	ID          string
-	ParentID    *string
-	Type        SpaceType
-	Name        string
-	Slug        string
-	Description *string
-	Status      SpaceStatus
-	Color       *string
-	Icon        *string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID            string
+	ParentID      *string
+	Type          SpaceType
+	Name          string
+	Slug          string
+	Description   *string
+	Status        SpaceStatus
+	Color         *string
+	Icon          *string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	DefaultFlowID *string
 }
 
 type SpaceRepository struct {

@@ -133,7 +133,7 @@ func (q *Queries) GetPrimaryRepository(ctx context.Context, arg GetPrimaryReposi
 }
 
 const getSpace = `-- name: GetSpace :one
-SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at FROM space WHERE id = $1
+SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id FROM space WHERE id = $1
 `
 
 func (q *Queries) GetSpace(ctx context.Context, id string) (Space, error) {
@@ -151,12 +151,13 @@ func (q *Queries) GetSpace(ctx context.Context, id string) (Space, error) {
 		&i.Icon,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultFlowID,
 	)
 	return i, err
 }
 
 const getSpaceForUpdate = `-- name: GetSpaceForUpdate :one
-SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at FROM space WHERE id = $1 FOR UPDATE
+SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id FROM space WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetSpaceForUpdate(ctx context.Context, id string) (Space, error) {
@@ -174,6 +175,7 @@ func (q *Queries) GetSpaceForUpdate(ctx context.Context, id string) (Space, erro
 		&i.Icon,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DefaultFlowID,
 	)
 	return i, err
 }
@@ -322,7 +324,7 @@ func (q *Queries) InsertTag(ctx context.Context, arg InsertTagParams) error {
 }
 
 const listSpaceChildren = `-- name: ListSpaceChildren :many
-SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at FROM space WHERE parent_id IS NOT DISTINCT FROM $1::uuid ORDER BY lower(name)
+SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id FROM space WHERE parent_id IS NOT DISTINCT FROM $1::uuid ORDER BY lower(name)
 `
 
 func (q *Queries) ListSpaceChildren(ctx context.Context, parentID *string) ([]Space, error) {
@@ -346,6 +348,7 @@ func (q *Queries) ListSpaceChildren(ctx context.Context, parentID *string) ([]Sp
 			&i.Icon,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DefaultFlowID,
 		); err != nil {
 			return nil, err
 		}

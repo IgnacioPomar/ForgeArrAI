@@ -266,7 +266,7 @@ func (q *Queries) GetFindingForUpdate(ctx context.Context, id string) (Finding, 
 }
 
 const getIdea = `-- name: GetIdea :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id FROM ideas WHERE id = $1
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas WHERE id = $1
 `
 
 func (q *Queries) GetIdea(ctx context.Context, id string) (Idea, error) {
@@ -296,12 +296,13 @@ func (q *Queries) GetIdea(ctx context.Context, id string) (Idea, error) {
 		&i.SpaceID,
 		&i.ArchivedAt,
 		&i.LastRunID,
+		&i.FlowID,
 	)
 	return i, err
 }
 
 const getIdeaForUpdate = `-- name: GetIdeaForUpdate :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id FROM ideas WHERE id = $1 FOR UPDATE
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetIdeaForUpdate(ctx context.Context, id string) (Idea, error) {
@@ -331,6 +332,7 @@ func (q *Queries) GetIdeaForUpdate(ctx context.Context, id string) (Idea, error)
 		&i.SpaceID,
 		&i.ArchivedAt,
 		&i.LastRunID,
+		&i.FlowID,
 	)
 	return i, err
 }
@@ -1083,7 +1085,7 @@ func (q *Queries) ListAnswers(ctx context.Context, ideaID string) ([]Answer, err
 }
 
 const listArchivedIdeas = `-- name: ListArchivedIdeas :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id FROM ideas
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas
 WHERE archived_at IS NOT NULL AND space_id = ANY($1::uuid[])
 ORDER BY archived_at DESC, id
 LIMIT $3 OFFSET $2
@@ -1129,6 +1131,7 @@ func (q *Queries) ListArchivedIdeas(ctx context.Context, arg ListArchivedIdeasPa
 			&i.SpaceID,
 			&i.ArchivedAt,
 			&i.LastRunID,
+			&i.FlowID,
 		); err != nil {
 			return nil, err
 		}
@@ -1209,7 +1212,7 @@ func (q *Queries) ListIdeaVersions(ctx context.Context, ideaID string) ([]IdeaVe
 }
 
 const listIdeas = `-- name: ListIdeas :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id FROM ideas
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas
 WHERE ($1::boolean OR archived_at IS NULL)
   AND (cardinality($2::text[]) = 0 OR status = ANY($2::text[]))
 ORDER BY updated_at DESC
@@ -1255,6 +1258,7 @@ func (q *Queries) ListIdeas(ctx context.Context, arg ListIdeasParams) ([]Idea, e
 			&i.SpaceID,
 			&i.ArchivedAt,
 			&i.LastRunID,
+			&i.FlowID,
 		); err != nil {
 			return nil, err
 		}
