@@ -9,6 +9,7 @@ import PlanTab from '../components/PlanTab.vue'
 import QuestionsTab from '../components/QuestionsTab.vue'
 import ReportSection from '../components/ReportSection.vue'
 import ReviewsTab from '../components/ReviewsTab.vue'
+import TaskPausePanel from '../components/TaskPausePanel.vue'
 import RunsTab from '../components/RunsTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -263,6 +264,7 @@ const saveSettings = () => act(async () => {
         <span v-if="task.last_commit" class="mono">{{ shortSha(task.last_commit) }}</span>
         <span v-if="task.model">{{ task.model }}</span>
       </div>
+      <TaskPausePanel v-if="task" :task="task" @changed="(t) => { task = t; load() }" />
       <div v-if="task?.blocked_reason" class="small" style="margin-top: 4px">{{ task.blocked_reason }}</div>
       <div v-if="idea.last_run_id" class="small" style="margin-top: 4px">
         <router-link :to="`/runs/${idea.last_run_id}`">Ver la última ejecución de implementación</router-link>

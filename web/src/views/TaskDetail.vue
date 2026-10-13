@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
 import StatusBadge from '../components/StatusBadge.vue'
+import TaskPausePanel from '../components/TaskPausePanel.vue'
+import TaskSteps from '../components/TaskSteps.vue'
 import Transcript from '../components/Transcript.vue'
 import { dateTime, duration, integrationText, money, shortSha } from '../format'
 import type { RunListItem, TaskView } from '../types'
@@ -20,7 +22,6 @@ let clock: number | undefined
 const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING', 'INTEGRATING'].includes(task.value.status))
 const runActive = computed(() => run.value?.status === 'queued' || run.value?.status === 'running')
 const active = computed(() => !loaded.value || taskRunning.value || runActive.value)
-const executions = computed(() => task.value?.executions ?? [])
 
 async function load() {
   try {
@@ -88,6 +89,8 @@ async function transcriptDone() {
     <div v-if="error" class="alert bad" style="margin: 8px 0">{{ error }}</div>
     <div v-if="task.blocked_reason" class="alert bad" style="margin: 8px 0">{{ task.blocked_reason }}</div>
 
+    <TaskPausePanel :task="task" @changed="(t) => { task = t; load() }" />
+
     <div class="card">
       <dl class="kv">
         <dt>Idea</dt>
@@ -105,25 +108,7 @@ async function transcriptDone() {
     </div>
 
     <h2>Pasos</h2>
-    <p v-if="!executions.length" class="muted">Ningún paso todavía.</p>
-    <div v-else class="table-wrap">
-      <table>
-      <thead>
-        <tr><th>Paso</th><th>Ronda</th><th>Estado</th><th>Resultado</th><th>Intento</th><th>Commit</th><th>Inicio · fin</th></tr>
-      </thead>
-      <tbody>
-        <tr v-for="ex in executions" :key="ex.work_item_id">
-          <td>{{ ex.step_id }}</td>
-          <td>r{{ ex.round }}</td>
-          <td>{{ ex.status }}</td>
-          <td>{{ ex.outcome || ex.error_kind || '—' }}</td>
-          <td>{{ ex.attempt }}</td>
-          <td class="mono">{{ shortSha(ex.target_commit) }}</td>
-          <td class="small">{{ dateTime(ex.created_at) }} · {{ dateTime(ex.ended_at) }}</td>
-        </tr>
-      </tbody>
-      </table>
-    </div>
+    <TaskSteps :task="task" />
 
     <h2>Ejecución</h2>
     <div v-if="!run" class="alert warn">Sin ejecución registrada.</div>
