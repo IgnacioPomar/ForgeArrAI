@@ -46,6 +46,8 @@ type WorkItem struct {
 	// holds the agent session a correction must resume.
 	AffinityRunnerID string
 	// Capability, when set, restricts claiming to runners that announced it.
+	// Several capabilities joined by CapabilitySep are all required (see
+	// Capabilities).
 	Capability string
 	// CancelRequested asks the runner holding the lease to stop.
 	CancelRequested bool

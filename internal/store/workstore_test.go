@@ -84,6 +84,20 @@ func TestPGCapabilityFilter(t *testing.T) {
 	assert.Equal(t, "plan", lease.WorkItemID)
 }
 
+func TestPGCapabilitySetFilter(t *testing.T) {
+	q, _, _ := setup(t)
+	ctx := context.Background()
+	impl := item("impl")
+	impl.Capability = work.Capabilities("implement:claude/a", "implement:claude/b")
+	require.NoError(t, q.Enqueue(ctx, impl))
+
+	_, err := q.ClaimFor(ctx, "only-a", []string{"implement:claude/a"})
+	assert.ErrorIs(t, err, work.ErrNoWork)
+	lease, err := q.ClaimFor(ctx, "both", []string{"implement:claude/b", "tool", "implement:claude/a"})
+	require.NoError(t, err)
+	assert.Equal(t, "impl", lease.WorkItemID)
+}
+
 func TestPGClaimIsExclusiveUnderConcurrency(t *testing.T) {
 	q, _, _ := setup(t)
 	ctx := context.Background()

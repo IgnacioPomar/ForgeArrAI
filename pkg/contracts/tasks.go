@@ -29,6 +29,10 @@ type CreateTaskRequest struct {
 	Integrate bool `json:"integrate,omitempty"`
 	// Branch is the working branch; empty = forge/<id>.
 	Branch string `json:"branch,omitempty"`
+	// Units split Spec into units of development, implemented in order on
+	// the same branch, one commit each, each with its own model and effort.
+	// Empty: a single implicit unit with Model (the behaviour before units).
+	Units []TaskUnit `json:"units,omitempty"`
 }
 
 // Task statuses.
@@ -63,9 +67,13 @@ type TaskView struct {
 	LastHandoff    json.RawMessage `json:"last_handoff,omitempty"`
 	// Integration is the result of the integrate step, when the task has one.
 	Integration *IntegrateOutput `json:"integration,omitempty"`
-	CreatedAt   time.Time        `json:"created_at"`
-	UpdatedAt   time.Time        `json:"updated_at"`
-	Executions  []ExecutionView  `json:"executions"`
+	// Units of development, when the task has them, and the index of the
+	// current one.
+	Units       []TaskUnitView  `json:"units,omitempty"`
+	CurrentUnit int             `json:"current_unit"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+	Executions  []ExecutionView `json:"executions"`
 }
 
 // ExecutionView is one work item of a task with its latest attempt. Earlier
@@ -73,6 +81,7 @@ type TaskView struct {
 type ExecutionView struct {
 	WorkItemID   string          `json:"work_item_id"`
 	StepID       string          `json:"step_id"`
+	Unit         string          `json:"unit,omitempty"` // id of the unit of development
 	Kind         string          `json:"kind"`
 	Round        int             `json:"round"`
 	Status       string          `json:"status"`
@@ -85,4 +94,41 @@ type ExecutionView struct {
 	Message      string          `json:"message,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
 	EndedAt      *time.Time      `json:"ended_at,omitempty"`
+}
+
+// TaskUnit is a unit of development of a task. Spec is its own scope (the
+// whole plan stays in CreateTaskRequest.Spec). An empty Model is the model
+// of the task; an empty Effort the default of the CLI.
+type TaskUnit struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Spec   string `json:"spec,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+// Unit statuses.
+const (
+	UnitPending      = "pending"
+	UnitImplementing = "implementing"
+	UnitTesting      = "testing"
+	UnitCorrecting   = "correcting"
+	UnitDone         = "done"
+	UnitFailed       = "failed"
+)
+
+// TaskUnitView is the progress of a unit: BaseCommit is where it started
+// (the green commit of the previous unit), Commit its latest delivery and
+// Round its correction round.
+type TaskUnitView struct {
+	ID         string          `json:"id"`
+	Title      string          `json:"title"`
+	Model      string          `json:"model,omitempty"`
+	Effort     string          `json:"effort,omitempty"`
+	Status     string          `json:"status"`
+	BaseCommit string          `json:"base_commit,omitempty"`
+	Commit     string          `json:"commit,omitempty"`
+	SessionID  string          `json:"session_id,omitempty"`
+	Round      int             `json:"round"`
+	Handoff    json.RawMessage `json:"handoff,omitempty"`
 }

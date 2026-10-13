@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -133,8 +134,32 @@ func (s *MemStore) CompleteItem(ctx context.Context, workItemID, idempotencyKey 
 	return receipt, nil
 }
 
+// CapabilitySep joins the capabilities an item requires all at once.
+const CapabilitySep = ","
+
+// Capabilities is the capability of an item that requires every one of caps
+// (duplicates and empty ones dropped).
+func Capabilities(caps ...string) string {
+	var out []string
+	for _, c := range caps {
+		if c != "" && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return strings.Join(out, CapabilitySep)
+}
+
 // HasCapability reports whether a runner announcing caps may claim an item
-// that requires capability. nil caps (nothing announced) accepts any item.
+// that requires capability (every one of them, when it lists several). nil
+// caps (nothing announced) accepts any item.
 func HasCapability(caps []string, capability string) bool {
-	return capability == "" || caps == nil || slices.Contains(caps, capability)
+	if capability == "" || caps == nil {
+		return true
+	}
+	for _, c := range strings.Split(capability, CapabilitySep) {
+		if !slices.Contains(caps, c) {
+			return false
+		}
+	}
+	return true
 }

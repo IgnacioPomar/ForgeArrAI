@@ -85,6 +85,9 @@ const CapabilityIntegrate = "integrate"
 type IntegrateSpec struct {
 	TargetBranch string `json:"target_branch"`
 	Commit       string `json:"commit"`
+	// Units is the number of units of development of the task (one commit
+	// each); 0 for a task without units.
+	Units int `json:"units,omitempty"`
 }
 
 // Integration outcome and modes.
@@ -135,6 +138,15 @@ type AgentSpec struct {
 	Diagnostics     string          `json:"diagnostics,omitempty"`
 	// TestCommand is what the platform will run on the delivered commit.
 	TestCommand []string `json:"test_command,omitempty"`
+	// Effort is the effort level of the agent CLI; empty is its default.
+	Effort string `json:"effort,omitempty"`
+	// Unit is the unit of development to implement, when the task has
+	// units. UnitBase is the commit where the unit started: the runner
+	// squashes the commits of the unit into one on top of it (empty: HEAD
+	// before the agent runs). PreviousUnits summarise the units already done.
+	Unit          *AgentUnit    `json:"unit,omitempty"`
+	UnitBase      string        `json:"unit_base,omitempty"`
+	PreviousUnits []UnitSummary `json:"previous_units,omitempty"`
 }
 
 // Tool outcomes. A failed test is a valid tool result, not a runner failure.
@@ -172,6 +184,8 @@ type AgentOutput struct {
 	CostUSD    *float64 `json:"cost_usd,omitempty"`
 	DurationMS *int64   `json:"duration_ms,omitempty"`
 	NumTurns   *int     `json:"num_turns,omitempty"`
+	// UnitBase is the commit the unit started from (see AgentSpec.UnitBase).
+	UnitBase string `json:"unit_base,omitempty"`
 }
 
 type HeartbeatRequest struct {
@@ -225,4 +239,22 @@ type AgentInfo struct {
 	CLI     string   `json:"cli"`
 	Version string   `json:"version,omitempty"`
 	Models  []string `json:"models,omitempty"`
+}
+
+// AgentUnit is the unit of development an agent implements: Index (1-based)
+// of Total, with its own scope in Spec.
+type AgentUnit struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Index int    `json:"index"`
+	Total int    `json:"total"`
+	Spec  string `json:"spec,omitempty"`
+}
+
+// UnitSummary is a unit already done, as given to the next ones.
+type UnitSummary struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Commit  string `json:"commit,omitempty"`
+	Summary string `json:"summary,omitempty"`
 }

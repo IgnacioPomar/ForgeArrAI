@@ -16,7 +16,7 @@ WITH next AS (
     SELECT w.id FROM work_items w
     WHERE ((w.status = 'READY' AND w.available_at <= @now::timestamptz) OR (w.status = 'LEASED' AND w.lease_expires_at <= @now::timestamptz))
       AND (w.affinity_runner_id = '' OR w.affinity_runner_id = @runner_id)
-      AND (w.capability = '' OR @any_capability::boolean OR w.capability = ANY(@capabilities::text[]))
+      AND (w.capability = '' OR @any_capability::boolean OR string_to_array(w.capability, ',') <@ @capabilities::text[])
     ORDER BY w.available_at, w.seq
     LIMIT 1
     FOR UPDATE SKIP LOCKED

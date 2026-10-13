@@ -57,6 +57,7 @@ func (s *MemStore) List(context.Context) ([]Record, error) {
 type executionDoc struct {
 	ItemID       string          `json:"item_id"`
 	StepID       string          `json:"step_id"`
+	Unit         string          `json:"unit,omitempty"`
 	Kind         string          `json:"kind"`
 	Round        int             `json:"round"`
 	TargetCommit string          `json:"target_commit"`
@@ -143,11 +144,11 @@ func sortRecords(recs []Record) {
 }
 
 func (e *execution) doc() executionDoc {
-	return executionDoc{ItemID: e.itemID, StepID: e.stepID, Kind: e.kind, Round: e.round, TargetCommit: e.targetCommit,
+	return executionDoc{ItemID: e.itemID, StepID: e.stepID, Unit: e.unit, Kind: e.kind, Round: e.round, TargetCommit: e.targetCommit,
 		Output: e.output, Outcome: e.outcome, ErrorKind: e.errorKind, Message: e.message, CreatedAt: e.createdAt, EndedAt: e.endedAt}
 }
 
 func (d executionDoc) execution() *execution {
-	return &execution{itemID: d.ItemID, stepID: d.StepID, kind: d.Kind, round: d.Round, targetCommit: d.TargetCommit,
+	return &execution{itemID: d.ItemID, stepID: d.StepID, unit: d.Unit, kind: d.Kind, round: d.Round, targetCommit: d.TargetCommit,
 		output: d.Output, outcome: d.Outcome, errorKind: d.ErrorKind, message: d.Message, createdAt: d.CreatedAt, endedAt: d.EndedAt}
 }

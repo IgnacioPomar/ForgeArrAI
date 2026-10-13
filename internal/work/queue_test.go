@@ -421,3 +421,13 @@ func TestAffinityRestrictsClaim(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "fix", lease.WorkItemID)
 }
+
+// An item may require several capabilities at once: only a runner that
+// announced all of them claims it.
+func TestClaimRequiresEveryCapability(t *testing.T) {
+	assert.Equal(t, "a,b", work.Capabilities("a", "", "b", "a"))
+	assert.True(t, work.HasCapability([]string{"a", "b", "c"}, "a,b"))
+	assert.False(t, work.HasCapability([]string{"a"}, "a,b"))
+	assert.True(t, work.HasCapability(nil, "a,b"))
+	assert.True(t, work.HasCapability([]string{}, ""))
+}

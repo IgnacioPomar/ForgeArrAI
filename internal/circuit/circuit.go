@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,7 @@ var (
 type execution struct {
 	itemID       string
 	stepID       string
+	unit         string // id of the unit of development, if any
 	kind         string
 	round        int
 	targetCommit string
@@ -87,6 +89,9 @@ func New(queue *work.Queue, clock func() time.Time) *Circuit {
 func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (contracts.TaskView, error) {
 	if req.Spec == "" && len(req.TestCommand) == 0 {
 		return contracts.TaskView{}, fmt.Errorf("%w: test_command is required without a spec", ErrInvalid)
+	}
+	if req.Spec == "" && len(req.Units) > 0 {
+		return contracts.TaskView{}, fmt.Errorf("%w: units require a spec", ErrInvalid)
 	}
 	if req.Evaluator == "" {
 		req.Evaluator = contracts.EvaluatorExitCode
@@ -128,6 +133,7 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		Branch:         branch,
 		BaseRef:        req.BaseRef,
 		MaxCorrections: maxCorrections,
+		Units:          unitViews(req.Units),
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}}
@@ -138,6 +144,9 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 	} else {
 		t.view.Status = contracts.TaskImplementing
 		t.view.SessionID = newUUID()
+		if u := t.unit(); u != nil {
+			u.Status, u.SessionID = contracts.UnitImplementing, t.view.SessionID
+		}
 		err = c.enqueueAgent(ctx, t, StepImplement, nil)
 	}
 	if err != nil {
@@ -215,8 +224,15 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		if out.SessionID != "" {
 			t.view.SessionID = out.SessionID
 		}
+		if u := t.unit(); u != nil {
+			u.Commit, u.Handoff, u.Status = out.Commit, out.Handoff, contracts.UnitTesting
+			u.SessionID = t.view.SessionID
+			if u.BaseCommit == "" {
+				u.BaseCommit = out.UnitBase
+			}
+		}
 		if len(t.req.TestCommand) == 0 {
-			return c.finish(ctx, t)
+			return c.unitDone(ctx, t)
 		}
 		t.view.Status = contracts.TaskTesting
 		return c.enqueueTests(ctx, t, out.Commit)
@@ -235,23 +251,30 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		case contracts.OutcomeTestsPassed:
 			t.view.GreenCommit = out.TargetCommit
 			t.view.BlockedReason = ""
-			return c.finish(ctx, t)
+			return c.unitDone(ctx, t)
 		case contracts.OutcomeTestsFailed:
 			if t.req.Spec == "" {
 				t.view.Status = TaskTestsFailed
 				return nil
 			}
+			// The correction limit applies to each unit: Round restarts
+			// with every unit.
 			if t.view.Round >= t.view.MaxCorrections {
 				t.view.Status = contracts.TaskBlockedCorrectionLimit
-				t.view.BlockedReason = fmt.Sprintf("tests still failing after %d corrections; human intervention required", t.view.Round)
+				t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("tests still failing after %d corrections; human intervention required", t.view.Round)
+				t.failUnit()
 				return nil
 			}
 			t.view.Round++
 			t.view.Status = contracts.TaskCorrecting
+			if u := t.unit(); u != nil {
+				u.Round, u.Status = t.view.Round, contracts.UnitCorrecting
+			}
 			return c.enqueueAgent(ctx, t, StepFix, &out)
 		default:
 			t.view.Status = contracts.TaskBlockedExecutionError
-			t.view.BlockedReason = "tool execution error: " + out.Classification
+			t.view.BlockedReason = unitPrefix(t) + "tool execution error: " + out.Classification
+			t.failUnit()
 		}
 
 	case StepIntegrate:
@@ -296,6 +319,10 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 		ex.endedAt = &now
 		t.view.Status = contracts.TaskBlockedFailure
 		t.view.BlockedReason = fmt.Sprintf("%s failed: %s", ex.stepID, sub.ErrorKind)
+		if ex.stepID != StepIntegrate {
+			t.view.BlockedReason = unitPrefix(t) + t.view.BlockedReason
+			t.failUnit()
+		}
 	}
 	return nil
 }
@@ -321,6 +348,23 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step string, failed
 	spec := &contracts.AgentSpec{AgentType: t.req.AgentType, Model: t.req.Model, Spec: t.req.Spec, SessionID: t.view.SessionID, TestCommand: t.req.TestCommand}
 	input := t.view.BaseRef
 	affinity := ""
+	if u := t.unit(); u != nil {
+		// Each unit runs with its own model and effort in a session of its
+		// own; from the second one on, in the worktree of the owner runner,
+		// on top of the green commit of the previous unit.
+		if u.Model != "" {
+			spec.Model = u.Model
+		}
+		spec.Effort = u.Effort
+		spec.SessionID = u.SessionID
+		spec.Unit = &contracts.AgentUnit{ID: u.ID, Title: u.Title, Index: t.view.CurrentUnit + 1, Total: len(t.view.Units), Spec: t.req.Units[t.view.CurrentUnit].Spec}
+		spec.UnitBase = u.BaseCommit
+		spec.PreviousUnits = previousUnits(t)
+		if t.view.CurrentUnit > 0 {
+			input = u.BaseCommit
+			affinity = t.view.OwnerRunner
+		}
+	}
 	if failed != nil {
 		spec.Resume = true
 		spec.PreviousHandoff = t.view.LastHandoff
@@ -349,6 +393,28 @@ func (c *Circuit) enqueueTests(ctx context.Context, t *task, commit string) erro
 	return c.enqueue(ctx, t, StepTests, "tool", input, t.view.OwnerRunner, toolSchema, contracts.RunnerAction{Tool: tool})
 }
 
+// unitDone ends the current unit with its delivered (or green) commit and
+// starts the next one from it, or finishes the task after the last one. A
+// task without units finishes at once.
+func (c *Circuit) unitDone(ctx context.Context, t *task) error {
+	u := t.unit()
+	if u == nil {
+		return c.finish(ctx, t)
+	}
+	u.Status = contracts.UnitDone
+	if t.view.CurrentUnit+1 >= len(t.view.Units) {
+		return c.finish(ctx, t)
+	}
+	base := u.Commit
+	t.view.CurrentUnit++
+	next := t.unit()
+	next.BaseCommit, next.SessionID, next.Status = base, newUUID(), contracts.UnitImplementing
+	t.view.SessionID = next.SessionID
+	t.view.Round = 0
+	t.view.Status = contracts.TaskImplementing
+	return c.enqueueAgent(ctx, t, StepImplement, nil)
+}
+
 // finish ends a task whose last commit is delivered (or green): with the
 // integrate step it first goes through INTEGRATING.
 func (c *Circuit) finish(ctx context.Context, t *task) error {
@@ -362,7 +428,7 @@ func (c *Circuit) finish(ctx context.Context, t *task) error {
 	}
 	t.view.Status = contracts.TaskIntegrating
 	t.view.Integration = nil
-	spec := &contracts.IntegrateSpec{TargetBranch: t.view.BaseRef, Commit: commit}
+	spec := &contracts.IntegrateSpec{TargetBranch: t.view.BaseRef, Commit: commit, Units: len(t.view.Units)}
 	// The branch and its worktree live on the runner that delivered.
 	return c.enqueue(ctx, t, StepIntegrate, contracts.KindIntegrate, commit, t.view.OwnerRunner, integrateSchema, contracts.RunnerAction{Integrate: spec})
 }
@@ -379,13 +445,23 @@ func finalStatus(t *task) string {
 func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affinity string, schema work.Schema, action contracts.RunnerAction) error {
 	capability := ""
 	switch {
-	case kind == "agent" && t.req.Model != "":
-		capability = contracts.ModelCapability(contracts.CapabilityImplement, t.req.Model)
+	case kind == "agent" && affinity == "":
+		// The first agent item picks the runner that will own the
+		// worktree, where every later unit runs: it must run every model
+		// of the task.
+		capability = implementCapability(t.models()...)
+	case kind == "agent":
+		capability = implementCapability(action.Agent.Model)
 	case kind == contracts.KindIntegrate:
 		capability = contracts.CapabilityIntegrate
 	}
 	round := t.view.Round
 	itemID := fmt.Sprintf("%s-%s-r%d", t.view.ID, step, round)
+	unit := ""
+	if u := t.unit(); u != nil && step != StepIntegrate {
+		unit = u.ID
+		itemID = fmt.Sprintf("%s-u%d-%s-r%d", t.view.ID, t.view.CurrentUnit+1, step, round)
+	}
 	action.TaskID = t.view.ID
 	action.StepID = step
 	action.Round = round
@@ -413,7 +489,7 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	if kind == "agent" && step == StepImplement {
 		target = ""
 	}
-	t.executions = append(t.executions, &execution{itemID: itemID, stepID: step, kind: kind, round: round, targetCommit: target, createdAt: c.clock()})
+	t.executions = append(t.executions, &execution{itemID: itemID, stepID: step, unit: unit, kind: kind, round: round, targetCommit: target, createdAt: c.clock()})
 	c.byItem[itemID] = t.view.ID
 	return nil
 }
@@ -428,6 +504,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 		ev := contracts.ExecutionView{
 			WorkItemID:   ex.itemID,
 			StepID:       ex.stepID,
+			Unit:         ex.unit,
 			Kind:         ex.kind,
 			Round:        ex.round,
 			TargetCommit: ex.targetCommit,
@@ -446,12 +523,17 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 				ev.ErrorKind = "lease_expired"
 				view.Status = contracts.TaskBlockedFailure
 				view.BlockedReason = ex.stepID + " failed: lease expired with no attempts left"
+				if ex.unit != "" {
+					view.BlockedReason = unitPrefix(t) + view.BlockedReason
+					t.failUnit()
+				}
 				t.view.Status, t.view.BlockedReason = view.Status, view.BlockedReason
 				_ = c.save(ctx, t)
 			}
 		}
 		view.Executions = append(view.Executions, ev)
 	}
+	view.Units = slices.Clone(t.view.Units)
 	return view
 }
 
@@ -510,4 +592,96 @@ func (c *Circuit) uniqueBranchLocked(name string) string {
 		candidate = fmt.Sprintf("%s_%d", name, n)
 	}
 	return candidate
+}
+
+// unit returns the current unit of development, or nil for a task without
+// units.
+func (t *task) unit() *contracts.TaskUnitView {
+	if t.view.CurrentUnit < 0 || t.view.CurrentUnit >= len(t.view.Units) {
+		return nil
+	}
+	return &t.view.Units[t.view.CurrentUnit]
+}
+
+// failUnit marks the current unit as failed.
+func (t *task) failUnit() {
+	if u := t.unit(); u != nil {
+		u.Status = contracts.UnitFailed
+	}
+}
+
+// models lists every distinct model the task runs agents with: the model of
+// each unit, or of the task for a unit without one.
+func (t *task) models() []string {
+	if len(t.view.Units) == 0 {
+		return []string{t.req.Model}
+	}
+	var out []string
+	for _, u := range t.view.Units {
+		m := u.Model
+		if m == "" {
+			m = t.req.Model
+		}
+		if !slices.Contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// implementCapability is the capability to run every one of models. The CLI
+// default model ("") requires nothing, as before units.
+func implementCapability(models ...string) string {
+	var caps []string
+	for _, m := range models {
+		if m != "" {
+			caps = append(caps, contracts.ModelCapability(contracts.CapabilityImplement, m))
+		}
+	}
+	return work.Capabilities(caps...)
+}
+
+// unitPrefix names the current unit in a blocked reason ("" without units).
+func unitPrefix(t *task) string {
+	u := t.unit()
+	if u == nil {
+		return ""
+	}
+	return fmt.Sprintf("unit %d/%d (%s): ", t.view.CurrentUnit+1, len(t.view.Units), u.Title)
+}
+
+func unitViews(units []contracts.TaskUnit) []contracts.TaskUnitView {
+	if len(units) == 0 {
+		return nil
+	}
+	views := make([]contracts.TaskUnitView, 0, len(units))
+	seen := map[string]bool{}
+	for i, u := range units {
+		id := u.ID
+		if id == "" || seen[id] {
+			id = fmt.Sprintf("unit_%d", i+1)
+		}
+		seen[id] = true
+		views = append(views, contracts.TaskUnitView{ID: id, Title: u.Title, Model: u.Model, Effort: u.Effort, Status: contracts.UnitPending})
+	}
+	return views
+}
+
+// previousUnits summarises the units before the current one: title, commit
+// and the first line of their handoff summary, so the prompt stays short
+// with many units.
+func previousUnits(t *task) []contracts.UnitSummary {
+	var out []contracts.UnitSummary
+	for _, u := range t.view.Units[:t.view.CurrentUnit] {
+		var h struct {
+			Summary string `json:"summary"`
+		}
+		_ = json.Unmarshal(u.Handoff, &h)
+		summary, _, _ := strings.Cut(strings.TrimSpace(h.Summary), "\n")
+		if len(summary) > 300 {
+			summary = summary[:300] + "…"
+		}
+		out = append(out, contracts.UnitSummary{ID: u.ID, Title: u.Title, Commit: u.Commit, Summary: summary})
+	}
+	return out
 }
