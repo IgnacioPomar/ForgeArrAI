@@ -28,3 +28,9 @@ WHERE key = @key AND version = @version AND status = 'draft';
 -- name: PublishPromptVersion :exec
 UPDATE prompt_versions SET status = 'published', published_at = @published_at
 WHERE key = @key AND version = @version AND status = 'draft';
+
+-- name: GetPromptTemplateForUpdate :one
+SELECT * FROM prompt_templates WHERE key = @key FOR UPDATE;
+
+-- name: LatestPromptVersionNumber :one
+SELECT COALESCE(max(version), 0)::int AS version FROM prompt_versions WHERE key = @key;

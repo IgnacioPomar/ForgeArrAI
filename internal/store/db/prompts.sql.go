@@ -45,6 +45,22 @@ func (q *Queries) GetPromptTemplate(ctx context.Context, key string) (PromptTemp
 	return i, err
 }
 
+const getPromptTemplateForUpdate = `-- name: GetPromptTemplateForUpdate :one
+SELECT key, name, role, created_at FROM prompt_templates WHERE key = $1 FOR UPDATE
+`
+
+func (q *Queries) GetPromptTemplateForUpdate(ctx context.Context, key string) (PromptTemplate, error) {
+	row := q.db.QueryRow(ctx, getPromptTemplateForUpdate, key)
+	var i PromptTemplate
+	err := row.Scan(
+		&i.Key,
+		&i.Name,
+		&i.Role,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getPromptVersion = `-- name: GetPromptVersion :one
 SELECT key, version, status, sha256, schema_sha256, created_at, published_at FROM prompt_versions WHERE key = $1 AND version = $2
 `
@@ -116,6 +132,17 @@ func (q *Queries) InsertPromptVersion(ctx context.Context, arg InsertPromptVersi
 		arg.PublishedAt,
 	)
 	return err
+}
+
+const latestPromptVersionNumber = `-- name: LatestPromptVersionNumber :one
+SELECT COALESCE(max(version), 0)::int AS version FROM prompt_versions WHERE key = $1
+`
+
+func (q *Queries) LatestPromptVersionNumber(ctx context.Context, key string) (int32, error) {
+	row := q.db.QueryRow(ctx, latestPromptVersionNumber, key)
+	var version int32
+	err := row.Scan(&version)
+	return version, err
 }
 
 const listPromptTemplates = `-- name: ListPromptTemplates :many

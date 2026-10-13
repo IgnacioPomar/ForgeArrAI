@@ -11,6 +11,24 @@ import (
 	"time"
 )
 
+const clearGlobalDefaultFlow = `-- name: ClearGlobalDefaultFlow :exec
+UPDATE flows SET global_default = false, updated_at = $1 WHERE global_default
+`
+
+func (q *Queries) ClearGlobalDefaultFlow(ctx context.Context, updatedAt time.Time) error {
+	_, err := q.db.Exec(ctx, clearGlobalDefaultFlow, updatedAt)
+	return err
+}
+
+const deleteFlowDraft = `-- name: DeleteFlowDraft :exec
+DELETE FROM flow_versions WHERE flow_id = $1 AND status = 'draft'
+`
+
+func (q *Queries) DeleteFlowDraft(ctx context.Context, flowID string) error {
+	_, err := q.db.Exec(ctx, deleteFlowDraft, flowID)
+	return err
+}
+
 const getDraftFlowVersion = `-- name: GetDraftFlowVersion :one
 SELECT flow_id, version, status, definition_json, layout_json, created_at, published_at FROM flow_versions WHERE flow_id = $1 AND status = 'draft'
 `
@@ -36,6 +54,24 @@ SELECT id, space_id, name, global_default, created_at, updated_at FROM flows WHE
 
 func (q *Queries) GetFlow(ctx context.Context, id string) (Flow, error) {
 	row := q.db.QueryRow(ctx, getFlow, id)
+	var i Flow
+	err := row.Scan(
+		&i.ID,
+		&i.SpaceID,
+		&i.Name,
+		&i.GlobalDefault,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getFlowForUpdate = `-- name: GetFlowForUpdate :one
+SELECT id, space_id, name, global_default, created_at, updated_at FROM flows WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetFlowForUpdate(ctx context.Context, id string) (Flow, error) {
+	row := q.db.QueryRow(ctx, getFlowForUpdate, id)
 	var i Flow
 	err := row.Scan(
 		&i.ID,
@@ -142,6 +178,17 @@ func (q *Queries) InsertFlowVersion(ctx context.Context, arg InsertFlowVersionPa
 	return err
 }
 
+const latestFlowVersionNumber = `-- name: LatestFlowVersionNumber :one
+SELECT COALESCE(max(version), 0)::int AS version FROM flow_versions WHERE flow_id = $1
+`
+
+func (q *Queries) LatestFlowVersionNumber(ctx context.Context, flowID string) (int32, error) {
+	row := q.db.QueryRow(ctx, latestFlowVersionNumber, flowID)
+	var version int32
+	err := row.Scan(&version)
+	return version, err
+}
+
 const latestPublishedFlowVersion = `-- name: LatestPublishedFlowVersion :one
 SELECT flow_id, version, status, definition_json, layout_json, created_at, published_at FROM flow_versions WHERE flow_id = $1 AND status = 'published' ORDER BY version DESC LIMIT 1
 `
@@ -159,6 +206,37 @@ func (q *Queries) LatestPublishedFlowVersion(ctx context.Context, flowID string)
 		&i.PublishedAt,
 	)
 	return i, err
+}
+
+const listAllFlows = `-- name: ListAllFlows :many
+SELECT id, space_id, name, global_default, created_at, updated_at FROM flows ORDER BY lower(name)
+`
+
+func (q *Queries) ListAllFlows(ctx context.Context) ([]Flow, error) {
+	rows, err := q.db.Query(ctx, listAllFlows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Flow
+	for rows.Next() {
+		var i Flow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SpaceID,
+			&i.Name,
+			&i.GlobalDefault,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listFlowVersions = `-- name: ListFlowVersions :many
@@ -240,6 +318,35 @@ func (q *Queries) PublishFlowVersion(ctx context.Context, arg PublishFlowVersion
 	return err
 }
 
+const renameFlow = `-- name: RenameFlow :exec
+UPDATE flows SET name = $1, updated_at = $2 WHERE id = $3
+`
+
+type RenameFlowParams struct {
+	Name      string
+	UpdatedAt time.Time
+	ID        string
+}
+
+func (q *Queries) RenameFlow(ctx context.Context, arg RenameFlowParams) error {
+	_, err := q.db.Exec(ctx, renameFlow, arg.Name, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setGlobalDefaultFlow = `-- name: SetGlobalDefaultFlow :exec
+UPDATE flows SET global_default = true, updated_at = $1 WHERE id = $2 AND space_id IS NULL
+`
+
+type SetGlobalDefaultFlowParams struct {
+	UpdatedAt time.Time
+	ID        string
+}
+
+func (q *Queries) SetGlobalDefaultFlow(ctx context.Context, arg SetGlobalDefaultFlowParams) error {
+	_, err := q.db.Exec(ctx, setGlobalDefaultFlow, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const setIdeaFlow = `-- name: SetIdeaFlow :exec
 UPDATE ideas SET flow_id = $1::uuid WHERE id = $2
 `
@@ -266,6 +373,20 @@ type SetSpaceDefaultFlowParams struct {
 
 func (q *Queries) SetSpaceDefaultFlow(ctx context.Context, arg SetSpaceDefaultFlowParams) error {
 	_, err := q.db.Exec(ctx, setSpaceDefaultFlow, arg.DefaultFlowID, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const touchFlow = `-- name: TouchFlow :exec
+UPDATE flows SET updated_at = $1 WHERE id = $2
+`
+
+type TouchFlowParams struct {
+	UpdatedAt time.Time
+	ID        string
+}
+
+func (q *Queries) TouchFlow(ctx context.Context, arg TouchFlowParams) error {
+	_, err := q.db.Exec(ctx, touchFlow, arg.UpdatedAt, arg.ID)
 	return err
 }
 

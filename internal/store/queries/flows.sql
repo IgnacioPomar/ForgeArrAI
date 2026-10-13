@@ -41,3 +41,27 @@ WHERE flow_id = @flow_id AND version = @version AND status = 'draft';
 
 -- name: LatestPublishedFlowVersion :one
 SELECT * FROM flow_versions WHERE flow_id = @flow_id AND status = 'published' ORDER BY version DESC LIMIT 1;
+
+-- name: RenameFlow :exec
+UPDATE flows SET name = @name, updated_at = @updated_at WHERE id = @id;
+
+-- name: ClearGlobalDefaultFlow :exec
+UPDATE flows SET global_default = false, updated_at = @updated_at WHERE global_default;
+
+-- name: SetGlobalDefaultFlow :exec
+UPDATE flows SET global_default = true, updated_at = @updated_at WHERE id = @id AND space_id IS NULL;
+
+-- name: GetFlowForUpdate :one
+SELECT * FROM flows WHERE id = @id FOR UPDATE;
+
+-- name: TouchFlow :exec
+UPDATE flows SET updated_at = @updated_at WHERE id = @id;
+
+-- name: ListAllFlows :many
+SELECT * FROM flows ORDER BY lower(name);
+
+-- name: LatestFlowVersionNumber :one
+SELECT COALESCE(max(version), 0)::int AS version FROM flow_versions WHERE flow_id = @flow_id;
+
+-- name: DeleteFlowDraft :exec
+DELETE FROM flow_versions WHERE flow_id = @flow_id AND status = 'draft';

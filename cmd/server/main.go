@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dor/internal/circuit"
+	"dor/internal/flows"
 	"dor/internal/planning"
 	"dor/internal/registry"
 	"dor/internal/server"
@@ -86,6 +87,7 @@ func main() {
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
 		deps.Spaces = space.New(pool, time.Now, logger)
+		deps.Flows = flows.New(pool, nil, time.Now, logger)
 		deps.Registry = registry.New(pool, registry.Config{HeartbeatInterval: *runnerHeartbeat}, time.Now, logger)
 		go reconcile(ctx, plans, logger)
 	}

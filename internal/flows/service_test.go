@@ -1,0 +1,307 @@
+package flows_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"dor/internal/flows"
+	"dor/internal/space"
+	"dor/internal/store/db"
+	"dor/internal/store/storetest"
+	"dor/pkg/contracts"
+)
+
+const seedFlowID = "01900000-0000-7000-8000-0000000000f1"
+
+func flowJSON(prompt string) json.RawMessage {
+	return json.RawMessage(`{"schema_version":2,
+	 "unit":[{"id":"implement","kind":"agent","prompt":"` + prompt + `","session":"unit"},
+	         {"id":"unit_tests","kind":"tool","tool":"unit-tests","after":["implement"],
+	          "on_fail":{"feedback_to":"implement","max_attempts":2}}],
+	 "final":[{"id":"integrate","kind":"integrate"}],
+	 "tools":{"unit-tests":{"command":"go test -json ./...","evaluator":"go-test-json"}}}`)
+}
+
+type env struct {
+	svc    *flows.Service
+	spaces *space.Service
+	q      *db.Queries
+}
+
+func newEnv(t *testing.T, auth flows.Authorizer) env {
+	pool := storetest.New(t)
+	return env{
+		svc:    flows.New(pool, auth, time.Now, nil),
+		spaces: space.New(pool, time.Now, nil),
+		q:      db.New(pool),
+	}
+}
+
+func TestFlowDraftPublishAndImmutability(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+
+	d, err := e.svc.CreateFlow(ctx, contracts.CreateFlowRequest{
+		Name: "Mi flujo", Definition: flowJSON("implementer@1"), Layout: json.RawMessage(`{"implement":{"x":1,"y":2}}`),
+	})
+	require.NoError(t, err)
+	assert.True(t, d.HasDraft)
+	assert.Zero(t, d.PublishedVersion)
+	require.Len(t, d.Versions, 1)
+	assert.JSONEq(t, `{"implement":{"x":1,"y":2}}`, string(d.Versions[0].Layout))
+
+	_, err = e.svc.CreateFlow(ctx, contracts.CreateFlowRequest{Name: "mi FLUJO", Definition: flowJSON("implementer@1")})
+	assert.ErrorIs(t, err, flows.ErrConflict, "names are unique per scope, ignoring case")
+
+	// A draft is saved as it comes; publishing validates it.
+	_, err = e.svc.SaveFlowDraft(ctx, d.ID, contracts.SaveFlowDraftRequest{Definition: json.RawMessage(`{"schema_version":2,"unit":[]}`)})
+	require.NoError(t, err)
+	_, err = e.svc.PublishFlow(ctx, d.ID)
+	var invalid *flows.InvalidFlowError
+	require.ErrorAs(t, err, &invalid)
+	assert.ErrorIs(t, err, flows.ErrInvalid)
+	assert.NotEmpty(t, invalid.Issues)
+
+	_, err = e.svc.SaveFlowDraft(ctx, d.ID, contracts.SaveFlowDraftRequest{Definition: flowJSON("implementer@1")})
+	require.NoError(t, err)
+	v, err := e.svc.PublishFlow(ctx, d.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, v.Version)
+	assert.Equal(t, contracts.VersionPublished, v.Status)
+	assert.True(t, v.HasTests)
+
+	_, err = e.svc.PublishFlow(ctx, d.ID)
+	assert.ErrorIs(t, err, flows.ErrConflict, "nothing left to publish")
+
+	// Editing after publishing opens version 2 as a draft; v1 is untouched.
+	got, err := e.svc.SaveFlowDraft(ctx, d.ID, contracts.SaveFlowDraftRequest{Definition: flowJSON("implementer@1")})
+	require.NoError(t, err)
+	assert.Equal(t, 2, got.Version)
+	assert.Equal(t, contracts.VersionDraft, got.Status)
+	_, err = e.svc.DuplicateFlowVersion(ctx, d.ID, 1)
+	assert.ErrorIs(t, err, flows.ErrConflict, "a draft is never overwritten by a duplicate")
+	require.NoError(t, e.svc.DiscardFlowDraft(ctx, d.ID))
+	dup, err := e.svc.DuplicateFlowVersion(ctx, d.ID, 1)
+	require.NoError(t, err)
+	assert.Equal(t, 2, dup.Version)
+}
+
+func TestValidateReportsIssuesByStepAndChecksPrompts(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+
+	ok, err := e.svc.ValidateDefinition(ctx, flowJSON("implementer@1"))
+	require.NoError(t, err)
+	assert.True(t, ok.Valid)
+	assert.True(t, ok.HasTests)
+	assert.Empty(t, ok.Issues)
+
+	missing, err := e.svc.ValidateDefinition(ctx, flowJSON("ghost@3"))
+	require.NoError(t, err)
+	assert.False(t, missing.Valid)
+	assert.Contains(t, missing.Issues, contracts.FlowIssue{StepID: "implement", Code: "unknown_prompt", Detail: "prompt ghost@3 does not exist"})
+
+	_, err = e.svc.CreatePrompt(ctx, contracts.CreatePromptRequest{Key: "style", Name: "Estilo", Role: "style", Content: "Fix style of {{unit.spec}}"})
+	require.NoError(t, err)
+	draft, err := e.svc.ValidateDefinition(ctx, flowJSON("style@1"))
+	require.NoError(t, err)
+	assert.Equal(t, "unpublished_prompt", draft.Issues[0].Code)
+
+	bad, err := e.svc.ValidateDefinition(ctx, json.RawMessage(`{"schema_version":2,"unit":[{"id":"x","kind":"tool","tool":"nope"}],"surprise":1}`))
+	require.NoError(t, err)
+	assert.Equal(t, "invalid_definition", bad.Issues[0].Code, "unknown fields are rejected by the strict parse")
+
+	unknownTool, err := e.svc.ValidateDefinition(ctx, json.RawMessage(`{"schema_version":2,"unit":[{"id":"x","kind":"tool","tool":"nope"}]}`))
+	require.NoError(t, err)
+	assert.Equal(t, "x", unknownTool.Issues[0].StepID)
+	assert.Equal(t, "unknown_tool", unknownTool.Issues[0].Code)
+}
+
+func TestPromptLifecycleAndRender(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+
+	seed, err := e.svc.GetPrompt(ctx, "implementer")
+	require.NoError(t, err)
+	require.Len(t, seed.Versions, 1)
+	assert.Equal(t, 1, seed.PublishedVersion)
+	assert.Equal(t, flows.Hash(seed.Versions[0].Content), seed.Versions[0].Sha256)
+	assert.Empty(t, flows.UnknownVariables(seed.Versions[0].Content), "the seeded prompts only use known variables")
+
+	_, err = e.svc.CreatePrompt(ctx, contracts.CreatePromptRequest{Key: "Bad Key", Name: "x", Role: "x", Content: "x"})
+	assert.ErrorIs(t, err, flows.ErrInvalid)
+
+	_, err = e.svc.CreatePrompt(ctx, contracts.CreatePromptRequest{Key: "adversary", Name: "Adversario", Role: "adversary", Content: "Review {{typo}}", OutputSchema: `{"type":"object"}`})
+	require.NoError(t, err)
+	_, err = e.svc.PublishPrompt(ctx, "adversary")
+	assert.ErrorIs(t, err, flows.ErrInvalid, "unknown variables do not publish")
+
+	_, err = e.svc.SavePromptDraft(ctx, "adversary", contracts.SavePromptDraftRequest{Content: "Review {{unit.spec}} against {{diagnostics}}", OutputSchema: "[1]"})
+	assert.ErrorIs(t, err, flows.ErrInvalid, "the schema must be an object")
+	_, err = e.svc.SavePromptDraft(ctx, "adversary", contracts.SavePromptDraftRequest{Content: "Review {{unit.spec}} against {{diagnostics}}", OutputSchema: `{"type":"object"}`})
+	require.NoError(t, err)
+
+	_, err = e.svc.RenderRef(ctx, "adversary@1", nil, false)
+	assert.ErrorIs(t, err, flows.ErrInvalid, "only published versions run")
+
+	pub, err := e.svc.PublishPrompt(ctx, "adversary")
+	require.NoError(t, err)
+	assert.Equal(t, 1, pub.Version)
+	assert.Equal(t, `{"type":"object"}`, pub.OutputSchema)
+
+	r, err := e.svc.RenderRef(ctx, "adversary@1", map[string]string{"unit.spec": "do X"}, false)
+	require.NoError(t, err)
+	assert.Equal(t, "Review do X against ", r.Text)
+	assert.Equal(t, []string{"diagnostics"}, r.Missing)
+	assert.Equal(t, pub.Sha256, r.Sha256, "the run records the hash of the template")
+
+	// Editing opens v2; v1 keeps its text and hash.
+	v2, err := e.svc.SavePromptDraft(ctx, "adversary", contracts.SavePromptDraftRequest{Content: "Stricter review of {{unit.spec}}"})
+	require.NoError(t, err)
+	assert.Equal(t, 2, v2.Version)
+	again, err := e.svc.RenderRef(ctx, "adversary@1", map[string]string{"unit.spec": "do X"}, false)
+	require.NoError(t, err)
+	assert.Equal(t, r, again)
+	_, err = e.svc.DuplicatePromptVersion(ctx, "adversary", 1)
+	assert.ErrorIs(t, err, flows.ErrConflict)
+
+	_, err = e.svc.RenderRef(ctx, "ghost@1", nil, false)
+	assert.ErrorIs(t, err, flows.ErrNotFound)
+	_, err = e.svc.RenderRef(ctx, "adversary", nil, false)
+	assert.ErrorIs(t, err, flows.ErrInvalid, "the version is mandatory")
+}
+
+func TestResolutionIdeaOverNotebookOverGlobal(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+
+	mk := func(parent *string, name string) string {
+		t.Helper()
+		sp, err := e.spaces.Create(ctx, contracts.CreateSpaceRequest{ParentID: parent, Type: "project", Name: name})
+		require.NoError(t, err)
+		return sp.ID
+	}
+	publish := func(name string, spaceID *string) string {
+		t.Helper()
+		d, err := e.svc.CreateFlow(ctx, contracts.CreateFlowRequest{Name: name, SpaceID: spaceID, Definition: flowJSON("implementer@1")})
+		require.NoError(t, err)
+		_, err = e.svc.PublishFlow(ctx, d.ID)
+		require.NoError(t, err)
+		return d.ID
+	}
+	parent := mk(nil, "Padre")
+	child := mk(&parent, "Hija")
+	other := mk(nil, "Otra")
+
+	g, err := e.svc.ResolveSpace(ctx, child)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: seedFlowID, Name: "Por defecto", Version: 1, Source: contracts.FlowSourceGlobal, HasTests: true}, g)
+
+	pf := publish("Del padre", &parent)
+	require.NoError(t, e.svc.SetSpaceFlow(ctx, parent, &pf))
+	r, err := e.svc.ResolveSpace(ctx, child)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: pf, Name: "Del padre", Version: 1, Source: contracts.FlowSourceSpace, SourceSpaceID: parent, HasTests: true}, r, "children inherit")
+
+	cf := publish("De la hija", &child)
+	require.NoError(t, e.svc.SetSpaceFlow(ctx, child, &cf))
+	r, _ = e.svc.ResolveSpace(ctx, child)
+	assert.Equal(t, cf, r.FlowID, "the closest notebook wins")
+	r, _ = e.svc.ResolveSpace(ctx, other)
+	assert.Equal(t, seedFlowID, r.FlowID, "an unrelated notebook keeps the global default")
+
+	// A notebook flow cannot be chosen from outside its subtree.
+	assert.ErrorIs(t, e.svc.SetSpaceFlow(ctx, other, &cf), flows.ErrInvalid)
+	assert.ErrorIs(t, e.svc.SetSpaceFlow(ctx, parent, &cf), flows.ErrInvalid, "nor from an ancestor")
+
+	// A flow without a published version cannot be chosen.
+	draftOnly, err := e.svc.CreateFlow(ctx, contracts.CreateFlowRequest{Name: "Borrador", Definition: flowJSON("implementer@1")})
+	require.NoError(t, err)
+	assert.ErrorIs(t, e.svc.SetSpaceFlow(ctx, child, &draftOnly.ID), flows.ErrInvalid)
+
+	// The idea overrides everything.
+	idea := newIdea(t, e, child)
+	r, err = e.svc.ResolveIdea(ctx, idea)
+	require.NoError(t, err)
+	assert.Equal(t, cf, r.FlowID)
+	gf := publish("Global alternativo", nil)
+	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, &gf))
+	r, _ = e.svc.ResolveIdea(ctx, idea)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: gf, Name: "Global alternativo", Version: 1, Source: contracts.FlowSourceIdea, HasTests: true}, r)
+	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, nil))
+	r, _ = e.svc.ResolveIdea(ctx, idea)
+	assert.Equal(t, cf, r.FlowID, "clearing the override goes back to the notebook")
+
+	// The pin follows the latest published version.
+	_, err = e.svc.SaveFlowDraft(ctx, cf, contracts.SaveFlowDraftRequest{Definition: flowJSON("implementer@1")})
+	require.NoError(t, err)
+	r, _ = e.svc.ResolveIdea(ctx, idea)
+	assert.Equal(t, 1, r.Version, "a draft is never resolved")
+	_, err = e.svc.PublishFlow(ctx, cf)
+	require.NoError(t, err)
+	r, _ = e.svc.ResolveIdea(ctx, idea)
+	assert.Equal(t, 2, r.Version)
+
+	// Another global default.
+	require.NoError(t, e.svc.SetGlobalDefault(ctx, gf))
+	r, _ = e.svc.ResolveSpace(ctx, other)
+	assert.Equal(t, gf, r.FlowID)
+	assert.ErrorIs(t, e.svc.SetGlobalDefault(ctx, cf), flows.ErrInvalid, "only global flows")
+
+	list, err := e.svc.ListFlows(ctx, child)
+	require.NoError(t, err)
+	names := []string{}
+	for _, f := range list {
+		names = append(names, f.Name)
+	}
+	assert.ElementsMatch(t, []string{"Por defecto", "Del padre", "De la hija", "Borrador", "Global alternativo"}, names)
+	list, _ = e.svc.ListFlows(ctx, other)
+	assert.Len(t, list, 3, "global flows only")
+
+	_, err = e.svc.ResolveIdea(ctx, "01900000-0000-7000-8000-00000000dead")
+	assert.ErrorIs(t, err, flows.ErrNotFound)
+}
+
+func TestAuthorizerGatesEdits(t *testing.T) {
+	deny := func(_ context.Context, a flows.Action, _ string) error {
+		if a == flows.ActionEditFlow || a == flows.ActionEditPrompt || a == flows.ActionAssignFlow || a == flows.ActionGlobalFlow {
+			return flows.ErrForbidden
+		}
+		return nil
+	}
+	e := newEnv(t, deny)
+	ctx := context.Background()
+	_, err := e.svc.CreateFlow(ctx, contracts.CreateFlowRequest{Name: "x", Definition: flowJSON("implementer@1")})
+	assert.True(t, errors.Is(err, flows.ErrForbidden))
+	_, err = e.svc.CreatePrompt(ctx, contracts.CreatePromptRequest{Key: "x", Name: "x", Role: "x", Content: "x"})
+	assert.ErrorIs(t, err, flows.ErrForbidden)
+	_, err = e.svc.PublishFlow(ctx, seedFlowID)
+	assert.ErrorIs(t, err, flows.ErrForbidden)
+	assert.ErrorIs(t, e.svc.SetGlobalDefault(ctx, seedFlowID), flows.ErrForbidden)
+	_, err = e.svc.ListFlows(ctx, "")
+	assert.NoError(t, err, "reading is not gated")
+}
+
+func newIdea(t *testing.T, e env, spaceID string) string {
+	t.Helper()
+	id := "01900000-0000-7000-8000-0000000000a1"
+	require.NoError(t, e.q.InsertIdea(context.Background(), db.InsertIdeaParams{
+		ID: id, Title: "idea", Status: "DRAFT", RepoPath: "/tmp/r", Branch: "forge/x", RoundMode: "resume", MaxRounds: 1,
+		SpaceID: spaceID, Now: time.Now(),
+	}))
+	return id
+}
+
+func TestPublishedVersionsAreImmutableInTheDatabase(t *testing.T) {
+	pool := storetest.New(t)
+	_, err := pool.Exec(context.Background(), `UPDATE flow_versions SET layout_json = '{}' WHERE flow_id = $1`, seedFlowID)
+	require.Error(t, err)
+	_, err = pool.Exec(context.Background(), `UPDATE prompt_versions SET published_at = now() WHERE key = 'implementer'`)
+	require.Error(t, err)
+}
