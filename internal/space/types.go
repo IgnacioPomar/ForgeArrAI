@@ -8,10 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
-	"golang.org/x/text/unicode/norm"
-
+	"dor/internal/slug"
 	"dor/pkg/contracts"
 )
 
@@ -128,19 +126,8 @@ func NestingWarning(child, parent string) string {
 	return fmt.Sprintf("Un cuaderno de tipo %s no suele ir en %s (sugerido: %s)", typeLabel(child), where, strings.Join(names, ", "))
 }
 
-var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
-
 // Slugify derives a URL-friendly slug: lowercase ASCII words joined by "-".
-func Slugify(s string) string {
-	var b strings.Builder
-	for _, r := range norm.NFD.String(strings.ToLower(s)) {
-		if unicode.Is(unicode.Mn, r) {
-			continue // accents
-		}
-		b.WriteRune(r)
-	}
-	return strings.Trim(nonSlug.ReplaceAllString(b.String(), "-"), "-")
-}
+func Slugify(s string) string { return slug.Make(s, "-") }
 
 var scpLike = regexp.MustCompile(`^([A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+:[^/\\][^\s]*$`)
 

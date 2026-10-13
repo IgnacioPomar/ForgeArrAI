@@ -27,6 +27,8 @@ type CreateTaskRequest struct {
 	ContextRepos []ContextRepo `json:"context_repos,omitempty"`
 	// Integrate adds the integrate step before the final status.
 	Integrate bool `json:"integrate,omitempty"`
+	// Branch is the working branch; empty = forge/<id>.
+	Branch string `json:"branch,omitempty"`
 }
 
 // Task statuses.

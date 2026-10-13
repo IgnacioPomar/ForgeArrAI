@@ -47,9 +47,9 @@ emit '{"type":"system","subtype":"task_progress","tool_use_id":"toolu_agent1","u
 if [[ "$fake" == invalid-once && "$prompt" != *"rejected by the platform"* ]]; then
   output=null
 elif [[ "$prompt" == *"Answers to your questions"* || "$prompt" == *"Decisions of the user"* ]]; then
-  output='{"status":"plan_ready","summary":"Final plan","plan_markdown":"# Plan\n\n1. Add Sub.\n2. Add the CLI.","questions":[],"assumptions":["int only"]}'
+  output='{"status":"plan_ready","summary":"Final plan","plan_markdown":"# Plan\n\n1. Add Sub.\n2. Add the CLI.","questions":[],"assumptions":["int only"],"proposed_title":"Sub y CLI","proposed_branch":"sub_y_cli"}'
 else
-  output='{"status":"needs_answers","summary":"Draft plan","plan_markdown":"# Draft\n\n1. Add Sub.","questions":[{"id":"cli-input","text":"How does the CLI read numbers?","why":"Changes the parser","options":[{"id":"args","label":"Positional args","description":""},{"id":"flags","label":"Flags","description":""}],"recommended":"args","allow_free_text":true,"multi_select":false,"blocking":true}],"assumptions":[]}'
+  output='{"status":"needs_answers","summary":"Draft plan","plan_markdown":"# Draft\n\n1. Add Sub.","questions":[{"id":"cli-input","text":"How does the CLI read numbers?","why":"Changes the parser","options":[{"id":"args","label":"Positional args","description":""},{"id":"flags","label":"Flags","description":""}],"recommended":"args","allow_free_text":true,"multi_select":false,"blocking":true}],"assumptions":[],"proposed_title":"","proposed_branch":"sub_cli"}'
 fi
 emit '{"type":"assistant","parent_tool_use_id":null,"message":{"model":"'"$model"'","content":[{"type":"tool_use","id":"toolu_so","name":"StructuredOutput","input":{}}]}}'
 emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":3,\"total_cost_usd\":0.25,\"duration_ms\":1000,\"session_id\":\"$session\",\"usage\":{\"output_tokens\":100},\"modelUsage\":{\"$model\":{\"costUSD\":0.2},\"claude-haiku-5-5\":{\"costUSD\":0.05}},\"structured_output\":$output}"

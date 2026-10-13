@@ -109,6 +109,10 @@ type PlanResult struct {
 	PlanMarkdown string         `json:"plan_markdown"`
 	Questions    []PlanQuestion `json:"questions"`
 	Assumptions  []string       `json:"assumptions"`
+	// Title and branch slug proposed for the idea; empty in results of
+	// planners that predate them.
+	ProposedTitle  string `json:"proposed_title,omitempty"`
+	ProposedBranch string `json:"proposed_branch,omitempty"`
 }
 
 var slugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)

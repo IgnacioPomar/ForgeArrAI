@@ -240,7 +240,8 @@ func TestImplementationFailureAndRetry(t *testing.T) {
 
 	// Retry: a new task, a new run; the idea is implementing again.
 	e.now = e.now.Add(time.Second)
-	e.execute(idea.ID)
+	retry := e.execute(idea.ID)
+	assert.Equal(t, "forge/add_a_sub_function_2", retry.Branch, "the branch of the failed task is not reused")
 	view = e.get(idea.ID)
 	assert.Equal(t, contracts.IdeaImplementing, view.Status)
 	second := view.LastRunID
@@ -372,4 +373,41 @@ func TestImplementationIntegrationFailure(t *testing.T) {
 	view := e.get(idea.ID)
 	assert.Equal(t, contracts.IdeaImplementationFailed, view.Status)
 	assert.Contains(t, view.StatusReason, "repo_mismatch")
+}
+
+func TestExecuteNamesTheBranchAfterTheProposalOrTheTitle(t *testing.T) {
+	e := setupImpl(t)
+	e.now = time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
+	plan := func(title, proposedTitle, proposedBranch string) contracts.IdeaView {
+		idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Title: title, Body: "Add a Sub function.", MaxRounds: 5})
+		require.NoError(t, err)
+		_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+		require.NoError(t, err)
+		lease, _ := e.claim(contracts.KindPlan)
+		out := planOutput("s1", contracts.PlanReady)
+		out.Result.ProposedTitle = proposedTitle
+		out.Result.ProposedBranch = proposedBranch
+		e.publish(lease, out)
+		require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
+		return idea
+	}
+
+	// Without a proposal: the title, cut at 40 and dated.
+	idea := plan("Añadir exportación CSV al informe de costes por cuaderno y por runner", "", "")
+	assert.Equal(t, "forge/anadir_exportacion_csv_al_informe_de_20261013", e.execute(idea.ID).Branch)
+
+	// The proposal wins; it is stored as a slug.
+	idea = plan("cosa", "  Exportar costes a CSV ", "Exportar costes CSV")
+	p := e.get(idea.ID).Plans[0]
+	assert.Equal(t, "Exportar costes a CSV", p.ProposedTitle)
+	assert.Equal(t, "exportar_costes_csv", p.ProposedBranch)
+	assert.Equal(t, "forge/exportar_costes_csv", e.execute(idea.ID).Branch)
+
+	// A proposal without a slug falls back to the title, and a title without
+	// one to the task id.
+	idea = plan("Mejora de nombres de rama", "", "¿¡!?")
+	assert.Equal(t, "forge/mejora_de_nombres_de_rama", e.execute(idea.ID).Branch)
+	idea = plan("¿¡!?", "", "")
+	task := e.execute(idea.ID)
+	assert.Equal(t, "forge/"+task.ID, task.Branch)
 }

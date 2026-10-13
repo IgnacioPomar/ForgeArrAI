@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"dor/internal/gitname"
 	"dor/internal/work"
 	"dor/pkg/contracts"
 )
@@ -99,6 +100,9 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 	if req.AgentType == "" {
 		req.AgentType = defaultAgentType
 	}
+	if req.Branch != "" && !gitname.Valid(req.Branch) {
+		return contracts.TaskView{}, fmt.Errorf("%w: invalid branch name %q", ErrInvalid, req.Branch)
+	}
 	maxCorrections := defaultMaxCorrections
 	if req.MaxCorrections != nil {
 		if *req.MaxCorrections < 0 {
@@ -111,13 +115,17 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 	defer c.mu.Unlock()
 	now := c.clock()
 	id := "T-" + randomHex(4)
+	branch := gitname.Prefix + id
+	if req.Branch != "" {
+		branch = c.uniqueBranchLocked(req.Branch)
+	}
 	t := &task{req: req, view: contracts.TaskView{
 		ID:             id,
 		IdeaID:         req.IdeaID,
 		Model:          req.Model,
 		RepoPath:       req.RepoPath,
 		RepoURL:        req.RepoURL,
-		Branch:         "forge/" + id,
+		Branch:         branch,
 		BaseRef:        req.BaseRef,
 		MaxCorrections: maxCorrections,
 		CreatedAt:      now,
@@ -487,4 +495,19 @@ func (c *Circuit) TaskOfItem(workItemID string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.byItem[workItemID]
+}
+
+// uniqueBranchLocked returns name, or name_2, name_3… when another task
+// already works on it: a task executed again after a failure must not reuse
+// the branch of the previous one, which the runner would take as it is.
+func (c *Circuit) uniqueBranchLocked(name string) string {
+	used := map[string]bool{}
+	for _, t := range c.tasks {
+		used[t.view.Branch] = true
+	}
+	candidate := name
+	for n := 2; used[candidate]; n++ {
+		candidate = fmt.Sprintf("%s_%d", name, n)
+	}
+	return candidate
 }

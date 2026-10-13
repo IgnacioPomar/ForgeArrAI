@@ -174,15 +174,17 @@ type IdeaVersionView struct {
 }
 
 type PlanVersionView struct {
-	Version      int       `json:"version"`
-	RunID        string    `json:"run_id"`
-	IdeaVersion  int       `json:"idea_version"`
-	Status       string    `json:"status"`
-	ForcedReady  bool      `json:"forced_ready"`
-	Summary      string    `json:"summary"`
-	PlanMarkdown string    `json:"plan_md"`
-	Assumptions  []string  `json:"assumptions"`
-	CreatedAt    time.Time `json:"created_at"`
+	Version        int       `json:"version"`
+	RunID          string    `json:"run_id"`
+	IdeaVersion    int       `json:"idea_version"`
+	Status         string    `json:"status"`
+	ForcedReady    bool      `json:"forced_ready"`
+	Summary        string    `json:"summary"`
+	PlanMarkdown   string    `json:"plan_md"`
+	Assumptions    []string  `json:"assumptions"`
+	ProposedTitle  string    `json:"proposed_title"`
+	ProposedBranch string    `json:"proposed_branch"` // slug, without the forge/ prefix
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type QuestionView struct {

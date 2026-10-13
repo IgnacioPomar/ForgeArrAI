@@ -178,6 +178,9 @@ func TestPlanPhaseEndToEnd(t *testing.T) {
 	require.Len(t, v.Runs, 2)
 	assert.Equal(t, contracts.RoundModeResume, v.Runs[1].ModeUsed)
 	assert.Equal(t, idea.ID, v.ID)
+	require.Len(t, v.Plans, 2)
+	assert.Equal(t, "Sub y CLI", v.Plans[1].ProposedTitle, "the proposal travels from the planner to the plan")
+	assert.Equal(t, "sub_y_cli", v.Plans[1].ProposedBranch)
 	assert.Equal(t, v.SessionID, detail.SessionID, "same provider session")
 
 	// Adversarial review of v2, triage and approval.

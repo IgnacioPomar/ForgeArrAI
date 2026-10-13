@@ -630,7 +630,8 @@ func (s *Service) ideaView(ctx context.Context, q *db.Queries, id string) (contr
 func planView(p db.GetPlanVersionRow) contracts.PlanVersionView {
 	v := contracts.PlanVersionView{
 		Version: int(p.Version), RunID: p.RunID, IdeaVersion: int(p.IdeaVersion), Status: p.Status,
-		ForcedReady: p.ForcedReady, Summary: p.Summary, PlanMarkdown: p.PlanMd, CreatedAt: p.CreatedAt,
+		ForcedReady: p.ForcedReady, Summary: p.Summary, PlanMarkdown: p.PlanMd, ProposedTitle: p.ProposedTitle,
+		ProposedBranch: p.ProposedBranch, CreatedAt: p.CreatedAt,
 	}
 	_ = json.Unmarshal(p.Assumptions, &v.Assumptions)
 	if v.Assumptions == nil {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"dor/internal/circuit"
+	"dor/internal/gitname"
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/pkg/contracts"
@@ -86,6 +87,17 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if baseRef == "" {
 			baseRef = "HEAD"
 		}
+		// The branch of the task comes from the branch proposed by the
+		// planner or else from the title; with neither, the circuit names
+		// it after the task.
+		// NOTE: the title/branch proposal piggybacks on the planner round for now.
+		// If ideas are restructured (e.g. an idea tree), move this proposal to
+		// wherever ideas are created or reorganized.
+		now := s.now()
+		branch := gitname.BranchName(plan.ProposedBranch, now)
+		if branch == "" {
+			branch = gitname.BranchName(idea.Title, now)
+		}
 		task, err = s.tasks.Create(ctx, contracts.CreateTaskRequest{
 			RepoPath:     src.RepoPath,
 			RepoURL:      src.RepoURL,
@@ -95,6 +107,7 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 			Model:        model,
 			IdeaID:       ideaID,
 			Integrate:    src.hasCode(),
+			Branch:       branch,
 		})
 		if errors.Is(err, circuit.ErrInvalid) {
 			return invalidf("%v", err)
@@ -102,7 +115,6 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if err != nil {
 			return err
 		}
-		now := s.now()
 		run, err := s.insertImplementationRun(ctx, q, idea, task, plan.PlanMd, now)
 		if err != nil {
 			return err

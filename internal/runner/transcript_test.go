@@ -42,6 +42,7 @@ func TestClaudeTranscriptFromSpike(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, repairable)
 	assert.Equal(t, contracts.PlanReady, res.Status)
+	assert.Equal(t, "sub_function_and_calc_cli", res.ProposedBranch)
 	assert.NotEmpty(t, res.PlanMarkdown)
 
 	subs := tr.subagentList()

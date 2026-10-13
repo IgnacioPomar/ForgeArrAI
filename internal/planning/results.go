@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"dor/internal/gitname"
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/internal/work"
@@ -85,9 +87,13 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 	}
 	now := s.now()
 	assumptions, _ := json.Marshal(nonNil(out.Result.Assumptions))
+	// NOTE: the title/branch proposal piggybacks on the planner round for now.
+	// If ideas are restructured (e.g. an idea tree), move this proposal to
+	// wherever ideas are created or reorganized.
 	if err := q.InsertPlanVersion(ctx, db.InsertPlanVersionParams{
 		IdeaID: idea.ID, Version: r.Round, RunID: r.ID, Status: out.Result.Status, Summary: out.Result.Summary,
-		PlanMd: out.Result.PlanMarkdown, Assumptions: assumptions, CreatedAt: now,
+		PlanMd: out.Result.PlanMarkdown, Assumptions: assumptions,
+		ProposedTitle: strings.TrimSpace(out.Result.ProposedTitle), ProposedBranch: gitname.Slug(out.Result.ProposedBranch), CreatedAt: now,
 	}); err != nil {
 		return err
 	}

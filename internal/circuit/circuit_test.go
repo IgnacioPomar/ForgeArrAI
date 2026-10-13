@@ -203,6 +203,29 @@ func TestCreateValidates(t *testing.T) {
 	}
 }
 
+func TestCreateUsesTheRequestedBranch(t *testing.T) {
+	c, q := setup(t)
+	ctx := context.Background()
+	req := devTask(3)
+	req.Branch = "forge/mejora_de_nombres_de_rama"
+	first, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "forge/mejora_de_nombres_de_rama", first.Branch)
+	_, action := claim(t, q, "r1")
+	assert.Equal(t, "forge/mejora_de_nombres_de_rama", action.Workspace.Branch)
+
+	second, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "forge/mejora_de_nombres_de_rama_2", second.Branch)
+	third, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "forge/mejora_de_nombres_de_rama_3", third.Branch)
+
+	req.Branch = "forge/bad name"
+	_, err = c.Create(ctx, req)
+	assert.ErrorIs(t, err, circuit.ErrInvalid)
+}
+
 func TestWithoutTestsDeliveryIsFinalAndSurvivesRestart(t *testing.T) {
 	ctx := context.Background()
 	c, q := setup(t)

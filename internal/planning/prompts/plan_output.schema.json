@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["status", "summary", "plan_markdown", "questions", "assumptions"],
+  "required": ["status", "summary", "plan_markdown", "questions", "assumptions", "proposed_title", "proposed_branch"],
   "properties": {
     "status": {
       "type": "string",
@@ -45,6 +45,8 @@
       "type": "array",
       "items": {"type": "string"},
       "description": "Decisions taken without asking, including defaults assumed for unanswered questions."
-    }
+    },
+    "proposed_title": {"type": "string", "description": "Short, clear title for the idea, in its language, at most 60 characters; empty string when the current title is already good."},
+    "proposed_branch": {"type": "string", "description": "Branch slug: lowercase ascii words joined by underscores, at most 40 characters, without prefix or date."}
   }
 }

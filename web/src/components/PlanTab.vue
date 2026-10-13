@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { api } from '../api'
 import { dateTime } from '../format'
 import type { IdeaView } from '../types'
 import DiffView from './DiffView.vue'
 import Markdown from './Markdown.vue'
 
 const props = defineProps<{ idea: IdeaView }>()
+const emit = defineEmits<{ changed: [] }>()
 const selected = ref(0)
 const compare = ref(false)
 
@@ -16,6 +18,27 @@ watch(latest, (v, old) => {
 }, { immediate: true })
 const plan = computed(() => props.idea.plans.find((p) => p.version === selected.value))
 const previous = computed(() => props.idea.plans.find((p) => p.version === selected.value - 1))
+
+// NOTE: the title/branch proposal piggybacks on the planner round for now.
+// If ideas are restructured (e.g. an idea tree), move it to wherever ideas
+// are created or reorganized.
+const canAdoptTitle = computed(() =>
+  !!plan.value?.proposed_title && plan.value.proposed_title !== props.idea.title && props.idea.status !== 'CANCELLED')
+const adopting = ref(false)
+const error = ref('')
+
+async function adoptTitle() {
+  adopting.value = true
+  error.value = ''
+  try {
+    await api.updateIdea(props.idea.id, { title: plan.value!.proposed_title })
+    emit('changed')
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    adopting.value = false
+  }
+}
 </script>
 
 <template>
@@ -43,6 +66,12 @@ const previous = computed(() => props.idea.plans.find((p) => p.version === selec
           <router-link :to="`/runs/${plan.run_id}`">ejecución</router-link></span>
       </div>
       <p v-if="plan.summary"><strong>Resumen:</strong> {{ plan.summary }}</p>
+      <div v-if="plan.proposed_title" class="row">
+        <span><strong>Título propuesto:</strong> {{ plan.proposed_title }}</span>
+        <button v-if="canAdoptTitle" class="small" :disabled="adopting" @click="adoptTitle">Usar este título</button>
+      </div>
+      <p v-if="plan.proposed_branch" class="small muted">Rama prevista: <code>forge/{{ plan.proposed_branch }}</code></p>
+      <div v-if="error" class="alert bad">{{ error }}</div>
       <details v-if="plan.assumptions.length">
         <summary>Supuestos ({{ plan.assumptions.length }})</summary>
         <ul><li v-for="(a, i) in plan.assumptions" :key="i">{{ a }}</li></ul>

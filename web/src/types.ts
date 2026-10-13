@@ -89,6 +89,8 @@ export interface PlanVersion {
   summary: string
   plan_md: string
   assumptions: string[]
+  proposed_title: string
+  proposed_branch: string // slug, without the forge/ prefix
   created_at: string
 }
 

@@ -275,7 +275,7 @@ const saveSettings = () => act(async () => {
       <button :class="{ active: tab === 'idea' }" @click="tab = 'idea'">Idea (v{{ idea.current_version }})</button>
       <button :class="{ active: tab === 'runs' }" @click="tab = 'runs'">Ejecuciones ({{ idea.runs.length }})</button>
     </nav>
-    <PlanTab v-if="tab === 'plan'" :idea="idea" />
+    <PlanTab v-if="tab === 'plan'" :idea="idea" @changed="load" />
     <QuestionsTab v-else-if="tab === 'questions'" :idea="idea" :busy="!!active" @changed="load" />
     <ReviewsTab v-else-if="tab === 'reviews'" :idea="idea" :busy="!!active" @changed="load" />
     <IdeaTab v-else-if="tab === 'idea'" :idea="idea" @changed="load" />
