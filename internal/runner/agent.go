@@ -50,8 +50,21 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	if spec.Resume && spec.TestedCommit != "" && !sameCommit(before, spec.TestedCommit) {
 		return contracts.AgentOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the tested commit %s", before, spec.TestedCommit)}
 	}
+	// A unit starts where the previous one ended green (or, for the first
+	// one, at HEAD before the agent runs); its commits are squashed on it.
+	unitBase := spec.UnitBase
+	if spec.Unit != nil && unitBase == "" {
+		unitBase = before
+	}
+	if spec.Unit != nil && !spec.Resume && action.Attempt == 1 && spec.UnitBase != "" && !sameCommit(before, spec.UnitBase) {
+		return contracts.AgentOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the base of the unit %s", before, spec.UnitBase)}
+	}
 
-	handoffPath := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, fmt.Sprintf("handoff-r%d-a%d.json", action.Round, action.Attempt))
+	name := fmt.Sprintf("handoff-r%d-a%d.json", action.Round, action.Attempt)
+	if spec.Unit != nil {
+		name = fmt.Sprintf("handoff-u%d-r%d-a%d.json", spec.Unit.Index, action.Round, action.Attempt)
+	}
+	handoffPath := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, name)
 	_ = os.Remove(handoffPath)
 	prompt := implementPrompt(action, handoffPath)
 	if spec.Resume {
@@ -75,10 +88,10 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		verb = "corrección"
 	}
 	w.hub.Line(PanelAgent, "")
-	w.hub.Line(PanelAgent, fmt.Sprintf("━━ %s · ronda %d · sesión %s", verb, action.Round, short(spec.SessionID)))
+	w.hub.Line(PanelAgent, agentHeader(verb, action))
 
-	runnerEvent(sink, map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "session_id": spec.SessionID, "resume": resume, "model": spec.Model, "dir": dir, "base_commit": before})
-	stream, err := w.runClaude(ctx, dir, spec.SessionID, spec.Model, resume, prompt, handoffPath, logFile, sink)
+	runnerEvent(sink, map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "session_id": spec.SessionID, "resume": resume, "model": spec.Model, "effort": spec.Effort, "unit": unitLabel(spec.Unit), "dir": dir, "base_commit": before})
+	stream, err := w.runClaude(ctx, dir, spec.SessionID, spec.Model, spec.Effort, resume, prompt, handoffPath, logFile, sink)
 	sessionID := stream.sessionID
 	if err != nil {
 		if ctx.Err() != nil {
@@ -112,11 +125,26 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	if strings.TrimSpace(h.Summary) == "" || !sameCommit(after, h.Commit) {
 		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", fmt.Sprintf("handoff needs a summary and commit %s (got %q)", after, h.Commit)}
 	}
+	// One commit per unit: the commits of the unit are squashed into one on
+	// top of its base, and the handoff names the new commit.
+	if spec.Unit != nil {
+		squashed, err := squashUnit(ctx, dir, unitBase)
+		if err != nil {
+			return contracts.AgentOutput{}, err
+		}
+		after = squashed
+	}
 	obj["commit"] = after
 	normalized, _ := json.Marshal(obj)
+	if spec.Unit != nil {
+		_ = os.WriteFile(handoffPath, normalized, 0o644)
+	}
 
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ entrega: commit %s — %s", short(after), h.Summary))
 	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath}
+	if spec.Unit != nil {
+		out.UnitBase = unitBase
+	}
 	if stream.done {
 		out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
 	}
@@ -126,7 +154,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 // runClaude runs Claude Code headless in dir and streams its progress to the
 // agent panel and to sink. The stream it returns holds the session id and the
 // metrics reported by the CLI.
-func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model string, resume bool, prompt, handoffPath string, log *os.File, sink *eventSink) (*claudeStream, error) {
+func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model, effort string, resume bool, prompt, handoffPath string, log *os.File, sink *eventSink) (*claudeStream, error) {
 	args := []string{"-p", prompt, "--output-format", "stream-json", "--verbose"}
 	if resume {
 		args = append(args, "--resume", sessionID)
@@ -135,6 +163,9 @@ func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model string, re
 	}
 	if model != "" {
 		args = append(args, "--model", model)
+	}
+	if effort != "" {
+		args = append(args, effortArgs(w.claudeHelp(ctx), effort)...)
 	}
 	args = append(args, w.cfg.ClaudeArgs...)
 
@@ -287,9 +318,14 @@ func implementPrompt(action *contracts.RunnerAction, handoffPath string) string 
 	var b strings.Builder
 	b.WriteString("You are the implementer agent of the ForgeArrAI platform, working in a git worktree on branch ")
 	b.WriteString(action.Workspace.Branch)
-	b.WriteString(".\n\n## Specification\n\n")
-	b.WriteString(action.Agent.Spec)
-	b.WriteString("\n\n")
+	b.WriteString(".\n\n")
+	if u := action.Agent.Unit; u != nil {
+		writeUnitPrompt(&b, action.Agent)
+	} else {
+		b.WriteString("## Specification\n\n")
+		b.WriteString(action.Agent.Spec)
+		b.WriteString("\n\n")
+	}
 	writeContextRepos(&b, action.Workspace.ContextRepos)
 	b.WriteString(deliveryRules(action, handoffPath))
 	return b.String()
@@ -308,6 +344,9 @@ func fixPrompt(action *contracts.RunnerAction, handoffPath string) string {
 		b.WriteString("\n```\n\n")
 	}
 	b.WriteString("Fix the cause of the failure without weakening or deleting the tests, unless the specification requires it.\n\n")
+	if u := action.Agent.Unit; u != nil {
+		fmt.Fprintf(&b, "You are still on unit %d/%d (%s): fix it without starting later units.\n\n", u.Index, u.Total, u.Title)
+	}
 	b.WriteString(deliveryRules(action, handoffPath))
 	return b.String()
 }

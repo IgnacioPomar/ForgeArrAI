@@ -1,0 +1,128 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
+
+	"dor/pkg/contracts"
+)
+
+// agentHeader is the panel line that opens an agent intervention: the unit,
+// model and effort when the task has units.
+func agentHeader(verb string, action *contracts.RunnerAction) string {
+	spec := action.Agent
+	if spec.Unit == nil {
+		return fmt.Sprintf("━━ %s · ronda %d · sesión %s", verb, action.Round, short(spec.SessionID))
+	}
+	model, effort := spec.Model, spec.Effort
+	if model == "" {
+		model = "por defecto"
+	}
+	if effort == "" {
+		effort = "por defecto"
+	}
+	return fmt.Sprintf("━━ %s · unidad %d/%d · %s/%s · ronda %d · sesión %s — %s", verb, spec.Unit.Index, spec.Unit.Total, model, effort, action.Round, short(spec.SessionID), spec.Unit.Title)
+}
+
+func unitLabel(u *contracts.AgentUnit) string {
+	if u == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d/%d %s", u.Index, u.Total, u.ID)
+}
+
+// claudeHelp returns the output of `claude --help`, read once per worker.
+func (w *Worker) claudeHelp(ctx context.Context) string {
+	w.helpOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, w.cfg.ClaudeBin, "--help").CombinedOutput()
+		if err != nil {
+			w.log.Warn("claude --help failed; effort goes through --settings", "error", err)
+		}
+		w.help = string(out)
+	})
+	return w.help
+}
+
+// effortArgs passes the effort level to Claude Code: --effort when the
+// installed CLI lists it in its help, otherwise the effortLevel setting.
+func effortArgs(help, effort string) []string {
+	if strings.Contains(help, "--effort") {
+		return []string{"--effort", effort}
+	}
+	settings, _ := json.Marshal(map[string]string{"effortLevel": effort})
+	return []string{"--settings", string(settings)}
+}
+
+// squashUnit leaves exactly one commit of the unit on top of base: several
+// commits are squashed into one with the message of the first. A merge or
+// a HEAD that does not descend from base is an invalid delivery. It returns
+// the resulting HEAD.
+func squashUnit(ctx context.Context, dir, base string) (string, error) {
+	invalid := func(format string, args ...any) error {
+		return &deliveryError{"agent_delivery_invalid", fmt.Sprintf(format, args...)}
+	}
+	if _, err := git(ctx, dir, "merge-base", "--is-ancestor", base, "HEAD"); err != nil {
+		return "", invalid("HEAD does not descend from the base of the unit %s", base)
+	}
+	if merges, err := git(ctx, dir, "rev-list", "--merges", base+"..HEAD"); err != nil {
+		return "", &deliveryError{"workspace", err.Error()}
+	} else if merges != "" {
+		return "", invalid("the unit contains merge commits: %s", strings.ReplaceAll(merges, "\n", ", "))
+	}
+	list, err := git(ctx, dir, "rev-list", "--reverse", base+"..HEAD")
+	if err != nil {
+		return "", &deliveryError{"workspace", err.Error()}
+	}
+	commits := strings.Fields(list)
+	switch len(commits) {
+	case 0:
+		return "", invalid("the unit has no commit on top of %s", base)
+	case 1:
+		return commits[0], nil
+	}
+	if _, err := git(ctx, dir, "reset", "--soft", base); err != nil {
+		return "", &deliveryError{"workspace", err.Error()}
+	}
+	if _, err := git(ctx, dir, "commit", "--quiet", "--no-verify", "--allow-empty", "--reuse-message="+commits[0]); err != nil {
+		// Put the commits back: the delivery is still there to inspect.
+		_, _ = git(ctx, dir, "reset", "--soft", commits[len(commits)-1])
+		return "", &deliveryError{"workspace", "squashing the unit: " + err.Error()}
+	}
+	return headCommit(ctx, dir)
+}
+
+// writeUnitPrompt is the specification part of the prompt of a unit: the
+// whole plan once, the current unit and the units already done.
+func writeUnitPrompt(b *strings.Builder, spec *contracts.AgentSpec) {
+	u := spec.Unit
+	b.WriteString("## Full plan (for context)\n\n")
+	b.WriteString(spec.Spec)
+	b.WriteString("\n\n")
+	fmt.Fprintf(b, "## Current unit %d/%d: %s\n\n", u.Index, u.Total, u.Title)
+	if s := strings.TrimSpace(u.Spec); s != "" {
+		b.WriteString(s)
+		b.WriteString("\n\n")
+	}
+	if len(spec.PreviousUnits) > 0 {
+		b.WriteString("## Units already done\n\nThey are already committed on this branch; build on them.\n\n")
+		for i, p := range spec.PreviousUnits {
+			fmt.Fprintf(b, "%d. %s", i+1, p.Title)
+			if p.Commit != "" {
+				fmt.Fprintf(b, " (%s)", short(p.Commit))
+			}
+			if p.Summary != "" {
+				b.WriteString(" — " + p.Summary)
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("Implement ONLY this unit: do not start later units of the plan. Leave the tree building and the tests green. ")
+	b.WriteString("Deliver it as one commit (the platform squashes several commits of the unit into one); never merge.\n\n")
+}

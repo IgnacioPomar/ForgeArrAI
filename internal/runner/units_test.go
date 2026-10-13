@@ -1,0 +1,110 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"dor/pkg/contracts"
+)
+
+func TestSquashUnit(t *testing.T) {
+	ctx := context.Background()
+	r := newRunnerRepo(t)
+	dir, base := deliver(t, r, "T-1", "base.txt")
+
+	// One commit stays as it is.
+	one := commitFile(t, dir, "one.txt", "1\n")
+	got, err := squashUnit(ctx, dir, base)
+	require.NoError(t, err)
+	assert.Equal(t, one, got)
+
+	// Several become one with the message of the first and every change.
+	commitFile(t, dir, "two.txt", "2\n")
+	commitFile(t, dir, "three.txt", "3\n")
+	got, err = squashUnit(ctx, dir, base)
+	require.NoError(t, err)
+	assert.Equal(t, got, mustGit(t, dir, "rev-parse", "HEAD"))
+	assert.Equal(t, base, mustGit(t, dir, "rev-parse", "HEAD~1"))
+	assert.Equal(t, "change one.txt", mustGit(t, dir, "log", "-1", "--format=%s"))
+	assert.Equal(t, "one.txt\nthree.txt\ntwo.txt", mustGit(t, dir, "diff", "--name-only", base, "HEAD"))
+	assert.Empty(t, mustGit(t, dir, "status", "--porcelain"))
+
+	// No commit, a HEAD off the base or a merge are invalid deliveries.
+	var de *deliveryError
+	_, err = squashUnit(ctx, dir, got)
+	require.True(t, errors.As(err, &de))
+	assert.Equal(t, "agent_delivery_invalid", de.kind)
+	_, err = squashUnit(ctx, dir, commitFile(t, r.clone, "elsewhere.txt", "x\n"))
+	require.True(t, errors.As(err, &de))
+	assert.Contains(t, de.msg, "does not descend")
+
+	mustGit(t, dir, "checkout", "-q", "-b", "side", base)
+	commitFile(t, dir, "side.txt", "s\n")
+	mustGit(t, dir, "checkout", "-q", "forge/T-1")
+	mustGit(t, dir, "merge", "-q", "--no-edit", "side")
+	_, err = squashUnit(ctx, dir, base)
+	require.True(t, errors.As(err, &de))
+	assert.Contains(t, de.msg, "merge")
+}
+
+func TestEffortArgs(t *testing.T) {
+	assert.Equal(t, []string{"--effort", "high"}, effortArgs("  --effort <level>  Effort level", "high"))
+	assert.Equal(t, []string{"--settings", `{"effortLevel":"max"}`}, effortArgs("  --model <model>", "max"))
+}
+
+func TestImplementPromptOfAUnit(t *testing.T) {
+	action := &contracts.RunnerAction{Workspace: &contracts.Workspace{Branch: "forge/x"}, Agent: &contracts.AgentSpec{
+		Spec:          "# Whole plan",
+		Unit:          &contracts.AgentUnit{ID: "cli", Title: "Add the CLI", Index: 2, Total: 3, Spec: "Scope of the CLI"},
+		PreviousUnits: []contracts.UnitSummary{{ID: "sub", Title: "Add Sub", Commit: "0123456789abcdef", Summary: "Sub added"}},
+	}}
+	p := implementPrompt(action, "/tmp/h.json")
+	assert.Contains(t, p, "## Full plan (for context)\n\n# Whole plan")
+	assert.Contains(t, p, "## Current unit 2/3: Add the CLI\n\nScope of the CLI")
+	assert.Contains(t, p, "## Units already done")
+	assert.Contains(t, p, "1. Add Sub (0123456789) — Sub added")
+	assert.Contains(t, p, "Implement ONLY this unit")
+	assert.NotContains(t, implementPrompt(&contracts.RunnerAction{Workspace: action.Workspace, Agent: &contracts.AgentSpec{Spec: "x"}}, "/h"), "unit")
+	assert.Equal(t, "━━ implementación · unidad 2/3 · por defecto/por defecto · ronda 0 · sesión  — Add the CLI", agentHeader("implementación", action))
+}
+
+func integrateUnits(t *testing.T, r runnerRepo, task, commit string, units int) contracts.IntegrateOutput {
+	t.Helper()
+	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
+	out, err := w.runIntegrate(context.Background(), &contracts.RunnerAction{
+		Kind: contracts.KindIntegrate, TaskID: task, StepID: "integrate", Workspace: r.ws(task),
+		Integrate: &contracts.IntegrateSpec{TargetBranch: "main", Commit: commit, Units: units},
+	}, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	return out
+}
+
+// N units, N commits: the branch stays for a manual integration; one unit
+// is still fast-forwarded.
+func TestIntegrateUnits(t *testing.T) {
+	r := newRunnerRepo(t)
+	main := mustGit(t, r.clone, "rev-parse", "main")
+	_, head := deliver(t, r, "T-1", "one.txt", "two.txt")
+	out := integrateUnits(t, r, "T-1", head, 2)
+	assert.Equal(t, contracts.IntegrateModeBranch, out.Mode)
+	assert.Equal(t, 2, out.Commits)
+	assert.Contains(t, out.Reason, "2 unidades de desarrollo")
+	assert.NotContains(t, out.Reason, "aviso")
+	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "main"))
+	assert.Contains(t, integrationLine(out), "pendiente de integrar a mano")
+
+	_, head = deliver(t, r, "T-2", "three.txt", "four.txt", "five.txt")
+	out = integrateUnits(t, r, "T-2", head, 2)
+	assert.Contains(t, out.Reason, "aviso: 3 commits para 2 unidades")
+
+	_, head = deliver(t, r, "T-3", "six.txt")
+	out = integrateUnits(t, r, "T-3", head, 1)
+	assert.Equal(t, contracts.IntegrateModeCommit, out.Mode)
+	assert.Empty(t, out.Reason)
+	assert.Equal(t, head, mustGit(t, r.clone, "rev-parse", "main"))
+}

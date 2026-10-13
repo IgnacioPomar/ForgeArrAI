@@ -68,6 +68,9 @@ type Worker struct {
 
 	mu      sync.Mutex
 	current string // task or work item being executed
+
+	helpOnce sync.Once
+	help     string // output of `claude --help`, to detect its options
 }
 
 func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {

@@ -59,6 +59,10 @@ func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerActio
 	if err != nil {
 		return out, workspaceError(err)
 	}
+	out.Reason = unitsReason(out, spec.Units)
+	if spec.Units > 0 && out.Commits != spec.Units {
+		log.Warn("the task branch does not have one commit per unit", "branch", ws.Branch, "commits", out.Commits, "units", spec.Units)
+	}
 	// The task branch stays (branch mode) or is already on the base (commit
 	// mode): the worktree is no longer needed.
 	if _, err := git(ctx, repo, "worktree", "remove", dir); err != nil {
@@ -71,6 +75,22 @@ func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerActio
 	}
 	w.hub.Line(PanelTools, integrationLine(out))
 	return out, nil
+}
+
+// unitsReason explains the branch mode of a task with several units of
+// development, and a number of commits that is not one per unit.
+func unitsReason(out contracts.IntegrateOutput, units int) string {
+	reason := out.Reason
+	if units > 1 && out.Mode == contracts.IntegrateModeBranch && reason == "" {
+		reason = fmt.Sprintf("%d unidades de desarrollo, un commit por unidad: la rama queda pendiente de integrar a mano", units)
+	}
+	if units > 0 && out.Commits != units {
+		if reason != "" {
+			reason += "; "
+		}
+		reason += fmt.Sprintf("aviso: %d commits para %d unidades", out.Commits, units)
+	}
+	return reason
 }
 
 func integrationLine(out contracts.IntegrateOutput) string {
