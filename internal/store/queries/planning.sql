@@ -16,6 +16,16 @@ WHERE (@include_archived::boolean OR archived_at IS NULL)
   AND (cardinality(@statuses::text[]) = 0 OR status = ANY(@statuses::text[]))
 ORDER BY updated_at DESC;
 
+-- name: ListArchivedIdeas :many
+-- Archived ideas of the given notebooks, most recently archived first.
+SELECT * FROM ideas
+WHERE archived_at IS NOT NULL AND space_id = ANY(@space_ids::uuid[])
+ORDER BY archived_at DESC, id
+LIMIT @lim OFFSET @off;
+
+-- name: CountArchivedIdeas :one
+SELECT count(*) FROM ideas WHERE archived_at IS NOT NULL AND space_id = ANY(@space_ids::uuid[]);
+
 -- name: UpdateIdea :exec
 UPDATE ideas SET title = @title, status = @status, status_reason = @status_reason, base_commit = @base_commit,
     branch_head = @branch_head, model = @model, review_model = @review_model, round_mode = @round_mode,

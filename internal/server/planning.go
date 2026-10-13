@@ -27,6 +27,7 @@ type PlanningService interface {
 	Runners(ctx context.Context) ([]contracts.RunnerView, error)
 	CreateIdea(ctx context.Context, req contracts.CreateIdeaRequest) (contracts.IdeaView, error)
 	ListIdeas(ctx context.Context, f contracts.IdeaFilter) ([]contracts.IdeaSummary, error)
+	ListArchivedIdeas(ctx context.Context, spaceIDs []string, limit, offset int) (contracts.IdeaPage, error)
 	GetIdea(ctx context.Context, id string) (contracts.IdeaView, error)
 	UpdateIdea(ctx context.Context, id string, req contracts.UpdateIdeaRequest) (contracts.IdeaView, error)
 	CancelIdea(ctx context.Context, id string) (contracts.IdeaView, error)
@@ -115,6 +116,49 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		if err == nil {
 			writeJSON(w, http.StatusOK, ideas)
+		}
+		return err
+	}))
+	// One page of the archived ideas of a notebook (and, with
+	// include_descendants, of the notebooks below it), most recently archived
+	// first. Cancelled ideas are included.
+	mux.HandleFunc("GET /api/v1/ideas/archived", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		query := r.URL.Query()
+		spaceID := query.Get("space_id")
+		if spaceID == "" {
+			return badRequest(errors.New("space_id is required"))
+		}
+		limit, offset := 20, 0
+		if v := query.Get("limit"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return badRequest(errors.New("limit must be an integer"))
+			}
+			limit = min(max(n, 1), 100)
+		}
+		if v := query.Get("offset"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return badRequest(errors.New("offset must be a non-negative integer"))
+			}
+			offset = n
+		}
+		ids := []string{spaceID}
+		if a.deps.Spaces != nil {
+			var err error
+			if query.Get("include_descendants") == "true" {
+				ids, err = a.deps.Spaces.DescendantIDs(r.Context(), spaceID)
+			} else {
+				_, err = a.deps.Spaces.Get(r.Context(), spaceID)
+			}
+			if err != nil {
+				a.spaceError(w, err)
+				return nil
+			}
+		}
+		page, err := a.deps.Planning.ListArchivedIdeas(r.Context(), ids, limit, offset)
+		if err == nil {
+			writeJSON(w, http.StatusOK, page)
 		}
 		return err
 	}))

@@ -357,3 +357,9 @@ type IdeaFilter struct {
 	IncludeArchived bool
 	Statuses        []string
 }
+
+// IdeaPage is one page of a list of ideas; Total counts every match.
+type IdeaPage struct {
+	Items []IdeaSummary `json:"items"`
+	Total int           `json:"total"`
+}

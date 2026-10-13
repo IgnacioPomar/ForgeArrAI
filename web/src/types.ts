@@ -68,6 +68,12 @@ export interface IdeaSummary {
   updated_at: string
 }
 
+// One page of a list of ideas; total counts every match.
+export interface IdeaPage {
+  items: IdeaSummary[]
+  total: number
+}
+
 export interface IdeaVersion {
   version: number
   body_md: string

@@ -4,8 +4,8 @@ import { useRouter } from 'vue-router'
 import { api, spacesApi } from '../api'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import RunnersPanel from '../components/RunnersPanel.vue'
-import StatusBadge from '../components/StatusBadge.vue'
-import { since } from '../format'
+import IdeaTable from '../components/IdeaTable.vue'
+import RecentArchived from '../components/RecentArchived.vue'
 import { PERSONAL_ID, roleLabels, statusLabels, typeIcons, useSpaces } from '../stores/spaces'
 import type { IdeaSummary, SpaceDetail, SpaceRepositoryView, TagView } from '../types'
 
@@ -48,19 +48,17 @@ async function act(fn: () => Promise<unknown>) {
 // --- work ---------------------------------------------------------------
 const ideas = ref<IdeaSummary[] | null>(null)
 const includeDescendants = ref(false)
-const showArchived = ref(false)
+const recent = ref<InstanceType<typeof RecentArchived> | null>(null)
 async function loadIdeas() {
-  ideas.value = await api.ideas(false, props.id, includeDescendants.value, showArchived.value)
+  ideas.value = await api.ideas(false, props.id, includeDescendants.value, false)
 }
-watch([includeDescendants, showArchived],() => act(loadIdeas))
+watch(includeDescendants, () => act(loadIdeas))
 
-function onIdeaDragStart(e: DragEvent, i: IdeaSummary) {
-  e.dataTransfer?.setData('application/x-forgearr-idea', i.id)
-  e.dataTransfer?.setData('text/plain', i.title)
-  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
-}
 // The sidebar fires this once an idea has been dropped on a notebook.
-const reloadIdeas = () => loadIdeas().catch(() => {})
+const reloadIdeas = () => {
+  loadIdeas().catch(() => {})
+  recent.value?.reload()
+}
 onMounted(() => window.addEventListener('forgearr:idea-moved', reloadIdeas))
 onUnmounted(() => window.removeEventListener('forgearr:idea-moved', reloadIdeas))
 
@@ -203,21 +201,10 @@ const isActive = computed(() => spaces.activeId === props.id)
     <section v-if="tab === 'work'">
       <div class="row spread" style="margin-bottom: 8px">
         <label class="small muted"><input v-model="includeDescendants" type="checkbox" /> Incluir subcuadernos</label>
-        <label class="small muted"><input v-model="showArchived" type="checkbox" /> Mostrar archivadas</label>
         <router-link :to="`/ideas/new?space=${space.id}`" class="button primary">Nueva idea aquí</router-link>
       </div>
-      <div v-if="ideas && ideas.length" class="card table-wrap" style="padding: 0">
-        <table>
-          <thead><tr><th>Idea</th><th>Estado</th><th>Actualizada</th></tr></thead>
-          <tbody>
-            <tr v-for="i in ideas" :key="i.id" class="clickable" draggable="true" title="Arrastra a un cuaderno para moverla" @dragstart="onIdeaDragStart($event, i)" @click="router.push(`/ideas/${i.id}`)">
-              <td><router-link :to="`/ideas/${i.id}`" draggable="false" @click.stop>{{ i.title }}</router-link></td>
-              <td><StatusBadge :status="i.status" /> <span v-if="i.archived" class="badge">Archivada</span></td>
-              <td class="small muted nowrap">{{ since(i.updated_at) }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <RecentArchived ref="recent" :space-id="space.id" :include-descendants="includeDescendants" columns="compact" @changed="act(loadIdeas)" />
+      <IdeaTable v-if="ideas && ideas.length" :ideas="ideas" columns="compact" date-field="updated_at" />
       <p v-else-if="ideas" class="muted">No hay ideas en este cuaderno{{ includeDescendants ? ' ni en sus subcuadernos' : '' }}.</p>
     </section>
 

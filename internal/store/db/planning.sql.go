@@ -22,6 +22,17 @@ func (q *Queries) CountActiveRunsByIdea(ctx context.Context, ideaID string) (int
 	return count, err
 }
 
+const countArchivedIdeas = `-- name: CountArchivedIdeas :one
+SELECT count(*) FROM ideas WHERE archived_at IS NOT NULL AND space_id = ANY($1::uuid[])
+`
+
+func (q *Queries) CountArchivedIdeas(ctx context.Context, spaceIds []string) (int64, error) {
+	row := q.db.QueryRow(ctx, countArchivedIdeas, spaceIds)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countBlockingFindings = `-- name: CountBlockingFindings :one
 SELECT count(*) FROM findings f JOIN reviews v ON v.id = f.review_id
 WHERE v.idea_id = $1 AND v.plan_version = $2 AND f.triage IN ('pending', 'sent_to_planner')
@@ -1000,6 +1011,64 @@ func (q *Queries) ListAnswers(ctx context.Context, ideaID string) ([]Answer, err
 			&i.Assumed,
 			&i.UsedInRound,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listArchivedIdeas = `-- name: ListArchivedIdeas :many
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id FROM ideas
+WHERE archived_at IS NOT NULL AND space_id = ANY($1::uuid[])
+ORDER BY archived_at DESC, id
+LIMIT $3 OFFSET $2
+`
+
+type ListArchivedIdeasParams struct {
+	SpaceIds []string
+	Off      int32
+	Lim      int32
+}
+
+// Archived ideas of the given notebooks, most recently archived first.
+func (q *Queries) ListArchivedIdeas(ctx context.Context, arg ListArchivedIdeasParams) ([]Idea, error) {
+	rows, err := q.db.Query(ctx, listArchivedIdeas, arg.SpaceIds, arg.Off, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Idea
+	for rows.Next() {
+		var i Idea
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Status,
+			&i.StatusReason,
+			&i.RepoPath,
+			&i.Branch,
+			&i.BaseCommit,
+			&i.BranchHead,
+			&i.Model,
+			&i.ReviewModel,
+			&i.RoundMode,
+			&i.MaxRounds,
+			&i.CurrentVersion,
+			&i.SessionID,
+			&i.ApprovedPlanVersion,
+			&i.ApprovedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ExecutionTaskID,
+			&i.ExecutionModel,
+			&i.SpaceID,
+			&i.ArchivedAt,
+			&i.LastRunID,
 		); err != nil {
 			return nil, err
 		}

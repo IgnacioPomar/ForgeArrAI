@@ -463,21 +463,48 @@ func (s *Service) ListIdeas(ctx context.Context, f contracts.IdeaFilter) ([]cont
 		if err != nil {
 			return err
 		}
-		out = make([]contracts.IdeaSummary, 0, len(ideas))
-		for _, idea := range ideas {
-			runs, err := q.ListRunsByIdea(ctx, idea.ID)
-			if err != nil {
-				return err
-			}
-			latest := 0
-			if p, err := q.LatestPlanVersion(ctx, idea.ID); err == nil {
-				latest = int(p.Version)
-			}
-			out = append(out, s.summary(ctx, idea, runs, latest))
-		}
-		return nil
+		out, err = s.summaries(ctx, q, ideas)
+		return err
 	})
 	return out, err
+}
+
+// ListArchivedIdeas returns one page of the archived ideas of the given
+// notebooks, most recently archived first, with the number of matches.
+func (s *Service) ListArchivedIdeas(ctx context.Context, spaceIDs []string, limit, offset int) (contracts.IdeaPage, error) {
+	page := contracts.IdeaPage{Items: []contracts.IdeaSummary{}}
+	err := store.Snapshot(ctx, s.pool, func(q *db.Queries) error {
+		ids := nonNil(spaceIDs)
+		total, err := q.CountArchivedIdeas(ctx, ids)
+		if err != nil {
+			return err
+		}
+		ideas, err := q.ListArchivedIdeas(ctx, db.ListArchivedIdeasParams{SpaceIds: ids, Lim: int32(limit), Off: int32(offset)})
+		if err != nil {
+			return err
+		}
+		page.Total = int(total)
+		page.Items, err = s.summaries(ctx, q, ideas)
+		return err
+	})
+	return page, err
+}
+
+// summaries builds the list entries of the given ideas.
+func (s *Service) summaries(ctx context.Context, q *db.Queries, ideas []db.Idea) ([]contracts.IdeaSummary, error) {
+	out := make([]contracts.IdeaSummary, 0, len(ideas))
+	for _, idea := range ideas {
+		runs, err := q.ListRunsByIdea(ctx, idea.ID)
+		if err != nil {
+			return nil, err
+		}
+		latest := 0
+		if p, err := q.LatestPlanVersion(ctx, idea.ID); err == nil {
+			latest = int(p.Version)
+		}
+		out = append(out, s.summary(ctx, idea, runs, latest))
+	}
+	return out, nil
 }
 
 func (s *Service) summary(ctx context.Context, idea db.Idea, runs []db.Run, round int) contracts.IdeaSummary {

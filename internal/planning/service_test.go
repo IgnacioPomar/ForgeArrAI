@@ -674,3 +674,35 @@ func TestPlanRoundsReadTheNotebookSource(t *testing.T) {
 	assert.Contains(t, action.Plan.Prompt, "https://git.example.com/api.git")
 	assert.Contains(t, action.Plan.Prompt, "https://git.example.com/specs.git")
 }
+
+func TestListArchivedIdeas(t *testing.T) {
+	e := setup(t)
+	a, b, c := e.idea(1), e.idea(1), e.idea(1)
+	for _, id := range []string{b.ID, a.ID, c.ID} {
+		e.now = e.now.Add(time.Minute)
+		_, err := e.svc.ArchiveIdea(e.ctx, id, true)
+		require.NoError(t, err)
+	}
+	e.idea(1) // not archived
+	ids := func(items []contracts.IdeaSummary) []string {
+		out := []string{}
+		for _, i := range items {
+			out = append(out, i.ID)
+		}
+		return out
+	}
+
+	page, err := e.svc.ListArchivedIdeas(e.ctx, []string{a.SpaceID}, 2, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 3, page.Total)
+	assert.Equal(t, []string{c.ID, a.ID}, ids(page.Items), "most recently archived first")
+	page, err = e.svc.ListArchivedIdeas(e.ctx, []string{a.SpaceID}, 2, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 3, page.Total)
+	assert.Equal(t, []string{b.ID}, ids(page.Items))
+
+	page, err = e.svc.ListArchivedIdeas(e.ctx, []string{"01900000-0000-7000-8000-0000000000ff"}, 20, 0)
+	require.NoError(t, err)
+	assert.Zero(t, page.Total)
+	assert.NotNil(t, page.Items)
+}

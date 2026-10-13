@@ -3,11 +3,13 @@ package server_test
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"dor/internal/server"
+	"dor/internal/space"
 	"dor/pkg/contracts"
 )
 
@@ -67,4 +69,57 @@ func TestIdeasArchiveReportsAndRunsAPI(t *testing.T) {
 	assertError(t, rec, http.StatusBadRequest, server.CodeInvalidRequest)
 	rec = do(t, h, http.MethodGet, "/api/v1/runs/nope/transcript?cursor=0", "", nil)
 	assertError(t, rec, http.StatusNotFound, server.CodeNotFound)
+}
+
+func TestArchivedIdeasAPI(t *testing.T) {
+	h := spacesHandler(t)
+	rec := do(t, h, http.MethodPost, "/api/v1/spaces", `{"parent_id":"`+space.PersonalID+`","type":"project","name":"Cuaderno"}`, nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	parent := decodeAs[contracts.SpaceDetail](t, rec.Body.Bytes())
+	rec = do(t, h, http.MethodPost, "/api/v1/spaces", `{"parent_id":"`+parent.ID+`","type":"service","name":"Sub"}`, nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	child := decodeAs[contracts.SpaceDetail](t, rec.Body.Bytes())
+
+	archive := func(spaceID, title string) string {
+		t.Helper()
+		rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"`+title+`","body_md":"x","space_id":"`+spaceID+`"}`, nil)
+		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+		id := decodeAs[contracts.IdeaView](t, rec.Body.Bytes()).ID
+		time.Sleep(2 * time.Millisecond) // distinct archived_at
+		rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+id+"/archive", "", nil)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return id
+	}
+	first, second, third := archive(parent.ID, "a"), archive(parent.ID, "b"), archive(parent.ID, "c")
+	sub := archive(child.ID, "d")
+	page := func(query string) ([]string, int) {
+		t.Helper()
+		rec := do(t, h, http.MethodGet, "/api/v1/ideas/archived"+query, "", nil)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		p := decodeAs[contracts.IdeaPage](t, rec.Body.Bytes())
+		ids := []string{}
+		for _, i := range p.Items {
+			ids = append(ids, i.ID)
+		}
+		return ids, p.Total
+	}
+
+	ids, total := page("?space_id=" + parent.ID + "&limit=2")
+	assert.Equal(t, []string{third, second}, ids)
+	assert.Equal(t, 3, total)
+	ids, total = page("?space_id=" + parent.ID + "&limit=2&offset=2")
+	assert.Equal(t, []string{first}, ids)
+	assert.Equal(t, 3, total)
+	ids, total = page("?space_id=" + parent.ID + "&include_descendants=true")
+	assert.Equal(t, []string{sub, third, second, first}, ids)
+	assert.Equal(t, 4, total)
+
+	rec = do(t, h, http.MethodGet, "/api/v1/ideas/archived", "", nil)
+	assertError(t, rec, http.StatusBadRequest, server.CodeInvalidRequest)
+	rec = do(t, h, http.MethodGet, "/api/v1/ideas/archived?space_id=nope", "", nil)
+	assertError(t, rec, http.StatusNotFound, server.CodeNotFound)
+	rec = do(t, h, http.MethodGet, "/api/v1/ideas/archived?space_id=01900000-0000-7000-8000-0000000000ff&include_descendants=true", "", nil)
+	assertError(t, rec, http.StatusNotFound, server.CodeNotFound)
+	rec = do(t, h, http.MethodGet, "/api/v1/ideas/archived?space_id="+parent.ID+"&offset=-1", "", nil)
+	assertError(t, rec, http.StatusBadRequest, server.CodeInvalidRequest)
 }

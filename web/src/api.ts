@@ -1,6 +1,7 @@
 import type {
   AbsorbRunnerResponse,
   AnswerInput,
+  IdeaPage,
   IdeaSummary,
   IdeaView,
   ImplementationReport,
@@ -100,6 +101,12 @@ export const api = {
     request<IdeaSummary[]>(
       'GET',
       `/api/v1/ideas${query({ include_cancelled: includeCancelled, space_id: spaceId, include_descendants: includeDescendants, include_archived: includeArchived, status })}`,
+    ),
+  // One page of the archived ideas of a notebook, most recently archived first.
+  archivedIdeas: (spaceId: string, includeDescendants = false, limit = 20, offset = 0) =>
+    request<IdeaPage>(
+      'GET',
+      '/api/v1/ideas/archived' + query({ space_id: spaceId, include_descendants: includeDescendants, limit: String(limit), offset: offset ? String(offset) : undefined }),
     ),
   archiveIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/archive`),
   unarchiveIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/unarchive`),
