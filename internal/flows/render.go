@@ -3,11 +3,10 @@ package flows
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
+	"dor/internal/workflow"
 	"dor/pkg/contracts"
 )
 
@@ -34,21 +33,8 @@ var Variables = []contracts.PromptVariable{
 	{Name: "decision", Description: "decision of the human on a redesign request"},
 }
 
-var placeholderRE = regexp.MustCompile(`\{\{\s*([a-z][a-z0-9_.]*)\s*\}\}`)
-
 // TemplateVariables lists the distinct placeholders of a template, sorted.
-func TemplateVariables(text string) []string {
-	seen := map[string]bool{}
-	var names []string
-	for _, m := range placeholderRE.FindAllStringSubmatch(text, -1) {
-		if !seen[m[1]] {
-			seen[m[1]] = true
-			names = append(names, m[1])
-		}
-	}
-	sort.Strings(names)
-	return names
-}
+func TemplateVariables(text string) []string { return workflow.TemplateVariables(text) }
 
 // UnknownVariables returns the placeholders of text that are not in Variables.
 func UnknownVariables(text string) []string {
@@ -61,23 +47,12 @@ func UnknownVariables(text string) []string {
 	return unknown
 }
 
-// Render replaces every {{name}} with its value in one pass: values are
-// never scanned again, so the result depends only on the template and the
-// values. Placeholders without a value render empty and are returned in
+// Render replaces every {{name}} with its value in one pass (see
+// workflow.RenderTemplate, which the circuit uses to render the prompts of a
+// task). Placeholders without a value render empty and are returned in
 // missing (sorted, distinct).
 func Render(text string, vars map[string]string) (rendered string, missing []string) {
-	seen := map[string]bool{}
-	rendered = placeholderRE.ReplaceAllStringFunc(text, func(m string) string {
-		name := placeholderRE.FindStringSubmatch(m)[1]
-		v, ok := vars[name]
-		if !ok && !seen[name] {
-			seen[name] = true
-			missing = append(missing, name)
-		}
-		return v
-	})
-	sort.Strings(missing)
-	return rendered, missing
+	return workflow.RenderTemplate(text, vars)
 }
 
 // Hash is the address of a text in prompt_blobs.

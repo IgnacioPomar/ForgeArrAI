@@ -178,7 +178,8 @@ func TestImplementFailCorrectGreen(t *testing.T) {
 		steps = append(steps, ex.StepID+":"+ex.Outcome)
 		assert.Equal(t, "done", ex.Status)
 	}
-	assert.Equal(t, []string{"implement:delivered", "tests:tests_failed", "fix:delivered", "tests:tests_passed"}, steps)
+	assert.Equal(t, []string{"implement:delivered", "tests:tests_failed", "implement:delivered", "tests:tests_passed"}, steps)
+	assert.Equal(t, "tests", view.Executions[2].FeedbackFrom, "the correction resumes implement with the failure of tests")
 
 	var failed, passed contracts.ToolOutput
 	require.NoError(t, json.Unmarshal(view.Executions[1].Output, &failed))

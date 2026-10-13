@@ -73,6 +73,12 @@ func TestImplementPromptOfAUnit(t *testing.T) {
 	assert.Equal(t, "━━ implementación · unidad 2/3 · por defecto/por defecto · ronda 0 · sesión  — Add the CLI", agentHeader("implementación", action))
 }
 
+// A prompt rendered by the server only lacks the handoff path; the rest of it
+// is used as it is.
+func TestServerPrompt(t *testing.T) {
+	assert.Equal(t, "Write {{ spec }} to /tmp/h.json then /tmp/h.json", serverPrompt("Write {{ spec }} to {{handoff_path}} then {{handoff_path}}", "/tmp/h.json"))
+}
+
 func integrateUnits(t *testing.T, r runnerRepo, task, commit string, units int) contracts.IntegrateOutput {
 	t.Helper()
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}

@@ -28,8 +28,8 @@ type RunnerAction struct {
 	Attempt        int       `json:"attempt"`
 
 	TaskID string `json:"task_id,omitempty"`
-	StepID string `json:"step_id,omitempty"` // implement | fix | tests | integrate
-	Round  int    `json:"round,omitempty"`   // correction round, 0 for the first implementation
+	StepID string `json:"step_id,omitempty"` // id of the step in the flow of the task: implement, unit_tests, integrate…
+	Round  int    `json:"round,omitempty"`   // correction round of the unit, 0 for the first implementation
 	// MaxCorrections is the visible correction limit of the task.
 	MaxCorrections int        `json:"max_corrections,omitempty"`
 	Workspace      *Workspace `json:"workspace,omitempty"`
@@ -123,6 +123,9 @@ type ToolSpec struct {
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	Evaluator      string   `json:"evaluator"`
 	TargetCommit   string   `json:"target_commit,omitempty"`
+	// Commit asks the runner to commit what the command changed (a
+	// formatter, an autofix) and to report it in ToolOutput.Commit.
+	Commit bool `json:"commit,omitempty"`
 }
 
 // AgentSpec describes an agent intervention. A correction resumes SessionID
@@ -147,6 +150,13 @@ type AgentSpec struct {
 	Unit          *AgentUnit    `json:"unit,omitempty"`
 	UnitBase      string        `json:"unit_base,omitempty"`
 	PreviousUnits []UnitSummary `json:"previous_units,omitempty"`
+	// Prompt is rendered by the server from the versioned template
+	// PromptRef, whose text hashes to PromptSha256. The runner replaces
+	// {{handoff_path}}, which only it knows. Empty: the runner builds its
+	// built-in prompt from the fields above.
+	Prompt       string `json:"prompt,omitempty"`
+	PromptRef    string `json:"prompt_ref,omitempty"`
+	PromptSha256 string `json:"prompt_sha256,omitempty"`
 }
 
 // Tool outcomes. A failed test is a valid tool result, not a runner failure.
@@ -171,6 +181,9 @@ type ToolOutput struct {
 	EndedAt        time.Time `json:"ended_at"`
 	Diagnostic     string    `json:"diagnostic,omitempty"` // tail of the relevant output
 	LogsRef        string    `json:"logs_ref,omitempty"`
+	// Commit is the commit a ToolSpec.Commit tool created on top of
+	// TargetCommit; empty when it changed nothing.
+	Commit string `json:"commit,omitempty"`
 }
 
 // AgentOutput is the result published when an agent delivers.
@@ -186,6 +199,17 @@ type AgentOutput struct {
 	NumTurns   *int     `json:"num_turns,omitempty"`
 	// UnitBase is the commit the unit started from (see AgentSpec.UnitBase).
 	UnitBase string `json:"unit_base,omitempty"`
+	// Findings of an agent whose step outputs findings (an adversary).
+	Findings []Finding `json:"findings,omitempty"`
+}
+
+// Finding is one problem reported by an adversary. Severity is blocker,
+// should or nit.
+type Finding struct {
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Detail   string `json:"detail,omitempty"`
+	File     string `json:"file,omitempty"`
 }
 
 type HeartbeatRequest struct {

@@ -56,7 +56,10 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	if spec.Unit != nil && unitBase == "" {
 		unitBase = before
 	}
-	if spec.Unit != nil && !spec.Resume && action.Attempt == 1 && spec.UnitBase != "" && !sameCommit(before, spec.UnitBase) {
+	// Only the step that starts the unit runs on its base; later steps of the
+	// flow (a style agent, an adversary) run on the latest commit.
+	startsUnit := action.InputGitCommit == "" || action.InputGitCommit == spec.UnitBase
+	if spec.Unit != nil && !spec.Resume && action.Attempt == 1 && spec.UnitBase != "" && startsUnit && !sameCommit(before, spec.UnitBase) {
 		return contracts.AgentOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the base of the unit %s", before, spec.UnitBase)}
 	}
 
@@ -67,7 +70,10 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	handoffPath := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, name)
 	_ = os.Remove(handoffPath)
 	prompt := implementPrompt(action, handoffPath)
-	if spec.Resume {
+	switch {
+	case spec.Prompt != "":
+		prompt = serverPrompt(spec.Prompt, handoffPath)
+	case spec.Resume:
 		prompt = fixPrompt(action, handoffPath)
 	}
 	// A retried first attempt continues the session it already created.
@@ -312,6 +318,12 @@ func toolArg(input json.RawMessage) (name, value string) {
 func toolSummary(input json.RawMessage) string {
 	_, v := toolArg(input)
 	return v
+}
+
+// serverPrompt completes the prompt rendered by the server from a versioned
+// template with the handoff path, which only the runner knows.
+func serverPrompt(text, handoffPath string) string {
+	return strings.ReplaceAll(text, "{{handoff_path}}", handoffPath)
 }
 
 func implementPrompt(action *contracts.RunnerAction, handoffPath string) string {

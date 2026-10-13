@@ -99,7 +99,7 @@ func TestUnitsRunInSeriesWithTheirModel(t *testing.T) {
 	complete(t, c, q, lease, tested(contracts.OutcomeTestsFailed, "c2"))
 
 	lease, action = claimFor(t, q, "r1", all)
-	assert.Equal(t, task.ID+"-u2-fix-r1", lease.WorkItemID)
+	assert.Equal(t, task.ID+"-u2-implement-r1", lease.WorkItemID, "the correction resumes the implement step")
 	assert.Equal(t, "opus", action.Agent.Model)
 	assert.Equal(t, "high", action.Agent.Effort)
 	assert.True(t, action.Agent.Resume)

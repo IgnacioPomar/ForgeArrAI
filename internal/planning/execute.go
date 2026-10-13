@@ -8,9 +8,11 @@ import (
 	"strings"
 
 	"dor/internal/circuit"
+	"dor/internal/flows"
 	"dor/internal/gitname"
 	"dor/internal/store"
 	"dor/internal/store/db"
+	"dor/internal/workflow"
 	"dor/pkg/contracts"
 )
 
@@ -25,6 +27,16 @@ type Tasks interface {
 
 // SetTasks enables Execute. Call it before serving.
 func (s *Service) SetTasks(t Tasks) { s.tasks = t }
+
+// Flows pins the flow an idea runs. The flows service implements it.
+type Flows interface {
+	PinIdeaFlow(ctx context.Context, ideaID string) (contracts.FlowRef, error)
+}
+
+// SetFlows makes Execute pin the flow of the idea (idea > notebook > global
+// default) in its task. Without it the task runs the built-in flow of the
+// circuit, without tests. Call it before serving.
+func (s *Service) SetFlows(f Flows) { s.flows = f }
 
 // Execute starts the implementation of the approved plan: a development task
 // whose spec is that plan, run by an agent on a runner that can run model,
@@ -79,6 +91,13 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		// of the execution is the default, also for a unit whose model is no
 		// longer allowed.
 		units, models, warnings := s.taskUnits(planUnits(plan.Units), model)
+		// The flow is pinned now: later edits never change a running task. Its
+		// agent steps may fix models of their own.
+		flow, err := s.pinFlow(ctx, ideaID)
+		if err != nil {
+			return err
+		}
+		models = flowModels(flow, units, model, models)
 		for _, m := range models {
 			if err := s.checkRunnable(ctx, q, contracts.CapabilityImplement, m); err != nil {
 				return err
@@ -120,6 +139,7 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 			Integrate:    src.hasCode(),
 			Branch:       branch,
 			Units:        units,
+			Flow:         flow,
 		})
 		if errors.Is(err, circuit.ErrInvalid) {
 			return invalidf("%v", err)
@@ -127,7 +147,7 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if err != nil {
 			return err
 		}
-		run, err := s.insertImplementationRun(ctx, q, idea, task, plan.PlanMd, warnings, now)
+		run, err := s.insertImplementationRun(ctx, q, idea, task, flow, plan.PlanMd, warnings, now)
 		if err != nil {
 			return err
 		}
@@ -165,7 +185,7 @@ func (s *Service) taskUnits(plan []contracts.PlanUnit, model string) (units []co
 		if !slices.Contains(models, m) {
 			models = append(models, m)
 		}
-		units = append(units, contracts.TaskUnit{ID: u.ID, Title: u.Title, Spec: unitSpec(u), Model: m, Effort: u.Effort})
+		units = append(units, contracts.TaskUnit{ID: u.ID, Title: u.Title, Spec: unitSpec(u), Model: m, Effort: u.Effort, Complexity: u.Complexity})
 	}
 	return units, models, warnings
 }
@@ -181,4 +201,54 @@ func unitSpec(u contracts.PlanUnit) string {
 		b.WriteString("\n")
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// pinFlow pins the flow of the idea, nil when flows are not enabled.
+func (s *Service) pinFlow(ctx context.Context, ideaID string) (*contracts.FlowRef, error) {
+	if s.flows == nil {
+		return nil, nil
+	}
+	ref, err := s.flows.PinIdeaFlow(ctx, ideaID)
+	switch {
+	case errors.Is(err, flows.ErrConflict), errors.Is(err, flows.ErrNotFound), errors.Is(err, flows.ErrInvalid):
+		return nil, conflictf("the flow of the idea cannot run: %v", err)
+	case err != nil:
+		return nil, err
+	}
+	return &ref, nil
+}
+
+// flowModels adds to models the ones the agent steps of the flow resolve to
+// in each unit (a step may fix its own model), so that a runner able to run
+// all of them is checked for before the task is created.
+func flowModels(flow *contracts.FlowRef, units []contracts.TaskUnit, model string, models []string) []string {
+	if flow == nil {
+		return models
+	}
+	def, err := workflow.Parse(flow.Definition)
+	if err != nil {
+		return models // the circuit rejects it with its reason
+	}
+	add := func(m string) {
+		if !slices.Contains(models, m) {
+			models = append(models, m)
+		}
+	}
+	if len(units) == 0 {
+		units = []contracts.TaskUnit{{Model: model}}
+	}
+	for _, s := range def.Unit {
+		if s.Kind != workflow.KindAgent {
+			continue
+		}
+		for _, u := range units {
+			add(s.ModelFor(u.Model, u.Complexity))
+		}
+	}
+	for _, s := range def.Final {
+		if s.Kind == workflow.KindAgent {
+			add(s.ModelFor(model, ""))
+		}
+	}
+	return models
 }

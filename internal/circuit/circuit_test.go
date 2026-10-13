@@ -97,7 +97,7 @@ func TestImplementFailCorrectGreen(t *testing.T) {
 	assert.ErrorIs(t, err, work.ErrNoWork, "the correction belongs to the runner holding the session")
 
 	lease, action = claim(t, q, "r1")
-	assert.Equal(t, circuit.StepFix, action.StepID)
+	assert.Equal(t, circuit.StepImplement, action.StepID, "the correction resumes the implement step")
 	assert.True(t, action.Agent.Resume)
 	assert.Equal(t, task.SessionID, action.Agent.SessionID)
 	assert.Equal(t, "c1", action.Agent.TestedCommit)

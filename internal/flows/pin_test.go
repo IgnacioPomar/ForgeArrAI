@@ -1,0 +1,61 @@
+package flows_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"dor/internal/flows"
+	"dor/internal/space"
+	"dor/pkg/contracts"
+)
+
+// The pin of an idea carries the definition of the resolved version and the
+// text of its prompts, with the latest published "-fix" prompt that resumes
+// each agent step.
+func TestPinIdeaFlow(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	idea := newIdea(t, e, space.PersonalID)
+
+	ref, err := e.svc.PinIdeaFlow(ctx, idea)
+	require.NoError(t, err)
+	assert.Equal(t, seedFlowID, ref.FlowID)
+	assert.Equal(t, "Por defecto", ref.Name)
+	assert.Equal(t, 1, ref.Version)
+	assert.Contains(t, string(ref.Definition), `"unit-tests"`)
+	require.Len(t, ref.Prompts, 2)
+	assert.Equal(t, "implementer@1", ref.Prompts[0].Ref)
+	assert.Empty(t, ref.Prompts[0].ResumeOf)
+	assert.Equal(t, flows.Hash(ref.Prompts[0].Content), ref.Prompts[0].Sha256)
+	assert.Contains(t, ref.Prompts[0].Content, "{{handoff_path}}")
+	assert.Equal(t, contracts.PinnedPrompt{Ref: "implementer-fix@1", ResumeOf: "implementer@1", Sha256: ref.Prompts[1].Sha256, Content: ref.Prompts[1].Content}, ref.Prompts[1])
+
+	// A newer published resume prompt is pinned; a draft is not.
+	_, err = e.svc.SavePromptDraft(ctx, "implementer-fix", contracts.SavePromptDraftRequest{Content: "Fix it: {{diagnostics}}"})
+	require.NoError(t, err)
+	ref, _ = e.svc.PinIdeaFlow(ctx, idea)
+	assert.Equal(t, "implementer-fix@1", ref.Prompts[1].Ref)
+	_, err = e.svc.PublishPrompt(ctx, "implementer-fix")
+	require.NoError(t, err)
+	ref, _ = e.svc.PinIdeaFlow(ctx, idea)
+	assert.Equal(t, "implementer-fix@2", ref.Prompts[1].Ref)
+	assert.Equal(t, "Fix it: {{diagnostics}}", ref.Prompts[1].Content)
+
+	// A prompt without a "-fix" companion is pinned alone.
+	_, err = e.svc.CreatePrompt(ctx, contracts.CreatePromptRequest{Key: "solo", Name: "Solo", Role: "implementer", Content: "Do {{unit.spec}}"})
+	require.NoError(t, err)
+	_, err = e.svc.PublishPrompt(ctx, "solo")
+	require.NoError(t, err)
+	f, err := e.svc.CreateFlow(ctx, contracts.CreateFlowRequest{Name: "Solo", Definition: flowJSON("solo@1")})
+	require.NoError(t, err)
+	_, err = e.svc.PublishFlow(ctx, f.ID)
+	require.NoError(t, err)
+	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, &f.ID))
+	ref, err = e.svc.PinIdeaFlow(ctx, idea)
+	require.NoError(t, err)
+	assert.Equal(t, f.ID, ref.FlowID)
+	assert.Equal(t, []contracts.PinnedPrompt{{Ref: "solo@1", Sha256: flows.Hash("Do {{unit.spec}}"), Content: "Do {{unit.spec}}"}}, ref.Prompts)
+}

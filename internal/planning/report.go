@@ -156,7 +156,7 @@ func failedReport(b *strings.Builder, in reportInput, h agentHandoff) {
 func verification(b *strings.Builder, t contracts.TaskView) {
 	tested := false
 	for _, ex := range t.Executions {
-		if ex.StepID != "tests" {
+		if !isTool(ex) {
 			continue
 		}
 		tested = true
@@ -185,18 +185,25 @@ func links(b *strings.Builder, in reportInput) {
 	}
 }
 
+// stepLabel names an execution: the steps of the built-in flow by their
+// role, the others by their id in the flow. A correction is an agent step
+// resumed with the feedback of another one ("fix" before flows).
 func stepLabel(ex contracts.ExecutionView) string {
-	switch ex.StepID {
-	case "implement":
-		return "Implementación"
-	case "fix":
+	switch {
+	case ex.StepID == "fix" || ex.Kind == "agent" && ex.FeedbackFrom != "":
 		return fmt.Sprintf("Corrección %d", ex.Round)
-	case "tests":
-		if ex.TargetCommit != "" {
-			return fmt.Sprintf("Tests sobre %.10s", ex.TargetCommit)
+	case ex.StepID == "implement":
+		return "Implementación"
+	case isTool(ex):
+		name := ex.StepID
+		if name == "tests" {
+			name = "Tests"
 		}
-		return "Tests"
-	case "integrate":
+		if ex.TargetCommit != "" {
+			return fmt.Sprintf("%s sobre %.10s", name, ex.TargetCommit)
+		}
+		return name
+	case ex.Kind == contracts.KindIntegrate || ex.StepID == "integrate":
 		return "Integración"
 	}
 	return ex.StepID
@@ -346,4 +353,9 @@ func unitStepLabel(t contracts.TaskView, ex contracts.ExecutionView) string {
 		}
 	}
 	return stepLabel(ex)
+}
+
+// isTool reports whether an execution ran a tool ("tests" before flows).
+func isTool(ex contracts.ExecutionView) bool {
+	return ex.Kind == "tool" || ex.StepID == "tests"
 }

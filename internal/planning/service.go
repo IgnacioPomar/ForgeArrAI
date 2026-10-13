@@ -89,6 +89,7 @@ type Service struct {
 	clock func() time.Time
 	log   *slog.Logger
 	tasks Tasks
+	flows Flows
 }
 
 func New(pool *pgxpool.Pool, queue *work.Queue, cfg Config, clock func() time.Time, log *slog.Logger) *Service {

@@ -53,9 +53,10 @@ func main() {
 
 	deps := server.Deps{Logger: logger, NewRequestID: newRequestID, APIToken: *apiToken, RunnerToken: *runnerToken}
 	var (
-		queue *work.Queue
-		pool  *pgxpool.Pool
-		plans *planning.Service
+		queue   *work.Queue
+		pool    *pgxpool.Pool
+		plans   *planning.Service
+		flowSvc *flows.Service
 	)
 	if *dbURL == "" {
 		logger.Warn("no DATABASE_URL: queue in memory, planning disabled; state is lost on restart")
@@ -87,7 +88,8 @@ func main() {
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
 		deps.Spaces = space.New(pool, time.Now, logger)
-		deps.Flows = flows.New(pool, nil, time.Now, logger)
+		flowSvc = flows.New(pool, nil, time.Now, logger)
+		deps.Flows = flowSvc
 		deps.Registry = registry.New(pool, registry.Config{HeartbeatInterval: *runnerHeartbeat}, time.Now, logger)
 		go reconcile(ctx, plans, logger)
 	}
@@ -101,6 +103,7 @@ func main() {
 	}
 	if plans != nil {
 		plans.SetTasks(tasks)
+		plans.SetFlows(flowSvc)
 	}
 	deps.Tasks = tasks
 	if st, err := os.Stat(filepath.Join(*webDir, "index.html")); err == nil && !st.IsDir() {

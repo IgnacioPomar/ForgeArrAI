@@ -88,8 +88,9 @@ var implementSchemaBlob = blob{"implement/agent_output.schema.json", `{
 
 // insertImplementationRun records the run that follows task. Its prompt is
 // the approved plan given to the agent as the spec. warnings are kept in
-// its input for the report (e.g. a unit whose model fell back to the default).
-func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, idea db.Idea, task contracts.TaskView, spec string, warnings []string, now time.Time) (db.Run, error) {
+// its input for the report (e.g. a unit whose model fell back to the default),
+// with the flow pinned in the task.
+func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, idea db.Idea, task contracts.TaskView, flow *contracts.FlowRef, spec string, warnings []string, now time.Time) (db.Run, error) {
 	if len(task.Executions) == 0 {
 		return db.Run{}, fmt.Errorf("task %s has no work item", task.ID)
 	}
@@ -106,7 +107,7 @@ func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, id
 	input, err := json.Marshal(map[string]any{
 		"task_id": task.ID, "branch": task.Branch, "base_ref": task.BaseRef, "repo_path": task.RepoPath,
 		"repo_url": task.RepoURL, "model": task.Model, "plan_version": idea.ApprovedPlanVersion,
-		"models": taskModels(task), "units": len(task.Units), "warnings": nonNil(warnings),
+		"models": taskModels(task), "units": len(task.Units), "warnings": nonNil(warnings), "flow": flowInput(flow),
 	})
 	if err != nil {
 		return db.Run{}, err
@@ -121,6 +122,15 @@ func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, id
 		return db.Run{}, err
 	}
 	return q.GetRun(ctx, id)
+}
+
+// flowInput identifies the pinned flow in the input of the run (nil: the
+// built-in flow of the circuit).
+func flowInput(flow *contracts.FlowRef) map[string]any {
+	if flow == nil {
+		return nil
+	}
+	return map[string]any{"flow_id": flow.FlowID, "name": flow.Name, "version": flow.Version}
 }
 
 // taskOf returns the development task that owns a work item, or "".
@@ -256,7 +266,7 @@ func (s *Service) legacyRun(ctx context.Context, q *db.Queries, idea db.Idea, vi
 	if err != nil {
 		return db.Run{}, err
 	}
-	r, err := s.insertImplementationRun(ctx, q, idea, view, plan.PlanMd, nil, now)
+	r, err := s.insertImplementationRun(ctx, q, idea, view, nil, plan.PlanMd, nil, now)
 	if err != nil {
 		return db.Run{}, err
 	}

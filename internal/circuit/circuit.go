@@ -1,7 +1,9 @@
-// Package circuit orchestrates a development task in memory: implementation
-// by an agent, tests on the delivered commit and a bounded number of
-// corrections resumed in the same agent session. It decides transitions
-// deterministically; it never runs agents or tools.
+// Package circuit orchestrates a development task in memory by interpreting
+// the flow pinned in the task: for each unit of development the steps of the
+// "unit" stage (agents, tools), feeding failures and findings back to the
+// same agent session a bounded number of times, then the "final" stage once
+// (integration and the like). It decides transitions deterministically; it
+// never runs agents or tools.
 package circuit
 
 import (
@@ -18,6 +20,7 @@ import (
 
 	"dor/internal/gitname"
 	"dor/internal/work"
+	"dor/internal/workflow"
 	"dor/pkg/contracts"
 )
 
@@ -26,9 +29,9 @@ var (
 	ErrInvalid  = errors.New("circuit: invalid task")
 )
 
+// Step ids of the built-in flow, run by a task created without a flow.
 const (
 	StepImplement = "implement"
-	StepFix       = "fix"
 	StepTests     = "tests"
 	// StepIntegrate brings the final commit into the base branch of the
 	// runner repository before the task ends (CreateTaskRequest.Integrate).
@@ -55,6 +58,9 @@ type execution struct {
 	kind         string
 	round        int
 	targetCommit string
+	feedbackFrom string
+	promptRef    string
+	promptSha256 string
 	output       json.RawMessage
 	outcome      string
 	errorKind    string
@@ -67,6 +73,9 @@ type task struct {
 	view       contracts.TaskView
 	req        contracts.CreateTaskRequest
 	executions []*execution
+	// flow is derived from req; its progress lives in view.Flow. nil only
+	// for a restored task whose flow cannot be rebuilt.
+	flow *flowRun
 }
 
 // Circuit holds tasks in memory. Each transition happens under one mutex,
@@ -85,8 +94,11 @@ func New(queue *work.Queue, clock func() time.Time) *Circuit {
 	return &Circuit{queue: queue, clock: clock, tasks: map[string]*task{}, byItem: map[string]string{}}
 }
 
-// Create validates the request and enqueues the first step.
+// Create validates the request, pins its flow and enqueues the first step.
 func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (contracts.TaskView, error) {
+	if req.Spec == "" && req.Flow != nil {
+		return contracts.TaskView{}, fmt.Errorf("%w: a flow requires a spec", ErrInvalid)
+	}
 	if req.Spec == "" && len(req.TestCommand) == 0 {
 		return contracts.TaskView{}, fmt.Errorf("%w: test_command is required without a spec", ErrInvalid)
 	}
@@ -115,6 +127,15 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		}
 		maxCorrections = *req.MaxCorrections
 	}
+	flow, err := newFlowRun(req, maxCorrections)
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	if req.Flow != nil && req.MaxCorrections == nil {
+		// A pinned flow sets its own limits; the global one per unit is
+		// their sum, so it only matters when the request lowers it.
+		maxCorrections = flow.feedbackBudget()
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -124,7 +145,7 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 	if req.Branch != "" {
 		branch = c.uniqueBranchLocked(req.Branch)
 	}
-	t := &task{req: req, view: contracts.TaskView{
+	t := &task{req: req, flow: flow, view: contracts.TaskView{
 		ID:             id,
 		IdeaID:         req.IdeaID,
 		Model:          req.Model,
@@ -134,22 +155,17 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		BaseRef:        req.BaseRef,
 		MaxCorrections: maxCorrections,
 		Units:          unitViews(req.Units),
+		Flow:           flow.progress(req.Flow),
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}}
-	var err error
-	if req.Spec == "" {
-		t.view.Status = contracts.TaskTesting
-		err = c.enqueueTests(ctx, t, "")
-	} else {
-		t.view.Status = contracts.TaskImplementing
+	if req.Spec != "" {
 		t.view.SessionID = newUUID()
 		if u := t.unit(); u != nil {
-			u.Status, u.SessionID = contracts.UnitImplementing, t.view.SessionID
+			u.SessionID = t.view.SessionID
 		}
-		err = c.enqueueAgent(ctx, t, StepImplement, nil)
 	}
-	if err != nil {
+	if err := c.advance(ctx, t); err != nil {
 		return contracts.TaskView{}, err
 	}
 	if err := c.save(ctx, t); err != nil {
@@ -209,35 +225,30 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 	ex.output = output
 	ex.endedAt = &now
 	t.view.UpdatedAt = now
+	if t.flow == nil || t.view.Flow == nil {
+		ex.message = "the flow of the task is not available: result recorded, no transition"
+		return nil
+	}
+	stepID := ex.stepID
+	if stepID == legacyFixStep {
+		stepID = StepImplement
+	}
+	step, ok := t.flow.step(stepID)
+	if !ok {
+		ex.message = fmt.Sprintf("step %q is not in the flow of the task", ex.stepID)
+		return nil
+	}
 
-	switch ex.stepID {
-	case StepImplement, StepFix:
+	switch ex.kind {
+	case "agent":
 		var out contracts.AgentOutput
 		if err := json.Unmarshal(output, &out); err != nil {
 			return err
 		}
 		ex.outcome = out.Outcome
-		t.view.OwnerRunner = item.RunnerID
-		t.view.LastCommit = out.Commit
-		t.view.LastHandoff = out.Handoff
-		t.view.GreenCommit = "" // a new commit invalidates any earlier green
-		if out.SessionID != "" {
-			t.view.SessionID = out.SessionID
-		}
-		if u := t.unit(); u != nil {
-			u.Commit, u.Handoff, u.Status = out.Commit, out.Handoff, contracts.UnitTesting
-			u.SessionID = t.view.SessionID
-			if u.BaseCommit == "" {
-				u.BaseCommit = out.UnitBase
-			}
-		}
-		if len(t.req.TestCommand) == 0 {
-			return c.unitDone(ctx, t)
-		}
-		t.view.Status = contracts.TaskTesting
-		return c.enqueueTests(ctx, t, out.Commit)
+		return c.agentDone(ctx, t, step, item.RunnerID, out)
 
-	case StepTests:
+	case "tool":
 		var out contracts.ToolOutput
 		if err := json.Unmarshal(output, &out); err != nil {
 			return err
@@ -247,44 +258,17 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 			ex.message = "stale: tested commit is not the latest delivery"
 			return nil
 		}
-		switch out.Outcome {
-		case contracts.OutcomeTestsPassed:
-			t.view.GreenCommit = out.TargetCommit
-			t.view.BlockedReason = ""
-			return c.unitDone(ctx, t)
-		case contracts.OutcomeTestsFailed:
-			if t.req.Spec == "" {
-				t.view.Status = TaskTestsFailed
-				return nil
-			}
-			// The correction limit applies to each unit: Round restarts
-			// with every unit.
-			if t.view.Round >= t.view.MaxCorrections {
-				t.view.Status = contracts.TaskBlockedCorrectionLimit
-				t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("tests still failing after %d corrections; human intervention required", t.view.Round)
-				t.failUnit()
-				return nil
-			}
-			t.view.Round++
-			t.view.Status = contracts.TaskCorrecting
-			if u := t.unit(); u != nil {
-				u.Round, u.Status = t.view.Round, contracts.UnitCorrecting
-			}
-			return c.enqueueAgent(ctx, t, StepFix, &out)
-		default:
-			t.view.Status = contracts.TaskBlockedExecutionError
-			t.view.BlockedReason = unitPrefix(t) + "tool execution error: " + out.Classification
-			t.failUnit()
-		}
+		return c.toolDone(ctx, t, step, out)
 
-	case StepIntegrate:
+	case contracts.KindIntegrate:
 		var out contracts.IntegrateOutput
 		if err := json.Unmarshal(output, &out); err != nil {
 			return err
 		}
 		ex.outcome = out.Outcome
 		t.view.Integration = &out
-		t.view.Status = finalStatus(t)
+		t.flowStep(step.ID).Status = string(workflow.StepDone)
+		return c.advance(ctx, t)
 	}
 	return nil
 }
@@ -319,7 +303,10 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 		ex.endedAt = &now
 		t.view.Status = contracts.TaskBlockedFailure
 		t.view.BlockedReason = fmt.Sprintf("%s failed: %s", ex.stepID, sub.ErrorKind)
-		if ex.stepID != StepIntegrate {
+		if st := t.flowStep(ex.stepID); st != nil {
+			st.Status = string(workflow.StepFailed)
+		}
+		if ex.unit != "" {
 			t.view.BlockedReason = unitPrefix(t) + t.view.BlockedReason
 			t.failUnit()
 		}
@@ -344,93 +331,75 @@ func (c *Circuit) workspace(t *task) *contracts.Workspace {
 	return &contracts.Workspace{RepoPath: t.view.RepoPath, RepoURL: t.view.RepoURL, Branch: t.view.Branch, BaseRef: t.view.BaseRef, ContextRepos: t.req.ContextRepos}
 }
 
-func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step string, failed *contracts.ToolOutput) error {
-	spec := &contracts.AgentSpec{AgentType: t.req.AgentType, Model: t.req.Model, Spec: t.req.Spec, SessionID: t.view.SessionID, TestCommand: t.req.TestCommand}
+// enqueueAgent queues an agent step. With fb it resumes the session of the
+// step with the feedback of a failing tool or the findings of an adversary.
+func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step, fb *feedback) error {
+	agentType := step.AgentType
+	if agentType == "" {
+		agentType = t.req.AgentType
+	}
+	spec := &contracts.AgentSpec{AgentType: agentType, Model: t.modelFor(step), Spec: t.req.Spec, SessionID: t.sessionFor(step), TestCommand: t.flow.testCommand}
 	input := t.view.BaseRef
 	affinity := ""
+	if t.view.LastCommit != "" {
+		// Every step after the first delivery runs in the worktree of the
+		// owner runner, on top of the latest commit.
+		input = t.view.LastCommit
+		affinity = t.view.OwnerRunner
+	}
 	if u := t.unit(); u != nil {
 		// Each unit runs with its own model and effort in a session of its
-		// own; from the second one on, in the worktree of the owner runner,
-		// on top of the green commit of the previous unit.
-		if u.Model != "" {
-			spec.Model = u.Model
-		}
+		// own, from the second one on on top of the commit of the previous
+		// unit.
 		spec.Effort = u.Effort
-		spec.SessionID = u.SessionID
 		spec.Unit = &contracts.AgentUnit{ID: u.ID, Title: u.Title, Index: t.view.CurrentUnit + 1, Total: len(t.view.Units), Spec: t.req.Units[t.view.CurrentUnit].Spec}
 		spec.UnitBase = u.BaseCommit
-		spec.PreviousUnits = previousUnits(t)
-		if t.view.CurrentUnit > 0 {
-			input = u.BaseCommit
-			affinity = t.view.OwnerRunner
-		}
+		spec.PreviousUnits = previousUnits(t, t.view.CurrentUnit)
 	}
-	if failed != nil {
+	extra := execution{}
+	if fb != nil {
 		spec.Resume = true
 		spec.PreviousHandoff = t.view.LastHandoff
-		spec.TestedCommit = failed.TargetCommit
-		spec.Diagnostics = diagnostics(failed)
-		input = failed.TargetCommit
+		spec.TestedCommit = fb.testedCommit
+		spec.Diagnostics = fb.diagnostics
+		input = fb.testedCommit
 		affinity = t.view.OwnerRunner // the session lives on this runner
+		extra.feedbackFrom = fb.from
 	}
+	t.renderPrompt(step, spec, fb)
+	extra.promptRef, extra.promptSha256 = spec.PromptRef, spec.PromptSha256
 	action := contracts.RunnerAction{Agent: spec}
-	return c.enqueue(ctx, t, step, "agent", input, affinity, agentSchema, action)
+	return c.enqueue(ctx, t, step.ID, "agent", input, affinity, agentSchema, action, extra)
 }
 
-func (c *Circuit) enqueueTests(ctx context.Context, t *task, commit string) error {
-	tool := &contracts.ToolSpec{
-		Command:        t.req.TestCommand,
-		Dir:            t.req.TestDir,
-		TimeoutSeconds: t.req.TimeoutSeconds,
-		Evaluator:      t.req.Evaluator,
-		TargetCommit:   commit,
+// enqueueTool queues a tool step on the latest delivery (on BaseRef for a
+// command-only task), in the worktree of the runner that holds it.
+func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step) error {
+	tool := t.flow.tools[step.Tool]
+	tool.Command = slices.Clone(tool.Command)
+	commit := ""
+	if t.req.Spec != "" {
+		commit = t.view.LastCommit
 	}
+	tool.TargetCommit = commit
 	input := commit
 	if input == "" {
 		input = t.view.BaseRef
 	}
-	// Tests run in the worktree of the runner that holds the delivery.
-	return c.enqueue(ctx, t, StepTests, "tool", input, t.view.OwnerRunner, toolSchema, contracts.RunnerAction{Tool: tool})
+	return c.enqueue(ctx, t, step.ID, "tool", input, t.view.OwnerRunner, toolSchema, contracts.RunnerAction{Tool: &tool}, execution{})
 }
 
-// unitDone ends the current unit with its delivered (or green) commit and
-// starts the next one from it, or finishes the task after the last one. A
-// task without units finishes at once.
-func (c *Circuit) unitDone(ctx context.Context, t *task) error {
-	u := t.unit()
-	if u == nil {
-		return c.finish(ctx, t)
-	}
-	u.Status = contracts.UnitDone
-	if t.view.CurrentUnit+1 >= len(t.view.Units) {
-		return c.finish(ctx, t)
-	}
-	base := u.Commit
-	t.view.CurrentUnit++
-	next := t.unit()
-	next.BaseCommit, next.SessionID, next.Status = base, newUUID(), contracts.UnitImplementing
-	t.view.SessionID = next.SessionID
-	t.view.Round = 0
-	t.view.Status = contracts.TaskImplementing
-	return c.enqueueAgent(ctx, t, StepImplement, nil)
-}
-
-// finish ends a task whose last commit is delivered (or green): with the
-// integrate step it first goes through INTEGRATING.
-func (c *Circuit) finish(ctx context.Context, t *task) error {
-	if !t.req.Integrate || t.req.Spec == "" {
-		t.view.Status = finalStatus(t)
-		return nil
-	}
+// enqueueIntegrate queues the integration of the delivered (or green)
+// commit into the base branch.
+func (c *Circuit) enqueueIntegrate(ctx context.Context, t *task, step workflow.Step) error {
 	commit := t.view.GreenCommit
 	if commit == "" {
 		commit = t.view.LastCommit
 	}
-	t.view.Status = contracts.TaskIntegrating
 	t.view.Integration = nil
 	spec := &contracts.IntegrateSpec{TargetBranch: t.view.BaseRef, Commit: commit, Units: len(t.view.Units)}
 	// The branch and its worktree live on the runner that delivered.
-	return c.enqueue(ctx, t, StepIntegrate, contracts.KindIntegrate, commit, t.view.OwnerRunner, integrateSchema, contracts.RunnerAction{Integrate: spec})
+	return c.enqueue(ctx, t, step.ID, contracts.KindIntegrate, commit, t.view.OwnerRunner, integrateSchema, contracts.RunnerAction{Integrate: spec}, execution{})
 }
 
 // finalStatus is TESTS_GREEN for a task with a green commit, DELIVERED
@@ -442,7 +411,7 @@ func finalStatus(t *task) string {
 	return contracts.TaskDelivered
 }
 
-func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affinity string, schema work.Schema, action contracts.RunnerAction) error {
+func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affinity string, schema work.Schema, action contracts.RunnerAction, extra execution) error {
 	capability := ""
 	switch {
 	case kind == "agent" && affinity == "":
@@ -458,9 +427,17 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	round := t.view.Round
 	itemID := fmt.Sprintf("%s-%s-r%d", t.view.ID, step, round)
 	unit := ""
-	if u := t.unit(); u != nil && step != StepIntegrate {
+	if u := t.unit(); u != nil {
 		unit = u.ID
 		itemID = fmt.Sprintf("%s-u%d-%s-r%d", t.view.ID, t.view.CurrentUnit+1, step, round)
+	}
+	// A step retried in the same round gets an item of its own.
+	if _, used := c.byItem[itemID]; used {
+		base := itemID
+		for n := 2; used; n++ {
+			itemID = fmt.Sprintf("%s-%d", base, n)
+			_, used = c.byItem[itemID]
+		}
 	}
 	action.TaskID = t.view.ID
 	action.StepID = step
@@ -486,10 +463,12 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 		return err
 	}
 	target := input
-	if kind == "agent" && step == StepImplement {
+	if kind == "agent" && extra.feedbackFrom == "" {
 		target = ""
 	}
-	t.executions = append(t.executions, &execution{itemID: itemID, stepID: step, unit: unit, kind: kind, round: round, targetCommit: target, createdAt: c.clock()})
+	ex := extra
+	ex.itemID, ex.stepID, ex.unit, ex.kind, ex.round, ex.targetCommit, ex.createdAt = itemID, step, unit, kind, round, target, c.clock()
+	t.executions = append(t.executions, &ex)
 	c.byItem[itemID] = t.view.ID
 	return nil
 }
@@ -512,6 +491,9 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 			Output:       ex.output,
 			ErrorKind:    ex.errorKind,
 			Message:      ex.message,
+			FeedbackFrom: ex.feedbackFrom,
+			PromptRef:    ex.promptRef,
+			PromptSha256: ex.promptSha256,
 			CreatedAt:    ex.createdAt,
 			EndedAt:      ex.endedAt,
 		}
@@ -527,6 +509,9 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 					view.BlockedReason = unitPrefix(t) + view.BlockedReason
 					t.failUnit()
 				}
+				if st := t.flowStep(ex.stepID); st != nil {
+					st.Status = string(workflow.StepFailed)
+				}
 				t.view.Status, t.view.BlockedReason = view.Status, view.BlockedReason
 				_ = c.save(ctx, t)
 			}
@@ -534,6 +519,11 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 		view.Executions = append(view.Executions, ev)
 	}
 	view.Units = slices.Clone(t.view.Units)
+	if t.view.Flow != nil {
+		f := *t.view.Flow
+		f.Steps = slices.Clone(f.Steps)
+		view.Flow = &f
+	}
 	return view
 }
 
@@ -595,8 +585,11 @@ func (c *Circuit) uniqueBranchLocked(name string) string {
 }
 
 // unit returns the current unit of development, or nil for a task without
-// units.
+// units and in the final stage.
 func (t *task) unit() *contracts.TaskUnitView {
+	if t.view.Flow != nil && t.view.Flow.Stage == string(workflow.StageFinal) {
+		return nil
+	}
 	if t.view.CurrentUnit < 0 || t.view.CurrentUnit >= len(t.view.Units) {
 		return nil
 	}
@@ -610,21 +603,41 @@ func (t *task) failUnit() {
 	}
 }
 
-// models lists every distinct model the task runs agents with: the model of
-// each unit, or of the task for a unit without one.
+// models lists every distinct model the task runs agents with: the model
+// each agent step of the flow resolves to in each unit (the model of the
+// unit, of the task for a unit without one, or the one fixed by the step).
 func (t *task) models() []string {
-	if len(t.view.Units) == 0 {
-		return []string{t.req.Model}
-	}
 	var out []string
-	for _, u := range t.view.Units {
-		m := u.Model
-		if m == "" {
-			m = t.req.Model
-		}
+	add := func(m string) {
 		if !slices.Contains(out, m) {
 			out = append(out, m)
 		}
+	}
+	units := t.view.Units
+	if len(units) == 0 {
+		units = []contracts.TaskUnitView{{}}
+	}
+	for i, u := range units {
+		unitModel, complexity := u.Model, ""
+		if unitModel == "" {
+			unitModel = t.req.Model
+		}
+		if i < len(t.req.Units) {
+			complexity = t.req.Units[i].Complexity
+		}
+		for _, s := range t.flow.def.Unit {
+			if s.Kind == workflow.KindAgent {
+				add(s.ModelFor(unitModel, complexity))
+			}
+		}
+	}
+	for _, s := range t.flow.def.Final {
+		if s.Kind == workflow.KindAgent {
+			add(s.ModelFor(t.req.Model, ""))
+		}
+	}
+	if len(out) == 0 {
+		add(t.req.Model)
 	}
 	return out
 }
@@ -667,12 +680,11 @@ func unitViews(units []contracts.TaskUnit) []contracts.TaskUnitView {
 	return views
 }
 
-// previousUnits summarises the units before the current one: title, commit
-// and the first line of their handoff summary, so the prompt stays short
-// with many units.
-func previousUnits(t *task) []contracts.UnitSummary {
+// previousUnits summarises the first n units: title, commit and the first
+// line of their handoff summary, so the prompt stays short with many units.
+func previousUnits(t *task, n int) []contracts.UnitSummary {
 	var out []contracts.UnitSummary
-	for _, u := range t.view.Units[:t.view.CurrentUnit] {
+	for _, u := range t.view.Units[:n] {
 		var h struct {
 			Summary string `json:"summary"`
 		}

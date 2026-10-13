@@ -65,6 +65,9 @@ type executionDoc struct {
 	Outcome      string          `json:"outcome"`
 	ErrorKind    string          `json:"error_kind"`
 	Message      string          `json:"message"`
+	FeedbackFrom string          `json:"feedback_from,omitempty"`
+	PromptRef    string          `json:"prompt_ref,omitempty"`
+	PromptSha256 string          `json:"prompt_sha256,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
 	EndedAt      *time.Time      `json:"ended_at,omitempty"`
 }
@@ -128,6 +131,7 @@ func (c *Circuit) Restore(ctx context.Context, store Store) error {
 			t.executions = append(t.executions, e)
 			c.byItem[e.itemID] = t.view.ID
 		}
+		c.restoreFlow(t)
 		c.tasks[t.view.ID] = t
 		c.order = append(c.order, t.view.ID)
 	}
@@ -145,10 +149,27 @@ func sortRecords(recs []Record) {
 
 func (e *execution) doc() executionDoc {
 	return executionDoc{ItemID: e.itemID, StepID: e.stepID, Unit: e.unit, Kind: e.kind, Round: e.round, TargetCommit: e.targetCommit,
-		Output: e.output, Outcome: e.outcome, ErrorKind: e.errorKind, Message: e.message, CreatedAt: e.createdAt, EndedAt: e.endedAt}
+		Output: e.output, Outcome: e.outcome, ErrorKind: e.errorKind, Message: e.message, FeedbackFrom: e.feedbackFrom, PromptRef: e.promptRef, PromptSha256: e.promptSha256,
+		CreatedAt: e.createdAt, EndedAt: e.endedAt}
 }
 
 func (d executionDoc) execution() *execution {
 	return &execution{itemID: d.ItemID, stepID: d.StepID, unit: d.Unit, kind: d.Kind, round: d.Round, targetCommit: d.TargetCommit,
-		output: d.Output, outcome: d.Outcome, errorKind: d.ErrorKind, message: d.Message, createdAt: d.CreatedAt, endedAt: d.EndedAt}
+		output: d.Output, outcome: d.Outcome, errorKind: d.ErrorKind, message: d.Message, feedbackFrom: d.FeedbackFrom, promptRef: d.PromptRef, promptSha256: d.PromptSha256,
+		createdAt: d.CreatedAt, endedAt: d.EndedAt}
+}
+
+// restoreFlow rebuilds the flow of a restored task from its request. A task
+// persisted before flows gets its progress from its executions; one whose
+// flow cannot be rebuilt keeps its state but no longer advances.
+func (c *Circuit) restoreFlow(t *task) {
+	maxCorrections := t.view.MaxCorrections
+	flow, err := newFlowRun(t.req, maxCorrections)
+	if err != nil {
+		return
+	}
+	t.flow = flow
+	if t.view.Flow == nil {
+		t.view.Flow = flow.legacyProgress(t)
+	}
 }

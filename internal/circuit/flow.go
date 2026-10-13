@@ -1,0 +1,649 @@
+package circuit
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"dor/internal/workflow"
+	"dor/pkg/contracts"
+)
+
+// flowRun is the flow a task runs, ready to interpret: the definition, the
+// tools as runner specs and the pinned prompts. It is derived from the
+// request, so it is rebuilt on restore; the progress lives in view.Flow.
+type flowRun struct {
+	def     workflow.Definition
+	tools   map[string]contracts.ToolSpec
+	prompts map[string]contracts.PinnedPrompt // ref -> prompt
+	resume  map[string]contracts.PinnedPrompt // ref of a step prompt -> its resume prompt
+	// tests are the tool steps whose success makes the tested commit green.
+	tests map[string]bool
+	// testCommand is the command of the first test step of the unit stage,
+	// as told to the agents.
+	testCommand []string
+}
+
+// feedback sends the failure of a tool, or the findings of an adversary,
+// back to the session of an agent step.
+type feedback struct {
+	from         string
+	max          int
+	testedCommit string
+	diagnostics  string
+	findings     string
+}
+
+// newFlowRun builds the flow of a request: the pinned flow, or the built-in
+// one (implement, TestCommand with corrections, integrate).
+func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int) (*flowRun, error) {
+	if req.Flow == nil {
+		return builtinFlow(req, maxCorrections), nil
+	}
+	invalid := func(format string, args ...any) error {
+		return fmt.Errorf("%w: flow %s@%d: %s", ErrInvalid, req.Flow.Name, req.Flow.Version, fmt.Sprintf(format, args...))
+	}
+	def, err := workflow.Parse(req.Flow.Definition)
+	if err != nil {
+		return nil, invalid("%v", err)
+	}
+	if def.SchemaVersion != workflow.SchemaVersion {
+		return nil, invalid("a task runs schema_version %d flows", workflow.SchemaVersion)
+	}
+	if err := workflow.Validate(def); err != nil {
+		return nil, invalid("%v", err)
+	}
+	f := &flowRun{def: def, tools: map[string]contracts.ToolSpec{}, prompts: map[string]contracts.PinnedPrompt{},
+		resume: map[string]contracts.PinnedPrompt{}, tests: map[string]bool{}}
+	for _, p := range req.Flow.Prompts {
+		if p.ResumeOf != "" {
+			f.resume[p.ResumeOf] = p
+		} else {
+			f.prompts[p.Ref] = p
+		}
+	}
+	for name, td := range def.Tools {
+		argv, err := td.Argv()
+		if err != nil {
+			return nil, invalid("tool %s: %v", name, err)
+		}
+		f.tools[name] = contracts.ToolSpec{Command: argv, Evaluator: td.EvaluatorOrDefault(), TimeoutSeconds: td.TimeoutSeconds, Commit: td.Commit}
+	}
+	for _, s := range slices.Concat(def.Unit, def.Final) {
+		switch s.Kind {
+		case workflow.KindAgent:
+			if _, ok := f.prompts[s.Prompt]; !ok {
+				return nil, invalid("step %s: prompt %s is not pinned in the task", s.ID, s.Prompt)
+			}
+		case workflow.KindTool:
+			if s.OnFail != nil || def.Tools[s.Tool].Evaluator == contracts.EvaluatorGoTestJSON {
+				f.tests[s.ID] = true
+				if f.testCommand == nil && slices.ContainsFunc(def.Unit, func(u workflow.Step) bool { return u.ID == s.ID }) {
+					f.testCommand = f.tools[s.Tool].Command
+				}
+			}
+		}
+	}
+	return f, nil
+}
+
+// builtinFlow is the flow of a task created without one, the behaviour of
+// the circuit before flows: implement in the session of the unit, run
+// TestCommand on the delivery and send its failures back up to
+// maxCorrections times, then integrate. A command-only task (no spec) runs
+// TestCommand once.
+func builtinFlow(req contracts.CreateTaskRequest, maxCorrections int) *flowRun {
+	def := workflow.Definition{SchemaVersion: workflow.SchemaVersion}
+	tests := workflow.Step{ID: StepTests, Kind: workflow.KindTool, Tool: StepTests}
+	switch {
+	case req.Spec == "":
+		def.Unit = []workflow.Step{tests}
+	default:
+		def.Unit = []workflow.Step{{ID: StepImplement, Kind: workflow.KindAgent, Session: workflow.SessionUnit}}
+		if len(req.TestCommand) > 0 {
+			tests.After = []string{StepImplement}
+			tests.OnFail = &workflow.OnFail{FeedbackTo: StepImplement, MaxAttempts: maxCorrections}
+			def.Unit = append(def.Unit, tests)
+		}
+		if req.Integrate {
+			def.Final = []workflow.Step{{ID: StepIntegrate, Kind: workflow.KindIntegrate}}
+		}
+	}
+	return &flowRun{
+		def: def,
+		tools: map[string]contracts.ToolSpec{StepTests: {
+			Command: req.TestCommand, Dir: req.TestDir, TimeoutSeconds: req.TimeoutSeconds, Evaluator: req.Evaluator,
+		}},
+		tests:       map[string]bool{StepTests: true},
+		testCommand: req.TestCommand,
+	}
+}
+
+// feedbackBudget is the default global correction limit of a unit with a
+// pinned flow: the sum of the limits of the feedback edges of the stage that
+// has most.
+func (f *flowRun) feedbackBudget() int {
+	most := 0
+	for _, steps := range [][]workflow.Step{f.def.Unit, f.def.Final} {
+		sum := 0
+		for _, s := range steps {
+			sum += maxFeedbacks(s)
+		}
+		most = max(most, sum)
+	}
+	return most
+}
+
+func maxFeedbacks(s workflow.Step) int {
+	switch {
+	case s.OnFail != nil:
+		return s.OnFail.MaxAttempts
+	case s.OnFindings != nil:
+		return s.OnFindings.MaxAttempts
+	}
+	return 0
+}
+
+func (f *flowRun) step(id string) (workflow.Step, bool) {
+	s, _, ok := f.def.Step(id)
+	return s, ok
+}
+
+// progress is the initial view of the flow: every step pending, in the unit
+// stage.
+func (f *flowRun) progress(ref *contracts.FlowRef) *contracts.TaskFlowView {
+	v := &contracts.TaskFlowView{Stage: string(workflow.StageUnit), HasTests: len(f.tests) > 0}
+	if ref != nil {
+		v.FlowID, v.Name, v.Version = ref.FlowID, ref.Name, ref.Version
+	} else if len(f.def.Unit) > 0 && f.def.Unit[0].Kind == workflow.KindTool {
+		v.HasTests = true
+	}
+	for _, stage := range []workflow.Stage{workflow.StageUnit, workflow.StageFinal} {
+		for _, s := range f.def.StageSteps(stage) {
+			v.Steps = append(v.Steps, contracts.FlowStepView{
+				ID: s.ID, Stage: string(stage), Kind: string(s.Kind), Status: string(workflow.StepPending), MaxFeedbacks: maxFeedbacks(s),
+			})
+		}
+	}
+	return v
+}
+
+// flowStep is the progress of a step, nil if the flow has no such step.
+func (t *task) flowStep(id string) *contracts.FlowStepView {
+	if t.view.Flow == nil {
+		return nil
+	}
+	for i := range t.view.Flow.Steps {
+		if t.view.Flow.Steps[i].ID == id {
+			return &t.view.Flow.Steps[i]
+		}
+	}
+	return nil
+}
+
+func (t *task) stage() workflow.Stage { return workflow.Stage(t.view.Flow.Stage) }
+
+// resetStage puts every step of stage back to pending, for a new unit.
+func (t *task) resetStage(stage workflow.Stage) {
+	for i := range t.view.Flow.Steps {
+		s := &t.view.Flow.Steps[i]
+		if s.Stage == string(stage) {
+			*s = contracts.FlowStepView{ID: s.ID, Stage: s.Stage, Kind: s.Kind, Status: string(workflow.StepPending), MaxFeedbacks: s.MaxFeedbacks}
+		}
+	}
+}
+
+// evalState is the input of workflow.Evaluate for the current stage.
+func (t *task) evalState() workflow.State {
+	st := workflow.State{Steps: map[string]workflow.StepState{}, Stage: t.stage(), Risk: t.req.Risk}
+	for _, s := range t.view.Flow.Steps {
+		if s.Stage == string(st.Stage) {
+			st.Steps[s.ID] = workflow.StepState{Status: workflow.StepStatus(s.Status), Attempts: s.Runs}
+		}
+	}
+	if u := t.unit(); u != nil {
+		st.Complexity = t.req.Units[t.view.CurrentUnit].Complexity
+	}
+	st.ChangedFiles = t.changedFiles()
+	green := t.view.GreenCommit != "" && t.view.GreenCommit == t.view.LastCommit
+	failed := false
+	for id := range t.flow.tests {
+		if s := t.flowStep(id); s != nil && s.Stage == string(st.Stage) && s.Status == string(workflow.StepFailed) {
+			failed = true
+		}
+	}
+	st.Facts = map[workflow.Predicate]bool{workflow.PredRequiredTestsGreen: green, workflow.PredRequiredTestsFailed: failed}
+	return st
+}
+
+// changedFiles are the files_changed of the handoff of the current unit, or
+// of every unit in the final stage; nil when no handoff lists them.
+func (t *task) changedFiles() []string {
+	units := t.view.Units
+	if u := t.unit(); u != nil {
+		units = []contracts.TaskUnitView{*u}
+	}
+	handoffs := make([]json.RawMessage, 0, len(units)+1)
+	for _, u := range units {
+		handoffs = append(handoffs, u.Handoff)
+	}
+	if len(t.view.Units) == 0 {
+		handoffs = append(handoffs, t.view.LastHandoff)
+	}
+	var files []string
+	known := false
+	for _, h := range handoffs {
+		var doc struct {
+			FilesChanged *[]string `json:"files_changed"`
+		}
+		if json.Unmarshal(h, &doc) != nil || doc.FilesChanged == nil {
+			continue
+		}
+		known = true
+		for _, f := range *doc.FilesChanged {
+			if !slices.Contains(files, f) {
+				files = append(files, f)
+			}
+		}
+	}
+	if !known {
+		return nil
+	}
+	if files == nil {
+		files = []string{}
+	}
+	return files
+}
+
+// sessionFor is the session an agent step runs in: the one of the unit, or
+// its own (new for each unit, and always in the final stage).
+func (t *task) sessionFor(step workflow.Step) string {
+	if !t.sharesUnitSession(step) {
+		return t.flowStep(step.ID).SessionID
+	}
+	if u := t.unit(); u != nil {
+		return u.SessionID
+	}
+	return t.view.SessionID
+}
+
+// sharesUnitSession reports whether an agent step runs in the session of
+// the unit (or of the task, without units).
+func (t *task) sharesUnitSession(step workflow.Step) bool {
+	return t.stage() == workflow.StageUnit && step.SessionOrDefault() == workflow.SessionUnit
+}
+
+// modelFor resolves the model of an agent step for the current unit.
+func (t *task) modelFor(step workflow.Step) string {
+	if u := t.unit(); u != nil {
+		m := u.Model
+		if m == "" {
+			m = t.req.Model
+		}
+		return step.ModelFor(m, t.req.Units[t.view.CurrentUnit].Complexity)
+	}
+	return step.ModelFor(t.req.Model, "")
+}
+
+// advance offers the next step of the flow, skipping the ones whose
+// condition is false, and moves on to the next unit, the final stage and the
+// final status when a stage is complete. Steps run one at a time, in
+// declaration order: they share the worktree of the task.
+func (c *Circuit) advance(ctx context.Context, t *task) error {
+	for guard := 0; guard < 1000; guard++ {
+		stage := t.stage()
+		ev := workflow.Evaluate(t.flow.def, t.evalState())
+		for _, id := range ev.Satisfied {
+			t.flowStep(id).Status = string(workflow.StepSkipped)
+		}
+		for _, s := range t.flow.def.StageSteps(stage) {
+			if why, ok := ev.Blocked[s.ID]; ok {
+				t.blockStep(s, why)
+				return nil
+			}
+		}
+		if len(ev.Ready) > 0 {
+			step, _ := t.flow.step(ev.Ready[0])
+			started, err := c.start(ctx, t, step)
+			if err != nil || started {
+				return err
+			}
+			continue
+		}
+		var waiting []workflow.Step
+		for _, s := range t.flow.def.StageSteps(stage) {
+			switch workflow.StepStatus(t.flowStep(s.ID).Status) {
+			case workflow.StepRunning:
+				return nil
+			case workflow.StepDone, workflow.StepSkipped:
+			case workflow.StepFailed:
+				if !s.Optional {
+					waiting = append(waiting, s)
+				}
+			default:
+				waiting = append(waiting, s)
+			}
+		}
+		if len(waiting) > 0 {
+			// Nothing can run: the steps left wait on a condition the
+			// circuit cannot evaluate. Optional ones do not hold back the
+			// flow.
+			if !slices.ContainsFunc(waiting, func(s workflow.Step) bool { return !s.Optional }) {
+				for _, s := range waiting {
+					t.flowStep(s.ID).Status = string(workflow.StepSkipped)
+				}
+				continue
+			}
+			s := waiting[0]
+			t.view.Status = contracts.TaskBlockedExecutionError
+			t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("step %s cannot run: its condition %q cannot be evaluated", s.ID, s.When)
+			t.failUnit()
+			return nil
+		}
+		if stage == workflow.StageUnit {
+			t.unitDone()
+			continue
+		}
+		t.view.Status = finalStatus(t)
+		return nil
+	}
+	return fmt.Errorf("circuit: task %s: the flow does not settle", t.view.ID)
+}
+
+// unitDone ends the current unit and starts the next one from its commit,
+// or enters the final stage after the last one (a task without units runs
+// the unit stage once).
+func (t *task) unitDone() {
+	u := t.unit()
+	if u != nil {
+		u.Status = contracts.UnitDone
+		if t.view.CurrentUnit+1 < len(t.view.Units) {
+			base := u.Commit
+			t.view.Round = 0
+			t.view.CurrentUnit++
+			next := t.unit()
+			next.BaseCommit, next.SessionID = base, newUUID()
+			t.view.SessionID = next.SessionID
+			t.resetStage(workflow.StageUnit)
+			return
+		}
+	}
+	t.view.Flow.Stage = string(workflow.StageFinal)
+}
+
+// start runs a ready step. It reports false for a step that resolved at
+// once (an integrate step in a task without a repository to integrate).
+func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool, error) {
+	st := t.flowStep(step.ID)
+	setUnit := func(status string) {
+		if u := t.unit(); u != nil {
+			u.Status = status
+		}
+	}
+	switch step.Kind {
+	case workflow.KindAgent:
+		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
+		if !t.sharesUnitSession(step) {
+			st.SessionID = newUUID()
+		}
+		t.view.Status = contracts.TaskImplementing
+		setUnit(contracts.UnitImplementing)
+		return true, c.enqueueAgent(ctx, t, step, nil)
+	case workflow.KindTool:
+		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
+		t.view.Status = contracts.TaskTesting
+		setUnit(contracts.UnitTesting)
+		return true, c.enqueueTool(ctx, t, step)
+	case workflow.KindIntegrate:
+		if !t.req.Integrate || t.req.Spec == "" {
+			st.Status = string(workflow.StepSkipped)
+			return false, nil
+		}
+		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
+		t.view.Status = contracts.TaskIntegrating
+		return true, c.enqueueIntegrate(ctx, t, step)
+	case workflow.KindHuman:
+		t.view.Status = contracts.TaskBlockedHumanStep
+		t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("step %s waits for a human", step.ID)
+		return true, nil
+	}
+	return false, fmt.Errorf("circuit: step %s has unknown kind %q", step.ID, step.Kind)
+}
+
+// agentDone applies the delivery of an agent step.
+func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, runnerID string, out contracts.AgentOutput) error {
+	st := t.flowStep(step.ID)
+	t.view.OwnerRunner = runnerID
+	if out.SessionID != "" {
+		if t.sharesUnitSession(step) {
+			t.view.SessionID = out.SessionID
+		} else {
+			st.SessionID = out.SessionID
+		}
+	}
+	u := t.unit()
+	if u != nil && t.sharesUnitSession(step) {
+		u.SessionID = t.view.SessionID
+	}
+	reviewer := step.Output == workflow.OutputFindings
+	if !reviewer || out.Commit != "" && out.Commit != t.view.LastCommit {
+		t.view.LastCommit = out.Commit
+		t.view.GreenCommit = "" // a new commit invalidates any earlier green
+		if !reviewer {
+			t.view.LastHandoff = out.Handoff
+		}
+		if u != nil {
+			u.Commit = out.Commit
+			if !reviewer {
+				u.Handoff = out.Handoff
+			}
+			if u.BaseCommit == "" {
+				u.BaseCommit = out.UnitBase
+			}
+		}
+	}
+	if step.OnFindings != nil {
+		if blocking := blockingFindings(out.Findings, step.OnFindings.SeveritiesOrDefault()); len(blocking) > 0 {
+			text := findingsText(blocking)
+			return c.feedback(ctx, t, step, step.OnFindings.FeedbackTo, step.OnFindings.MaxAttempts, feedback{
+				testedCommit: t.view.LastCommit,
+				diagnostics:  fmt.Sprintf("Findings of the step %s that must be fixed:\n\n%s", step.ID, text),
+				findings:     text,
+			})
+		}
+	}
+	st.Status = string(workflow.StepDone)
+	return c.advance(ctx, t)
+}
+
+// toolDone applies the result of a tool step.
+func (c *Circuit) toolDone(ctx context.Context, t *task, step workflow.Step, out contracts.ToolOutput) error {
+	st := t.flowStep(step.ID)
+	if out.Commit != "" && out.Commit != out.TargetCommit {
+		// A tool that modifies the tree (formatter, autofix) committed.
+		t.view.LastCommit = out.Commit
+		t.view.GreenCommit = ""
+		if u := t.unit(); u != nil {
+			u.Commit = out.Commit
+		}
+	}
+	switch out.Outcome {
+	case contracts.OutcomeTestsPassed:
+		st.Status = string(workflow.StepDone)
+		if t.flow.tests[step.ID] && t.view.LastCommit == out.TargetCommit || t.req.Spec == "" {
+			t.view.GreenCommit = out.TargetCommit
+			t.view.BlockedReason = ""
+		}
+		return c.advance(ctx, t)
+	case contracts.OutcomeTestsFailed:
+		st.Status = string(workflow.StepFailed)
+		if step.OnFail != nil {
+			return c.feedback(ctx, t, step, step.OnFail.FeedbackTo, step.OnFail.MaxAttempts, feedback{testedCommit: t.view.LastCommit, diagnostics: diagnostics(&out)})
+		}
+		// Evaluate decides: a retry, an optional step that does not hold
+		// the flow back, or a block.
+		return c.advance(ctx, t)
+	default:
+		st.Status = string(workflow.StepFailed)
+		if step.Optional {
+			return c.advance(ctx, t)
+		}
+		t.view.Status = contracts.TaskBlockedExecutionError
+		t.view.BlockedReason = unitPrefix(t) + "tool execution error: " + out.Classification
+		t.failUnit()
+		return nil
+	}
+}
+
+// feedback resumes the session of the agent step to with the failure or
+// findings of from, within the limit of the edge and the global limit of
+// the unit. The steps after to run again on the corrected commit.
+func (c *Circuit) feedback(ctx context.Context, t *task, from workflow.Step, to string, limit int, fb feedback) error {
+	st := t.flowStep(from.ID)
+	st.Status = string(workflow.StepFailed)
+	if st.Feedbacks >= limit || t.stageFeedbacks() >= t.view.MaxCorrections {
+		t.view.Status = contracts.TaskBlockedCorrectionLimit
+		t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("%s still failing after %d corrections; human intervention required", from.ID, t.view.Round)
+		t.failUnit()
+		return nil
+	}
+	target, ok := t.flow.step(to)
+	if !ok || target.Kind != workflow.KindAgent {
+		return fmt.Errorf("circuit: step %s feeds back to %q, which is not an agent", from.ID, to)
+	}
+	st.Feedbacks++
+	t.view.Round++
+	st.Status = string(workflow.StepPending) // it runs again after the correction
+	for _, id := range t.dependents(to) {
+		s := t.flowStep(id)
+		s.Status = string(workflow.StepPending)
+	}
+	ts := t.flowStep(to)
+	ts.Status, ts.Runs = string(workflow.StepRunning), ts.Runs+1
+	t.view.Status = contracts.TaskCorrecting
+	if u := t.unit(); u != nil {
+		u.Round, u.Status = t.view.Round, contracts.UnitCorrecting
+	}
+	fb.from, fb.max = from.ID, limit
+	return c.enqueueAgent(ctx, t, target, &fb)
+}
+
+// stageFeedbacks counts the corrections sent in the current unit (or in the
+// final stage), against the global limit of the task.
+func (t *task) stageFeedbacks() int {
+	n := 0
+	for _, s := range t.view.Flow.Steps {
+		if s.Stage == t.view.Flow.Stage {
+			n += s.Feedbacks
+		}
+	}
+	return n
+}
+
+// dependents lists the steps of the current stage that run after id,
+// directly or not.
+func (t *task) dependents(id string) []string {
+	steps := t.flow.def.StageSteps(t.stage())
+	after := map[string]bool{id: true}
+	var out []string
+	for changed := true; changed; {
+		changed = false
+		for _, s := range steps {
+			if after[s.ID] {
+				continue
+			}
+			if slices.ContainsFunc(s.After, func(d string) bool { return after[d] }) {
+				after[s.ID] = true
+				out = append(out, s.ID)
+				changed = true
+			}
+		}
+	}
+	return out
+}
+
+// blockStep stops the task on a failed step that cannot run again.
+func (t *task) blockStep(step workflow.Step, why workflow.BlockReason) {
+	if t.req.Spec == "" {
+		t.view.Status = TaskTestsFailed // a command-only task
+		return
+	}
+	msg := fmt.Sprintf("%s failed and has no feedback nor retries; human intervention required", step.ID)
+	if why == workflow.BlockAttemptLimit {
+		msg = fmt.Sprintf("%s failed after %d attempts; human intervention required", step.ID, t.flowStep(step.ID).Runs)
+	}
+	t.view.Status = contracts.TaskBlockedCorrectionLimit
+	t.view.BlockedReason = unitPrefix(t) + msg
+	t.failUnit()
+}
+
+func blockingFindings(findings []contracts.Finding, severities []string) []contracts.Finding {
+	var out []contracts.Finding
+	for _, f := range findings {
+		if slices.Contains(severities, strings.ToLower(strings.TrimSpace(f.Severity))) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func findingsText(findings []contracts.Finding) string {
+	var b strings.Builder
+	for _, f := range findings {
+		fmt.Fprintf(&b, "- [%s] %s", f.Severity, f.Title)
+		if f.File != "" {
+			fmt.Fprintf(&b, " (%s)", f.File)
+		}
+		b.WriteString("\n")
+		if d := strings.TrimSpace(f.Detail); d != "" {
+			b.WriteString("  " + strings.ReplaceAll(d, "\n", "\n  ") + "\n")
+		}
+	}
+	return b.String()
+}
+
+// legacyProgress rebuilds the progress of a task persisted before flows:
+// the step of its latest execution is the running one ("fix" was the
+// correction of implement), the steps declared before it are done.
+// legacyFixStep was the correction of implement before flows.
+const legacyFixStep = "fix"
+
+func (f *flowRun) legacyProgress(t *task) *contracts.TaskFlowView {
+	v := f.progress(nil)
+	if len(t.executions) == 0 {
+		return v
+	}
+	last := t.executions[len(t.executions)-1]
+	id := last.stepID
+	if id == legacyFixStep {
+		id = StepImplement
+	}
+	if id == StepIntegrate {
+		v.Stage = string(workflow.StageFinal)
+	}
+	for i := range v.Steps {
+		s := &v.Steps[i]
+		if s.Stage != v.Stage {
+			if s.Stage == string(workflow.StageUnit) {
+				s.Status = string(workflow.StepDone)
+			}
+			continue
+		}
+		if s.ID == id {
+			s.Status = string(workflow.StepRunning)
+			if last.endedAt != nil {
+				s.Status = string(workflow.StepDone)
+			}
+			break
+		}
+		s.Status = string(workflow.StepDone)
+	}
+	for i := range v.Steps {
+		if s := &v.Steps[i]; s.ID == StepTests {
+			s.Feedbacks = t.view.Round
+		}
+	}
+	return v
+}
