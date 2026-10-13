@@ -338,7 +338,7 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 	if agentType == "" {
 		agentType = t.req.AgentType
 	}
-	spec := &contracts.AgentSpec{AgentType: agentType, Model: t.modelFor(step), Spec: t.req.Spec, SessionID: t.sessionFor(step), TestCommand: t.flow.testCommand}
+	spec := &contracts.AgentSpec{AgentType: agentType, Model: t.modelFor(step), Spec: t.req.Spec, SessionID: t.sessionFor(step), TestCommand: t.flow.testCommand, Output: step.Output}
 	input := t.view.BaseRef
 	affinity := ""
 	if t.view.LastCommit != "" {
@@ -382,6 +382,9 @@ func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step) 
 		commit = t.view.LastCommit
 	}
 	tool.TargetCommit = commit
+	if u := t.unit(); u != nil && tool.Commit {
+		tool.UnitBase = u.BaseCommit
+	}
 	input := commit
 	if input == "" {
 		input = t.view.BaseRef

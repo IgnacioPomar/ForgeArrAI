@@ -3,12 +3,15 @@ package runner
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"dor/pkg/contracts"
 )
 
-const maxDiagnostic = 32 << 10
+// maxDiagnostic caps the diagnostic an agent gets back: the extract that
+// matters, not the log (the full one stays in LogsRef).
+const maxDiagnostic = 8 << 10
 
 // goTestEvent is one line of `go test -json`.
 type goTestEvent struct {
@@ -35,7 +38,7 @@ func evaluateExitCode(exitCode int, stdout, stderr string) evaluation {
 	return evaluation{
 		outcome:        contracts.OutcomeTestsFailed,
 		classification: "ambiguous",
-		diagnostic:     tail(stdout+"\n"+stderr, maxDiagnostic),
+		diagnostic:     compact(stdout+"\n"+stderr, maxDiagnostic),
 	}
 }
 
@@ -73,20 +76,20 @@ func evaluateGoTestJSON(exitCode int, stdout, stderr string) evaluation {
 	var b strings.Builder
 	switch {
 	case len(failedTests) > 0:
-		fmt.Fprintf(&b, "%d failing test(s):\n", len(failedTests))
+		fmt.Fprintf(&b, "%d failing test(s): %s\n", len(failedTests), strings.Join(failedTests, ", "))
 		for _, key := range failedTests {
 			b.WriteString(strings.Join(outputs[key], ""))
 		}
-		return evaluation{outcome: contracts.OutcomeTestsFailed, classification: "test", diagnostic: tail(b.String(), maxDiagnostic)}
+		return evaluation{outcome: contracts.OutcomeTestsFailed, classification: "test", diagnostic: compact(b.String(), maxDiagnostic)}
 	case len(buildFails) > 0 || len(failedPkgs) > 0:
 		b.WriteString("build or package failure:\n")
 		for _, key := range append(buildFails, failedPkgs...) {
 			b.WriteString(strings.Join(outputs[key], ""))
 		}
 		b.WriteString(stderr)
-		return evaluation{outcome: contracts.OutcomeTestsFailed, classification: "build", diagnostic: tail(b.String(), maxDiagnostic)}
+		return evaluation{outcome: contracts.OutcomeTestsFailed, classification: "build", diagnostic: compact(b.String(), maxDiagnostic)}
 	default:
-		return evaluation{outcome: contracts.OutcomeTestsFailed, classification: "ambiguous", diagnostic: tail(stdout+"\n"+stderr, maxDiagnostic)}
+		return evaluation{outcome: contracts.OutcomeTestsFailed, classification: "ambiguous", diagnostic: compact(stdout+"\n"+stderr, maxDiagnostic)}
 	}
 }
 
@@ -114,4 +117,45 @@ func tail(s string, n int) string {
 		s = s[i+1:]
 	}
 	return "...(truncated)\n" + s
+}
+
+var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+// goTestNoise are the `go test` lines that carry no information for whoever
+// fixes the failure: the progress markers.
+var goTestNoise = regexp.MustCompile(`^\s*(=== (RUN|PAUSE|CONT|NAME)\b|--- PASS\b|PASS$)`)
+
+// compact reduces command output to the extract worth sending back to an
+// agent: no colour codes, progress markers or blank runs, consecutive
+// repeated lines collapsed into one with a count, and at most the last n
+// bytes.
+func compact(s string, n int) string {
+	s = ansiEscape.ReplaceAllString(s, "")
+	var out []string
+	repeats := 0
+	prev := ""
+	flush := func() {
+		if repeats > 1 {
+			out[len(out)-1] += fmt.Sprintf("  (x%d)", repeats)
+		}
+		repeats = 0
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
+		line = strings.TrimRight(line, " \t\r")
+		if goTestNoise.MatchString(line) {
+			continue
+		}
+		if line == "" && (len(out) == 0 || out[len(out)-1] == "") {
+			continue
+		}
+		if repeats > 0 && line != "" && line == prev {
+			repeats++
+			continue
+		}
+		flush()
+		out = append(out, line)
+		prev, repeats = line, 1
+	}
+	flush()
+	return tail(strings.Join(out, "\n"), n)
 }

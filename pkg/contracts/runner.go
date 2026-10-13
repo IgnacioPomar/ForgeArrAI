@@ -126,6 +126,10 @@ type ToolSpec struct {
 	// Commit asks the runner to commit what the command changed (a
 	// formatter, an autofix) and to report it in ToolOutput.Commit.
 	Commit bool `json:"commit,omitempty"`
+	// UnitBase is the commit the current unit started from, when the tool
+	// runs in the unit stage: what the tool commits is squashed into the
+	// commit of the unit, which stays one commit.
+	UnitBase string `json:"unit_base,omitempty"`
 }
 
 // AgentSpec describes an agent intervention. A correction resumes SessionID
@@ -157,6 +161,10 @@ type AgentSpec struct {
 	Prompt       string `json:"prompt,omitempty"`
 	PromptRef    string `json:"prompt_ref,omitempty"`
 	PromptSha256 string `json:"prompt_sha256,omitempty"`
+	// Output is the structured output the step produces besides its
+	// delivery: "findings" (an adversary: the handoff carries findings and
+	// the agent may deliver without a new commit). Empty: a plain delivery.
+	Output string `json:"output,omitempty"`
 }
 
 // Tool outcomes. A failed test is a valid tool result, not a runner failure.
@@ -165,6 +173,9 @@ const (
 	OutcomeTestsFailed    = "tests_failed"
 	OutcomeExecutionError = "execution_error"
 	OutcomeDelivered      = "delivered"
+	// OutcomeNeedsHuman is an agent that stops to ask the human something
+	// or to request a redesign (AgentOutput.NeedsHuman).
+	OutcomeNeedsHuman = "needs_human"
 )
 
 // ToolOutput is the result published for a tool action.
@@ -188,7 +199,7 @@ type ToolOutput struct {
 
 // AgentOutput is the result published when an agent delivers.
 type AgentOutput struct {
-	Outcome   string          `json:"outcome"` // delivered
+	Outcome   string          `json:"outcome"` // delivered | needs_human
 	Commit    string          `json:"commit"`
 	SessionID string          `json:"session_id"`
 	Handoff   json.RawMessage `json:"handoff"`
@@ -201,6 +212,23 @@ type AgentOutput struct {
 	UnitBase string `json:"unit_base,omitempty"`
 	// Findings of an agent whose step outputs findings (an adversary).
 	Findings []Finding `json:"findings,omitempty"`
+	// NeedsHuman is set with OutcomeNeedsHuman. Commit is then the HEAD
+	// where the agent stopped, which may have no new commit.
+	NeedsHuman *NeedsHuman `json:"needs_human,omitempty"`
+}
+
+// NeedsHuman is what an agent asks before it can go on: questions, or a
+// request to redesign the plan. Exactly one of them is set.
+type NeedsHuman struct {
+	Questions []string         `json:"questions,omitempty"`
+	Redesign  *RedesignRequest `json:"redesign_request,omitempty"`
+}
+
+// RedesignRequest explains why the plan cannot be implemented as it is and
+// proposes how to change it.
+type RedesignRequest struct {
+	Reason   string `json:"reason"`
+	Proposal string `json:"proposal"`
 }
 
 // Finding is one problem reported by an adversary. Severity is blocker,

@@ -111,14 +111,23 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 	stderrW.Flush()
 	out.EndedAt = time.Now()
 
+	// A tool that commits leaves the tree as it found it unless it succeeds.
+	discard := func() {
+		if spec.Commit {
+			discardChanges(dir, head)
+		}
+	}
 	switch {
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
+		discard()
 		return execErr("timeout", fmt.Sprintf("command exceeded %s", timeout))
 	case ctx.Err() != nil:
+		discard()
 		return execErr("cancelled", "runner stopped or lease lost")
 	}
 	var exitErr *exec.ExitError
 	if waitErr != nil && !errors.As(waitErr, &exitErr) {
+		discard()
 		return execErr("start_failed", waitErr.Error())
 	}
 	out.ExitCode = cmd.ProcessState.ExitCode()
@@ -132,6 +141,18 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 		ev = evaluateExitCode(out.ExitCode, string(stdout), string(stderr))
 	}
 	out.Outcome, out.Classification, out.Diagnostic = ev.outcome, ev.classification, ev.diagnostic
+	if spec.Commit {
+		if out.Outcome == contracts.OutcomeTestsPassed {
+			commit, err := commitToolChanges(ctx, dir, action.StepID, spec.Command, spec.UnitBase)
+			if err != nil {
+				discard()
+				return execErr("workspace", err.Error())
+			}
+			out.Commit = commit
+		} else {
+			discard()
+		}
+	}
 	mark := "✔"
 	if out.Outcome != contracts.OutcomeTestsPassed {
 		mark = "✖"
@@ -172,4 +193,39 @@ func toolPublisher(sink *eventSink, limit int) func(stream string) func(string) 
 			}
 		}
 	}
+}
+
+// commitToolChanges commits what a modifying tool (a formatter, an autofix)
+// changed in the worktree, on top of the commit it ran on, squashed into the
+// commit of the unit when it has a base. It returns the new commit, or ""
+// when the command changed nothing.
+func commitToolChanges(ctx context.Context, dir, stepID string, command []string, unitBase string) (string, error) {
+	dirty, err := dirtyFiles(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	if dirty == "" {
+		return "", nil
+	}
+	if _, err := git(ctx, dir, "add", "-A"); err != nil {
+		return "", err
+	}
+	msg := fmt.Sprintf("chore(%s): %s", stepID, strings.Join(command, " "))
+	if _, err := git(ctx, dir, "commit", "--quiet", "--no-verify", "-m", msg); err != nil {
+		return "", err
+	}
+	if unitBase != "" {
+		return squashUnit(ctx, dir, unitBase)
+	}
+	return headCommit(ctx, dir)
+}
+
+// discardChanges puts the worktree back on commit, which was verified clean
+// before the tool ran. It is best effort and independent of the action context,
+// which may be the reason the tool stopped.
+func discardChanges(dir, commit string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, _ = git(ctx, dir, "reset", "--hard", "--quiet", commit)
+	_, _ = git(ctx, dir, "clean", "-fdq")
 }

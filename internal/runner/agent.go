@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -31,7 +32,77 @@ type handoff struct {
 	FilesChanged []string `json:"files_changed"`
 	Notes        string   `json:"notes"`
 	ReportMD     string   `json:"report_md,omitempty"`
+	// Outcome is "needs_human" when the agent stops to ask something (then
+	// Questions or Redesign says what); empty or "delivered" otherwise.
+	Outcome   string                     `json:"outcome,omitempty"`
+	Questions []string                   `json:"questions,omitempty"`
+	Redesign  *contracts.RedesignRequest `json:"redesign_request,omitempty"`
+	// Findings of a step with output "findings"; nil when absent.
+	Findings *[]contracts.Finding `json:"findings,omitempty"`
 }
+
+// parseHandoff reads the handoff of an agent: the typed fields and the
+// whole object, which is kept as it is.
+func parseHandoff(raw []byte) (handoff, map[string]any, error) {
+	var h handoff
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return h, nil, errors.New("handoff is not a JSON object")
+	}
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return h, nil, fmt.Errorf("handoff has a malformed field: %v", err)
+	}
+	return h, obj, nil
+}
+
+// needsHuman validates the request of an agent that stops to ask the human:
+// exactly one of non-empty questions or a redesign with reason and proposal.
+func (h handoff) needsHuman() (*contracts.NeedsHuman, error) {
+	var questions []string
+	for _, q := range h.Questions {
+		if q = strings.TrimSpace(q); q != "" {
+			questions = append(questions, q)
+		}
+	}
+	redesign := h.Redesign
+	switch {
+	case len(questions) > 0 && redesign != nil:
+		return nil, errors.New("needs_human carries questions or a redesign_request, not both")
+	case len(questions) > 0:
+		return &contracts.NeedsHuman{Questions: questions}, nil
+	case redesign != nil:
+		reason, proposal := strings.TrimSpace(redesign.Reason), strings.TrimSpace(redesign.Proposal)
+		if reason == "" || proposal == "" {
+			return nil, errors.New("redesign_request needs a reason and a proposal")
+		}
+		return &contracts.NeedsHuman{Redesign: &contracts.RedesignRequest{Reason: reason, Proposal: proposal}}, nil
+	}
+	return nil, errors.New("needs_human needs questions or a redesign_request")
+}
+
+// validFindings checks the findings of an adversary: the key must be there
+// (an empty list means "nothing found"), each one with a known severity and
+// a title. Severities are normalized to lower case.
+func (h handoff) validFindings() ([]contracts.Finding, error) {
+	if h.Findings == nil {
+		return nil, errors.New(`handoff needs a "findings" array (empty when nothing was found)`)
+	}
+	out := make([]contracts.Finding, 0, len(*h.Findings))
+	for i, f := range *h.Findings {
+		f.Severity = strings.ToLower(strings.TrimSpace(f.Severity))
+		f.Title = strings.TrimSpace(f.Title)
+		if !slices.Contains(findingSeverities, f.Severity) {
+			return nil, fmt.Errorf("finding %d has severity %q; expected one of %s", i+1, f.Severity, strings.Join(findingSeverities, ", "))
+		}
+		if f.Title == "" {
+			return nil, fmt.Errorf("finding %d has no title", i+1)
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+var findingSeverities = []string{"blocker", "should", "nit"}
 
 // runAgent runs one agent intervention (implementation or correction) and
 // validates its delivery: a new commit on the task branch, a clean worktree
@@ -72,7 +143,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	prompt := implementPrompt(action, handoffPath)
 	switch {
 	case spec.Prompt != "":
-		prompt = serverPrompt(spec.Prompt, handoffPath)
+		prompt = withOutputRules(serverPrompt(spec.Prompt, handoffPath), spec, handoffPath)
 	case spec.Resume:
 		prompt = fixPrompt(action, handoffPath)
 	}
@@ -113,41 +184,68 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	if err != nil {
 		return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
 	}
-	if after == before {
+	raw, readErr := os.ReadFile(handoffPath)
+	h, obj, parseErr := parseHandoff(raw)
+	record := func(commit string) json.RawMessage {
+		obj["commit"] = commit
+		normalized, _ := json.Marshal(obj)
+		return normalized
+	}
+
+	// An agent that stops to ask the human delivers nothing: the commit and
+	// the clean tree are not required, only a well-formed request.
+	if readErr == nil && parseErr == nil && h.Outcome == contracts.OutcomeNeedsHuman {
+		ask, err := h.needsHuman()
+		if err != nil {
+			return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", err.Error()}
+		}
+		w.hub.Line(PanelAgent, "⏸ el agente necesita a una persona: "+needsHumanLine(ask))
+		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask}
+		if stream.done {
+			out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
+		}
+		return out, nil
+	}
+
+	// A step that outputs findings (an adversary) may find nothing to commit.
+	reviewer := spec.Output == outputFindings
+	if after == before && !reviewer {
 		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", "the agent did not create a new commit"}
 	}
 	if dirty, err := dirtyFiles(ctx, dir); err != nil || dirty != "" {
 		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", "worktree has uncommitted changes after delivery:\n" + dirty}
 	}
-	raw, err := os.ReadFile(handoffPath)
-	if err != nil {
+	if readErr != nil {
 		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", "handoff not written to " + handoffPath}
 	}
-	var h handoff
-	var obj map[string]any
-	if json.Unmarshal(raw, &h) != nil || json.Unmarshal(raw, &obj) != nil || obj == nil {
-		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", "handoff is not a JSON object"}
+	if parseErr != nil {
+		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", parseErr.Error()}
 	}
 	if strings.TrimSpace(h.Summary) == "" || !sameCommit(after, h.Commit) {
 		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", fmt.Sprintf("handoff needs a summary and commit %s (got %q)", after, h.Commit)}
 	}
+	var findings []contracts.Finding
+	if reviewer {
+		if findings, err = h.validFindings(); err != nil {
+			return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", err.Error()}
+		}
+	}
 	// One commit per unit: the commits of the unit are squashed into one on
 	// top of its base, and the handoff names the new commit.
-	if spec.Unit != nil {
+	if spec.Unit != nil && after != before {
 		squashed, err := squashUnit(ctx, dir, unitBase)
 		if err != nil {
 			return contracts.AgentOutput{}, err
 		}
 		after = squashed
 	}
-	obj["commit"] = after
-	normalized, _ := json.Marshal(obj)
+	normalized := record(after)
 	if spec.Unit != nil {
 		_ = os.WriteFile(handoffPath, normalized, 0o644)
 	}
 
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ entrega: commit %s — %s", short(after), h.Summary))
-	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath}
+	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings}
 	if spec.Unit != nil {
 		out.UnitBase = unitBase
 	}
@@ -364,6 +462,14 @@ func fixPrompt(action *contracts.RunnerAction, handoffPath string) string {
 }
 
 func deliveryRules(action *contracts.RunnerAction, handoffPath string) string {
+	rules := baseDeliveryRules(action, handoffPath) + "\n" + needsHumanRules(handoffPath)
+	if action.Agent.Output == outputFindings {
+		rules += "\n" + findingsRules
+	}
+	return rules
+}
+
+func baseDeliveryRules(action *contracts.RunnerAction, handoffPath string) string {
 	return fmt.Sprintf(`## Delivery rules
 
 1. Work only inside the current directory. Do not switch branches, rebase or push.
@@ -393,4 +499,56 @@ func writeContextRepos(b *strings.Builder, repos []contracts.ContextRepo) {
 		b.WriteString("\n")
 	}
 	b.WriteString("\n")
+}
+
+// outputFindings is AgentSpec.Output of an adversary.
+const outputFindings = "findings"
+
+// needsHumanRules tells the agent how to stop and ask instead of guessing.
+func needsHumanRules(handoffPath string) string {
+	return fmt.Sprintf(`## When you cannot go on
+
+If you cannot continue without a decision from a person, do not guess: stop and write the handoff to %s with "outcome": "needs_human" and one of
+- "questions": an array of strings, one concrete question each; or
+- "redesign_request": {"reason": why the plan cannot be implemented as written, "proposal": how you would change it}.
+A commit is not required in that case. The platform will resume this same session with the answer.
+`, handoffPath)
+}
+
+// findingsRules is the output contract of an adversary.
+const findingsRules = `## Output: findings
+
+Besides "summary" and "commit" (the full sha of HEAD, even if you changed nothing), the handoff must carry "findings": an array (empty when you found nothing) of
+{"severity": "blocker" | "should" | "nit", "title": short statement, "detail": why and how to fix it, "file": path}.
+"blocker" breaks the specification or the build; "should" is a real defect or a missing test; "nit" is taste. Commit only if you changed files.
+`
+
+// withOutputRules completes a prompt rendered by the server with what the
+// protocol of the runner needs and a template may have forgotten: where the
+// handoff goes, how to ask a person and the format of the findings.
+func withOutputRules(prompt string, spec *contracts.AgentSpec, handoffPath string) string {
+	var b strings.Builder
+	b.WriteString(prompt)
+	add := func(s string) {
+		b.WriteString("\n\n")
+		b.WriteString(strings.TrimSpace(s))
+		b.WriteString("\n")
+	}
+	if !strings.Contains(prompt, handoffPath) {
+		add(fmt.Sprintf("## Handoff\n\nWrite the handoff as a JSON object to %s (also in $FORGE_HANDOFF_PATH) when you are done: \"summary\", \"commit\" (the full sha of HEAD), \"files_changed\", \"notes\".", handoffPath))
+	}
+	if !strings.Contains(prompt, contracts.OutcomeNeedsHuman) {
+		add(needsHumanRules(handoffPath))
+	}
+	if spec.Output == outputFindings && !strings.Contains(prompt, `"severity"`) {
+		add(findingsRules)
+	}
+	return b.String()
+}
+
+func needsHumanLine(n *contracts.NeedsHuman) string {
+	if n.Redesign != nil {
+		return "rediseño — " + n.Redesign.Reason
+	}
+	return strings.Join(n.Questions, " · ")
 }

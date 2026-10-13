@@ -2,6 +2,8 @@ package runner
 
 import (
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -67,4 +69,26 @@ func TestHubDropsSlowSubscriberWithoutBlocking(t *testing.T) {
 	snapshot, _, cancel2 := h.Subscribe()
 	defer cancel2()
 	assert.Len(t, snapshot, ringSize+1, "a reconnecting viewer gets the recent buffer")
+}
+
+func TestCompactKeepsWhatMatters(t *testing.T) {
+	in := "\x1b[31mFAIL\x1b[0m   \n\n\n=== RUN   TestA\nboom\nboom\nboom\n--- PASS: TestB (0.00s)\nPASS\nend\n"
+	assert.Equal(t, "FAIL\n\nboom  (x3)\nend", compact(in, 1000))
+	assert.Equal(t, "...(truncated)\nend", compact(in, 5))
+}
+
+// The diagnostic names the failing tests and drops the progress markers.
+func TestGoTestDiagnosticIsCompact(t *testing.T) {
+	ev := evaluateGoTestJSON(1, fixture(t, "test-fail.jsonl"), "")
+	assert.Contains(t, ev.diagnostic, "1 failing test(s): demo TestSum")
+	assert.NotContains(t, ev.diagnostic, "=== RUN")
+
+	var b strings.Builder
+	for i := 0; i < 2000; i++ {
+		b.WriteString(`{"Action":"output","Package":"p","Test":"TestBig","Output":"line ` + strconv.Itoa(i) + `\n"}` + "\n")
+	}
+	b.WriteString(`{"Action":"fail","Package":"p","Test":"TestBig"}` + "\n")
+	ev = evaluateGoTestJSON(1, b.String(), "")
+	assert.LessOrEqual(t, len(ev.diagnostic), maxDiagnostic+20)
+	assert.Contains(t, ev.diagnostic, "line 1999", "the end of the output is kept")
 }

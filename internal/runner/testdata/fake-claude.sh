@@ -7,7 +7,12 @@
 #   resumed correction: commits the right Sum (a + b)
 #   unit k > 1 ("Current unit k/N" in the prompt): adds unitk.go in two
 #   commits, which the runner squashes into one
-# FAKE_CLAUDE_MODE=no-commit makes it end without delivering.
+# FAKE_CLAUDE_MODE=no-commit makes it end without delivering; =ask / =redesign
+# make it stop with a needs_human handoff (questions / redesign_request).
+# A prompt with FAKE_REVIEW is an adversary: it reports a blocker (and a nit)
+# the first time, nothing afterwards, and never commits; the correction whose
+# prompt has FAKE_FIX_FINDINGS adds review.go. FAKE_CLAUDE_PROMPT_LOG, when
+# set, receives every prompt.
 # FAKE_CLAUDE_ARGS_LOG, when set, receives one line per run with the
 # arguments other than the prompt.
 # FAKE_CLAUDE_NO_EFFORT=1 hides --effort from --help.
@@ -38,10 +43,53 @@ if [[ -n "${FAKE_CLAUDE_ARGS_LOG:-}" ]]; then
   echo "${logged[*]}" >> "$FAKE_CLAUDE_ARGS_LOG"
 fi
 
+if [[ -n "${FAKE_CLAUDE_PROMPT_LOG:-}" ]]; then
+  printf '%s\n=====\n' "$prompt" >> "$FAKE_CLAUDE_PROMPT_LOG"
+fi
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$session\",\"model\":\"fake\"}"
 
 if [[ "${FAKE_CLAUDE_MODE:-}" == "no-commit" ]]; then
   echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"session_id\":\"$session\"}"
+  exit 0
+fi
+
+
+result="{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"session_id\":\"$session\"}"
+
+# Stops to ask a person, without committing.
+if [[ "${FAKE_CLAUDE_MODE:-}" == "ask" ]]; then
+  printf '{"outcome":"needs_human","summary":"waiting for an answer","commit":"%s","questions":["Which storage?","Which port?"]}\n' "$(git rev-parse HEAD)" > "$FORGE_HANDOFF_PATH"
+  echo "$result"
+  exit 0
+fi
+if [[ "${FAKE_CLAUDE_MODE:-}" == "redesign" ]]; then
+  printf '{"outcome":"needs_human","summary":"cannot continue","commit":"%s","redesign_request":{"reason":"the plan needs a queue","proposal":"add a queue unit first"}}\n' "$(git rev-parse HEAD)" > "$FORGE_HANDOFF_PATH"
+  echo "$result"
+  exit 0
+fi
+
+# Adversary ("FAKE_REVIEW" in the prompt): reports a blocker the first time and
+# nothing afterwards; it never commits.
+if [[ "$prompt" == *FAKE_REVIEW* ]]; then
+  counter="$(dirname "$FORGE_HANDOFF_PATH")/review-count"
+  n=$(( $(cat "$counter" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$counter"
+  findings='[]'
+  if [[ $n -eq 1 ]]; then
+    findings='[{"severity":"blocker","title":"FAKE_FIX_FINDINGS missing review file","file":"sum.go"},{"severity":"nit","title":"naming"}]'
+  fi
+  printf '{"summary":"review %s","commit":"%s","files_changed":[],"notes":"","findings":%s}\n' "$n" "$(git rev-parse HEAD)" "$findings" > "$FORGE_HANDOFF_PATH"
+  echo "$result"
+  exit 0
+fi
+
+# Correction of the findings: adds a file instead of touching Sum again.
+if [[ $resume -eq 1 && "$prompt" == *FAKE_FIX_FINDINGS* ]]; then
+  printf 'package demo\n' > review.go
+  git add review.go
+  git commit -q -m "address review"
+  printf '{"summary":"addressed the review","commit":"%s","files_changed":["review.go"],"notes":""}\n' "$(git rev-parse HEAD)" > "$FORGE_HANDOFF_PATH"
+  echo "$result"
   exit 0
 fi
 

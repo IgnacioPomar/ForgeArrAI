@@ -399,3 +399,37 @@ func TestAnotherOriginFailsAtOnce(t *testing.T) {
 	assert.Equal(t, "repo_mismatch", view.Executions[0].ErrorKind)
 	assert.Equal(t, 1, view.Executions[0].Attempt, "not retried")
 }
+
+// An agent that asks a person stops the task without a commit: the questions
+// reach the server in the output of the execution. Pausing is the circuit's job
+// (for now it blocks the task on a human step).
+func TestAgentNeedsHumanQuestions(t *testing.T) {
+	t.Setenv("FAKE_CLAUDE_MODE", "ask")
+	e := start(t)
+	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
+	view := waitFor(t, e, task.ID, contracts.TaskBlockedHumanStep, contracts.TaskBlockedFailure, contracts.TaskTestsGreen)
+	require.Equal(t, contracts.TaskBlockedHumanStep, view.Status, view.BlockedReason)
+	require.Len(t, view.Executions, 1, "no tests run on a request for help")
+	assert.Equal(t, contracts.OutcomeNeedsHuman, view.Executions[0].Outcome)
+
+	var out contracts.AgentOutput
+	require.NoError(t, json.Unmarshal(view.Executions[0].Output, &out))
+	require.NotNil(t, out.NeedsHuman)
+	assert.Equal(t, []string{"Which storage?", "Which port?"}, out.NeedsHuman.Questions)
+	assert.Nil(t, out.NeedsHuman.Redesign)
+	assert.NotEmpty(t, out.SessionID, "the session is kept to resume it with the answer")
+	assert.Equal(t, gitOut(t, e.repo, "rev-parse", "HEAD"), out.Commit, "no new commit")
+}
+
+func TestAgentRequestsRedesign(t *testing.T) {
+	t.Setenv("FAKE_CLAUDE_MODE", "redesign")
+	e := start(t)
+	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
+	view := waitFor(t, e, task.ID, contracts.TaskBlockedHumanStep, contracts.TaskBlockedFailure, contracts.TaskTestsGreen)
+	require.Equal(t, contracts.TaskBlockedHumanStep, view.Status, view.BlockedReason)
+	var out contracts.AgentOutput
+	require.NoError(t, json.Unmarshal(view.Executions[0].Output, &out))
+	require.NotNil(t, out.NeedsHuman)
+	assert.Equal(t, &contracts.RedesignRequest{Reason: "the plan needs a queue", Proposal: "add a queue unit first"}, out.NeedsHuman.Redesign)
+	assert.Empty(t, out.NeedsHuman.Questions)
+}

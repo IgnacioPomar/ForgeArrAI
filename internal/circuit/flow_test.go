@@ -413,3 +413,46 @@ func TestFlowGlobalCorrectionLimit(t *testing.T) {
 	assert.Equal(t, contracts.TaskBlockedCorrectionLimit, got.Status)
 	assert.Equal(t, 1, got.Round)
 }
+
+// The runner learns from the action what the step is: the base of the unit for
+// a tool that commits (it squashes into the unit) and the findings output of an
+// adversary; an agent that asks a person stops the task on a human step.
+func TestFlowActionsCarryWhatTheRunnerNeeds(t *testing.T) {
+	def := `{"schema_version": 2, "unit": [
+	  {"id": "implement", "kind": "agent", "prompt": "implementer@1"},
+	  {"id": "fmt", "kind": "tool", "tool": "format", "after": ["implement"]},
+	  {"id": "lint", "kind": "tool", "tool": "lint", "after": ["fmt"]},
+	  {"id": "adversary", "kind": "agent", "prompt": "adversary@1", "after": ["lint"], "output": "findings"}],
+	  "tools": {"format": {"command": "gofmt -w .", "commit": true}, "lint": {"command": "true"}}}`
+	c, q := setup(t)
+	ctx := context.Background()
+	req := flowTask(def)
+	req.Integrate = false
+	task, err := c.Create(ctx, req)
+	require.NoError(t, err)
+
+	action := step(t, c, q, "implement", func(a contracts.RunnerAction) any {
+		assert.Empty(t, a.Agent.Output)
+		out := deliveredFiles("c1", a.Agent.SessionID, "a.go")
+		out.UnitBase = "base0"
+		return out
+	})
+	assert.Equal(t, "", action.Agent.Output)
+	action = step(t, c, q, "fmt", func(contracts.RunnerAction) any { return passed("c1") })
+	assert.Equal(t, "base0", action.Tool.UnitBase)
+	action = step(t, c, q, "lint", func(contracts.RunnerAction) any { return passed("c1") })
+	assert.Empty(t, action.Tool.UnitBase, "only a tool that commits needs the base")
+
+	action = step(t, c, q, "adversary", func(a contracts.RunnerAction) any {
+		return contracts.AgentOutput{
+			Outcome: contracts.OutcomeNeedsHuman, Commit: "c1", SessionID: a.Agent.SessionID,
+			Handoff:    json.RawMessage(`{"summary":"s","commit":"c1"}`),
+			NeedsHuman: &contracts.NeedsHuman{Questions: []string{"Which one?"}},
+		}
+	})
+	assert.Equal(t, "findings", action.Agent.Output)
+	got, _ := c.Get(ctx, task.ID)
+	assert.Equal(t, contracts.TaskBlockedHumanStep, got.Status)
+	assert.Contains(t, got.BlockedReason, "adversary needs a human")
+	assert.Equal(t, "FAILED", flowStatus(t, got)["adversary"])
+}

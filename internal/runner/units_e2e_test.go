@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,4 +66,106 @@ func TestUnitsEndToEnd(t *testing.T) {
 	assert.Contains(t, lines[1], "--model m-small --effort low")
 	assert.Contains(t, lines[2], "--session-id")
 	assert.Contains(t, lines[2], "--model m-big --effort high")
+}
+
+// The pinned flow end to end: the prompts come from the server, a formatter
+// that modifies the tree commits, tests that fail go back to the same session,
+// and an adversary reports findings without committing; the blocking one is
+// fixed in the session of implement and the second review is clean.
+func TestFlowWithFormatterAndAdversaryEndToEnd(t *testing.T) {
+	promptLog := filepath.Join(t.TempDir(), "prompts.log")
+	t.Setenv("FAKE_CLAUDE_PROMPT_LOG", promptLog)
+	e := start(t)
+
+	def := `{
+  "schema_version": 2,
+  "unit": [
+    {"id": "implement", "kind": "agent", "prompt": "implementer@1", "session": "unit"},
+    {"id": "fmt", "kind": "tool", "tool": "format", "after": ["implement"]},
+    {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["fmt"], "on_fail": {"feedback_to": "implement", "max_attempts": 2}},
+    {"id": "adversary", "kind": "agent", "prompt": "adversary@1", "session": "new", "after": ["unit_tests"],
+     "output": "findings", "on_findings": {"feedback_to": "implement", "max_attempts": 1}}
+  ],
+  "tools": {
+    "format": {"command": "sh -c 'echo \"// formatted\" >> sum.go'", "evaluator": "exit-code", "commit": true},
+    "unit-tests": {"command": "go test -json -count=1 ./...", "evaluator": "go-test-json"}
+  }
+}`
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoPath: e.repo, Spec: "# Plan\n\nSum.",
+		Units: []contracts.TaskUnit{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
+		Flow: &contracts.FlowRef{
+			FlowID: "F-1", Name: "fmt + adversary", Version: 1, Definition: json.RawMessage(def),
+			Prompts: []contracts.PinnedPrompt{
+				{Ref: "implementer@1", Sha256: "s1", Content: "FAKE_IMPL unit {{unit.title}}: {{unit.spec}}"},
+				{Ref: "implementer-fix@1", Sha256: "s2", ResumeOf: "implementer@1", Content: "FAKE_RESUME round {{round}}\n{{diagnostics}}\n{{findings}}"},
+				{Ref: "adversary@1", Sha256: "s3", Content: "FAKE_REVIEW unit {{unit.title}}. Handoff: {{handoff_path}}"},
+			},
+		},
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError, contracts.TaskBlockedHumanStep)
+	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+
+	var steps []string
+	for _, ex := range view.Executions {
+		steps = append(steps, ex.StepID+":"+ex.Outcome)
+	}
+	assert.Equal(t, []string{
+		"implement:delivered", "fmt:tests_passed", "unit_tests:tests_failed",
+		"implement:delivered", "fmt:tests_passed", "unit_tests:tests_passed",
+		"adversary:delivered",
+		"implement:delivered", "fmt:tests_passed", "unit_tests:tests_passed",
+		"adversary:delivered",
+	}, steps)
+
+	// The formatter committed on top of the delivery of the agent.
+	var fmtOut contracts.ToolOutput
+	require.NoError(t, json.Unmarshal(view.Executions[1].Output, &fmtOut))
+	assert.NotEmpty(t, fmtOut.Commit)
+	assert.NotEqual(t, fmtOut.TargetCommit, fmtOut.Commit)
+
+	// The adversary found a blocker and a nit without committing; the second
+	// review found nothing.
+	var review, clean contracts.AgentOutput
+	require.NoError(t, json.Unmarshal(view.Executions[6].Output, &review))
+	require.NoError(t, json.Unmarshal(view.Executions[10].Output, &clean))
+	require.Len(t, review.Findings, 2)
+	assert.Equal(t, "blocker", review.Findings[0].Severity)
+	assert.Equal(t, "sum.go", review.Findings[0].File)
+	assert.Empty(t, clean.Findings)
+
+	// Corrections resume the session of implement; the adversary has its own.
+	session := func(i int) string {
+		var out contracts.AgentOutput
+		require.NoError(t, json.Unmarshal(view.Executions[i].Output, &out))
+		return out.SessionID
+	}
+	assert.Equal(t, session(0), session(3), "the failing tests go back to the same session")
+	assert.Equal(t, session(0), session(7), "so do the findings")
+	assert.NotEqual(t, session(0), session(6), "the adversary runs in a session of its own")
+
+	// What each agent was told: the prompt of the server, completed with the
+	// protocol it did not include, and the extract of the failure or findings.
+	raw, err := os.ReadFile(promptLog)
+	require.NoError(t, err)
+	prompts := strings.Split(strings.TrimSpace(string(raw)), "\n=====\n")
+	require.Len(t, prompts, 5, "implement, fix, adversary, findings fix, adversary")
+	assert.True(t, strings.HasPrefix(prompts[0], "FAKE_IMPL unit Fix Sum: Make Sum add."), prompts[0])
+	assert.Contains(t, prompts[0], "outcome\": \"needs_human", "the runner adds how to ask a person")
+	assert.Contains(t, prompts[0], "Write the handoff as a JSON object to ", "...and where the handoff goes")
+	assert.Contains(t, prompts[1], "FAKE_RESUME round 1")
+	assert.Contains(t, prompts[1], "want 5", "the diagnostic of the failing test")
+	assert.NotContains(t, prompts[1], "=== RUN")
+	assert.Contains(t, prompts[2], "FAKE_REVIEW unit Fix Sum. Handoff: /")
+	assert.Contains(t, prompts[2], `"severity": "blocker"`, "the format of the findings")
+	assert.Contains(t, prompts[3], "[blocker] FAKE_FIX_FINDINGS missing review file (sum.go)")
+	assert.NotContains(t, prompts[3], "naming", "a nit does not send the agent back")
+
+	// The unit ends as one commit on top of the base, with the formatter and
+	// the fixes squashed in.
+	base := gitOut(t, e.repo, "rev-parse", "HEAD")
+	assert.Equal(t, base, gitOut(t, e.repo, "rev-parse", view.Branch+"~1"))
+	assert.Equal(t, view.LastCommit, gitOut(t, e.repo, "rev-parse", view.Branch))
+	assert.Contains(t, gitOut(t, e.repo, "show", view.Branch+":sum.go"), "a + b")
+	assert.Contains(t, gitOut(t, e.repo, "show", view.Branch+":sum.go"), "// formatted")
 }

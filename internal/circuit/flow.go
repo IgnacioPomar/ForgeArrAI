@@ -416,6 +416,14 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, runnerID string, out contracts.AgentOutput) error {
 	st := t.flowStep(step.ID)
 	t.view.OwnerRunner = runnerID
+	if out.Outcome == contracts.OutcomeNeedsHuman {
+		// Pausing and resuming is not available yet: the task stops here
+		// and the question stays in the execution.
+		st.Status = string(workflow.StepFailed)
+		t.view.Status = contracts.TaskBlockedHumanStep
+		t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("step %s needs a human", step.ID)
+		return nil
+	}
 	if out.SessionID != "" {
 		if t.sharesUnitSession(step) {
 			t.view.SessionID = out.SessionID
