@@ -464,7 +464,7 @@ func (s *Service) implementationResult(ctx context.Context, q *db.Queries, r db.
 	} else if s.tasks != nil {
 		view, _ = s.tasks.Get(ctx, r.TaskID)
 	}
-	res := &contracts.ImplementationResult{Branch: view.Branch, Commit: view.LastCommit, TaskStatus: view.Status, Error: view.BlockedReason}
+	res := &contracts.ImplementationResult{Branch: view.Branch, Commit: view.LastCommit, TaskStatus: view.Status, Error: view.BlockedReason, Integration: view.Integration}
 	if res.Error == "" && r.ErrorKind != "" {
 		res.Error = r.ErrorKind + ": " + r.Message
 	}

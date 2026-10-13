@@ -94,6 +94,7 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 			Spec:         plan.PlanMd,
 			Model:        model,
 			IdeaID:       ideaID,
+			Integrate:    src.hasCode(),
 		})
 		if errors.Is(err, circuit.ErrInvalid) {
 			return invalidf("%v", err)

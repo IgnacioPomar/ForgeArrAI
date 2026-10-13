@@ -6,11 +6,13 @@ import (
 )
 
 // CreateTaskRequest creates a development task: implement Spec in RepoPath
-// (or in a clone of RepoURL), run TestCommand on each delivered commit and
-// correct up to MaxCorrections times. Without Spec the task only runs TestCommand on BaseRef.
+// (or in the runner repository whose origin is RepoURL), run TestCommand on
+// each delivered commit and correct up to MaxCorrections times. Without Spec
+// the task only runs TestCommand on BaseRef. With Integrate, the final commit
+// is integrated into BaseRef in the runner repository before the task ends.
 type CreateTaskRequest struct {
 	RepoPath       string   `json:"repo_path"`
-	RepoURL        string   `json:"repo_url,omitempty"` // cloned by the runner when RepoPath is empty
+	RepoURL        string   `json:"repo_url,omitempty"` // origin of the runner repository when RepoPath is empty
 	BaseRef        string   `json:"base_ref,omitempty"` // default HEAD
 	Spec           string   `json:"spec,omitempty"`
 	AgentType      string   `json:"agent_type,omitempty"`   // default implementer
@@ -23,6 +25,8 @@ type CreateTaskRequest struct {
 	IdeaID         string   `json:"idea_id,omitempty"`         // idea whose approved plan is the Spec
 	// ContextRepos are passed to the agent as additional context.
 	ContextRepos []ContextRepo `json:"context_repos,omitempty"`
+	// Integrate adds the integrate step before the final status.
+	Integrate bool `json:"integrate,omitempty"`
 }
 
 // Task statuses.
@@ -30,6 +34,7 @@ const (
 	TaskImplementing           = "IMPLEMENTING"
 	TaskTesting                = "TESTING"
 	TaskCorrecting             = "CORRECTING"
+	TaskIntegrating            = "INTEGRATING" // integrating the result into the base branch of the runner repository
 	TaskTestsGreen             = "TESTS_GREEN" // awaiting human review; not accepted
 	TaskDelivered              = "DELIVERED"   // commit delivered, no tests configured; awaiting human review
 	TaskBlockedCorrectionLimit = "BLOCKED_CORRECTION_LIMIT"
@@ -54,9 +59,11 @@ type TaskView struct {
 	LastCommit     string          `json:"last_commit,omitempty"`
 	GreenCommit    string          `json:"green_commit,omitempty"`
 	LastHandoff    json.RawMessage `json:"last_handoff,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
-	Executions     []ExecutionView `json:"executions"`
+	// Integration is the result of the integrate step, when the task has one.
+	Integration *IntegrateOutput `json:"integration,omitempty"`
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+	Executions  []ExecutionView  `json:"executions"`
 }
 
 // ExecutionView is one work item of a task with its latest attempt. Earlier

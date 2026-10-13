@@ -3,8 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +12,7 @@ import (
 	"sync"
 
 	"dor/pkg/contracts"
+	"dor/pkg/gitremote"
 )
 
 // git runs a git command in dir and returns its trimmed stdout.
@@ -27,27 +27,44 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(stdout.String()), nil
 }
 
+// workspaceError keeps a typed error (repo_mismatch) and types any other
+// problem preparing the workspace as "workspace".
+func workspaceError(err error) error {
+	var dErr *deliveryError
+	if errors.As(err, &dErr) {
+		return dErr
+	}
+	return &deliveryError{"workspace", err.Error()}
+}
+
 // ensureWorktree returns the task worktree, creating it on the task branch
-// from BaseRef the first time. A runner restart reuses the existing one.
-func ensureWorktree(ctx context.Context, workdir, taskID string, ws *contracts.Workspace) (string, error) {
+// from BaseRef the first time. A runner restart reuses the existing one if
+// it belongs to the repository of the workspace; a worktree of another
+// repository (e.g. of a clone made by an older runner) is an error and is
+// left untouched, since it may hold work.
+func ensureWorktree(ctx context.Context, workdir, repoRoot, taskID string, ws *contracts.Workspace) (string, error) {
 	if ws == nil {
 		return "", fmt.Errorf("action has no workspace")
 	}
 	dir := filepath.Join(workdir, "tasks", taskID, "worktree")
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		repo, err := taskRepo(ctx, repoRoot, ws)
+		if err != nil {
+			return "", err
+		}
+		if same, err := sameRepo(ctx, dir, repo); err != nil || !same {
+			return "", fmt.Errorf("task worktree %s does not belong to %s (left by an older runner?): integrate or remove it by hand", dir, repo)
+		}
 		return dir, nil
 	}
-	repo, remote, err := sourceRepo(ctx, workdir, ws)
+	repo, remote, err := sourceRepo(ctx, repoRoot, ws)
 	if err != nil {
 		return "", err
 	}
-	// An action without repository works on the one the runner runs in.
 	if repo == "" {
-		top, err := git(ctx, ".", "rev-parse", "--show-toplevel")
-		if err != nil {
-			return "", fmt.Errorf("the action names no repository and the runner is not inside one: %w", err)
+		if repo, err = taskRepo(ctx, repoRoot, ws); err != nil {
+			return "", err
 		}
-		repo = top
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return "", err
@@ -65,6 +82,22 @@ func ensureWorktree(ctx context.Context, workdir, taskID string, ws *contracts.W
 	}
 	_, err = git(ctx, repo, "worktree", "add", "-b", ws.Branch, dir, base)
 	return dir, err
+}
+
+// taskRepo returns the repository the task worktrees hang from, without
+// fetching: the one of the workspace or, when it names none, the one the
+// runner runs in.
+func taskRepo(ctx context.Context, repoRoot string, ws *contracts.Workspace) (string, error) {
+	repo, _, err := resolveRepo(ctx, repoRoot, ws)
+	if err != nil || repo != "" {
+		return repo, err
+	}
+	// An action without repository works on the one the runner runs in.
+	top, err := git(ctx, ".", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", fmt.Errorf("the action names no repository and the runner is not inside one: %w", err)
+	}
+	return top, nil
 }
 
 func headCommit(ctx context.Context, dir string) (string, error) {
@@ -86,13 +119,14 @@ func sameCommit(full, other string) bool {
 // scratch directory. The directory is stable per idea because Claude Code
 // keys resumable sessions by working directory. base is the commit checked
 // out; head is the current tip of the workspace branch, to detect a base
-// that became stale.
-func prepareReadOnly(ctx context.Context, workdir, ideaID string, ws *contracts.Workspace) (dir, base, head string, err error) {
+// that became stale. A clean checkout of another repository (the clone of
+// an older runner) is recreated.
+func prepareReadOnly(ctx context.Context, workdir, repoRoot, ideaID string, ws *contracts.Workspace) (dir, base, head string, err error) {
 	root := filepath.Join(workdir, "ideas", ideaID)
 	var repo string
 	var remote bool
 	if ws != nil {
-		if repo, remote, err = sourceRepo(ctx, workdir, ws); err != nil {
+		if repo, remote, err = sourceRepo(ctx, repoRoot, ws); err != nil {
 			return "", "", "", err
 		}
 	}
@@ -119,6 +153,13 @@ func prepareReadOnly(ctx context.Context, workdir, ideaID string, ws *contracts.
 		head, _ = git(ctx, repo, "rev-parse", "--verify", "--quiet", branchRef)
 	}
 	dir = filepath.Join(root, "checkout")
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		if same, _ := sameRepo(ctx, dir, repo); !same {
+			if err := dropForeignCheckout(ctx, dir); err != nil {
+				return "", "", "", err
+			}
+		}
+	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		if err := os.MkdirAll(root, 0o755); err != nil {
 			return "", "", "", err
@@ -137,6 +178,26 @@ func prepareReadOnly(ctx context.Context, workdir, ideaID string, ws *contracts.
 		}
 	}
 	return dir, base, head, checkReadOnly(ctx, dir, base)
+}
+
+// dropForeignCheckout removes a planning checkout that belongs to another
+// repository, provided it has no changes, and prunes it from that
+// repository if it still exists.
+func dropForeignCheckout(ctx context.Context, dir string) error {
+	dirty, err := dirtyFiles(ctx, dir)
+	if err != nil || dirty != "" {
+		return fmt.Errorf("planning checkout %s belongs to another repository and has local changes (or cannot be read): remove it by hand\n%s", dir, dirty)
+	}
+	old, _ := commonDir(ctx, dir)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	if old != "" {
+		if _, err := os.Stat(old); err == nil {
+			_, _ = git(ctx, old, "worktree", "prune")
+		}
+	}
+	return nil
 }
 
 // checkReadOnly verifies that a planning checkout is untouched: still at
@@ -169,40 +230,94 @@ func checkReadOnly(ctx context.Context, dir, base string) error {
 	return nil
 }
 
-// cloneLocks serializes the clone and fetches of each remote repository
-// within the runner.
+// cloneLocks serializes the fetches of each repository within the runner.
 var cloneLocks sync.Map
 
-// sourceRepo returns the local repository of a workspace: RepoPath, or a
-// bare clone of RepoURL kept in the workdir and fetched on every call
-// (remote is then true and the remote branches are refs/remotes/origin/*),
+// sourceRepo returns the local repository of a workspace: RepoPath; or, for
+// RepoURL, the main working tree of the repository the runner runs in
+// (repoRoot), after checking that its origin is RepoURL and fetching it
+// (remote is then true and the remote branches are refs/remotes/origin/*);
 // or "" when the workspace names no repository.
-func sourceRepo(ctx context.Context, workdir string, ws *contracts.Workspace) (repo string, remote bool, err error) {
+func sourceRepo(ctx context.Context, repoRoot string, ws *contracts.Workspace) (repo string, remote bool, err error) {
+	repo, remote, err = resolveRepo(ctx, repoRoot, ws)
+	if err != nil || !remote {
+		return repo, remote, err
+	}
+	mu, _ := cloneLocks.LoadOrStore(repo, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+	if _, err := git(ctx, repo, "fetch", "--quiet", "--prune", "origin"); err != nil {
+		return "", false, fmt.Errorf("fetch %s: %w", gitremote.Sanitize(ws.RepoURL), err)
+	}
+	return repo, true, nil
+}
+
+// resolveRepo is sourceRepo without the fetch. A runner outside a
+// repository, or whose origin is not RepoURL, gets a repo_mismatch error.
+func resolveRepo(ctx context.Context, repoRoot string, ws *contracts.Workspace) (repo string, remote bool, err error) {
 	if ws.RepoPath != "" || ws.RepoURL == "" {
 		return ws.RepoPath, false, nil
 	}
-	sum := sha256.Sum256([]byte(ws.RepoURL))
-	dir := filepath.Join(workdir, "repos", hex.EncodeToString(sum[:8])+".git")
-	mu, _ := cloneLocks.LoadOrStore(dir, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
-	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
-		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-			return "", false, err
-		}
-		if _, err := git(ctx, filepath.Dir(dir), "clone", "--quiet", "--bare", ws.RepoURL, dir); err != nil {
-			return "", false, fmt.Errorf("clone %s: %w", ws.RepoURL, err)
-		}
-		// Remote branches go to refs/remotes/origin so fetches never touch
-		// the task branches created here.
-		if _, err := git(ctx, dir, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
-			return "", false, err
-		}
+	want := gitremote.Sanitize(ws.RepoURL)
+	if repoRoot == "" {
+		return "", false, &deliveryError{"repo_mismatch", fmt.Sprintf("the runner is not inside a git repository: it cannot work on %s", want)}
 	}
-	if _, err := git(ctx, dir, "fetch", "--quiet", "--prune", "origin"); err != nil {
-		return "", false, fmt.Errorf("fetch %s: %w", ws.RepoURL, err)
+	root, err := mainWorktree(ctx, repoRoot)
+	if err != nil {
+		return "", false, &deliveryError{"repo_mismatch", fmt.Sprintf("the runner directory %s is not a git repository: %v", repoRoot, err)}
 	}
-	return dir, true, nil
+	origin, err := git(ctx, root, "remote", "get-url", "origin")
+	if err != nil {
+		return "", false, &deliveryError{"repo_mismatch", fmt.Sprintf("the repository %s has no origin: it should be %s", root, want)}
+	}
+	if key := gitremote.Key(origin); key == "" || key != gitremote.Key(ws.RepoURL) {
+		return "", false, &deliveryError{"repo_mismatch", fmt.Sprintf("origin %s of %s is not %s", gitremote.Sanitize(origin), root, want)}
+	}
+	return root, true, nil
+}
+
+// mainWorktree returns the main working tree of the repository dir belongs
+// to (the repository itself when it is bare), so that a runner started in a
+// linked worktree also works on the main one.
+func mainWorktree(ctx context.Context, dir string) (string, error) {
+	common, err := commonDir(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	bare, err := git(ctx, common, "rev-parse", "--is-bare-repository")
+	if err != nil {
+		return "", err
+	}
+	if bare == "true" {
+		return common, nil
+	}
+	return filepath.Dir(common), nil
+}
+
+// commonDir is the absolute git directory shared by every worktree of the
+// repository dir belongs to, with symbolic links resolved.
+func commonDir(ctx context.Context, dir string) (string, error) {
+	common, err := git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(common); err == nil {
+		common = real
+	}
+	return filepath.Clean(common), nil
+}
+
+// sameRepo reports whether the worktree dir belongs to repo.
+func sameRepo(ctx context.Context, dir, repo string) (bool, error) {
+	a, err := commonDir(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	b, err := commonDir(ctx, repo)
+	if err != nil {
+		return false, err
+	}
+	return a == b, nil
 }
 
 // remoteRef maps a branch name of a cloned repository to its remote branch;

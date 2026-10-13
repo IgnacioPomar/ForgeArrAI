@@ -12,6 +12,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/planning"
+	"dor/internal/space"
 	"dor/internal/work"
 	"dor/pkg/contracts"
 )
@@ -307,4 +308,68 @@ func TestCancelQueuedImplementation(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, reports, 1)
 	assert.True(t, strings.Contains(reports[0].ContentMD, "La ejecución se canceló"))
+}
+
+func TestImplementationIntegratesBeforeArchiving(t *testing.T) {
+	e := setupImpl(t)
+	spaces := space.New(e.pool, time.Now, nil)
+	nb, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "service", Name: "api"})
+	require.NoError(t, err)
+	_, err = spaces.AddRepository(e.ctx, nb.ID, contracts.AddRepositoryRequest{Role: "source", URL: "https://git.example.com/api.git", DefaultBranch: "trunk"})
+	require.NoError(t, err)
+	idea := e.approvedIdea(nb.ID)
+	task := e.execute(idea.ID)
+	runID := e.get(idea.ID).LastRunID
+
+	e.deliver(e.claimAgent(), map[string]any{"summary": "Sub added", "commit": "abc123def456", "report_md": "## Resumen\n\nSub añadido."})
+	got, err := e.tasks.Get(e.ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TaskIntegrating, got.Status)
+	assert.Equal(t, contracts.IdeaImplementing, e.get(idea.ID).Status, "the idea waits for the integration")
+	assert.Equal(t, contracts.RunRunning, e.run(runID).Status)
+
+	lease, err := e.queue.ClaimFor(e.ctx, "runner-1", append([]string{contracts.CapabilityIntegrate}, implementCaps...))
+	require.NoError(t, err)
+	require.Equal(t, contracts.KindIntegrate, lease.Kind)
+	var action contracts.RunnerAction
+	require.NoError(t, json.Unmarshal(lease.Payload, &action))
+	assert.Equal(t, &contracts.IntegrateSpec{TargetBranch: "trunk", Commit: "abc123def456"}, action.Integrate)
+	raw, err := json.Marshal(contracts.IntegrateOutput{Outcome: contracts.OutcomeIntegrated, Mode: contracts.IntegrateModeCommit, Branch: task.Branch, Commit: "fedcba9876543210", Commits: 1})
+	require.NoError(t, err)
+	_, err = e.queue.Complete(e.ctx, work.ResultSubmission{
+		WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
+		InputGitCommit: lease.InputGitCommit, IdempotencyKey: "integrate", Output: raw,
+	})
+	require.NoError(t, err)
+	require.NoError(t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+
+	view := e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaDelivered, view.Status)
+	assert.True(t, view.Archived)
+	run := e.run(runID)
+	assert.Equal(t, contracts.RunSucceeded, run.Status)
+	require.NotNil(t, run.Implementation)
+	require.NotNil(t, run.Implementation.Integration)
+	assert.Equal(t, contracts.IntegrateModeCommit, run.Implementation.Integration.Mode)
+	report, err := e.svc.GetReport(e.ctx, run.Implementation.ReportID)
+	require.NoError(t, err)
+	assert.Contains(t, report.ContentMD, "integrado en trunk (local) como `fedcba9876`")
+}
+
+func TestImplementationIntegrationFailure(t *testing.T) {
+	e := setupImpl(t)
+	spaces := space.New(e.pool, time.Now, nil)
+	nb, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "service", Name: "api"})
+	require.NoError(t, err)
+	_, err = spaces.AddRepository(e.ctx, nb.ID, contracts.AddRepositoryRequest{Role: "source", URL: "https://git.example.com/api.git"})
+	require.NoError(t, err)
+	idea := e.approvedIdea(nb.ID)
+	e.execute(idea.ID)
+
+	// A runner whose origin is not the notebook source fails at once.
+	e.fail(e.claimAgent(), "repo_mismatch", "origin https://git.example.com/other.git is not https://git.example.com/api.git")
+	view := e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaImplementationFailed, view.Status)
+	assert.Contains(t, view.StatusReason, "repo_mismatch")
 }

@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
 import StatusBadge from '../components/StatusBadge.vue'
 import Transcript from '../components/Transcript.vue'
-import { dateTime, duration, money, shortSha } from '../format'
+import { dateTime, duration, integrationText, money, shortSha } from '../format'
 import type { RunDetail } from '../types'
 
 const props = defineProps<{ id: string }>()
@@ -32,6 +32,7 @@ const active = computed(() => run.value?.status === 'queued' || run.value?.statu
 const impl = computed(() => run.value?.implementation)
 const subagents = computed(() => run.value?.subagents ?? [])
 const input = computed(() => (run.value?.input ?? {}) as Record<string, unknown>)
+const baseRef = computed(() => input.value.base_ref as string | undefined)
 const json = (v: unknown) => JSON.stringify(v, null, 2)
 
 async function cancel() {
@@ -101,6 +102,9 @@ async function cancel() {
         <dt>Duración</dt><dd>{{ duration(run.duration_ms) }}</dd>
         <dt>Coste · turnos</dt><dd>{{ money(run.cost_usd) }} · {{ run.num_turns ?? '—' }}</dd>
         <dt>Rama</dt><dd class="mono">{{ impl?.branch || '—' }}<template v-if="impl?.commit"> · {{ shortSha(impl.commit) }}</template></dd>
+        <template v-if="impl?.integration || impl?.task_status === 'INTEGRATING'">
+          <dt>Integración</dt><dd class="mono">{{ impl?.integration ? integrationText(impl.integration, baseRef) : 'integrando en el repositorio del runner…' }}</dd>
+        </template>
         <dt>Error</dt><dd>{{ impl?.error || '—' }}</dd>
         <dt>Informe</dt>
         <dd>

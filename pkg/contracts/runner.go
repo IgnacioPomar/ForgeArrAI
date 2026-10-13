@@ -28,13 +28,15 @@ type RunnerAction struct {
 	Attempt        int       `json:"attempt"`
 
 	TaskID string `json:"task_id,omitempty"`
-	StepID string `json:"step_id,omitempty"` // implement | fix | tests
+	StepID string `json:"step_id,omitempty"` // implement | fix | tests | integrate
 	Round  int    `json:"round,omitempty"`   // correction round, 0 for the first implementation
 	// MaxCorrections is the visible correction limit of the task.
 	MaxCorrections int        `json:"max_corrections,omitempty"`
 	Workspace      *Workspace `json:"workspace,omitempty"`
 	Tool           *ToolSpec  `json:"tool,omitempty"`
 	Agent          *AgentSpec `json:"agent,omitempty"`
+	// Integrate is set on KindIntegrate actions.
+	Integrate *IntegrateSpec `json:"integrate,omitempty"`
 
 	// IdeaID is set by the planning phase; its actions carry Plan or Review.
 	IdeaID string      `json:"idea_id,omitempty"`
@@ -46,9 +48,11 @@ type RunnerAction struct {
 // worktree per task on Branch, created from BaseRef. A ReadOnly workspace is
 // a detached checkout of BaseRef (a commit, or Branch when empty) that must
 // stay clean. RepoPath is a repository on the runner; without it, RepoURL is
-// a git URL the runner clones into its workdir (the primary source
-// repository of the notebook), and branch names in BaseRef (and in Branch of
-// a ReadOnly workspace) refer to its remote branches. With neither, the action has no repository.
+// the git URL of the primary source repository of the notebook. It is not
+// cloned: it must be the origin of the repository the runner runs in, which
+// the runner fetches and whose worktrees it uses. Branch names in BaseRef
+// (and in Branch of a ReadOnly workspace) then refer to the remote branches.
+// With neither, the action has no repository.
 type Workspace struct {
 	RepoPath string `json:"repo_path"`
 	RepoURL  string `json:"repo_url,omitempty"`
@@ -66,6 +70,40 @@ type ContextRepo struct {
 	URL    string `json:"url"`
 	Branch string `json:"branch"`
 	Label  string `json:"label,omitempty"`
+}
+
+// KindIntegrate is the deterministic step that brings a delivered task into
+// its base branch in the runner repository. It never pushes.
+const KindIntegrate = "integrate"
+
+// CapabilityIntegrate is announced by runners that run KindIntegrate, so an
+// older runner never receives it.
+const CapabilityIntegrate = "integrate"
+
+// IntegrateSpec asks the runner holding the task branch to integrate Commit
+// (the delivered or green commit) into TargetBranch (the BaseRef of the task).
+type IntegrateSpec struct {
+	TargetBranch string `json:"target_branch"`
+	Commit       string `json:"commit"`
+}
+
+// Integration outcome and modes.
+const (
+	OutcomeIntegrated   = "integrated"
+	IntegrateModeCommit = "commit" // the single commit is now on the base branch
+	IntegrateModeBranch = "branch" // the task branch is left in the repository
+)
+
+// IntegrateOutput is the result of an integrate action. Commit is the final
+// commit on the base branch (commit mode) or the tip of Branch (branch
+// mode); Reason says why it fell back to branch mode.
+type IntegrateOutput struct {
+	Outcome string `json:"outcome"`
+	Mode    string `json:"mode"`
+	Branch  string `json:"branch"`
+	Commit  string `json:"commit"`
+	Commits int    `json:"commits"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // Evaluators the runner knows how to apply to a tool run.

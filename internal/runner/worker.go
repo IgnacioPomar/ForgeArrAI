@@ -49,6 +49,10 @@ type Config struct {
 	// ToolOutputLimit caps the test output published to the transcript per
 	// step, in bytes (default 2 MiB); the local logs keep all of it.
 	ToolOutputLimit int
+	// RepoRoot is the root of the git working copy the runner runs in. A
+	// workspace with RepoURL works on its main repository, whose origin must
+	// be that URL; empty makes such workspaces fail.
+	RepoRoot string
 }
 
 // DefaultSocketPath is the viewer socket inside a runner workdir.
@@ -80,7 +84,7 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 		cfg.ToolOutputLimit = defaultToolOutputLimit
 	}
 	if cfg.Capabilities == nil {
-		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool}
+		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool, contracts.CapabilityIntegrate}
 		if _, err := exec.LookPath(cfg.ClaudeBin); err == nil {
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityPlanClaude)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)
@@ -171,6 +175,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			s.SessionID = action.Agent.SessionID
 			s.State = "agente trabajando"
 			s.AgentState = "trabajando"
+		} else if action.Integrate != nil {
+			s.State = "integrando en " + action.Integrate.TargetBranch
 		} else {
 			s.State = "ejecutando herramienta"
 			s.ToolState = "ejecutando"
@@ -232,6 +238,17 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		sink.Close()
 		output = out
 		w.agentDone(err, fmt.Sprintf("revisión: %d hallazgos", len(out.Result.Findings)))
+	case action.Kind == contracts.KindIntegrate && action.Integrate != nil:
+		var out contracts.IntegrateOutput
+		out, err = w.runIntegrate(execCtx, action, log)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err == nil {
+				s.State = "integrado (" + out.Mode + ")"
+			} else {
+				s.State = "integración fallida"
+			}
+		})
 	default:
 		err = &deliveryError{"unsupported_action", fmt.Sprintf("kind %q without a matching spec", action.Kind)}
 	}

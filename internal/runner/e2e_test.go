@@ -334,3 +334,67 @@ func TestProgressOnConsoleAndTestOutputInTranscript(t *testing.T) {
 	assert.Positive(t, streams["runner"])
 	assert.Len(t, testItems, 2, "both test steps published their output")
 }
+
+// startInClone starts a runner inside a clone of the demo repository whose
+// origin is a bare repository; it returns the env, the clone and the URL of
+// origin.
+func startInClone(t *testing.T) (e env, clone, url string) {
+	t.Helper()
+	root := t.TempDir()
+	clone = filepath.Join(root, "clone")
+	e = startWith(t, startOpts{config: func(c *runner.Config) { c.RepoRoot = clone }})
+	origin := filepath.Join(root, "origin.git")
+	for _, args := range [][]string{{"clone", "-q", "--bare", e.repo, origin}, {"clone", "-q", origin, clone}} {
+		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	return e, clone, "file://" + origin
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	require.NoError(t, err)
+	return string(bytes.TrimSpace(out))
+}
+
+func TestDeliveryIsIntegratedIntoTheRunnerRepository(t *testing.T) {
+	e, clone, url := startInClone(t)
+	before := gitOut(t, clone, "rev-parse", "main")
+	task := createTask(t, e, contracts.CreateTaskRequest{RepoURL: url, BaseRef: "main", Spec: "Implement Sum.", Integrate: true})
+	view := waitFor(t, e, task.ID, contracts.TaskDelivered, contracts.TaskBlockedFailure)
+	require.Equal(t, contracts.TaskDelivered, view.Status, view.BlockedReason)
+	require.NotNil(t, view.Integration)
+	assert.Equal(t, contracts.IntegrateModeCommit, view.Integration.Mode)
+	assert.Equal(t, view.Integration.Commit, gitOut(t, clone, "rev-parse", "main"), "main advanced in the runner repository")
+	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "main~1"))
+	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "origin/main"), "nothing is pushed")
+	assert.Empty(t, gitOut(t, clone, "branch", "--list", view.Branch), "the task branch is deleted")
+	assert.NotContains(t, gitOut(t, clone, "worktree", "list"), task.ID)
+}
+
+func TestSeveralCommitsStayAsABranch(t *testing.T) {
+	e, clone, url := startInClone(t)
+	before := gitOut(t, clone, "rev-parse", "main")
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoURL: url, BaseRef: "main", Spec: "Implement Sum.", TestCommand: goTest(),
+		Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(1), Integrate: true,
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError)
+	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	require.NotNil(t, view.Integration)
+	assert.Equal(t, contracts.IntegrateModeBranch, view.Integration.Mode)
+	assert.Equal(t, 2, view.Integration.Commits)
+	assert.Equal(t, view.GreenCommit, gitOut(t, clone, "rev-parse", "refs/heads/"+view.Branch))
+	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "main"))
+	assert.Equal(t, "integrate", view.Executions[len(view.Executions)-1].StepID)
+}
+
+func TestAnotherOriginFailsAtOnce(t *testing.T) {
+	e, _, _ := startInClone(t)
+	task := createTask(t, e, contracts.CreateTaskRequest{RepoURL: "https://git.example.com/other.git", BaseRef: "main", Spec: "Implement Sum.", Integrate: true})
+	view := waitFor(t, e, task.ID, contracts.TaskBlockedFailure, contracts.TaskDelivered)
+	require.Equal(t, contracts.TaskBlockedFailure, view.Status)
+	assert.Equal(t, "repo_mismatch", view.Executions[0].ErrorKind)
+	assert.Equal(t, 1, view.Executions[0].Attempt, "not retried")
+}

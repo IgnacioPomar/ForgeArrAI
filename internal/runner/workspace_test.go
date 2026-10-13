@@ -2,6 +2,8 @@ package runner
 
 import (
 	"context"
+	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -11,6 +13,57 @@ import (
 
 	"dor/pkg/contracts"
 )
+
+// isolateGit keeps the developer configuration (signing, hooks) out of the
+// test repositories.
+func isolateGit(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_AUTHOR_NAME", "test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+}
+
+func mustGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := git(context.Background(), dir, args...)
+	require.NoError(t, err)
+	return out
+}
+
+// commitFile writes name with content in dir and commits it.
+func commitFile(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
+	mustGit(t, dir, "add", name)
+	mustGit(t, dir, "commit", "-q", "-m", "change "+name)
+	return mustGit(t, dir, "rev-parse", "HEAD")
+}
+
+// runnerRepo is a bare origin and the clone the runner runs in.
+type runnerRepo struct {
+	origin, clone, url, workdir string
+}
+
+func newRunnerRepo(t *testing.T) runnerRepo {
+	t.Helper()
+	isolateGit(t)
+	seed := t.TempDir()
+	mustGit(t, seed, "init", "-q", "-b", "main")
+	commitFile(t, seed, "a.txt", "one\n")
+	root := t.TempDir()
+	origin := filepath.Join(root, "origin.git")
+	clone := filepath.Join(root, "clone")
+	mustGit(t, root, "clone", "-q", "--bare", seed, origin)
+	mustGit(t, root, "clone", "-q", origin, clone)
+	return runnerRepo{origin: origin, clone: clone, url: "file://" + origin, workdir: t.TempDir()}
+}
+
+func (r runnerRepo) ws(task string) *contracts.Workspace {
+	return &contracts.Workspace{RepoURL: r.url, Branch: "forge/" + task, BaseRef: "main"}
+}
 
 func TestEnsureWorktreeDefaultsToTheRepositoryTheRunnerRunsIn(t *testing.T) {
 	ctx := context.Background()
@@ -26,7 +79,7 @@ func TestEnsureWorktreeDefaultsToTheRepositoryTheRunnerRunsIn(t *testing.T) {
 	t.Chdir(repo)
 
 	workdir := t.TempDir()
-	dir, err := ensureWorktree(ctx, workdir, "T-1", &contracts.Workspace{Branch: "forge/T-1", BaseRef: "HEAD"})
+	dir, err := ensureWorktree(ctx, workdir, "", "T-1", &contracts.Workspace{Branch: "forge/T-1", BaseRef: "HEAD"})
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(workdir, "tasks", "T-1", "worktree"), dir)
 	branch, err := git(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
@@ -35,47 +88,124 @@ func TestEnsureWorktreeDefaultsToTheRepositoryTheRunnerRunsIn(t *testing.T) {
 
 	// Outside any repository there is nothing to default to.
 	t.Chdir(t.TempDir())
-	_, err = ensureWorktree(ctx, workdir, "T-2", &contracts.Workspace{Branch: "forge/T-2"})
+	_, err = ensureWorktree(ctx, workdir, "", "T-2", &contracts.Workspace{Branch: "forge/T-2"})
 	assert.Error(t, err)
 }
 
-func TestWorkspaceFromRepositoryURL(t *testing.T) {
+func TestWorkspaceFromRepositoryURLUsesTheRunnerRepository(t *testing.T) {
 	ctx := context.Background()
-	origin := t.TempDir()
-	run := func(dir string, args ...string) string {
-		t.Helper()
-		out, err := git(ctx, dir, append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
-		require.NoError(t, err)
-		return out
-	}
-	run(origin, "init", "-q", "-b", "main")
-	run(origin, "commit", "-q", "--allow-empty", "-m", "init")
-	run(origin, "checkout", "-q", "-b", "trunk")
-	run(origin, "commit", "-q", "--allow-empty", "-m", "on trunk")
-	trunk := run(origin, "rev-parse", "HEAD")
-	run(origin, "checkout", "-q", "main")
-	url := "file://" + origin
+	r := newRunnerRepo(t)
+	main := mustGit(t, r.clone, "rev-parse", "HEAD")
 
-	workdir := t.TempDir()
-	dir, err := ensureWorktree(ctx, workdir, "T-1", &contracts.Workspace{RepoURL: url, Branch: "forge/T-1", BaseRef: "trunk"})
+	// The runner may run in a linked worktree: the main one is used.
+	linked := filepath.Join(t.TempDir(), "linked")
+	mustGit(t, r.clone, "worktree", "add", "-q", "--detach", linked)
+
+	// Someone pushes to origin: the fetch brings it to origin/main.
+	other := filepath.Join(t.TempDir(), "other")
+	mustGit(t, r.clone, "clone", "-q", r.origin, other)
+	pushed := commitFile(t, other, "b.txt", "pushed\n")
+	mustGit(t, other, "push", "-q", "origin", "main")
+
+	dir, err := ensureWorktree(ctx, r.workdir, linked, "T-1", r.ws("T-1"))
 	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(r.workdir, "tasks", "T-1", "worktree"), dir)
 	head, err := headCommit(ctx, dir)
 	require.NoError(t, err)
-	assert.Equal(t, trunk, head, "the task starts from the remote default branch")
-	run(dir, "commit", "-q", "--allow-empty", "-m", "work")
+	assert.Equal(t, pushed, head, "the task starts from the fetched remote branch")
+	same, err := sameRepo(ctx, dir, r.clone)
+	require.NoError(t, err)
+	assert.True(t, same, "the worktree is linked to the runner repository")
+	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "refs/heads/main"), "the local base is not touched")
+	assert.Equal(t, head, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/T-1"))
 
-	// New remote commits arrive with the next fetch and never touch the
-	// task branches.
-	run(origin, "checkout", "-q", "trunk")
-	run(origin, "commit", "-q", "--allow-empty", "-m", "more")
-	newer := run(origin, "rev-parse", "HEAD")
-	ro, base, branchHead, err := prepareReadOnly(ctx, workdir, "I-1", &contracts.Workspace{RepoURL: url, Branch: "trunk", BaseRef: "trunk", ReadOnly: true})
+	// The planning checkout is a worktree of the same repository.
+	commitFile(t, other, "c.txt", "newer\n")
+	mustGit(t, other, "push", "-q", "origin", "main")
+	newer := mustGit(t, other, "rev-parse", "HEAD")
+	ro, base, branchHead, err := prepareReadOnly(ctx, r.workdir, linked, "I-1", &contracts.Workspace{RepoURL: r.url, Branch: "main", BaseRef: "main", ReadOnly: true})
 	require.NoError(t, err)
 	assert.Equal(t, newer, base)
 	assert.Equal(t, newer, branchHead)
 	assert.NoError(t, checkReadOnly(ctx, ro, base))
-	task, err := git(ctx, dir, "rev-parse", "HEAD")
+	same, err = sameRepo(ctx, ro, r.clone)
 	require.NoError(t, err)
-	assert.NotEqual(t, newer, task)
-	assert.NotEqual(t, trunk, task)
+	assert.True(t, same)
+
+	// A restart reuses the worktree.
+	again, err := ensureWorktree(ctx, r.workdir, r.clone, "T-1", r.ws("T-1"))
+	require.NoError(t, err)
+	assert.Equal(t, dir, again)
+}
+
+func TestWorkspaceRejectsAnotherOrigin(t *testing.T) {
+	ctx := context.Background()
+	r := newRunnerRepo(t)
+	ws := &contracts.Workspace{RepoURL: "https://user:secret@git.example.com/org/other.git", Branch: "forge/T-1", BaseRef: "main"}
+
+	_, err := ensureWorktree(ctx, r.workdir, r.clone, "T-1", ws)
+	var dErr *deliveryError
+	require.True(t, errors.As(err, &dErr), "got %v", err)
+	assert.Equal(t, "repo_mismatch", dErr.kind)
+	assert.Contains(t, dErr.msg, "git.example.com/org/other.git")
+	assert.NotContains(t, dErr.msg, "secret", "URLs are sanitized")
+	assert.Equal(t, dErr, workspaceError(err), "the kind survives, so the failure is not retried")
+	assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", "T-1"), "nothing is created")
+
+	_, _, _, err = prepareReadOnly(ctx, r.workdir, r.clone, "I-1", ws)
+	require.True(t, errors.As(err, &dErr))
+	assert.Equal(t, "repo_mismatch", dErr.kind)
+
+	// A repository without origin does not match either.
+	mustGit(t, r.clone, "remote", "remove", "origin")
+	_, err = ensureWorktree(ctx, r.workdir, r.clone, "T-1", r.ws("T-1"))
+	require.True(t, errors.As(err, &dErr))
+	assert.Equal(t, "repo_mismatch", dErr.kind)
+}
+
+func TestWorkspaceOutsideARepository(t *testing.T) {
+	ctx := context.Background()
+	r := newRunnerRepo(t)
+	for _, root := range []string{"", t.TempDir()} {
+		_, err := ensureWorktree(ctx, r.workdir, root, "T-1", r.ws("T-1"))
+		var dErr *deliveryError
+		require.True(t, errors.As(err, &dErr), "root %q: %v", root, err)
+		assert.Equal(t, "repo_mismatch", dErr.kind)
+	}
+}
+
+func TestWorkspaceLeftByAnOlderRunner(t *testing.T) {
+	ctx := context.Background()
+	r := newRunnerRepo(t)
+	// The clone of an older runner, with a task worktree and a planning
+	// checkout in the workdir.
+	old := filepath.Join(r.workdir, "repos", "old.git")
+	mustGit(t, r.workdir, "clone", "-q", "--bare", r.origin, old)
+	task := filepath.Join(r.workdir, "tasks", "T-1", "worktree")
+	mustGit(t, old, "worktree", "add", "-q", "-b", "forge/T-1", task, "main")
+	checkout := filepath.Join(r.workdir, "ideas", "I-1", "checkout")
+	mustGit(t, old, "worktree", "add", "-q", "--detach", checkout, "main")
+
+	// The task worktree may hold work: error, nothing removed.
+	_, err := ensureWorktree(ctx, r.workdir, r.clone, "T-1", r.ws("T-1"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "does not belong")
+	assert.FileExists(t, filepath.Join(task, "a.txt"))
+
+	// A clean planning checkout is recreated in the runner repository.
+	ro, _, _, err := prepareReadOnly(ctx, r.workdir, r.clone, "I-1", &contracts.Workspace{RepoURL: r.url, BaseRef: "main", ReadOnly: true})
+	require.NoError(t, err)
+	assert.Equal(t, checkout, ro)
+	same, err := sameRepo(ctx, ro, r.clone)
+	require.NoError(t, err)
+	assert.True(t, same)
+	assert.NotContains(t, mustGit(t, old, "worktree", "list"), checkout, "pruned from the old clone")
+
+	// One with changes is an error.
+	ideaCheckout := filepath.Join(r.workdir, "ideas", "I-2", "checkout")
+	mustGit(t, old, "worktree", "add", "-q", "--detach", ideaCheckout, "main")
+	require.NoError(t, os.WriteFile(filepath.Join(ideaCheckout, "a.txt"), []byte("edited\n"), 0o644))
+	_, _, _, err = prepareReadOnly(ctx, r.workdir, r.clone, "I-2", &contracts.Workspace{RepoURL: r.url, BaseRef: "main", ReadOnly: true})
+	require.Error(t, err)
+	assert.FileExists(t, filepath.Join(ideaCheckout, "a.txt"))
 }

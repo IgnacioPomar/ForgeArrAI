@@ -1,3 +1,5 @@
+import type { IntegrateOutput } from './types'
+
 export function money(usd?: number | null): string {
   if (usd == null) return '—'
   return usd < 0.01 && usd > 0 ? '<$0.01' : `$${usd.toFixed(2)}`
@@ -29,6 +31,15 @@ export function shortSha(sha?: string): string {
   return sha ? sha.slice(0, 10) : '—'
 }
 
+// integrationText tells how a delivery was integrated: its commit on the local
+// base branch, or the branch left with its commits and the reason.
+export function integrationText(i: IntegrateOutput | undefined, base?: string): string {
+  if (!i) return '—'
+  if (i.mode === 'commit') return `commit en ${base || 'la rama base'} (local) · ${shortSha(i.commit)}`
+  const text = `rama ${i.branch} con ${i.commits} commits (local) · ${shortSha(i.commit)}`
+  return i.reason ? `${text} — ${i.reason}` : text
+}
+
 export const ideaStatusLabel: Record<string, string> = {
   DRAFT: 'Borrador',
   PLANNING: 'Planificando',
@@ -41,6 +52,7 @@ export const ideaStatusLabel: Record<string, string> = {
   IMPLEMENTING: 'Implementando',
   TESTING: 'Probando',
   CORRECTING: 'Corrigiendo',
+  INTEGRATING: 'Integrando',
   TESTS_GREEN: 'Tests en verde',
   DELIVERED: 'Entregado',
   BLOCKED_CORRECTION_LIMIT: 'Bloqueada: límite de correcciones',

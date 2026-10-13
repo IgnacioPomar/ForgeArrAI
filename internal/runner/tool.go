@@ -37,8 +37,12 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 		return out
 	}
 
-	dir, err := ensureWorktree(ctx, w.cfg.Workdir, action.TaskID, action.Workspace)
+	dir, err := ensureWorktree(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
 	if err != nil {
+		var dErr *deliveryError
+		if errors.As(err, &dErr) {
+			return execErr(dErr.kind, dErr.msg)
+		}
 		return execErr("workspace", err.Error())
 	}
 	// Verify that the workspace is exactly the delivered commit.

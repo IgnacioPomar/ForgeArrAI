@@ -241,3 +241,99 @@ func TestTestCommandRequiredWithoutSpec(t *testing.T) {
 	_, err := c.Create(context.Background(), contracts.CreateTaskRequest{RepoPath: "/repo"})
 	assert.ErrorIs(t, err, circuit.ErrInvalid)
 }
+
+func integrated(mode, commit string) contracts.IntegrateOutput {
+	return contracts.IntegrateOutput{Outcome: contracts.OutcomeIntegrated, Mode: mode, Branch: "forge/T", Commit: commit, Commits: 1}
+}
+
+func TestIntegrateBeforeTheFinalStatus(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		tests bool
+		final string
+	}{
+		{"green", true, contracts.TaskTestsGreen},
+		{"delivered without tests", false, contracts.TaskDelivered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, q := setup(t)
+			req := devTask(1)
+			req.RepoPath, req.RepoURL, req.BaseRef, req.Integrate = "", "git@git.example.com:org/repo.git", "main", true
+			if !tc.tests {
+				req.TestCommand = nil
+			}
+			task, err := c.Create(ctx, req)
+			require.NoError(t, err)
+			lease, _ := claim(t, q, "r1")
+			complete(t, c, q, lease, delivered("c1", task.SessionID))
+			if tc.tests {
+				lease, _ = claim(t, q, "r1")
+				complete(t, c, q, lease, tested(contracts.OutcomeTestsPassed, "c1"))
+			}
+
+			got, err := c.Get(ctx, task.ID)
+			require.NoError(t, err)
+			assert.Equal(t, contracts.TaskIntegrating, got.Status)
+			_, err = q.ClaimFor(ctx, "r1", []string{contracts.CapabilityAgent, contracts.CapabilityTool})
+			assert.ErrorIs(t, err, work.ErrNoWork, "a runner without the capability does not get it")
+			_, err = q.Claim(ctx, "r2")
+			assert.ErrorIs(t, err, work.ErrNoWork, "only the runner holding the branch integrates")
+
+			lease, err = q.ClaimFor(ctx, "r1", []string{contracts.CapabilityIntegrate})
+			require.NoError(t, err)
+			var action contracts.RunnerAction
+			require.NoError(t, json.Unmarshal(lease.Payload, &action))
+			assert.Equal(t, contracts.KindIntegrate, lease.Kind)
+			assert.Equal(t, circuit.StepIntegrate, action.StepID)
+			assert.Equal(t, &contracts.IntegrateSpec{TargetBranch: "main", Commit: "c1"}, action.Integrate)
+			assert.Equal(t, "git@git.example.com:org/repo.git", action.Workspace.RepoURL)
+			complete(t, c, q, lease, integrated(contracts.IntegrateModeCommit, "c9"))
+
+			got, err = c.Get(ctx, task.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.final, got.Status)
+			require.NotNil(t, got.Integration)
+			assert.Equal(t, contracts.IntegrateModeCommit, got.Integration.Mode)
+			assert.Equal(t, "c9", got.Integration.Commit)
+			assert.Equal(t, "c1", got.LastCommit)
+		})
+	}
+}
+
+func TestIntegrateFailureBlocksTheTask(t *testing.T) {
+	ctx := context.Background()
+	c, q := setup(t)
+	req := devTask(1)
+	req.TestCommand, req.Integrate = nil, true
+	task, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	lease, _ := claim(t, q, "r1")
+	complete(t, c, q, lease, delivered("c1", task.SessionID))
+
+	lease, _ = claim(t, q, "r1")
+	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: "r1", Attempt: lease.Attempt, ErrorKind: "repo_mismatch"}
+	require.NoError(t, q.Fail(ctx, sub))
+	require.NoError(t, c.FailureRecorded(ctx, sub, "origin differs"))
+	got, err := c.Get(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TaskBlockedFailure, got.Status)
+	assert.Equal(t, "integrate failed: repo_mismatch", got.BlockedReason)
+}
+
+func TestNoIntegrateWithoutTheFlag(t *testing.T) {
+	ctx := context.Background()
+	c, q := setup(t)
+	req := devTask(1)
+	req.TestCommand = nil
+	task, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	lease, _ := claim(t, q, "r1")
+	complete(t, c, q, lease, delivered("c1", task.SessionID))
+	got, err := c.Get(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TaskDelivered, got.Status)
+	assert.Nil(t, got.Integration)
+	_, err = q.Claim(ctx, "r1")
+	assert.ErrorIs(t, err, work.ErrNoWork)
+}

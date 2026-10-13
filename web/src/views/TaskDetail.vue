@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
 import StatusBadge from '../components/StatusBadge.vue'
 import Transcript from '../components/Transcript.vue'
-import { dateTime, duration, money, shortSha } from '../format'
+import { dateTime, duration, integrationText, money, shortSha } from '../format'
 import type { RunListItem, TaskView } from '../types'
 
 const props = defineProps<{ id: string }>()
@@ -17,7 +17,7 @@ const now = ref(Date.now())
 let timer: number | undefined
 let clock: number | undefined
 
-const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING'].includes(task.value.status))
+const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING', 'INTEGRATING'].includes(task.value.status))
 const runActive = computed(() => run.value?.status === 'queued' || run.value?.status === 'running')
 const active = computed(() => !loaded.value || taskRunning.value || runActive.value)
 const executions = computed(() => task.value?.executions ?? [])
@@ -97,6 +97,7 @@ async function transcriptDone() {
         </dd>
         <dt>Rama</dt><dd class="mono">{{ task.branch }} · base {{ task.base_ref }}</dd>
         <dt>Commits</dt><dd class="mono">último {{ shortSha(task.last_commit) }}<template v-if="task.green_commit"> · en verde {{ shortSha(task.green_commit) }}</template></dd>
+        <template v-if="task.integration"><dt>Integración</dt><dd class="mono">{{ integrationText(task.integration, task.base_ref) }}</dd></template>
         <dt>Ronda</dt><dd>{{ task.round }} de {{ task.max_corrections }} correcciones</dd>
         <dt>Modelo</dt><dd class="mono">{{ task.model || 'predeterminado' }}</dd>
         <dt>Creada · actualizada</dt><dd>{{ dateTime(task.created_at) }} · {{ dateTime(task.updated_at) }}</dd>

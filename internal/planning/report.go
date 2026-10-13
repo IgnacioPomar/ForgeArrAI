@@ -155,6 +155,9 @@ func links(b *strings.Builder, in reportInput) {
 		}
 		b.WriteString("\n")
 	}
+	if line := integrationLine(in.Task); line != "" {
+		fmt.Fprintf(b, "- Integración: %s\n", line)
+	}
 	fmt.Fprintf(b, "- Ejecución: [%s](/runs/%s)\n", in.RunID, in.RunID)
 	if in.Task.ID != "" {
 		fmt.Fprintf(b, "- Tarea: `%s`\n", in.Task.ID)
@@ -172,6 +175,8 @@ func stepLabel(ex contracts.ExecutionView) string {
 			return fmt.Sprintf("Tests sobre %.10s", ex.TargetCommit)
 		}
 		return "Tests"
+	case "integrate":
+		return "Integración"
 	}
 	return ex.StepID
 }
@@ -184,6 +189,8 @@ func retryHint(kind, taskStatus string) string {
 		return "La ejecución se canceló. Relánzala cuando quieras."
 	case kind == "agent_delivery_invalid":
 		return "El agente no dejó una entrega válida (commit nuevo, árbol limpio y handoff). Relanza; si se repite, revisa la transcripción."
+	case kind == "repo_mismatch":
+		return "El runner no trabaja sobre el repositorio source del cuaderno: el origin de su repositorio debe ser esa URL. Lanza el runner dentro de un clon de ese repositorio y relanza."
 	case kind == "workspace":
 		return "El runner no pudo preparar el repositorio. Revisa el repositorio source del cuaderno y su rama base."
 	case taskStatus == "BLOCKED_CORRECTION_LIMIT":
@@ -201,3 +208,20 @@ func quote(b *strings.Builder, s string) {
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// integrationLine tells how the delivery was integrated into the base branch
+// of the runner repository; "" when the task had no integrate step.
+func integrationLine(t contracts.TaskView) string {
+	in := t.Integration
+	if in == nil {
+		return ""
+	}
+	if in.Mode == contracts.IntegrateModeCommit {
+		return fmt.Sprintf("integrado en %s (local) como `%.10s`", t.BaseRef, in.Commit)
+	}
+	line := fmt.Sprintf("rama `%s` con %d commits (local, `%.10s`)", in.Branch, in.Commits, in.Commit)
+	if in.Reason != "" {
+		line += ": " + in.Reason
+	}
+	return line
+}

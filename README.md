@@ -38,7 +38,7 @@ Todo el trabajo cuelga de un cuaderno (`space` en el código). Los cuadernos for
 - **Tipo** (`personal`, `company`, `product`, `service`, `library`…): es estructural y cerrado. `space.SuggestedParents` define qué padres encajan con cada tipo. Un anidamiento distinto se acepta y la respuesta lo avisa en `warnings`.
 - **Etiquetas**: son libres, transversales e independientes del tipo. No se heredan.
 - **Repositorios con rol** (`source`, `docs`, `specs`, `infra`, `design`, `other`): cada rol tiene como mucho un repositorio principal, y el primero que se añade lo es. No se heredan; la UI ofrece "copiar repositorios del padre". Las URL con credenciales se rechazan.
-- **Ejecución**: un plan se implementa sobre el repositorio `source` principal del propio cuaderno, en su `default_branch`. El runner lo clona en `<workdir>/repos` y crea ahí la rama `forge/<tarea>`. Los repositorios `docs` y `specs` llegan al agente como contexto. Si no hay `source` ni `repo_path`, el runner trabaja sobre el repositorio donde se ejecuta. El `repo_path` de una idea, si lo tiene, sustituye al repositorio del cuaderno.
+- **Ejecución**: un plan se implementa sobre el repositorio `source` principal del propio cuaderno, en su `default_branch`. El runner no lo clona: trabaja sobre el repositorio en el que se ejecuta, cuyo `origin` debe ser esa URL (si no lo es, o si el runner no está dentro de un repositorio, la ejecución falla de inmediato con `repo_mismatch`, sin reintento). Antes hace `git fetch --prune origin` y crea la rama `forge/<tarea>` en un worktree de su repositorio principal, ubicado en `<workdir>/tasks/<tarea>/worktree`. Al entregar, la tarea pasa por `INTEGRATING` y el runner integra el resultado **solo en local** (nunca hace push): si hay un único commit, lo rebasa sobre la rama base local y la avanza en fast-forward (sin tocar nunca un árbol con cambios), y elimina la rama y el worktree; si hay varios commits, o si algo lo impide (conflicto, árbol sucio, base que no es una rama), deja la rama `forge/<tarea>` con el motivo. Después la idea se entrega y se archiva. Los repositorios `docs` y `specs` llegan al agente como contexto. Si no hay `source` ni `repo_path`, el runner trabaja sobre el repositorio donde se ejecuta. El `repo_path` de una idea, si lo tiene, sustituye al repositorio del cuaderno.
 - **Ciclos**: mover un cuaderno bajo sí mismo o bajo un descendiente se rechaza. Los movimientos se serializan en una transacción. Las consultas recursivas llevan `CYCLE`, así que un ciclo en los datos no las cuelga: se registra como error de integridad.
 
 API: `GET/POST /api/v1/spaces` (filtros `parent_id`, `type`, `status`, `tag`, `tree`, `include_descendants`), `GET/PATCH/DELETE /api/v1/spaces/{id}`, `POST …/move`, `…/archive` (`{"cascade":true}`), `…/unarchive`, `GET/POST …/repositories`, `PATCH/DELETE …/repositories/{repoId}`, `PUT/DELETE …/tags/{tagId}`, `GET/POST /api/v1/tags`, `PATCH/DELETE /api/v1/tags/{id}` y `GET /api/v1/meta/space-types`. `GET /api/v1/ideas?space_id=…&include_descendants=true` filtra las ideas por cuaderno. La migración crea el cuaderno raíz "Personal" y mueve las ideas que ya existían a Personal › Inbox.
@@ -56,10 +56,17 @@ API: `GET/POST /api/v1/spaces` (filtros `parent_id`, `type`, `status`, `tag`, `t
 POST /api/v1/tasks
   → implement (Claude Code, sesión nueva) → commit + handoff
   → tests sobre el commit entregado
-      ├─ tests_passed   → TESTS_GREEN (pendiente de revisión humana)
+      ├─ tests_passed   → [integrate] → TESTS_GREEN (pendiente de revisión humana)
       ├─ tests_failed   → fix (claude --resume, misma sesión) → tests …
       │                   hasta max_corrections → BLOCKED_CORRECTION_LIMIT
       └─ execution_error → BLOCKED_EXECUTION_ERROR
+  (sin test_command: implement → [integrate] → DELIVERED)
+
+[integrate] solo con "integrate": true (tareas creadas desde una idea con repositorio):
+  INTEGRATING → integrate (runner dueño, sin IA, sin push)
+      ├─ 1 commit  → rebase sobre la rama base local + fast-forward; se borran rama y worktree
+      ├─ >1 commit o conflicto/árbol sucio → queda la rama forge/<tarea> (modo rama, con motivo)
+      └─ fallo real → BLOCKED_FAILURE
 ```
 
 Una entrega del agente solo es válida si se cumplen tres condiciones:

@@ -28,6 +28,9 @@ const (
 	StepImplement = "implement"
 	StepFix       = "fix"
 	StepTests     = "tests"
+	// StepIntegrate brings the final commit into the base branch of the
+	// runner repository before the task ends (CreateTaskRequest.Integrate).
+	StepIntegrate = "integrate"
 
 	// TaskTestsFailed ends a command-only task whose command failed.
 	TaskTestsFailed = "TESTS_FAILED"
@@ -38,8 +41,9 @@ const (
 )
 
 var (
-	toolSchema  = work.Schema{Required: []string{"outcome", "target_commit"}, Properties: map[string]string{"outcome": "string", "target_commit": "string", "exit_code": "integer"}}
-	agentSchema = work.Schema{Required: []string{"outcome", "commit", "session_id", "handoff"}, Properties: map[string]string{"outcome": "string", "commit": "string", "session_id": "string", "handoff": "object"}}
+	toolSchema      = work.Schema{Required: []string{"outcome", "target_commit"}, Properties: map[string]string{"outcome": "string", "target_commit": "string", "exit_code": "integer"}}
+	agentSchema     = work.Schema{Required: []string{"outcome", "commit", "session_id", "handoff"}, Properties: map[string]string{"outcome": "string", "commit": "string", "session_id": "string", "handoff": "object"}}
+	integrateSchema = work.Schema{Required: []string{"outcome", "mode", "branch", "commit"}, Properties: map[string]string{"outcome": "string", "mode": "string", "branch": "string", "commit": "string", "commits": "integer"}}
 )
 
 type execution struct {
@@ -204,8 +208,7 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 			t.view.SessionID = out.SessionID
 		}
 		if len(t.req.TestCommand) == 0 {
-			t.view.Status = contracts.TaskDelivered
-			return nil
+			return c.finish(ctx, t)
 		}
 		t.view.Status = contracts.TaskTesting
 		return c.enqueueTests(ctx, t, out.Commit)
@@ -222,9 +225,9 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		}
 		switch out.Outcome {
 		case contracts.OutcomeTestsPassed:
-			t.view.Status = contracts.TaskTestsGreen
 			t.view.GreenCommit = out.TargetCommit
 			t.view.BlockedReason = ""
+			return c.finish(ctx, t)
 		case contracts.OutcomeTestsFailed:
 			if t.req.Spec == "" {
 				t.view.Status = TaskTestsFailed
@@ -242,6 +245,15 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 			t.view.Status = contracts.TaskBlockedExecutionError
 			t.view.BlockedReason = "tool execution error: " + out.Classification
 		}
+
+	case StepIntegrate:
+		var out contracts.IntegrateOutput
+		if err := json.Unmarshal(output, &out); err != nil {
+			return err
+		}
+		ex.outcome = out.Outcome
+		t.view.Integration = &out
+		t.view.Status = finalStatus(t)
 	}
 	return nil
 }
@@ -329,10 +341,40 @@ func (c *Circuit) enqueueTests(ctx context.Context, t *task, commit string) erro
 	return c.enqueue(ctx, t, StepTests, "tool", input, t.view.OwnerRunner, toolSchema, contracts.RunnerAction{Tool: tool})
 }
 
+// finish ends a task whose last commit is delivered (or green): with the
+// integrate step it first goes through INTEGRATING.
+func (c *Circuit) finish(ctx context.Context, t *task) error {
+	if !t.req.Integrate || t.req.Spec == "" {
+		t.view.Status = finalStatus(t)
+		return nil
+	}
+	commit := t.view.GreenCommit
+	if commit == "" {
+		commit = t.view.LastCommit
+	}
+	t.view.Status = contracts.TaskIntegrating
+	t.view.Integration = nil
+	spec := &contracts.IntegrateSpec{TargetBranch: t.view.BaseRef, Commit: commit}
+	// The branch and its worktree live on the runner that delivered.
+	return c.enqueue(ctx, t, StepIntegrate, contracts.KindIntegrate, commit, t.view.OwnerRunner, integrateSchema, contracts.RunnerAction{Integrate: spec})
+}
+
+// finalStatus is TESTS_GREEN for a task with a green commit, DELIVERED
+// otherwise.
+func finalStatus(t *task) string {
+	if t.view.GreenCommit != "" {
+		return contracts.TaskTestsGreen
+	}
+	return contracts.TaskDelivered
+}
+
 func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affinity string, schema work.Schema, action contracts.RunnerAction) error {
 	capability := ""
-	if kind == "agent" && t.req.Model != "" {
+	switch {
+	case kind == "agent" && t.req.Model != "":
 		capability = contracts.ModelCapability(contracts.CapabilityImplement, t.req.Model)
+	case kind == contracts.KindIntegrate:
+		capability = contracts.CapabilityIntegrate
 	}
 	round := t.view.Round
 	itemID := fmt.Sprintf("%s-%s-r%d", t.view.ID, step, round)
@@ -407,7 +449,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 
 func isActive(status string) bool {
 	switch status {
-	case contracts.TaskImplementing, contracts.TaskTesting, contracts.TaskCorrecting:
+	case contracts.TaskImplementing, contracts.TaskTesting, contracts.TaskCorrecting, contracts.TaskIntegrating:
 		return true
 	}
 	return false

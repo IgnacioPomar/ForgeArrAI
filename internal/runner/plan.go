@@ -156,9 +156,9 @@ Return the complete result again through the structured output, fixing that prob
 func (w *Worker) runPlan(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.PlanOutput, error) {
 	spec := action.Plan
 	acc := &metricsAcc{start: time.Now()}
-	dir, base, head, err := prepareReadOnly(ctx, w.cfg.Workdir, action.IdeaID, action.Workspace)
+	dir, base, head, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.IdeaID, action.Workspace)
 	if err != nil {
-		return contracts.PlanOutput{}, &deliveryError{"workspace", err.Error()}
+		return contracts.PlanOutput{}, workspaceError(err)
 	}
 	if spec.TimeoutSeconds > 0 {
 		var cancel context.CancelFunc
@@ -254,9 +254,9 @@ func (w *Worker) runReview(ctx context.Context, action *contracts.RunnerAction, 
 	if spec.Provider != "codex" {
 		return contracts.ReviewOutput{}, &deliveryError{"unsupported_action", "review provider " + spec.Provider}
 	}
-	dir, base, _, err := prepareReadOnly(ctx, w.cfg.Workdir, action.IdeaID, action.Workspace)
+	dir, base, _, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.IdeaID, action.Workspace)
 	if err != nil {
-		return contracts.ReviewOutput{}, &deliveryError{"workspace", err.Error()}
+		return contracts.ReviewOutput{}, workspaceError(err)
 	}
 	if spec.TimeoutSeconds > 0 {
 		var cancel context.CancelFunc

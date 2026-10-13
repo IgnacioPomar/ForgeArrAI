@@ -149,6 +149,7 @@ func runWorker(ctx context.Context, args []string) error {
 		Progress:         *progress,
 		ProgressInterval: *progressInterval,
 		ToolOutputLimit:  *toolOutputLimit,
+		RepoRoot:         id.Git.Root,
 	}, api, logger)
 	presence.Activity = w.Activity
 	if err := presence.Register(ctx); err != nil {

@@ -209,6 +209,18 @@ export interface ImplementationResult {
   task_status?: string
   error?: string
   report_id?: string
+  integration?: IntegrateOutput
+}
+
+// How a delivery was integrated into the base branch of the runner repository
+// (local only, never pushed).
+export interface IntegrateOutput {
+  outcome: string
+  mode: 'commit' | 'branch'
+  branch: string
+  commit: string
+  commits: number
+  reason?: string
 }
 
 export interface RunListItem extends RunSummary {
@@ -255,6 +267,7 @@ export interface TaskView {
   max_corrections: number
   green_commit?: string
   last_commit?: string
+  integration?: IntegrateOutput
   created_at: string
   updated_at: string
   executions?: TaskExecution[] | null

@@ -39,9 +39,9 @@ type handoff struct {
 // detect a delivery.
 func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.AgentOutput, error) {
 	spec := action.Agent
-	dir, err := ensureWorktree(ctx, w.cfg.Workdir, action.TaskID, action.Workspace)
+	dir, err := ensureWorktree(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
 	if err != nil {
-		return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
+		return contracts.AgentOutput{}, workspaceError(err)
 	}
 	before, err := headCommit(ctx, dir)
 	if err != nil {

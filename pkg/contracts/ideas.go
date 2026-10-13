@@ -333,6 +333,9 @@ type ImplementationResult struct {
 	TaskStatus string `json:"task_status,omitempty"`
 	Error      string `json:"error,omitempty"`
 	ReportID   string `json:"report_id,omitempty"`
+	// Integration is how the result was integrated into the base branch of
+	// the runner repository, when the task had that step.
+	Integration *IntegrateOutput `json:"integration,omitempty"`
 }
 
 // RunListItem is a run in the list of every run.
