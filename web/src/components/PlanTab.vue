@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 import { dateTime } from '../format'
-import type { IdeaView } from '../types'
+import type { IdeaView, SplitSuggestion } from '../types'
 import DiffView from './DiffView.vue'
 import Markdown from './Markdown.vue'
 
@@ -26,6 +26,47 @@ const canAdoptTitle = computed(() =>
   !!plan.value?.proposed_title && plan.value.proposed_title !== props.idea.title && props.idea.status !== 'CANCELLED')
 const adopting = ref(false)
 const error = ref('')
+
+// Units of development: a compact table, folded beyond UNITS_FOLD rows.
+const UNITS_FOLD = 10
+const units = computed(() => plan.value?.units ?? [])
+const showAllUnits = ref(false)
+watch(selected, () => { showAllUnits.value = false })
+const visibleUnits = computed(() => (showAllUnits.value ? units.value : units.value.slice(0, UNITS_FOLD)))
+const complexityLabel: Record<string, string> = { low: 'baja', medium: 'media', high: 'alta' }
+const complexityClass: Record<string, string> = { low: 'ok', medium: 'warn', high: 'bad' }
+
+// Parts unrelated to the rest become ideas only when the user creates them:
+// a DRAFT in the same notebook and repository. Each one is created once.
+const splits = computed(() => plan.value?.split_suggestions ?? [])
+const creating = ref<Record<string, boolean>>({})
+const created = ref<Record<string, string>>({}) // suggestion key -> new idea id
+const splitKey = (s: SplitSuggestion) => `${selected.value}:${s.title}`
+
+async function createSplit(s: SplitSuggestion) {
+  const k = splitKey(s)
+  if (creating.value[k] || created.value[k]) return
+  creating.value[k] = true
+  error.value = ''
+  try {
+    const idea = await api.createIdea({
+      title: s.title,
+      body_md: s.body_md,
+      space_id: props.idea.space_id || undefined,
+      repo_path: props.idea.repo_path || undefined,
+      branch: props.idea.branch || undefined,
+      model: props.idea.model,
+      review_model: props.idea.review_model,
+      round_mode: props.idea.round_mode,
+      max_rounds: props.idea.max_rounds,
+    })
+    created.value[k] = idea.id
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    creating.value[k] = false
+  }
+}
 
 async function adoptTitle() {
   adopting.value = true
@@ -77,6 +118,59 @@ async function adoptTitle() {
         <ul><li v-for="(a, i) in plan.assumptions" :key="i">{{ a }}</li></ul>
       </details>
     </div>
+    <div v-if="plan && units.length" class="card stack" style="padding: 0">
+      <div class="row spread units-head">
+        <strong>Unidades de desarrollo ({{ units.length }})</strong>
+        <span class="small muted">un commit por unidad, en orden</span>
+      </div>
+      <div class="table-wrap">
+        <table class="units">
+          <thead>
+            <tr><th>N.º</th><th>Unidad</th><th>Complejidad</th><th>Modelo</th><th>Esfuerzo</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="(u, i) in visibleUnits" :key="u.id">
+              <td class="small muted">{{ i + 1 }}</td>
+              <td>
+                <details>
+                  <summary>{{ u.title }}</summary>
+                  <p v-if="u.goal" class="small">{{ u.goal }}</p>
+                  <Markdown v-if="u.scope_md" :source="u.scope_md" />
+                </details>
+              </td>
+              <td>
+                <span v-if="u.complexity" class="badge" :class="complexityClass[u.complexity]" :title="u.complexity_reason">{{ complexityLabel[u.complexity] }}</span>
+                <span v-else class="muted">—</span>
+                <div v-if="u.complexity_reason" class="small muted">{{ u.complexity_reason }}</div>
+              </td>
+              <td class="small mono">{{ u.model || 'el de la ejecución' }}</td>
+              <td class="small">{{ u.effort || 'por defecto' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="units.length > UNITS_FOLD" class="units-head">
+        <button class="small" @click="showAllUnits = !showAllUnits">
+          {{ showAllUnits ? 'Mostrar menos' : `Mostrar las ${units.length} unidades` }}
+        </button>
+      </div>
+    </div>
+    <div v-if="plan && splits.length" class="card stack">
+      <strong>Propuestas de ideas separadas ({{ splits.length }})</strong>
+      <p class="small muted">Partes sin relación con el resto del plan. No se crean solas: cada una se crea como idea en borrador en este mismo cuaderno.</p>
+      <div v-for="s in splits" :key="s.title" class="split stack">
+        <div class="row spread">
+          <strong>{{ s.title }}</strong>
+          <router-link v-if="created[splitKey(s)]" :to="`/ideas/${created[splitKey(s)]}`">Idea creada</router-link>
+          <button v-else class="small" :disabled="creating[splitKey(s)]" @click="createSplit(s)">Crear idea</button>
+        </div>
+        <p v-if="s.reason" class="small muted">{{ s.reason }}</p>
+        <details>
+          <summary class="small">Texto de la idea</summary>
+          <Markdown :source="s.body_md" />
+        </details>
+      </div>
+    </div>
     <div v-if="plan" class="card">
       <DiffView v-if="compare && previous" :before="previous.plan_md" :after="plan.plan_md" />
       <Markdown v-else :source="plan.plan_md" />
@@ -86,4 +180,8 @@ async function adoptTitle() {
 
 <style scoped>
 .versions { gap: 4px; }
+.units-head { padding: 10px 14px; }
+.units td { vertical-align: top; }
+.units summary { cursor: pointer; }
+.split { border-top: 1px solid var(--border, #ddd); padding-top: 8px; }
 </style>

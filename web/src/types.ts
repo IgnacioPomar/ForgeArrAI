@@ -91,7 +91,33 @@ export interface PlanVersion {
   assumptions: string[]
   proposed_title: string
   proposed_branch: string // slug, without the forge/ prefix
+  // Units of development (one commit each) and parts proposed as separate ideas.
+  units?: PlanUnit[] | null
+  split_suggestions?: SplitSuggestion[] | null
   created_at: string
+}
+
+export type UnitComplexity = 'low' | 'medium' | 'high' | ''
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | ''
+
+// A unit of development of a plan. An empty model is the model of the
+// execution; an empty effort the default of the CLI.
+export interface PlanUnit {
+  id: string
+  title: string
+  goal: string
+  scope_md: string
+  complexity: UnitComplexity
+  complexity_reason: string
+  model: string
+  effort: EffortLevel
+}
+
+// A part of the idea unrelated to the rest, proposed as a separate idea.
+export interface SplitSuggestion {
+  title: string
+  body_md: string
+  reason: string
 }
 
 export interface QuestionOption {
@@ -279,15 +305,33 @@ export interface TaskView {
   green_commit?: string
   last_commit?: string
   integration?: IntegrateOutput
+  // Units of development, when the task has them, and the current one.
+  units?: TaskUnit[] | null
+  current_unit?: number
   created_at: string
   updated_at: string
   executions?: TaskExecution[] | null
+}
+
+export type UnitStatus = 'pending' | 'implementing' | 'testing' | 'correcting' | 'done' | 'failed'
+
+export interface TaskUnit {
+  id: string
+  title: string
+  model?: string
+  effort?: EffortLevel
+  status: UnitStatus
+  base_commit?: string
+  commit?: string
+  session_id?: string
+  round: number
 }
 
 // One step (work item) of a task with its latest attempt.
 export interface TaskExecution {
   work_item_id: string
   step_id: string
+  unit?: string // id of the unit of development
   kind: string
   round: number
   status: string
@@ -299,6 +343,8 @@ export interface TaskExecution {
   message?: string
   created_at: string
   ended_at?: string
+  // Result of the step; agent steps report their cost.
+  output?: { cost_usd?: number } | null
 }
 
 export interface PlanningConfig {
