@@ -27,8 +27,8 @@ const usage = `usage:
   runner watch [--workdir DIR | --socket PATH]
   runner whoami [--dir DIR] [--json]          identity of this devcontainer, working copy and its runners
   runner instances [--dir DIR] [--json]       instances of the working copy and their locks
-  runner attach PROJECT_ID [--instance UUID] [--server URL] [--api-token TOKEN]
-                                              absorb the runner into a notebook without sources
+  runner attach PROJECT_ID [--instance UUID] [--role ROLE] [--server URL] [--api-token TOKEN]
+                                              absorb the runner into a notebook, adding its remote as a repository (default role: source)
   runner devcontainer-id                      print (creating it if needed) the devcontainer UUID;
                                               run it as root in the installer to create /etc/forgearrai/devcontainer.uuid`
 

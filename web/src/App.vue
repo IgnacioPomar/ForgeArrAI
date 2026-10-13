@@ -9,6 +9,7 @@ const tokenInput = ref('')
 let timer: number | undefined
 
 const online = computed(() => session.runners.filter((r) => r.online))
+const unassigned = computed(() => session.processes.filter((p) => !p.project).length)
 
 const runnerTitle = (r: RunnerView) => {
   const agents = (r.agents ?? []).map((a) => `${a.cli} ${a.version || '?'} [${a.models?.length ? a.models.join(', ') : 'modelo por defecto'}]`)
@@ -48,6 +49,7 @@ function login() {
         >
           {{ online.length }} runner{{ online.length === 1 ? '' : 's' }}
           · plan {{ canPlan ? '✓' : '✗' }} · revisión {{ canReview ? '✓' : '✗' }}
+          <template v-if="unassigned"> · {{ unassigned }} sin asignar</template>
         </span>
         <button v-if="session.token" class="link small" @click="session.logout()">Salir</button>
       </div>

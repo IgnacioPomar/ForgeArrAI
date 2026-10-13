@@ -181,6 +181,7 @@ func runAttach(ctx context.Context, args []string) error {
 	serverURL := fs.String("server", envOr("CLIENT_API_URL", "http://localhost:8080"), "control plane URL (env CLIENT_API_URL)")
 	apiToken := fs.String("api-token", os.Getenv("FORGE_API_TOKEN"), "bearer token of the user API (env FORGE_API_TOKEN)")
 	instanceID := fs.String("instance", os.Getenv(identity.EnvInstanceID), "instance to attach (default: the one with a live runner)")
+	role := fs.String("role", "source", "repository role of the runner remote in the notebook (source, docs, specs, infra, design, other)")
 	dir := fs.String("dir", ".", "directory inside the working copy")
 	_ = fs.Parse(args)
 	if project == "" && fs.NArg() > 0 {
@@ -197,6 +198,7 @@ func runAttach(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	req.Role = *role
 	api, err := client.NewAPI(*serverURL, &http.Client{Timeout: 30 * time.Second})
 	if err != nil {
 		return err
@@ -207,7 +209,7 @@ func runAttach(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("instance %s attached to %q (%s)\n", resp.InstanceID, resp.Project.Name, resp.Project.ID)
 	if resp.SourceRepository != nil {
-		fmt.Printf("source repository of the notebook: %s (%s)\n", resp.SourceRepository.URL, resp.SourceRepository.DefaultBranch)
+		fmt.Printf("%s repository of the notebook: %s (%s)\n", resp.SourceRepository.Role, resp.SourceRepository.URL, resp.SourceRepository.DefaultBranch)
 	} else {
 		fmt.Println("the runner has no remote: only the instance was bound")
 	}

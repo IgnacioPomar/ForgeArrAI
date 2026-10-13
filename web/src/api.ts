@@ -199,6 +199,7 @@ export const spacesApi = {
 export const runnersApi = {
   ofSpace: (spaceId: string) => request<ProjectRunners>('GET', `/api/v1/spaces/${spaceId}/runners`),
   unassigned: () => request<RunnerList>('GET', '/api/v1/runners?unassigned=true'),
-  absorb: (spaceId: string, runnerId: string) =>
-    request<AbsorbRunnerResponse>('POST', `/api/v1/spaces/${spaceId}/absorb-runner`, { runner_id: runnerId }),
+  all: () => request<RunnerList>('GET', '/api/v1/runner-processes'),
+  absorb: (spaceId: string, runnerId: string, role?: string) =>
+    request<AbsorbRunnerResponse>('POST', `/api/v1/spaces/${spaceId}/absorb-runner`, { runner_id: runnerId, role }),
 }

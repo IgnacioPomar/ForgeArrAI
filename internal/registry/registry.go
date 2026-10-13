@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -344,6 +345,13 @@ func (s *Service) Absorb(ctx context.Context, spaceID string, req contracts.Abso
 	if req.RunnerID == "" && req.InstanceID == "" {
 		return out, invalidf("runner_id or instance_id is required")
 	}
+	role := db.RepositoryRole(strings.ToLower(strings.TrimSpace(req.Role)))
+	if role == "" {
+		role = db.RepositoryRoleSource
+	}
+	if !slices.Contains(repositoryRoles, role) {
+		return out, invalidf("unknown repository role %q", req.Role)
+	}
 	now := s.now()
 	err := s.tx(ctx, func(q *db.Queries) error {
 		if err := q.LockRepositoryKeys(ctx); err != nil {
@@ -364,11 +372,6 @@ func (s *Service) Absorb(ctx context.Context, spaceID string, req contracts.Abso
 		if err != nil {
 			return err
 		}
-		for _, r := range repos {
-			if r.Role == db.RepositoryRoleSource {
-				return conflictf("the notebook %q already has a source repository", sp.Name)
-			}
-		}
 		out.Project = contracts.ProjectRef{ID: sp.ID, Name: sp.Name}
 		out.InstanceID = p.InstanceID
 		var repo *contracts.RepoInfo
@@ -378,18 +381,33 @@ func (s *Service) Absorb(ctx context.Context, spaceID string, req contracts.Abso
 			}
 		}
 		if pref := repo.Preferred(); pref != nil && p.RepoKey != nil && *p.RepoKey != "" {
-			owner, err := keyOwner(ctx, q, *p.RepoKey, spaceID)
-			if err != nil {
-				return err
+			// A notebook holds one primary repository per role; the runner's
+			// remote already being that repository is not a conflict.
+			var held, same bool
+			for _, r := range repos {
+				if r.Role == role && r.IsPrimary {
+					held, same = true, gitremote.Key(r.Url) == *p.RepoKey
+				}
 			}
-			if owner != nil {
-				return conflictf("the repository %s is already the source of the notebook %q", *p.RepoKey, owner.Name)
+			switch {
+			case held && !same:
+				return conflictf("the notebook %q already has a %s repository", sp.Name, role)
+			case !held:
+				if role == db.RepositoryRoleSource {
+					owner, err := keyOwner(ctx, q, *p.RepoKey, spaceID)
+					if err != nil {
+						return err
+					}
+					if owner != nil {
+						return conflictf("the repository %s is already the source of the notebook %q", *p.RepoKey, owner.Name)
+					}
+				}
+				view, err := insertRepo(ctx, q, spaceID, role, pref.URL, repo.DefaultBranch)
+				if err != nil {
+					return err
+				}
+				out.SourceRepository = &view
 			}
-			view, err := insertSource(ctx, q, spaceID, pref.URL, repo.DefaultBranch)
-			if err != nil {
-				return err
-			}
-			out.SourceRepository = &view
 		}
 		if err := q.SetRunnerInstanceProject(ctx, db.SetRunnerInstanceProjectParams{ProjectID: &sp.ID, Now: now, ID: p.InstanceID}); err != nil {
 			return err
@@ -422,9 +440,9 @@ func (s *Service) process(ctx context.Context, q *db.Queries, req contracts.Abso
 	return p, err
 }
 
-// insertSource adds the (already sanitized) remote as the primary source
+// insertRepo adds the (already sanitized) remote as the primary
 // repository of the notebook. A local path becomes a file:// URL.
-func insertSource(ctx context.Context, q *db.Queries, spaceID, rawURL, branch string) (contracts.SpaceRepositoryView, error) {
+func insertRepo(ctx context.Context, q *db.Queries, spaceID string, role db.RepositoryRole, rawURL, branch string) (contracts.SpaceRepositoryView, error) {
 	u := gitremote.Sanitize(rawURL)
 	if filepath.IsAbs(u) {
 		u = "file://" + u
@@ -435,7 +453,7 @@ func insertSource(ctx context.Context, q *db.Queries, spaceID, rawURL, branch st
 	if branch == "" || strings.ContainsAny(branch, " \t~^:?*[\\") || strings.HasPrefix(branch, "-") || strings.Contains(branch, "..") {
 		branch = "main"
 	}
-	r := db.InsertSpaceRepositoryParams{ID: uuid.NewV7(), SpaceID: spaceID, Role: db.RepositoryRoleSource, Url: u, DefaultBranch: branch, IsPrimary: true}
+	r := db.InsertSpaceRepositoryParams{ID: uuid.NewV7(), SpaceID: spaceID, Role: role, Url: u, DefaultBranch: branch, IsPrimary: true}
 	if err := q.InsertSpaceRepository(ctx, r); err != nil {
 		return contracts.SpaceRepositoryView{}, err
 	}
@@ -552,4 +570,10 @@ func deref(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// repositoryRoles are the roles a notebook repository can take.
+var repositoryRoles = []db.RepositoryRole{
+	db.RepositoryRoleSource, db.RepositoryRoleDocs, db.RepositoryRoleSpecs,
+	db.RepositoryRoleInfra, db.RepositoryRoleDesign, db.RepositoryRoleOther,
 }

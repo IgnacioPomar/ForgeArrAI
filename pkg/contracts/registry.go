@@ -105,12 +105,17 @@ type RunnerPresenceResponse struct {
 type AbsorbRunnerRequest struct {
 	RunnerID   string `json:"runner_id,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
+	// Role is the repository role the runner's remote takes in the
+	// notebook (source, docs, ...); empty means source. A notebook has at
+	// most one primary repository per role.
+	Role string `json:"role,omitempty"`
 }
 
 type AbsorbRunnerResponse struct {
 	Project ProjectRef `json:"project"`
-	// SourceRepository is the repository that became the source of the
-	// notebook; nil when the runner had no remote (binding only).
+	// SourceRepository is the repository the runner's remote added to the
+	// notebook in the requested role; nil when the runner had no remote or
+	// the notebook already had it (binding only).
 	SourceRepository *SpaceRepositoryView `json:"source_repository,omitempty"`
 	InstanceID       string               `json:"instance_id"`
 }

@@ -93,6 +93,7 @@ const byRole = computed(() => {
   for (const r of space.value?.repositories ?? []) (out[r.role] ??= []).push(r)
   return out
 })
+const usedRoles = computed(() => (space.value?.repositories ?? []).filter((r) => r.is_primary).map((r) => r.role))
 const repo = ref({ role: 'source', url: '', default_branch: '', label: '' })
 const addRepo = () => act(async () => {
   await spacesApi.addRepository(props.id, {
@@ -288,7 +289,7 @@ const isActive = computed(() => spaces.activeId === props.id)
     </section>
 
     <section v-if="tab === 'runners'">
-      <RunnersPanel :space-id="space.id" />
+      <RunnersPanel :space-id="space.id" :roles="roles" :used-roles="usedRoles" @adopted="load" />
     </section>
 
     <section v-if="tab === 'data'" class="stack">

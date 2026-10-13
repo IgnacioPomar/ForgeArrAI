@@ -291,3 +291,41 @@ func TestRegisterValidation(t *testing.T) {
 	_, err := e.reg.Register(e.ctx, contracts.RegisterRunnerRequest{RunnerID: "x"})
 	assert.ErrorIs(t, err, registry.ErrInvalid)
 }
+
+func TestAbsorbWithRole(t *testing.T) {
+	e := setup(t)
+	p := e.space("Project", "https://github.com/org/code.git")
+	req, _, err := e.register(runnerSpec{remote: "git@github.com:org/manuals.git"})
+	require.NoError(t, err)
+
+	_, err = e.reg.Absorb(e.ctx, p.ID, contracts.AbsorbRunnerRequest{RunnerID: req.RunnerID, Role: "bogus"})
+	assert.ErrorIs(t, err, registry.ErrInvalid)
+
+	// One primary repository per role: the source is taken, docs is free.
+	_, err = e.reg.Absorb(e.ctx, p.ID, contracts.AbsorbRunnerRequest{RunnerID: req.RunnerID})
+	assert.ErrorIs(t, err, registry.ErrConflict)
+	abs, err := e.reg.Absorb(e.ctx, p.ID, contracts.AbsorbRunnerRequest{RunnerID: req.RunnerID, Role: "docs"})
+	require.NoError(t, err)
+	require.NotNil(t, abs.SourceRepository)
+	assert.Equal(t, "docs", abs.SourceRepository.Role)
+	assert.True(t, abs.SourceRepository.IsPrimary)
+
+	hb, err := e.reg.Heartbeat(e.ctx, req.RunnerID, contracts.RunnerPresenceRequest{Status: "idle"})
+	require.NoError(t, err)
+	require.NotNil(t, hb.Project)
+	assert.Equal(t, p.ID, hb.Project.ID)
+
+	// The same repository again is idempotent: only the binding.
+	again, err := e.reg.Absorb(e.ctx, p.ID, contracts.AbsorbRunnerRequest{RunnerID: req.RunnerID, Role: "docs"})
+	require.NoError(t, err)
+	assert.Nil(t, again.SourceRepository)
+	repos, err := e.spaces.Repositories(e.ctx, p.ID)
+	require.NoError(t, err)
+	assert.Len(t, repos, 2)
+
+	// Another repository cannot take the docs role.
+	other, _, err := e.register(runnerSpec{remote: "git@github.com:org/other-manuals.git"})
+	require.NoError(t, err)
+	_, err = e.reg.Absorb(e.ctx, p.ID, contracts.AbsorbRunnerRequest{RunnerID: other.RunnerID, Role: "docs"})
+	assert.ErrorIs(t, err, registry.ErrConflict)
+}

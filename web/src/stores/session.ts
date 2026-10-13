@@ -1,12 +1,14 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { api, getToken, setToken } from '../api'
-import type { PlanningConfig, RunnerView } from '../types'
+import { api, getToken, runnersApi, setToken } from '../api'
+import type { PlanningConfig, RunnerProcessView, RunnerView } from '../types'
 
 export const useSession = defineStore('session', () => {
   const token = ref(getToken())
   const config = ref<PlanningConfig | null>(null)
   const runners = ref<RunnerView[]>([])
+  // Online runner processes of the registry (assigned or not).
+  const processes = ref<RunnerProcessView[]>([])
   const needsLogin = ref(false)
   const error = ref('')
 
@@ -24,6 +26,7 @@ export const useSession = defineStore('session', () => {
     if (needsLogin.value) return
     try {
       runners.value = await api.runners()
+      processes.value = (await runnersApi.all().catch(() => ({ runners: [] }))).runners
       // Which models can run changes with the runners; patch in place so the
       // views holding config keep reacting.
       if (config.value) Object.assign(config.value, await api.config())
@@ -50,5 +53,5 @@ export const useSession = defineStore('session', () => {
     needsLogin.value = true
   }
 
-  return { token, config, runners, needsLogin, error, load, refreshRunners, login, logout, unauthorized }
+  return { token, config, runners, processes, needsLogin, error, load, refreshRunners, login, logout, unauthorized }
 })
