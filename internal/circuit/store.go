@@ -68,6 +68,7 @@ type executionDoc struct {
 	FeedbackFrom string          `json:"feedback_from,omitempty"`
 	PromptRef    string          `json:"prompt_ref,omitempty"`
 	PromptSha256 string          `json:"prompt_sha256,omitempty"`
+	CheckAttempt int             `json:"check_attempt,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
 	EndedAt      *time.Time      `json:"ended_at,omitempty"`
 }
@@ -92,8 +93,10 @@ func (c *Circuit) record(t *task) (Record, error) {
 	return Record{ID: t.view.ID, IdeaID: t.req.IdeaID, Req: req, View: view, Executions: execs, CreatedAt: t.view.CreatedAt, UpdatedAt: t.view.UpdatedAt}, nil
 }
 
-// save persists t when the circuit has a store.
+// save ends a transition of t: it derives the fields that follow from the
+// evidence and persists t when the circuit has a store.
 func (c *Circuit) save(ctx context.Context, t *task) error {
+	t.derive()
 	if c.store == nil {
 		return nil
 	}
@@ -150,21 +153,24 @@ func sortRecords(recs []Record) {
 func (e *execution) doc() executionDoc {
 	return executionDoc{ItemID: e.itemID, StepID: e.stepID, Unit: e.unit, Kind: e.kind, Round: e.round, TargetCommit: e.targetCommit,
 		Output: e.output, Outcome: e.outcome, ErrorKind: e.errorKind, Message: e.message, FeedbackFrom: e.feedbackFrom, PromptRef: e.promptRef, PromptSha256: e.promptSha256,
-		CreatedAt: e.createdAt, EndedAt: e.endedAt}
+		CheckAttempt: e.checkAttempt, CreatedAt: e.createdAt, EndedAt: e.endedAt}
 }
 
 func (d executionDoc) execution() *execution {
 	return &execution{itemID: d.ItemID, stepID: d.StepID, unit: d.Unit, kind: d.Kind, round: d.Round, targetCommit: d.TargetCommit,
 		output: d.Output, outcome: d.Outcome, errorKind: d.ErrorKind, message: d.Message, feedbackFrom: d.FeedbackFrom, promptRef: d.PromptRef, promptSha256: d.PromptSha256,
-		createdAt: d.CreatedAt, endedAt: d.EndedAt}
+		checkAttempt: d.CheckAttempt, createdAt: d.CreatedAt, endedAt: d.EndedAt}
 }
 
-// restoreFlow rebuilds the flow of a restored task from its request. A task
-// persisted before flows gets its progress from its executions; one whose
-// flow cannot be rebuilt keeps its state but no longer advances.
+// restoreFlow rebuilds the flow of a restored task from its request: a v2
+// flow pinned before schema v3 runs on with the legacy policy, and the
+// configuration hashes of its checks are recomputed from the pinned request
+// (see restoreEvidence). A task persisted before flows gets its progress
+// from its executions; one whose flow cannot be rebuilt keeps its state but
+// no longer advances.
 func (c *Circuit) restoreFlow(t *task) {
 	maxCorrections := t.view.MaxCorrections
-	flow, err := newFlowRun(t.req, maxCorrections)
+	flow, err := newFlowRun(t.req, maxCorrections, true)
 	if err != nil {
 		return
 	}
@@ -172,4 +178,5 @@ func (c *Circuit) restoreFlow(t *task) {
 	if t.view.Flow == nil {
 		t.view.Flow = flow.legacyProgress(t)
 	}
+	c.restoreEvidence(t)
 }

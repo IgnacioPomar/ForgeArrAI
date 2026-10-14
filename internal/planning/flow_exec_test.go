@@ -1,6 +1,7 @@
 package planning_test
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -9,9 +10,48 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"dor/internal/flows"
+	"dor/internal/planning"
 	"dor/internal/work"
 	"dor/pkg/contracts"
 )
+
+// seedFlowID is the global default flow seeded by the migrations.
+const seedFlowID = "01900000-0000-7000-8000-0000000000f1"
+
+// publishV3Default publishes a schema v3 version of the global default flow,
+// whose seeded version 1 is v2: the review reuses the seeded implementer
+// prompt.
+func publishV3Default(t *testing.T, svc *flows.Service) {
+	t.Helper()
+	def := json.RawMessage(`{"schema_version": 3, "policy": "development",
+	  "checks": {"unit-tests": {"type": "unit", "scope": "unit", "required": true},
+	             "review": {"type": "review", "scope": "unit", "required": true}},
+	  "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1", "session": "unit"},
+	           {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["implement"], "check": "unit-tests",
+	            "on_fail": {"feedback_to": "implement", "max_attempts": 3}},
+	           {"id": "review", "kind": "agent", "prompt": "implementer@1", "output": "findings", "after": ["unit_tests"], "check": "review",
+	            "on_findings": {"feedback_to": "implement", "max_attempts": 1}}],
+	  "final": [{"id": "integrate", "kind": "integrate"}],
+	  "tools": {"unit-tests": {"command": "go test -json ./...", "evaluator": "go-test-json"}}}`)
+	ctx := context.Background()
+	_, err := svc.SaveFlowDraft(ctx, seedFlowID, contracts.SaveFlowDraftRequest{Definition: def})
+	require.NoError(t, err)
+	_, err = svc.PublishFlow(ctx, seedFlowID)
+	require.NoError(t, err)
+}
+
+// A flow whose latest published version is v2 no longer runs new tasks:
+// executing the idea fails and says how to go on.
+func TestExecuteRefusesAV2Flow(t *testing.T) {
+	e := setupImpl(t)
+	e.svc.SetFlows(flows.New(e.pool, nil, time.Now, nil))
+	idea := e.approvedIdea("")
+	_, err := e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+	require.ErrorIs(t, err, planning.ErrInvalid)
+	assert.Contains(t, err.Error(), "flow Por defecto@1: it is a schema_version 2 flow")
+	assert.Contains(t, err.Error(), "publish a schema_version 3 version of it")
+	assert.Equal(t, contracts.IdeaApproved, e.get(idea.ID).Status)
+}
 
 // With flows enabled, Execute pins the flow of the idea (here the global
 // default) in the task: the agent receives the prompt rendered from the
@@ -19,13 +59,16 @@ import (
 // back to the same session with the resume prompt.
 func TestExecutePinsTheFlowOfTheIdea(t *testing.T) {
 	e := setupImpl(t)
-	e.svc.SetFlows(flows.New(e.pool, nil, time.Now, nil))
+	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	e.svc.SetFlows(flowSvc)
+	publishV3Default(t, flowSvc)
 	idea := e.approvedIdea("")
 	task := e.execute(idea.ID)
 	require.NotNil(t, task.Flow)
 	assert.Equal(t, "Por defecto", task.Flow.Name)
-	assert.Equal(t, 1, task.Flow.Version)
+	assert.Equal(t, 2, task.Flow.Version)
 	assert.True(t, task.Flow.HasTests)
+	assert.Equal(t, "development", task.Policy)
 
 	run := e.run(e.get(idea.ID).LastRunID)
 	var input struct {

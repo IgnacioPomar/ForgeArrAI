@@ -78,12 +78,18 @@ func TestFlowWithFormatterAndAdversaryEndToEnd(t *testing.T) {
 	e := start(t)
 
 	def := `{
-  "schema_version": 2,
+  "schema_version": 3,
+  "policy": "development",
+  "checks": {
+    "unit-tests": {"type": "unit", "scope": "unit", "required": true},
+    "review": {"type": "review", "scope": "unit", "required": true}
+  },
   "unit": [
     {"id": "implement", "kind": "agent", "prompt": "implementer@1", "session": "unit"},
     {"id": "fmt", "kind": "tool", "tool": "format", "after": ["implement"]},
-    {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["fmt"], "on_fail": {"feedback_to": "implement", "max_attempts": 2}},
-    {"id": "adversary", "kind": "agent", "prompt": "adversary@1", "session": "new", "after": ["unit_tests"],
+    {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["fmt"], "check": "unit-tests",
+     "on_fail": {"feedback_to": "implement", "max_attempts": 2}},
+    {"id": "adversary", "kind": "agent", "prompt": "adversary@1", "session": "new", "after": ["unit_tests"], "check": "review",
      "output": "findings", "on_findings": {"feedback_to": "implement", "max_attempts": 1}}
   ],
   "tools": {

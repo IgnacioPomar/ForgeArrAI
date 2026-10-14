@@ -184,23 +184,29 @@ func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p con
 		}
 		return c.enqueueAgent(ctx, t, step, &fb)
 	case contracts.PauseGate:
-		st.Status = string(workflow.StepDone)
+		// Approved on the head: a change of the code opens it again.
+		t.stepDone(step)
 		return c.advance(ctx, t)
 	case contracts.PauseLimit:
 		if p.FeedbackTo != "" {
-			// A new budget of corrections for the unit (or the final
-			// stage), and the correction that was not sent.
+			// A new budget of corrections (and passes) for the unit (or
+			// the final stage), and the correction that was not sent.
 			for i := range t.view.Flow.Steps {
 				if s := &t.view.Flow.Steps[i]; s.Stage == t.view.Flow.Stage {
-					s.Feedbacks = 0
+					s.Feedbacks, s.Passes = 0, 0
 				}
 			}
 			return c.sendFeedback(ctx, t, step, p.FeedbackTo, maxFeedbacks(step), feedback{
 				testedCommit: p.TestedCommit, diagnostics: p.Diagnostics, findings: p.Findings,
 			})
 		}
-		// A step out of attempts runs again with all of them.
-		st.Status, st.Runs = string(workflow.StepPending), 0
+		// A step out of attempts (failed) runs again with all of them; one
+		// out of passes gets a new budget of them, and the checks its last
+		// change reopened run.
+		if st.Status == string(workflow.StepFailed) {
+			st.Status, st.Runs = string(workflow.StepPending), 0
+		}
+		st.Passes = 0
 		return c.advance(ctx, t)
 	}
 	return fmt.Errorf("circuit: unknown pause reason %q", p.Reason)

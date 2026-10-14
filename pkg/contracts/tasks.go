@@ -263,7 +263,9 @@ type TaskFlowView struct {
 // FlowStepView is one step of the flow. Status is PENDING, RUNNING, DONE,
 // SKIPPED or FAILED; Runs counts its executions in the current unit (or the
 // final stage) and Feedbacks the corrections it sent back, at most
-// MaxFeedbacks. SessionID is the session of an agent step with its own one.
+// MaxFeedbacks. Passes counts the runs that changed the code of a step that
+// is not a corrector (a formatter, a cleaner, a reviewer that commits).
+// SessionID is the session of an agent step with its own one.
 type FlowStepView struct {
 	ID           string `json:"id"`
 	Stage        string `json:"stage"`
@@ -276,6 +278,7 @@ type FlowStepView struct {
 	// Commit is the commit the step ended on: a human step approved on a
 	// commit opens again when the code changes.
 	Commit string `json:"commit,omitempty"`
+	Passes int    `json:"passes,omitempty"`
 }
 
 // TaskUnit is a unit of development of a task. Spec is its own scope (the
@@ -388,9 +391,23 @@ const (
 	ReasonSuperseded = "superseded"
 )
 
+// Reasons given by the circuit: why the code moved (a transition and the
+// invalidations it caused) or the evidence was rebuilt.
+const (
+	ReasonAgentCommit = "agent_commit" // an agent step delivered a new commit
+	ReasonToolCommit  = "tool_commit"  // a tool that modifies the tree committed
+	// ReasonReplan: a redesign continued from an earlier commit.
+	ReasonReplan = "replan"
+	// ReasonChecksRebuilt: a task in flight before the evidence existed got
+	// it rebuilt as pending.
+	ReasonChecksRebuilt = "checks_rebuilt"
+)
+
 // TaskEvent is something that changed the evidence of a task: an
-// invalidation (the code moved from OldCommit to NewCommit), a rejected
-// result, a transition or a phase of the integration.
+// invalidation (the code moved from OldCommit to NewCommit; with StepID and
+// no CheckID, a human step approved on OldCommit opened again), a rejected
+// result, a transition (StepID moved the code from OldCommit to NewCommit)
+// or a phase of the integration.
 type TaskEvent struct {
 	At        time.Time `json:"at"`
 	Kind      string    `json:"kind"`

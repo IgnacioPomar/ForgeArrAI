@@ -134,9 +134,8 @@ func TestRedesignRejectedResumesTheSession(t *testing.T) {
 // A human step pauses the task: approving it lets the flow go on, stopping
 // it ends the task.
 func TestHumanGate(t *testing.T) {
-	def := `{"schema_version": 2, "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1"},
-	  {"id": "review", "kind": "human", "after": ["implement"]}, {"id": "t", "kind": "tool", "tool": "t", "after": ["review"]}],
-	  "tools": {"t": {"command": "true"}}}`
+	def := untestedFlow(`{"id": "review", "kind": "human", "after": ["implement"]}, {"id": "t", "kind": "tool", "tool": "t", "after": ["review"]}`,
+		`"t": {"command": "true"}`)
 	for _, tc := range []struct {
 		decision, status, unit string
 	}{
@@ -223,9 +222,7 @@ func TestCorrectionLimitRetryOrStop(t *testing.T) {
 
 // A step out of attempts runs again with all of them after a retry.
 func TestAttemptLimitRetry(t *testing.T) {
-	def := `{"schema_version": 2, "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1"},
-	    {"id": "flaky", "kind": "tool", "tool": "t", "after": ["implement"], "max_attempts": 1}],
-	  "tools": {"t": {"command": "true"}}}`
+	def := untestedFlow(`{"id": "flaky", "kind": "tool", "tool": "t", "after": ["implement"], "max_attempts": 1}`, `"t": {"command": "true"}`)
 	c, q := setup(t)
 	ctx := context.Background()
 	req := flowTask(def)

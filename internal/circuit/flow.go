@@ -2,6 +2,8 @@ package circuit
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -12,17 +14,24 @@ import (
 )
 
 // flowRun is the flow a task runs, ready to interpret: the definition, the
-// tools as runner specs and the pinned prompts. It is derived from the
-// request, so it is rebuilt on restore; the progress lives in view.Flow.
+// tools as runner specs, the pinned prompts and the checks its steps
+// produce. It is derived from the request, so it is rebuilt on restore; the
+// progress lives in view.Flow and the evidence in view.Checks.
 type flowRun struct {
 	def     workflow.Definition
 	tools   map[string]contracts.ToolSpec
 	prompts map[string]contracts.PinnedPrompt // ref -> prompt
 	resume  map[string]contracts.PinnedPrompt // ref of a step prompt -> its resume prompt
-	// tests are the tool steps whose success makes the tested commit green.
-	tests map[string]bool
-	// testCommand is the command of the first test step of the unit stage,
-	// as told to the agents.
+	// checks maps each step that produces a quality check to the check.
+	checks map[string]workflow.CheckView
+	// hashes are the ConfigHash of every check: its evidence is current
+	// only under the configuration it was produced with.
+	hashes map[string]string
+	// correctors are the agent steps that receive feedback: the code they
+	// change is bounded by the corrections, not by passes.
+	correctors map[string]bool
+	// testCommand is the command of the first test check of the unit
+	// stage, as told to the agents.
 	testCommand []string
 }
 
@@ -49,8 +58,10 @@ func (fb *feedback) reply() string {
 }
 
 // newFlowRun builds the flow of a request: the pinned flow, or the built-in
-// one (implement, TestCommand with corrections, integrate).
-func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int) (*flowRun, error) {
+// one (implement, TestCommand with corrections, integrate). A new task runs
+// a schema v3 flow that could be published; on restore, the v2 flows of the
+// tasks created before v3 run on with the derived legacy policy.
+func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int, restore bool) (*flowRun, error) {
 	if req.Flow == nil {
 		return builtinFlow(req, maxCorrections), nil
 	}
@@ -61,19 +72,27 @@ func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int) (*flowRun, 
 	if err != nil {
 		return nil, invalid("%v", err)
 	}
-	if def.SchemaVersion != workflow.SchemaVersionFlow {
-		return nil, invalid("a task runs schema_version %d flows", workflow.SchemaVersionFlow)
+	validate := workflow.ValidatePublishable
+	switch {
+	case restore && (def.SchemaVersion == workflow.SchemaVersion || def.SchemaVersion == workflow.SchemaVersionFlow):
+		validate = workflow.Validate
+	case def.SchemaVersion == workflow.SchemaVersionFlow:
+		return nil, invalid("it is a schema_version %d flow, which no longer runs new tasks: publish a schema_version %d version of it",
+			workflow.SchemaVersionFlow, workflow.SchemaVersion)
+	case def.SchemaVersion != workflow.SchemaVersion:
+		return nil, invalid("a task runs schema_version %d flows", workflow.SchemaVersion)
 	}
-	if err := workflow.Validate(def); err != nil {
+	if err := validate(def); err != nil {
 		return nil, invalid("%v", err)
 	}
 	f := &flowRun{def: def, tools: map[string]contracts.ToolSpec{}, prompts: map[string]contracts.PinnedPrompt{},
-		resume: map[string]contracts.PinnedPrompt{}, tests: map[string]bool{}}
+		resume: map[string]contracts.PinnedPrompt{}}
+	shas := map[string]string{}
 	for _, p := range req.Flow.Prompts {
 		if p.ResumeOf != "" {
 			f.resume[p.ResumeOf] = p
 		} else {
-			f.prompts[p.Ref] = p
+			f.prompts[p.Ref], shas[p.Ref] = p, p.Sha256
 		}
 	}
 	for name, td := range def.Tools {
@@ -84,31 +103,57 @@ func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int) (*flowRun, 
 		f.tools[name] = contracts.ToolSpec{Command: argv, Evaluator: td.EvaluatorOrDefault(), TimeoutSeconds: td.TimeoutSeconds, Commit: td.Commit}
 	}
 	for _, s := range slices.Concat(def.Unit, def.Final) {
-		switch s.Kind {
-		case workflow.KindAgent:
-			if _, ok := f.prompts[s.Prompt]; !ok {
-				return nil, invalid("step %s: prompt %s is not pinned in the task", s.ID, s.Prompt)
-			}
-		case workflow.KindTool:
-			if s.OnFail != nil || def.Tools[s.Tool].Evaluator == contracts.EvaluatorGoTestJSON {
-				f.tests[s.ID] = true
-				if f.testCommand == nil && slices.ContainsFunc(def.Unit, func(u workflow.Step) bool { return u.ID == s.ID }) {
-					f.testCommand = f.tools[s.Tool].Command
-				}
-			}
+		if _, ok := f.prompts[s.Prompt]; s.Kind == workflow.KindAgent && !ok {
+			return nil, invalid("step %s: prompt %s is not pinned in the task", s.ID, s.Prompt)
 		}
 	}
+	f.index(shas)
 	return f, nil
+}
+
+// index derives what the circuit looks up while the task runs: the check
+// each step produces, the configuration hash of every check, the correctors
+// and the test command. prompts maps "key@version" to the sha256 of the
+// pinned prompt.
+func (f *flowRun) index(prompts map[string]string) {
+	f.checks, f.correctors = map[string]workflow.CheckView{}, map[string]bool{}
+	for _, c := range f.def.CheckViews() {
+		if c.StepID != "" {
+			f.checks[c.StepID] = c
+		}
+	}
+	f.hashes = workflow.Hashes(f.def, prompts)
+	for _, s := range slices.Concat(f.def.Unit, f.def.Final) {
+		switch {
+		case s.OnFail != nil:
+			f.correctors[s.OnFail.FeedbackTo] = true
+		case s.OnFindings != nil:
+			f.correctors[s.OnFindings.FeedbackTo] = true
+		}
+	}
+	for _, s := range f.def.Unit {
+		if c, ok := f.checks[s.ID]; ok && s.Kind == workflow.KindTool && c.Type != workflow.CheckReview {
+			f.testCommand = f.tools[s.Tool].Command
+			break
+		}
+	}
 }
 
 // builtinFlow is the flow of a task created without one, the behaviour of
 // the circuit before flows: implement in the session of the unit, run
 // TestCommand on the delivery and send its failures back up to
 // maxCorrections times, then integrate. A command-only task (no spec) runs
-// TestCommand once.
+// TestCommand once. It is an internal schema v3 flow, not a published one:
+// TestCommand is its required unit check "tests" under the legacy policy;
+// without it the delivery is deliberately untested.
 func builtinFlow(req contracts.CreateTaskRequest, maxCorrections int) *flowRun {
-	def := workflow.Definition{SchemaVersion: workflow.SchemaVersionFlow}
-	tests := workflow.Step{ID: StepTests, Kind: workflow.KindTool, Tool: StepTests}
+	def := workflow.Definition{SchemaVersion: workflow.SchemaVersion, Policy: workflow.PolicyUntested, Checks: map[string]workflow.CheckDef{}}
+	tests := workflow.Step{ID: StepTests, Kind: workflow.KindTool, Tool: StepTests, Check: StepTests}
+	if len(req.TestCommand) > 0 {
+		required := true
+		def.Policy = workflow.PolicyLegacy
+		def.Checks[StepTests] = workflow.CheckDef{Type: workflow.CheckUnit, Scope: workflow.ScopeUnit, Required: &required}
+	}
 	switch {
 	case req.Spec == "":
 		def.Unit = []workflow.Step{tests}
@@ -123,14 +168,17 @@ func builtinFlow(req contracts.CreateTaskRequest, maxCorrections int) *flowRun {
 			def.Final = []workflow.Step{{ID: StepIntegrate, Kind: workflow.KindIntegrate}}
 		}
 	}
-	return &flowRun{
-		def: def,
-		tools: map[string]contracts.ToolSpec{StepTests: {
-			Command: req.TestCommand, Dir: req.TestDir, TimeoutSeconds: req.TimeoutSeconds, Evaluator: req.Evaluator,
-		}},
-		tests:       map[string]bool{StepTests: true},
-		testCommand: req.TestCommand,
+	tool := contracts.ToolSpec{Command: req.TestCommand, Dir: req.TestDir, TimeoutSeconds: req.TimeoutSeconds, Evaluator: req.Evaluator}
+	f := &flowRun{def: def, tools: map[string]contracts.ToolSpec{StepTests: tool}}
+	f.index(nil)
+	if h, ok := f.hashes[StepTests]; ok {
+		// The command is not in the definition: it is part of the
+		// configuration of the check all the same.
+		raw, _ := json.Marshal(tool)
+		sum := sha256.Sum256(append([]byte(h), raw...))
+		f.hashes[StepTests] = hex.EncodeToString(sum[:])
 	}
+	return f
 }
 
 // feedbackBudget is the default global correction limit of a unit with a
@@ -166,11 +214,9 @@ func (f *flowRun) step(id string) (workflow.Step, bool) {
 // progress is the initial view of the flow: every step pending, in the unit
 // stage.
 func (f *flowRun) progress(ref *contracts.FlowRef) *contracts.TaskFlowView {
-	v := &contracts.TaskFlowView{Stage: string(workflow.StageUnit), HasTests: len(f.tests) > 0}
+	v := &contracts.TaskFlowView{Stage: string(workflow.StageUnit), HasTests: f.def.HasTests(), Policy: f.def.PolicyOf()}
 	if ref != nil {
 		v.FlowID, v.Name, v.Version = ref.FlowID, ref.Name, ref.Version
-	} else if len(f.def.Unit) > 0 && f.def.Unit[0].Kind == workflow.KindTool {
-		v.HasTests = true
 	}
 	for _, stage := range []workflow.Stage{workflow.StageUnit, workflow.StageFinal} {
 		for _, s := range f.def.StageSteps(stage) {
@@ -207,25 +253,17 @@ func (t *task) resetStage(stage workflow.Stage) {
 	}
 }
 
-// evalState is the input of workflow.Evaluate for the current stage.
+// evalState is the input of workflow.Evaluate for the current stage. The
+// test facts come from the evidence on the head.
 func (t *task) evalState() workflow.State {
-	st := workflow.State{Steps: map[string]workflow.StepState{}, Stage: t.stage(), Risk: t.req.Risk}
+	st := workflow.State{Steps: map[string]workflow.StepState{}, Stage: t.stage(), Risk: t.req.Risk, Complexity: t.complexity()}
 	for _, s := range t.view.Flow.Steps {
 		if s.Stage == string(st.Stage) {
 			st.Steps[s.ID] = workflow.StepState{Status: workflow.StepStatus(s.Status), Attempts: s.Runs}
 		}
 	}
-	if u := t.unit(); u != nil {
-		st.Complexity = t.req.Units[t.view.CurrentUnit].Complexity
-	}
 	st.ChangedFiles = t.changedFiles()
-	green := t.view.GreenCommit != "" && t.view.GreenCommit == t.view.LastCommit
-	failed := false
-	for id := range t.flow.tests {
-		if s := t.flowStep(id); s != nil && s.Stage == string(st.Stage) && s.Status == string(workflow.StepFailed) {
-			failed = true
-		}
-	}
+	green, failed := workflow.TestFacts(t.requirements(), t.view.Checks, t.unitKey(), t.head(), t.flow.hashes)
 	st.Facts = map[workflow.Predicate]bool{workflow.PredRequiredTestsGreen: green, workflow.PredRequiredTestsFailed: failed}
 	return st
 }
@@ -301,11 +339,12 @@ func (t *task) modelFor(step workflow.Step) string {
 
 // advance offers the next step of the flow, skipping the ones whose
 // condition is false, and moves on to the next unit, the final stage and the
-// final status when a stage is complete. Steps run one at a time, in
-// declaration order: they share the worktree of the task.
+// final status when a stage is complete and its evidence current. Steps run
+// one at a time, in declaration order: they share the worktree of the task.
 func (c *Circuit) advance(ctx context.Context, t *task) error {
 	for guard := 0; guard < 1000; guard++ {
 		stage := t.stage()
+		t.seed(c.clock())
 		ev := workflow.Evaluate(t.flow.def, t.evalState())
 		for _, id := range ev.Satisfied {
 			t.flowStep(id).Status = string(workflow.StepSkipped)
@@ -354,6 +393,11 @@ func (c *Circuit) advance(ctx context.Context, t *task) error {
 			t.failUnit()
 			return nil
 		}
+		// Every step is resolved: the stage only closes with current
+		// evidence of every check it requires on the head.
+		if t.blockOnPending() {
+			return nil
+		}
 		if stage == workflow.StageUnit {
 			t.unitDone()
 			continue
@@ -386,7 +430,8 @@ func (t *task) unitDone() {
 }
 
 // start runs a ready step. It reports false for a step that resolved at
-// once (an integrate step in a task without a repository to integrate).
+// once (an integrate step in a task without a repository to integrate), and
+// true when it runs or the task stopped on it.
 func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool, error) {
 	st := t.flowStep(step.ID)
 	setUnit := func(status string) {
@@ -413,6 +458,11 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 			st.Status = string(workflow.StepSkipped)
 			return false, nil
 		}
+		if t.blockOnPending() {
+			// Nothing is integrated without current evidence of every
+			// check the final stage requires.
+			return true, nil
+		}
 		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
 		t.view.Status = contracts.TaskIntegrating
 		return true, c.enqueueIntegrate(ctx, t, step)
@@ -424,8 +474,11 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 	return false, fmt.Errorf("circuit: step %s has unknown kind %q", step.ID, step.Kind)
 }
 
-// agentDone applies the delivery of an agent step.
-func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, runnerID string, out contracts.AgentOutput) error {
+// agentDone applies the delivery ex of an agent step. A review is recorded
+// as the evidence of its check on the commit it reviewed, before a commit of
+// the reviewer moves the code; a step whose result is rejected does not
+// advance.
+func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, ex *execution, runnerID string, out contracts.AgentOutput) error {
 	st := t.flowStep(step.ID)
 	t.view.OwnerRunner = runnerID
 	if out.SessionID != "" {
@@ -448,57 +501,91 @@ func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, ru
 		return nil
 	}
 	reviewer := step.Output == workflow.OutputFindings
-	if !reviewer || out.Commit != "" && out.Commit != t.view.LastCommit {
-		t.view.LastCommit = out.Commit
-		t.view.GreenCommit = "" // a new commit invalidates any earlier green
-		if !reviewer {
-			t.view.LastHandoff = out.Handoff
+	var blocking []contracts.Finding
+	if reviewer {
+		severities := workflow.DefaultFindingSeverities
+		if step.OnFindings != nil {
+			severities = step.OnFindings.SeveritiesOrDefault()
 		}
+		blocking = blockingFindings(out.Findings, severities)
+	}
+	check, producer := t.flow.checks[step.ID]
+	if producer {
+		if accepted, err := c.recordResult(ctx, t, step, ex, check, len(blocking) == 0, findingsText(blocking), ""); !accepted {
+			return err
+		}
+	}
+	head := t.head()
+	moved := out.Commit != "" && out.Commit != head
+	if u != nil && u.BaseCommit == "" && (moved || !reviewer) {
+		u.BaseCommit = out.UnitBase
+	}
+	if !reviewer {
+		t.view.LastHandoff = out.Handoff
 		if u != nil {
-			u.Commit = out.Commit
-			if !reviewer {
-				u.Handoff = out.Handoff
-			}
-			if u.BaseCommit == "" {
-				u.BaseCommit = out.UnitBase
-			}
+			u.Handoff, u.Commit = out.Handoff, out.Commit
 		}
 	}
-	if step.OnFindings != nil {
-		if blocking := blockingFindings(out.Findings, step.OnFindings.SeveritiesOrDefault()); len(blocking) > 0 {
-			text := findingsText(blocking)
-			return c.feedback(ctx, t, step, step.OnFindings.FeedbackTo, step.OnFindings.MaxAttempts, feedback{
-				testedCommit: t.view.LastCommit,
-				diagnostics:  fmt.Sprintf("Findings of the step %s that must be fixed:\n\n%s", step.ID, text),
-				findings:     text,
-			})
-		}
+	if moved {
+		t.codeChanged(step.ID, head, out.Commit, contracts.ReasonAgentCommit, c.clock())
 	}
-	st.Status = string(workflow.StepDone)
+	outOfPasses := moved && t.countPass(step, head, out.Commit)
+	switch {
+	case len(blocking) > 0 && step.OnFindings != nil && !outOfPasses:
+		text := findingsText(blocking)
+		return c.feedback(ctx, t, step, step.OnFindings.FeedbackTo, step.OnFindings.MaxAttempts, feedback{
+			testedCommit: t.view.LastCommit,
+			diagnostics:  fmt.Sprintf("Findings of the step %s that must be fixed:\n\n%s", step.ID, text),
+			findings:     text,
+		})
+	case len(blocking) > 0 && producer && step.OnFindings == nil:
+		// A failed review without feedback: Evaluate decides, a retry or
+		// a block.
+		st.Status = string(workflow.StepFailed)
+	default:
+		t.stepDone(step)
+	}
+	if outOfPasses {
+		return nil
+	}
 	return c.advance(ctx, t)
 }
 
-// toolDone applies the result of a tool step.
-func (c *Circuit) toolDone(ctx context.Context, t *task, step workflow.Step, out contracts.ToolOutput) error {
+// toolDone applies the result ex of a tool step: the evidence of the check
+// it produces, if any, and the commit of a tool that modifies the tree. A
+// step whose result is rejected does not advance.
+func (c *Circuit) toolDone(ctx context.Context, t *task, step workflow.Step, ex *execution, out contracts.ToolOutput) error {
 	st := t.flowStep(step.ID)
-	if out.Commit != "" && out.Commit != out.TargetCommit {
-		// A tool that modifies the tree (formatter, autofix) committed.
-		t.view.LastCommit = out.Commit
-		t.view.GreenCommit = ""
-		if u := t.unit(); u != nil {
-			u.Commit = out.Commit
+	head := t.head()
+	passed := out.Outcome == contracts.OutcomeTestsPassed
+	if check, ok := t.flow.checks[step.ID]; ok {
+		diag := ""
+		if !passed {
+			diag = diagnostics(&out)
 		}
+		if accepted, err := c.recordResult(ctx, t, step, ex, check, passed, diag, out.TargetCommit); !accepted {
+			return err
+		}
+	} else if t.req.Spec != "" && out.TargetCommit != head {
+		return c.reject(ctx, t, step, ex, out.TargetCommit)
+	}
+	// A tool that modifies the tree (formatter, autofix) committed.
+	moved := out.Commit != "" && out.Commit != out.TargetCommit
+	if moved {
+		t.codeChanged(step.ID, head, out.Commit, contracts.ReasonToolCommit, c.clock())
+	}
+	if passed {
+		t.stepDone(step)
+	} else {
+		st.Status = string(workflow.StepFailed)
+	}
+	if moved && t.countPass(step, head, out.Commit) {
+		return nil
 	}
 	switch out.Outcome {
 	case contracts.OutcomeTestsPassed:
-		st.Status = string(workflow.StepDone)
-		if t.flow.tests[step.ID] && t.view.LastCommit == out.TargetCommit || t.req.Spec == "" {
-			t.view.GreenCommit = out.TargetCommit
-			t.view.BlockedReason = ""
-		}
 		return c.advance(ctx, t)
 	case contracts.OutcomeTestsFailed:
-		st.Status = string(workflow.StepFailed)
 		if step.OnFail != nil {
 			return c.feedback(ctx, t, step, step.OnFail.FeedbackTo, step.OnFail.MaxAttempts, feedback{testedCommit: t.view.LastCommit, diagnostics: diagnostics(&out)})
 		}
@@ -506,7 +593,6 @@ func (c *Circuit) toolDone(ctx context.Context, t *task, step workflow.Step, out
 		// the flow back, or a block.
 		return c.advance(ctx, t)
 	default:
-		st.Status = string(workflow.StepFailed)
 		if step.Optional {
 			return c.advance(ctx, t)
 		}

@@ -14,11 +14,17 @@ import (
 )
 
 const replanFlow = `{
-  "schema_version": 2,
+  "schema_version": 3,
+  "policy": "development",
+  "checks": {
+    "unit-tests": {"type": "unit", "scope": "unit", "required": true},
+    "review": {"type": "review", "scope": "unit", "required": true}
+  },
   "unit": [
     {"id": "implement", "kind": "agent", "prompt": "implementer@1", "session": "unit"},
-    {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["implement"],
-     "on_fail": {"feedback_to": "implement", "max_attempts": 2}}
+    {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["implement"], "check": "unit-tests",
+     "on_fail": {"feedback_to": "implement", "max_attempts": 2}},
+    {"id": "review", "kind": "agent", "prompt": "adversary@1", "output": "findings", "after": ["unit_tests"], "check": "review"}
   ],
   "final": [{"id": "integrate", "kind": "integrate"}],
   "tools": {"unit-tests": {"command": "go test -json ./...", "evaluator": "go-test-json"}}
@@ -28,6 +34,11 @@ func replanTask() contracts.CreateTaskRequest {
 	req := flowTask(replanFlow)
 	req.Units = append(req.Units, contracts.TaskUnit{ID: "docs", Title: "Document it", Spec: "scope docs"})
 	return req
+}
+
+// reviewed approves the commit under review without findings.
+func reviewed(commit string) func(contracts.RunnerAction) any {
+	return func(a contracts.RunnerAction) any { return delivered(commit, a.Agent.SessionID) }
 }
 
 // redesignAtUnit2 runs unit 1 to green (commit c1 on base0) and has unit 2
@@ -43,6 +54,7 @@ func redesignAtUnit2(t *testing.T, c *circuit.Circuit, q *work.Queue) contracts.
 		return out
 	})
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("c1") })
+	step(t, c, q, "review", reviewed("c1"))
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return redesigns("c2wip", a.Agent.SessionID) })
 	got, err := c.Get(ctx, task.ID)
 	require.NoError(t, err)
@@ -127,11 +139,13 @@ func TestRedesignContinueKeepsTheCompletedUnits(t *testing.T) {
 	complete(t, c, q, lease, delivered("c2", action.Agent.SessionID))
 
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("c2") })
+	step(t, c, q, "review", reviewed("c2"))
 	action = step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c3", a.Agent.SessionID) })
 	assert.Equal(t, "cli", action.Agent.Unit.ID)
 	assert.Equal(t, "c2", action.Agent.UnitBase)
 	assert.Empty(t, action.Agent.ResetTo, "only the first replanned unit goes back")
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("c3") })
+	step(t, c, q, "review", reviewed("c3"))
 	step(t, c, q, "integrate", func(contracts.RunnerAction) any {
 		return contracts.IntegrateOutput{Outcome: "integrated", Mode: "fast-forward", Branch: "main", Commit: "c3"}
 	})

@@ -61,6 +61,9 @@ type execution struct {
 	feedbackFrom string
 	promptRef    string
 	promptSha256 string
+	// checkAttempt numbers the run of the check the step produces, if any:
+	// only the result of the latest run becomes its evidence.
+	checkAttempt int
 	output       json.RawMessage
 	outcome      string
 	errorKind    string
@@ -127,7 +130,7 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		}
 		maxCorrections = *req.MaxCorrections
 	}
-	flow, err := newFlowRun(req, maxCorrections)
+	flow, err := newFlowRun(req, maxCorrections, false)
 	if err != nil {
 		return contracts.TaskView{}, err
 	}
@@ -156,6 +159,8 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		MaxCorrections: maxCorrections,
 		Units:          unitViews(req.Units),
 		Flow:           flow.progress(req.Flow),
+		ChecksVersion:  contracts.ChecksVersion,
+		Policy:         flow.def.PolicyOf(),
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}}
@@ -246,7 +251,7 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 			return err
 		}
 		ex.outcome = out.Outcome
-		return c.agentDone(ctx, t, step, item.RunnerID, out)
+		return c.agentDone(ctx, t, step, ex, item.RunnerID, out)
 
 	case "tool":
 		var out contracts.ToolOutput
@@ -254,11 +259,7 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 			return err
 		}
 		ex.outcome = out.Outcome
-		if t.req.Spec != "" && out.TargetCommit != t.view.LastCommit {
-			ex.message = "stale: tested commit is not the latest delivery"
-			return nil
-		}
-		return c.toolDone(ctx, t, step, out)
+		return c.toolDone(ctx, t, step, ex, out)
 
 	case contracts.KindIntegrate:
 		var out contracts.IntegrateOutput
@@ -267,7 +268,7 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		}
 		ex.outcome = out.Outcome
 		t.view.Integration = &out
-		t.flowStep(step.ID).Status = string(workflow.StepDone)
+		t.stepDone(step)
 		return c.advance(ctx, t)
 	}
 	return nil
@@ -399,23 +400,23 @@ func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step) 
 	return c.enqueue(ctx, t, step.ID, "tool", input, t.view.OwnerRunner, toolSchema, contracts.RunnerAction{Tool: &tool}, execution{})
 }
 
-// enqueueIntegrate queues the integration of the delivered (or green)
-// commit into the base branch.
+// enqueueIntegrate queues the integration of the delivered commit into the
+// base branch. The final stage starts once every unit closed with current
+// evidence, and integrate only runs with that of the final checks (see
+// start): the delivery is the verified commit.
 func (c *Circuit) enqueueIntegrate(ctx context.Context, t *task, step workflow.Step) error {
-	commit := t.view.GreenCommit
-	if commit == "" {
-		commit = t.view.LastCommit
-	}
+	commit := t.view.LastCommit
 	t.view.Integration = nil
 	spec := &contracts.IntegrateSpec{TargetBranch: t.view.BaseRef, Commit: commit, Units: len(t.view.Units)}
 	// The branch and its worktree live on the runner that delivered.
 	return c.enqueue(ctx, t, step.ID, contracts.KindIntegrate, commit, t.view.OwnerRunner, integrateSchema, contracts.RunnerAction{Integrate: spec}, execution{})
 }
 
-// finalStatus is TESTS_GREEN for a task with a green commit, DELIVERED
-// otherwise.
+// finalStatus is TESTS_GREEN for a task whose policy has tests and whose
+// evidence is current on its delivery, DELIVERED otherwise: a deliberately
+// untested flow, or a legacy one without tests.
 func finalStatus(t *task) string {
-	if t.view.GreenCommit != "" {
+	if t.greenCommit() != "" {
 		return contracts.TaskTestsGreen
 	}
 	return contracts.TaskDelivered
@@ -472,12 +473,21 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	if err != nil {
 		return err
 	}
+	// The target of an agent is the commit it corrects, or the one it
+	// reviews for a check; a new implementation has none.
+	check, producer := t.flow.checks[step]
 	target := input
-	if kind == "agent" && extra.feedbackFrom == "" {
+	if kind == "agent" && extra.feedbackFrom == "" && !producer {
 		target = ""
 	}
 	ex := extra
 	ex.itemID, ex.stepID, ex.unit, ex.kind, ex.round, ex.targetCommit, ex.createdAt = itemID, step, unit, kind, round, target, c.clock()
+	if producer {
+		// Only the result of this run becomes the evidence of the check.
+		ex.checkAttempt = t.flowStep(step).Runs
+		t.setLedger(workflow.Start(t.ledger(), check, unit, workflow.Run{WorkItemID: itemID, Attempt: ex.checkAttempt, Commit: target},
+			t.flow.hashes[check.ID], ex.createdAt))
+	}
 	t.executions = append(t.executions, &ex)
 	c.byItem[itemID] = t.view.ID
 	return nil
@@ -534,6 +544,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 		view.Pause = &p
 	}
 	view.PauseHistory = slices.Clone(t.view.PauseHistory)
+	view.Checks, view.CheckAttempts, view.Events = slices.Clone(t.view.Checks), slices.Clone(t.view.CheckAttempts), slices.Clone(t.view.Events)
 	if t.view.Flow != nil {
 		f := *t.view.Flow
 		f.Steps = slices.Clone(f.Steps)

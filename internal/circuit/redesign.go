@@ -31,9 +31,41 @@ func (t *task) completedUnits() int {
 	return min(max(t.view.CurrentUnit, 0), len(t.view.Units))
 }
 
-// replanBase is the last green commit before the first unit that is not
-// kept: the commit of the last completed unit, or where the first unit
-// started.
+// keptUnits is the number of leading units a continued redesign keeps: the
+// completed ones, up to the last whose evidence is current on its commit.
+// That is every completed one, as a unit only closes with it, unless the
+// configuration of its checks changed since.
+func (t *task) keptUnits() int {
+	kept := t.completedUnits()
+	for kept > 0 && !t.unitVerified(kept-1) {
+		kept--
+	}
+	return kept
+}
+
+// unitVerified reports whether every check unit i requires is current on
+// its commit. A check never launched in the unit had its step skipped by
+// its condition; a unit closed before the evidence existed has none and
+// counts as verified, as it closed green.
+func (t *task) unitVerified(i int) bool {
+	u := t.view.Units[i]
+	if t.flow == nil || !slices.ContainsFunc(t.view.Checks, func(e contracts.CheckEvidence) bool {
+		return e.Scope == workflow.ScopeUnit && e.Unit == u.ID
+	}) {
+		return true
+	}
+	for _, r := range workflow.Requirements(t.flow.def, workflow.ScopeUnit, t.req.Risk, t.req.Units[i].Complexity) {
+		e, ok := workflow.FindEvidence(t.view.Checks, r.ID, r.Scope, u.ID)
+		if ok && e.Status != contracts.CheckPending && !workflow.Current(e, u.Commit, t.flow.hashes[r.ID]) {
+			return false
+		}
+	}
+	return true
+}
+
+// replanBase is the commit the units after the first kept ones start from:
+// the commit of the last kept unit, the last one with current evidence, or
+// where the first unit started.
 func (t *task) replanBase(kept int) string {
 	if kept > 0 {
 		return t.view.Units[kept-1].Commit
@@ -49,7 +81,7 @@ func (t *task) checkContinue() error {
 	if len(t.view.Units) == 0 {
 		return fmt.Errorf("%w: the task has no units of development to keep: choose %q", ErrInvalid, contracts.DecisionRestart)
 	}
-	if t.replanBase(t.completedUnits()) == "" {
+	if t.replanBase(t.keptUnits()) == "" {
 		return fmt.Errorf("%w: the commit the remaining units would start from is unknown: choose %q", ErrInvalid, contracts.DecisionRestart)
 	}
 	return nil
@@ -98,11 +130,12 @@ func (c *Circuit) awaitingPlanResponse(ctx context.Context, t *task, resp contra
 
 // Replan continues a task waiting for its new plan (redesign accepted with
 // continue) with the approved plan spec and its units: the completed units
-// and their commits are kept, and the rest are replaced, from the unit that
-// requested the redesign on, by the units of the plan that are not
-// completed ones (matched by id). The first of them starts in a new session
-// on the last green commit, to which the worktree goes back. A plan without
-// units continues with one unit for the rest of the plan.
+// with current evidence and their commits are kept, and the rest are
+// replaced, from the unit that requested the redesign on, by the units of
+// the plan that are not completed ones (matched by id). The first of them
+// starts in a new session on the commit of the last kept unit, to which the
+// worktree goes back. A plan without units continues with one unit for the
+// rest of the plan.
 func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts.TaskUnit) (contracts.TaskView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -119,7 +152,7 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts
 	if err := t.checkContinue(); err != nil {
 		return contracts.TaskView{}, err
 	}
-	kept := t.completedUnits()
+	kept := t.keptUnits()
 	base := t.replanBase(kept)
 	from := ""
 	if kept < len(t.view.Units) {
@@ -129,6 +162,13 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts
 
 	now := c.clock()
 	t.view.UpdatedAt = now
+	// The evidence of the units replaced and of the final stage was produced
+	// on code the task goes back from.
+	l := t.ledger()
+	for _, u := range t.view.Units[kept:] {
+		l = workflow.Invalidate(l, workflow.ScopeUnit, u.ID, u.Commit, base, contracts.ReasonReplan, now)
+	}
+	t.setLedger(workflow.Invalidate(l, workflow.ScopeFinal, "", t.view.LastCommit, base, contracts.ReasonReplan, now))
 	t.req.Spec = spec
 	t.req.Units = append(slices.Clone(t.req.Units[:kept]), rest...)
 	views := unitViews(t.req.Units)
@@ -139,9 +179,6 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts
 	})
 	t.view.CurrentUnit, t.view.Round = kept, 0
 	t.view.LastCommit = base
-	if t.view.GreenCommit != base {
-		t.view.GreenCommit = ""
-	}
 	t.view.LastHandoff = nil
 	if kept > 0 {
 		t.view.LastHandoff = t.view.Units[kept-1].Handoff
