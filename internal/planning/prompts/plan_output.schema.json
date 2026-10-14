@@ -48,6 +48,7 @@
     },
     "proposed_title": {"type": "string", "description": "Short, clear title for the idea, in its language, at most 60 characters; empty string when the current title is already good."},
     "proposed_branch": {"type": "string", "description": "Branch slug: lowercase ascii words joined by underscores, at most 40 characters, without prefix or date."},
+    "proposed_risk": {"type": "string", "enum": ["", "low", "medium", "high"], "description": "Optional. Risk of the change as a whole: low, medium or high; empty when you cannot tell. Flows may require stricter checks for higher risk."},
     "units": {
       "type": "array",
       "description": "Ordered units of development that split the plan, as many as the work needs (no maximum). Each one leaves the tree building and the tests green and is delivered as one commit.",

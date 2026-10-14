@@ -133,7 +133,7 @@ func (q *Queries) GetPrimaryRepository(ctx context.Context, arg GetPrimaryReposi
 }
 
 const getSpace = `-- name: GetSpace :one
-SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id FROM space WHERE id = $1
+SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id, default_risk FROM space WHERE id = $1
 `
 
 func (q *Queries) GetSpace(ctx context.Context, id string) (Space, error) {
@@ -152,12 +152,13 @@ func (q *Queries) GetSpace(ctx context.Context, id string) (Space, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DefaultFlowID,
+		&i.DefaultRisk,
 	)
 	return i, err
 }
 
 const getSpaceForUpdate = `-- name: GetSpaceForUpdate :one
-SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id FROM space WHERE id = $1 FOR UPDATE
+SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id, default_risk FROM space WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetSpaceForUpdate(ctx context.Context, id string) (Space, error) {
@@ -176,6 +177,7 @@ func (q *Queries) GetSpaceForUpdate(ctx context.Context, id string) (Space, erro
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DefaultFlowID,
+		&i.DefaultRisk,
 	)
 	return i, err
 }
@@ -324,7 +326,7 @@ func (q *Queries) InsertTag(ctx context.Context, arg InsertTagParams) error {
 }
 
 const listSpaceChildren = `-- name: ListSpaceChildren :many
-SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id FROM space WHERE parent_id IS NOT DISTINCT FROM $1::uuid ORDER BY lower(name)
+SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id, default_risk FROM space WHERE parent_id IS NOT DISTINCT FROM $1::uuid ORDER BY lower(name)
 `
 
 func (q *Queries) ListSpaceChildren(ctx context.Context, parentID *string) ([]Space, error) {
@@ -349,6 +351,7 @@ func (q *Queries) ListSpaceChildren(ctx context.Context, parentID *string) ([]Sp
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.DefaultFlowID,
+			&i.DefaultRisk,
 		); err != nil {
 			return nil, err
 		}
@@ -435,6 +438,41 @@ SELECT pg_advisory_xact_lock(hashtext('forgearrai.space_tree'))
 // tree the other is changing.
 func (q *Queries) LockSpaceTree(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, lockSpaceTree)
+	return err
+}
+
+const resolveSpaceRisk = `-- name: ResolveSpaceRisk :one
+WITH RECURSIVE anc (id, parent_id, default_risk, depth) AS (
+    SELECT s.id, s.parent_id, s.default_risk, 0 FROM space s WHERE s.id = $1
+    UNION ALL
+    SELECT p.id, p.parent_id, p.default_risk, a.depth + 1 FROM space p JOIN anc a ON p.id = a.parent_id
+) CYCLE id SET is_cycle USING path
+SELECT default_risk::text AS default_risk FROM anc
+WHERE default_risk IS NOT NULL AND NOT is_cycle
+ORDER BY depth LIMIT 1
+`
+
+// ResolveSpaceRisk returns the default risk of the closest notebook, from the
+// space up through its ancestors, that sets one; no row when none does.
+func (q *Queries) ResolveSpaceRisk(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, resolveSpaceRisk, id)
+	var default_risk string
+	err := row.Scan(&default_risk)
+	return default_risk, err
+}
+
+const setSpaceDefaultRisk = `-- name: SetSpaceDefaultRisk :exec
+UPDATE space SET default_risk = $1::text, updated_at = $2 WHERE id = $3
+`
+
+type SetSpaceDefaultRiskParams struct {
+	DefaultRisk *string
+	UpdatedAt   time.Time
+	ID          string
+}
+
+func (q *Queries) SetSpaceDefaultRisk(ctx context.Context, arg SetSpaceDefaultRiskParams) error {
+	_, err := q.db.Exec(ctx, setSpaceDefaultRisk, arg.DefaultRisk, arg.UpdatedAt, arg.ID)
 	return err
 }
 

@@ -117,6 +117,10 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model
 	if err != nil {
 		return contracts.TaskView{}, err
 	}
+	risk, err := s.resolveRisk(ctx, q, idea, plan.ProposedRisk, flow)
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
 	models = flowModels(flow, units, model, models)
 	for _, m := range models {
 		if err := s.checkRunnable(ctx, q, contracts.CapabilityImplement, m); err != nil {
@@ -160,6 +164,7 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model
 		Branch:       branch,
 		Units:        units,
 		Flow:         flow,
+		Risk:         risk,
 	})
 	if errors.Is(err, circuit.ErrInvalid) {
 		return contracts.TaskView{}, invalidf("%v", err)
@@ -278,4 +283,32 @@ func flowModels(flow *contracts.FlowRef, units []contracts.TaskUnit, model strin
 		}
 	}
 	return models
+}
+
+// resolveRisk gives the risk fixed in the task: the one proposed in the
+// approved plan or, without it, the default of the closest notebook that sets
+// one. It is empty when neither does; a flow that depends on the risk
+// (a "risk:" in a "when" or a "required_when") cannot then run, and the
+// creation is refused with the reason.
+func (s *Service) resolveRisk(ctx context.Context, q *db.Queries, idea db.Idea, proposed string, flow *contracts.FlowRef) (string, error) {
+	risk := proposed
+	if risk == "" {
+		r, err := q.ResolveSpaceRisk(ctx, idea.SpaceID)
+		switch {
+		case store.IsNoRows(err):
+		case err != nil:
+			return "", err
+		default:
+			risk = r
+		}
+	}
+	if risk != "" && !slices.Contains(contracts.RiskLevels, risk) {
+		return "", invalidf("the risk %q is not one of %v", risk, contracts.RiskLevels)
+	}
+	if risk == "" && flow != nil {
+		if def, err := workflow.Parse(flow.Definition); err == nil && def.UsesRisk() {
+			return "", invalidf("the flow %s@%d depends on the risk of the task and none is set: set a default risk on the notebook or approve a plan that proposes one", flow.Name, flow.Version)
+		}
+	}
+	return risk, nil
 }

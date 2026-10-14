@@ -101,7 +101,8 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 		IdeaID: idea.ID, Version: r.Round, RunID: r.ID, Status: out.Result.Status, Summary: out.Result.Summary,
 		PlanMd: out.Result.PlanMarkdown, Assumptions: assumptions,
 		ProposedTitle: strings.TrimSpace(out.Result.ProposedTitle), ProposedBranch: gitname.Slug(out.Result.ProposedBranch),
-		Units: unitsJSON, SplitSuggestions: splitsJSON, CreatedAt: now,
+		ProposedRisk: out.Result.ProposedRisk,
+		Units:        unitsJSON, SplitSuggestions: splitsJSON, CreatedAt: now,
 	}); err != nil {
 		return err
 	}

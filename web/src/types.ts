@@ -92,6 +92,7 @@ export interface PlanVersion {
   assumptions: string[]
   proposed_title: string
   proposed_branch: string // slug, without the forge/ prefix
+  proposed_risk?: string
   // Units of development (one commit each) and parts proposed as separate ideas.
   units?: PlanUnit[] | null
   split_suggestions?: SplitSuggestion[] | null

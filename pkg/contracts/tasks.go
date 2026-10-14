@@ -150,14 +150,16 @@ type TaskHumanResponse struct {
 }
 
 type TaskView struct {
-	ID             string          `json:"id"`
-	IdeaID         string          `json:"idea_id,omitempty"`
-	Model          string          `json:"model,omitempty"`
-	Status         string          `json:"status"`
-	BlockedReason  string          `json:"blocked_reason,omitempty"`
-	RepoPath       string          `json:"repo_path"`
-	RepoURL        string          `json:"repo_url,omitempty"`
-	Branch         string          `json:"branch"`
+	ID            string `json:"id"`
+	IdeaID        string `json:"idea_id,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Status        string `json:"status"`
+	BlockedReason string `json:"blocked_reason,omitempty"`
+	RepoPath      string `json:"repo_path"`
+	RepoURL       string `json:"repo_url,omitempty"`
+	Branch        string `json:"branch"`
+	// Risk is the risk fixed when the task was created; empty is unknown.
+	Risk           string          `json:"risk,omitempty"`
 	BaseRef        string          `json:"base_ref"`
 	Round          int             `json:"round"`
 	MaxCorrections int             `json:"max_corrections"`

@@ -17,6 +17,21 @@ UPDATE space SET type = @type, name = @name, slug = @slug, description = @descri
     color = @color, icon = @icon, updated_at = @updated_at
 WHERE id = @id;
 
+-- name: SetSpaceDefaultRisk :exec
+UPDATE space SET default_risk = sqlc.narg(default_risk)::text, updated_at = @updated_at WHERE id = @id;
+
+-- ResolveSpaceRisk returns the default risk of the closest notebook, from the
+-- space up through its ancestors, that sets one; no row when none does.
+-- name: ResolveSpaceRisk :one
+WITH RECURSIVE anc (id, parent_id, default_risk, depth) AS (
+    SELECT s.id, s.parent_id, s.default_risk, 0 FROM space s WHERE s.id = @id
+    UNION ALL
+    SELECT p.id, p.parent_id, p.default_risk, a.depth + 1 FROM space p JOIN anc a ON p.id = a.parent_id
+) CYCLE id SET is_cycle USING path
+SELECT default_risk::text AS default_risk FROM anc
+WHERE default_risk IS NOT NULL AND NOT is_cycle
+ORDER BY depth LIMIT 1;
+
 -- name: SetSpaceParent :exec
 UPDATE space SET parent_id = @parent_id, updated_at = @updated_at WHERE id = @id;
 

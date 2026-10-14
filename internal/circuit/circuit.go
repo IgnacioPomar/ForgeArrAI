@@ -120,6 +120,9 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 	if req.Evaluator != contracts.EvaluatorExitCode && req.Evaluator != contracts.EvaluatorGoTestJSON {
 		return contracts.TaskView{}, fmt.Errorf("%w: unknown evaluator %q", ErrInvalid, req.Evaluator)
 	}
+	if req.Risk != "" && !slices.Contains(workflow.RiskLevels, req.Risk) {
+		return contracts.TaskView{}, fmt.Errorf("%w: unknown risk %q (want one of %v)", ErrInvalid, req.Risk, workflow.RiskLevels)
+	}
 	if req.BaseRef == "" {
 		req.BaseRef = "HEAD"
 	}
@@ -165,6 +168,7 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		MaxCorrections: maxCorrections,
 		Units:          unitViews(req.Units),
 		Flow:           flow.progress(req.Flow),
+		Risk:           req.Risk,
 		ChecksVersion:  contracts.ChecksVersion,
 		Policy:         flow.def.PolicyOf(),
 		CreatedAt:      now,

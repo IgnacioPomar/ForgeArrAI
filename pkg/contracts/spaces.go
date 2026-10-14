@@ -36,9 +36,12 @@ type SpaceView struct {
 	Tags        []TagView `json:"tags"`
 	ChildCount  int       `json:"child_count"`
 	// HasPrimarySource tells whether the space can run tasks that need code.
-	HasPrimarySource bool      `json:"has_primary_source"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	HasPrimarySource bool `json:"has_primary_source"`
+	// DefaultRisk is the risk the notebook sets for its tasks (low|medium|high),
+	// empty when it sets none; children inherit the closest one.
+	DefaultRisk string    `json:"default_risk,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 	// Depth is relative to the root of the listing (tree and descendant
 	// listings only).
 	Depth int `json:"depth,omitempty"`
@@ -86,6 +89,8 @@ type UpdateSpaceRequest struct {
 	Status      *string `json:"status,omitempty"`
 	Color       *string `json:"color,omitempty"`
 	Icon        *string `json:"icon,omitempty"`
+	// DefaultRisk sets the default risk; an empty string clears it.
+	DefaultRisk *string `json:"default_risk,omitempty"`
 }
 
 // MoveSpaceRequest moves a space under ParentID, or to the root when null.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -113,12 +114,19 @@ type PlanResult struct {
 	// planners that predate them.
 	ProposedTitle  string `json:"proposed_title,omitempty"`
 	ProposedBranch string `json:"proposed_branch,omitempty"`
+	// ProposedRisk (low|medium|high) is the risk of the change as the planner
+	// sees it; it is fixed in the task when the plan is approved.
+	ProposedRisk string `json:"proposed_risk,omitempty"`
 	// Units split the plan into ordered units of development, one commit
 	// each; SplitSuggestions are unrelated parts that should be ideas of
 	// their own. Both are empty in results of planners that predate them.
 	Units            []PlanUnit        `json:"units,omitempty"`
 	SplitSuggestions []SplitSuggestion `json:"split_suggestions,omitempty"`
 }
+
+// RiskLevels of a task, as accepted for a proposed or a default risk. They
+// are the levels of the "risk:" conditions of the flows.
+var RiskLevels = []string{"low", "medium", "high"}
 
 // Complexity levels of a unit of development.
 var UnitComplexities = []string{"low", "medium", "high"}
@@ -170,6 +178,9 @@ func (r PlanResult) Validate() error {
 	}
 	if r.Status == PlanNeedsAnswers && len(r.Questions) == 0 {
 		return invalid("needs_answers without questions")
+	}
+	if r.ProposedRisk != "" && !slices.Contains(RiskLevels, r.ProposedRisk) {
+		return invalid("proposed_risk %q is not one of %v", r.ProposedRisk, RiskLevels)
 	}
 	seen := map[string]bool{}
 	for i, q := range r.Questions {

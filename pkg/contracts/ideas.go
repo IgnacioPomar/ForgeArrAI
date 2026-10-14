@@ -185,6 +185,7 @@ type PlanVersionView struct {
 	Assumptions    []string `json:"assumptions"`
 	ProposedTitle  string   `json:"proposed_title"`
 	ProposedBranch string   `json:"proposed_branch"` // slug, without the forge/ prefix
+	ProposedRisk   string   `json:"proposed_risk,omitempty"`
 	// Units of development of the plan and parts proposed as separate ideas.
 	Units            []PlanUnit        `json:"units"`
 	SplitSuggestions []SplitSuggestion `json:"split_suggestions"`

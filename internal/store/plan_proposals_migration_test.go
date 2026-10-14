@@ -34,7 +34,7 @@ func TestPlanProposalsMigration(t *testing.T) {
 	require.NoError(t, err)
 	columns := func() map[string]string {
 		rows, err := pool.Query(ctx, `SELECT column_name, column_default FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = 'plan_versions' AND column_name LIKE 'proposed_%' AND is_nullable = 'NO'`)
+			WHERE table_schema = current_schema() AND table_name = 'plan_versions' AND column_name IN ('proposed_title', 'proposed_branch') AND is_nullable = 'NO'`)
 		require.NoError(t, err)
 		defer rows.Close()
 		got := map[string]string{}

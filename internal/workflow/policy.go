@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // Delivery profiles (schema v3). The set is closed and versioned in code: a
@@ -208,4 +209,27 @@ func (d Definition) HasTests() bool {
 	return slices.ContainsFunc(d.CheckViews(), func(v CheckView) bool {
 		return v.Required && v.Type != CheckReview
 	})
+}
+
+// UsesRisk tells whether the definition depends on the risk of the task: a
+// step "when" or a check "required_when" of the form risk:<level>. Without a
+// resolved risk such a flow cannot be evaluated.
+func (d Definition) UsesRisk() bool {
+	isRisk := func(p Predicate) bool {
+		name, _, _ := strings.Cut(string(p), ":")
+		return name == predRisk
+	}
+	for _, g := range d.stages() {
+		for _, s := range g.steps {
+			if isRisk(s.When) {
+				return true
+			}
+		}
+	}
+	for _, c := range d.Checks {
+		if isRisk(c.RequiredWhen) {
+			return true
+		}
+	}
+	return false
 }

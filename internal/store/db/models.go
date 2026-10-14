@@ -277,6 +277,7 @@ type PlanVersion struct {
 	ProposedBranch   string
 	Units            json.RawMessage
 	SplitSuggestions json.RawMessage
+	ProposedRisk     string
 }
 
 type PromptBlob struct {
@@ -426,6 +427,7 @@ type Space struct {
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	DefaultFlowID *string
+	DefaultRisk   *string
 }
 
 type SpaceRepository struct {

@@ -260,6 +260,15 @@ func (s *Service) Update(ctx context.Context, id string, req contracts.UpdateSpa
 		if req.Icon != nil {
 			p.Icon = optional(*req.Icon)
 		}
+		if req.DefaultRisk != nil {
+			risk := strings.TrimSpace(*req.DefaultRisk)
+			if risk != "" && !slices.Contains(contracts.RiskLevels, risk) {
+				return invalidf("unknown risk %q (want one of %v)", risk, contracts.RiskLevels)
+			}
+			if err := q.SetSpaceDefaultRisk(ctx, db.SetSpaceDefaultRiskParams{ID: id, DefaultRisk: optional(risk), UpdatedAt: p.UpdatedAt}); err != nil {
+				return err
+			}
+		}
 		return uniqueViolation(q.UpdateSpace(ctx, p))
 	})
 	if err != nil {
@@ -532,7 +541,8 @@ func (s *Service) views(ctx context.Context, q *db.Queries, spaces []db.Space) (
 			ID: sp.ID, ParentID: sp.ParentID, Type: string(sp.Type), Name: sp.Name, Slug: sp.Slug,
 			Description: deref(sp.Description), Status: string(sp.Status), Color: deref(sp.Color), Icon: deref(sp.Icon),
 			Tags: t, ChildCount: children[sp.ID], HasPrimarySource: slices.Contains(withSource, sp.ID),
-			CreatedAt: sp.CreatedAt, UpdatedAt: sp.UpdatedAt,
+			DefaultRisk: deref(sp.DefaultRisk),
+			CreatedAt:   sp.CreatedAt, UpdatedAt: sp.UpdatedAt,
 		}
 	}
 	return views, nil
