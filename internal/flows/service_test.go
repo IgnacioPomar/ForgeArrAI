@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,11 +20,17 @@ import (
 
 const seedFlowID = "01900000-0000-7000-8000-0000000000f1"
 
+// flowJSON is a v3 development flow. The review reuses the prompt of the
+// implementer: only its key matters to the service.
 func flowJSON(prompt string) json.RawMessage {
-	return json.RawMessage(`{"schema_version":2,
+	return json.RawMessage(`{"schema_version":3,"policy":"development",
+	 "checks":{"unit-tests":{"type":"unit","scope":"unit","required":true},
+	           "review":{"type":"review","scope":"unit","required":true}},
 	 "unit":[{"id":"implement","kind":"agent","prompt":"` + prompt + `","session":"unit"},
-	         {"id":"unit_tests","kind":"tool","tool":"unit-tests","after":["implement"],
-	          "on_fail":{"feedback_to":"implement","max_attempts":2}}],
+	         {"id":"unit_tests","kind":"tool","tool":"unit-tests","after":["implement"],"check":"unit-tests",
+	          "on_fail":{"feedback_to":"implement","max_attempts":2}},
+	         {"id":"review","kind":"agent","prompt":"` + prompt + `","output":"findings","after":["unit_tests"],"check":"review",
+	          "on_findings":{"feedback_to":"implement","max_attempts":2}}],
 	 "final":[{"id":"integrate","kind":"integrate"}],
 	 "tools":{"unit-tests":{"command":"go test -json ./...","evaluator":"go-test-json"}}}`)
 }
@@ -75,6 +82,7 @@ func TestFlowDraftPublishAndImmutability(t *testing.T) {
 	assert.Equal(t, 1, v.Version)
 	assert.Equal(t, contracts.VersionPublished, v.Status)
 	assert.True(t, v.HasTests)
+	assert.Equal(t, "development", v.Policy)
 
 	_, err = e.svc.PublishFlow(ctx, d.ID)
 	assert.ErrorIs(t, err, flows.ErrConflict, "nothing left to publish")
@@ -90,6 +98,54 @@ func TestFlowDraftPublishAndImmutability(t *testing.T) {
 	dup, err := e.svc.DuplicateFlowVersion(ctx, d.ID, 1)
 	require.NoError(t, err)
 	assert.Equal(t, 2, dup.Version)
+}
+
+// flowV2JSON is the v2 equivalent of flowJSON: tasks that pinned one keep
+// running, but it is never published again.
+const flowV2JSON = `{"schema_version":2,
+ "unit":[{"id":"implement","kind":"agent","prompt":"implementer@1","session":"unit"},
+         {"id":"unit_tests","kind":"tool","tool":"unit-tests","after":["implement"],
+          "on_fail":{"feedback_to":"implement","max_attempts":2}}],
+ "final":[{"id":"integrate","kind":"integrate"}],
+ "tools":{"unit-tests":{"command":"go test -json ./...","evaluator":"go-test-json"}}}`
+
+func TestPublishingNeedsSchemaV3(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+
+	d, err := e.svc.CreateFlow(ctx, contracts.CreateFlowRequest{Name: "Antiguo", Definition: json.RawMessage(flowV2JSON)})
+	require.NoError(t, err, "a v2 draft is saved as it comes")
+	_, err = e.svc.PublishFlow(ctx, d.ID)
+	var invalid *flows.InvalidFlowError
+	require.ErrorAs(t, err, &invalid)
+	require.Len(t, invalid.Issues, 1)
+	assert.Equal(t, "schema_not_publishable", invalid.Issues[0].Code)
+
+	// The published v2 seed stays visible and can be duplicated to migrate it.
+	seed, err := e.svc.GetFlow(ctx, seedFlowID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, seed.PublishedVersion)
+	assert.Equal(t, "legacy", seed.Policy)
+	dup, err := e.svc.DuplicateFlowVersion(ctx, seedFlowID, 1)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.VersionDraft, dup.Status)
+	_, err = e.svc.PublishFlow(ctx, seedFlowID)
+	require.ErrorAs(t, err, &invalid, "the duplicate is v2 until it is migrated")
+
+	// A legacy profile is only derived.
+	legacy := strings.Replace(string(flowJSON("implementer@1")), `"policy":"development"`, `"policy":"legacy"`, 1)
+	res, err := e.svc.ValidateDefinition(ctx, json.RawMessage(legacy))
+	require.NoError(t, err)
+	assert.False(t, res.Valid)
+	assert.Equal(t, []contracts.FlowIssue{{Code: "schema_not_publishable", Detail: res.Issues[0].Detail}}, res.Issues)
+
+	// A skippable required check is located on its step and check.
+	skippable := strings.Replace(string(flowJSON("implementer@1")), `"check":"unit-tests",`, `"check":"unit-tests","optional":true,`, 1)
+	res, err = e.svc.ValidateDefinition(ctx, json.RawMessage(skippable))
+	require.NoError(t, err)
+	require.Len(t, res.Issues, 1)
+	assert.Equal(t, contracts.FlowIssue{StepID: "unit_tests", Check: "unit-tests", Code: "check_skippable", Detail: res.Issues[0].Detail}, res.Issues[0])
+	assert.Equal(t, "development", res.Policy)
 }
 
 func TestValidateReportsIssuesByStepAndChecksPrompts(t *testing.T) {
@@ -207,7 +263,7 @@ func TestResolutionIdeaOverNotebookOverGlobal(t *testing.T) {
 	require.NoError(t, e.svc.SetSpaceFlow(ctx, parent, &pf))
 	r, err := e.svc.ResolveSpace(ctx, child)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: pf, Name: "Del padre", Version: 1, Source: contracts.FlowSourceSpace, SourceSpaceID: parent, HasTests: true, Policy: "legacy"}, r, "children inherit")
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: pf, Name: "Del padre", Version: 1, Source: contracts.FlowSourceSpace, SourceSpaceID: parent, HasTests: true, Policy: "development"}, r, "children inherit")
 
 	cf := publish("De la hija", &child)
 	require.NoError(t, e.svc.SetSpaceFlow(ctx, child, &cf))
@@ -233,7 +289,7 @@ func TestResolutionIdeaOverNotebookOverGlobal(t *testing.T) {
 	gf := publish("Global alternativo", nil)
 	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, &gf))
 	r, _ = e.svc.ResolveIdea(ctx, idea)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: gf, Name: "Global alternativo", Version: 1, Source: contracts.FlowSourceIdea, HasTests: true, Policy: "legacy"}, r)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: gf, Name: "Global alternativo", Version: 1, Source: contracts.FlowSourceIdea, HasTests: true, Policy: "development"}, r)
 	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, nil))
 	r, _ = e.svc.ResolveIdea(ctx, idea)
 	assert.Equal(t, cf, r.FlowID, "clearing the override goes back to the notebook")

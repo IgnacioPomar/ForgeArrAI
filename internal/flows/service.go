@@ -372,8 +372,9 @@ func (s *Service) writeFlowDraft(ctx context.Context, id string, def, layout jso
 }
 
 // ValidateDefinition checks a definition without storing it: the strict
-// parse, the engine's validation and that every prompt it references is a
-// published version. Problems are returned as issues, never as an error.
+// parse, the engine's validation for publishing (schema_version 3 and a
+// publishable profile) and that every prompt it references is a published
+// version. Problems are returned as issues, never as an error.
 func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (contracts.ValidateFlowResponse, error) {
 	resp := contracts.ValidateFlowResponse{Issues: []contracts.FlowIssue{}}
 	def, err := workflow.Parse(raw)
@@ -382,7 +383,7 @@ func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (
 		return resp, nil
 	}
 	var verr *workflow.ValidationError
-	if err := workflow.Validate(def); errors.As(err, &verr) {
+	if err := workflow.ValidatePublishable(def); errors.As(err, &verr) {
 		for _, i := range verr.Issues {
 			resp.Issues = append(resp.Issues, contracts.FlowIssue{StepID: i.StepID, Tool: i.Tool, Check: i.Check, Code: string(i.Code), Detail: i.Detail})
 		}

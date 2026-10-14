@@ -206,6 +206,21 @@ const (
 	IssueUnknownPolicy IssueCode = "unknown_policy"
 	IssueMissingChecks IssueCode = "missing_checks"
 	IssueInvalidCheck  IssueCode = "invalid_check"
+	// IssueInvalidRequiredWhen is a required_when that is not known before
+	// running (only risk:<level> and complexity:<level> are).
+	IssueInvalidRequiredWhen IssueCode = "invalid_required_when"
+	IssueUnknownCheck        IssueCode = "unknown_check"
+	IssueCheckProducedTwice  IssueCode = "check_produced_twice"
+	IssueCheckNotProduced    IssueCode = "check_not_produced"
+	IssueCheckWrongStage     IssueCode = "check_wrong_stage"
+	IssueCheckWrongKind      IssueCode = "check_wrong_kind"
+	// IssueCheckSkippable is a required check whose producer may not run.
+	IssueCheckSkippable         IssueCode = "check_skippable"
+	IssuePolicyRequirement      IssueCode = "policy_requirement_missing"
+	IssueIntegrateNotGated      IssueCode = "integrate_not_gated"
+	IssueFinalModifierUnchecked IssueCode = "final_modifier_unchecked"
+	// IssueSchemaNotPublishable is only reported by ValidatePublishable.
+	IssueSchemaNotPublishable IssueCode = "schema_not_publishable"
 )
 
 // Issue is one validation problem. StepID locates it in a step; Tool in an

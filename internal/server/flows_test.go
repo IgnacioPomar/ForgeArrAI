@@ -25,9 +25,11 @@ func flowsHandler(t *testing.T) http.Handler {
 	})
 }
 
-const flowBody = `{"schema_version":2,
+const flowBody = `{"schema_version":3,"policy":"development",
+ "checks":{"unit-tests":{"type":"unit","scope":"unit","required":true},"review":{"type":"review","scope":"unit","required":true}},
  "unit":[{"id":"implement","kind":"agent","prompt":"implementer@1","session":"unit"},
-         {"id":"unit_tests","kind":"tool","tool":"unit-tests","after":["implement"],"on_fail":{"feedback_to":"implement","max_attempts":3}}],
+         {"id":"unit_tests","kind":"tool","tool":"unit-tests","after":["implement"],"check":"unit-tests","on_fail":{"feedback_to":"implement","max_attempts":3}},
+         {"id":"review","kind":"agent","prompt":"implementer@1","output":"findings","after":["unit_tests"],"check":"review"}],
  "final":[{"id":"integrate","kind":"integrate"}],
  "tools":{"unit-tests":{"command":"go test -json ./...","evaluator":"go-test-json"}}}`
 

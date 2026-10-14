@@ -1,10 +1,12 @@
 package workflow
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 )
 
 var idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -42,6 +44,10 @@ func (v *validator) addTool(tool string, code IssueCode, detail string) {
 	v.issues = append(v.issues, Issue{Tool: tool, Code: code, Detail: detail})
 }
 
+func (v *validator) addCheck(check string, code IssueCode, detail string) {
+	v.issues = append(v.issues, Issue{Check: check, Code: code, Detail: detail})
+}
+
 // phases validates a v1 definition.
 func (v *validator) phases() {
 	d := v.def
@@ -76,6 +82,9 @@ func (v *validator) flow() {
 	v.tools()
 	v.steps(d.Unit, StageUnit)
 	v.steps(d.Final, StageFinal)
+	if d.SchemaVersion == SchemaVersion {
+		v.checkProducers()
+	}
 }
 
 // declare registers the ids of a stage, reporting empty, malformed and
@@ -427,16 +436,9 @@ func (v *validator) policyAndChecks() {
 	if d.Checks == nil {
 		v.add("", IssueMissingChecks, "schema_version 3 needs checks (an empty object for none)")
 	}
-	ids := make([]string, 0, len(d.Checks))
-	for id := range d.Checks {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
+	for _, id := range sortedKeys(d.Checks) {
 		c := d.Checks[id]
-		bad := func(detail string) {
-			v.issues = append(v.issues, Issue{Check: id, Code: IssueInvalidCheck, Detail: detail})
-		}
+		bad := func(detail string) { v.addCheck(id, IssueInvalidCheck, detail) }
 		if !idRE.MatchString(id) {
 			bad("the id of a check must match " + idRE.String())
 		}
@@ -449,5 +451,244 @@ func (v *validator) policyAndChecks() {
 		if c.Required == nil {
 			bad("required is mandatory")
 		}
+		if c.RequiredWhen != "" {
+			if _, _, err := requiredWhen(c.RequiredWhen); err != nil {
+				v.addCheck(id, IssueInvalidRequiredWhen, err.Error())
+			}
+		}
 	}
+}
+
+// requiredWhen parses the predicate of a conditional check. Only what is
+// known before running qualifies: risk:<level> and complexity:<level>.
+func requiredWhen(p Predicate) (name, arg string, err error) {
+	name, arg, err = ParsePredicate(p)
+	if err != nil {
+		return "", "", err
+	}
+	if name != predRisk && name != predComplexity {
+		return "", "", fmt.Errorf("required_when %q is not known before running; use risk:<level> or complexity:<level>", p)
+	}
+	return name, arg, nil
+}
+
+// checkProducers validates how the steps of a v3 definition produce its
+// checks: each check is produced by exactly one step of the right kind, in
+// the stage of its scope; a required check cannot be skipped; the profile is
+// covered; integrate waits for every required final check; and a step that
+// modifies code in the final stage is checked afterwards.
+func (v *validator) checkProducers() {
+	d := v.def
+	producer := map[string]Step{}
+	for _, g := range d.stages() {
+		for _, s := range g.steps {
+			if s.Check == "" {
+				continue
+			}
+			c, ok := d.Checks[s.Check]
+			if !ok {
+				v.issues = append(v.issues, Issue{StepID: s.ID, Check: s.Check, Code: IssueUnknownCheck,
+					Detail: fmt.Sprintf("check %q is not declared in checks", s.Check)})
+				continue
+			}
+			if first, dup := producer[s.Check]; dup {
+				v.issues = append(v.issues, Issue{StepID: s.ID, Check: s.Check, Code: IssueCheckProducedTwice,
+					Detail: fmt.Sprintf("check %q is already produced by %q", s.Check, first.ID)})
+				continue
+			}
+			producer[s.Check] = s
+			if string(g.name) != c.Scope && slices.Contains(CheckScopes, c.Scope) {
+				v.issues = append(v.issues, Issue{StepID: s.ID, Check: s.Check, Code: IssueCheckWrongStage,
+					Detail: fmt.Sprintf("check %q has scope %s but %q runs in the %s stage", s.Check, c.Scope, s.ID, g.name)})
+			}
+			if why := v.producerKind(s, c); why != "" {
+				v.issues = append(v.issues, Issue{StepID: s.ID, Check: s.Check, Code: IssueCheckWrongKind, Detail: why})
+			}
+		}
+	}
+
+	for _, id := range sortedKeys(d.Checks) {
+		c := d.Checks[id]
+		s, ok := producer[id]
+		if !ok {
+			v.addCheck(id, IssueCheckNotProduced, fmt.Sprintf("no step produces check %q", id))
+			continue
+		}
+		if c.Required != nil && *c.Required {
+			if why := skippable(s, c); why != "" {
+				v.issues = append(v.issues, Issue{StepID: s.ID, Check: id, Code: IssueCheckSkippable, Detail: why})
+			}
+		}
+	}
+
+	v.policyRequirements()
+	v.integrateGated(producer)
+	v.finalModifiers(producer)
+}
+
+// producerKind explains why s cannot produce c, or returns "". Reviews come
+// from an agent whose output is findings; every other type from a tool that
+// does not commit. A step that modifies code never produces a check.
+func (v *validator) producerKind(s Step, c CheckDef) string {
+	switch {
+	case c.Type == CheckReview && (s.Kind != KindAgent || s.Output != OutputFindings):
+		return fmt.Sprintf(`a review check is produced by an agent with "output": %q`, OutputFindings)
+	case c.Type == CheckReview:
+		return ""
+	case s.Kind != KindTool:
+		return fmt.Sprintf("a %s check is produced by a tool step, not by a %s step", c.Type, s.Kind)
+	case v.def.Tools[s.Tool].Commit:
+		return fmt.Sprintf("tool %q commits its changes: a step that modifies code cannot produce a check", s.Tool)
+	}
+	return ""
+}
+
+// skippable explains why the producer of a required check may not run, or
+// returns "". Its "when" must be implied by the required_when of the check.
+func skippable(s Step, c CheckDef) string {
+	switch {
+	case s.Optional:
+		return fmt.Sprintf("%q is optional but produces a required check", s.ID)
+	case s.When == PredPreviousFailed:
+		return fmt.Sprintf("%q only runs after a failure but produces a required check", s.ID)
+	case s.When == "", s.When == PredDependenciesDone, s.When == c.RequiredWhen:
+		return ""
+	case c.RequiredWhen == "":
+		return fmt.Sprintf("%q runs only when %s but the check is always required", s.ID, s.When)
+	}
+	return fmt.Sprintf("%q runs only when %s but the check is required when %s", s.ID, s.When, c.RequiredWhen)
+}
+
+// unconditional reports whether c is required whatever the task.
+func unconditional(c CheckDef) bool {
+	return c.Required != nil && *c.Required && c.RequiredWhen == ""
+}
+
+// policyRequirements checks that every type the profile demands in a scope
+// has a required, unconditional check.
+func (v *validator) policyRequirements() {
+	p, ok := ProfileFor(v.def.Policy)
+	if !ok {
+		return // reported by policyAndChecks
+	}
+	for _, scope := range CheckScopes {
+		for _, typ := range p.Required(scope) {
+			found := false
+			for _, c := range v.def.Checks {
+				if c.Type == typ && c.Scope == scope && unconditional(c) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				v.add("", IssuePolicyRequirement, fmt.Sprintf("policy %s requires an unconditional, required %s check in the %s scope", p.Name, typ, scope))
+			}
+		}
+	}
+}
+
+// integrateGated checks that integrate runs after every producer of a
+// required final check.
+func (v *validator) integrateGated(producer map[string]Step) {
+	var integrate string
+	for _, s := range v.def.Final {
+		if s.Kind == KindIntegrate {
+			integrate = s.ID
+			break
+		}
+	}
+	if integrate == "" {
+		return
+	}
+	before := ancestors(v.def.Final, integrate)
+	for _, id := range sortedKeys(v.def.Checks) {
+		c := v.def.Checks[id]
+		s, ok := producer[id]
+		if !ok || c.Scope != ScopeFinal || c.Required == nil || !*c.Required || before[s.ID] {
+			continue
+		}
+		if _, stage, _ := v.def.Step(s.ID); stage != StageFinal {
+			continue // reported as check_wrong_stage
+		}
+		v.issues = append(v.issues, Issue{StepID: integrate, Check: id, Code: IssueIntegrateNotGated,
+			Detail: fmt.Sprintf("%q must run after %q, which produces the required check %q", integrate, s.ID, id)})
+	}
+}
+
+// finalModifiers checks that every step of the final stage that modifies
+// code (an agent without findings, a tool that commits) is followed by
+// required final checks of each type the profile demands per unit. A check
+// conditional on the same predicate as the step covers it.
+func (v *validator) finalModifiers(producer map[string]Step) {
+	p, ok := ProfileFor(v.def.Policy)
+	if !ok || len(p.Unit) == 0 {
+		return
+	}
+	for _, s := range v.def.Final {
+		modifies := (s.Kind == KindAgent && s.Output != OutputFindings) ||
+			(s.Kind == KindTool && v.def.Tools[s.Tool].Commit)
+		if !modifies {
+			continue
+		}
+		var missing []string
+		for _, typ := range p.Unit {
+			covered := false
+			for id, c := range v.def.Checks {
+				prod, ok := producer[id]
+				if !ok || c.Type != typ || c.Scope != ScopeFinal || c.Required == nil || !*c.Required {
+					continue
+				}
+				if c.RequiredWhen != "" && c.RequiredWhen != s.When {
+					continue
+				}
+				if ancestors(v.def.Final, prod.ID)[s.ID] {
+					covered = true
+					break
+				}
+			}
+			if !covered {
+				missing = append(missing, typ)
+			}
+		}
+		if len(missing) > 0 {
+			v.add(s.ID, IssueFinalModifierUnchecked, fmt.Sprintf("%q modifies the code in the final stage and is not followed by required final checks of type %s", s.ID, strings.Join(missing, ", ")))
+		}
+	}
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// ValidatePublishable is Validate plus what publishing a development flow
+// demands: schema_version 3 and a profile that can be published (legacy is
+// only derived). v1 and v2 definitions stay interpretable for the tasks that
+// already pinned them, but they are never published again.
+func ValidatePublishable(def Definition) error {
+	var issues []Issue
+	var verr *ValidationError
+	if err := Validate(def); errors.As(err, &verr) {
+		issues = verr.Issues
+	} else if err != nil {
+		return err
+	}
+	switch {
+	case def.SchemaVersion != SchemaVersion:
+		issues = append(issues, Issue{Code: IssueSchemaNotPublishable,
+			Detail: fmt.Sprintf("schema_version %d is no longer published; migrate the flow to schema_version %d", def.SchemaVersion, SchemaVersion)})
+	case def.Policy != "":
+		if p, ok := ProfileFor(def.Policy); ok && !p.Publishable {
+			issues = append(issues, Issue{Code: IssueSchemaNotPublishable,
+				Detail: fmt.Sprintf("policy %s is only derived for existing tasks and cannot be published", def.Policy)})
+		}
+	}
+	if len(issues) == 0 {
+		return nil
+	}
+	return &ValidationError{Issues: issues}
 }
