@@ -11,14 +11,13 @@ import (
 )
 
 var (
-	ErrNotImplemented = errors.New("work: not implemented")
-	ErrNoWork         = errors.New("work: no work available")
-	ErrNotFound       = errors.New("work: work item not found")
-	ErrLeaseExpired   = errors.New("work: lease expired")
-	ErrLeaseNotHeld   = errors.New("work: lease held by another runner")
-	ErrInputMismatch  = errors.New("work: input commit does not match the lease")
-	ErrInvalidResult  = errors.New("work: result does not match the output schema")
-	ErrDuplicate      = errors.New("work: work item already exists")
+	ErrNoWork        = errors.New("work: no work available")
+	ErrNotFound      = errors.New("work: work item not found")
+	ErrLeaseExpired  = errors.New("work: lease expired")
+	ErrLeaseNotHeld  = errors.New("work: lease held by another runner")
+	ErrInputMismatch = errors.New("work: input commit does not match the lease")
+	ErrInvalidResult = errors.New("work: result does not match the output schema")
+	ErrDuplicate     = errors.New("work: work item already exists")
 )
 
 type ItemStatus string

@@ -16,7 +16,6 @@ import (
 )
 
 var (
-	ErrNotImplemented    = errors.New("workflow: not implemented")
 	ErrInvalidDefinition = errors.New("workflow: invalid definition_json")
 )
 
