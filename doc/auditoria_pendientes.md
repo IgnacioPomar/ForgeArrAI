@@ -124,7 +124,7 @@ Los huecos no se retiran para obtener verde: son reglas del diseño anterior sin
 | G3 | Porcentaje de avance ponderado y razón de bloqueo agregada | La UI da unidades hechas / totales y un estado por step; no hay una cifra única por tarea. | Registrar como mejora de UI; no sustituye ningún comportamiento actual. |
 | G4 | Tabla central de transiciones válidas de step, con tests de las prohibidas | Una futura escritura errónea de estados no se detectaría. Hoy las transiciones son por construcción. | Registrar como mejora de robustez (invariante en `workflow`); sin urgencia. |
 
-Los huecos G1-G4 **no tienen todavía historia escrita** (la unidad de historias del plan fija seis archivos y ninguno los recoge). Quien ejecute esa unidad debe incluirlos —por ejemplo en un archivo `reglas_sin_equivalente.md`— o confirmar con el usuario que se descartan.
+Los huecos G1 y G2 se recogen como preguntas abiertas de `autorizacion_flujos_y_login.md`; G3 y G4, en `mejoras_de_progreso_y_transiciones.md` (unidad 5).
 
 ### 4.1 Previo a la historia frente a posibles regresiones
 
@@ -149,14 +149,16 @@ Los huecos G1-G4 **no tienen todavía historia escrita** (la unidad de historias
 
 *Pendiente.* Se completa en la unidad de verificación final con: `go build ./...`, `go vet ./...`, `go test -count=1 -v ./...` (SKIP esperados: 13 de `auth`, con el motivo actualizado y enlazado a su historia, y 1 auxiliar de `identity`), `npm run typecheck`, `npm run build`, arranque del servidor con comprobación de las rutas principales y la relación de capacidades no comprobadas (la web no tiene tests de comportamiento). La suite no se presentará como completamente verde mientras queden SKIP.
 
-## 6. Historias previstas
+## 6. Historias
+
+Escritas en la unidad 5; índice en [`historias_pendientes/README.md`](historias_pendientes/README.md).
 
 | Historia | Cubre |
 |---|---|
-| `doc/historias_pendientes/jwt_agente.md` | H7 |
-| `doc/historias_pendientes/autorizacion_flujos_y_login.md` | H8, H11 (y, como preguntas abiertas, G1-G2) |
-| `doc/historias_pendientes/backoff_cola_trabajo.md` | H9 |
-| `doc/historias_pendientes/fase_documentation_y_embeddings.md` | H12, H13 |
-| `doc/historias_pendientes/integracion_forgejo_ci.md` | H14 |
+| [`jwt_agente.md`](historias_pendientes/jwt_agente.md) | H7 |
+| [`autorizacion_flujos_y_login.md`](historias_pendientes/autorizacion_flujos_y_login.md) | H8, H11, G1, G2 |
+| [`backoff_cola_trabajo.md`](historias_pendientes/backoff_cola_trabajo.md) | H9 |
+| [`fase_documentation_y_embeddings.md`](historias_pendientes/fase_documentation_y_embeddings.md) | H12, H13, H15 |
+| [`integracion_forgejo_ci.md`](historias_pendientes/integracion_forgejo_ci.md) | H14 |
+| [`mejoras_de_progreso_y_transiciones.md`](historias_pendientes/mejoras_de_progreso_y_transiciones.md) | G3, G4 |
 | `persistencia_tareas.md` | **No se escribe**: H10 se resuelve corrigiendo el README |
-| Por decidir | G3, G4 (ver §4) |
