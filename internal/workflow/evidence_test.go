@@ -294,3 +294,60 @@ func TestNewResultSupersedesTheEarlierOne(t *testing.T) {
 	assert.Equal(t, "B", l.Attempts[1].Commit)
 	assert.Equal(t, contracts.CheckPassed, l.Attempts[1].Status)
 }
+
+// The candidate of a rebased integration requires, in the order of the
+// flow, every check required in the final scope or in the unit scope for
+// some unit.
+func TestIntegrationRequirements(t *testing.T) {
+	def := v3Def()
+	def.Policy = workflow.PolicyDevelopmentSystem
+	def.Checks["system"] = workflow.CheckDef{Type: "system", Scope: "final", Required: yes()}
+	def.Checks["mutation"] = workflow.CheckDef{Type: "mutation", Scope: "unit", Required: yes(), RequiredWhen: "complexity:high"}
+	def.Tools["system"] = workflow.ToolDef{Command: "make system"}
+	def.Tools["mutation"] = workflow.ToolDef{Command: "make mutation"}
+	def.Unit = append(def.Unit, workflow.Step{ID: "mutation", Kind: workflow.KindTool, Tool: "mutation", After: []string{"review"},
+		When: "complexity:high", Check: "mutation"})
+	def.Final = []workflow.Step{{ID: "system", Kind: workflow.KindTool, Tool: "system", Check: "system"},
+		{ID: "integrate", Kind: workflow.KindIntegrate, After: []string{"system"}}}
+	require.NoError(t, workflow.Validate(def))
+
+	reqs := workflow.IntegrationRequirements(def, "low", []string{"low", "medium"})
+	assert.Equal(t, []string{"unit-tests", "review", "system"}, ids(reqs))
+	for _, r := range reqs {
+		assert.Equal(t, workflow.ScopeIntegration, r.Scope)
+	}
+	assert.Equal(t, []string{"unit-tests", "review", "mutation", "system"}, ids(workflow.IntegrationRequirements(def, "low", []string{"low", "high"})),
+		"a unit of high complexity required it")
+}
+
+// On a candidate with the patch of the reviewed commit, the review current
+// on that commit is kept and the tests run again; with another patch, both
+// run again.
+func TestKeepReviewsOnlyOnTheSamePatch(t *testing.T) {
+	def := v3Def()
+	hashes := workflow.Hashes(def, map[string]string{"adversary@1": "sha-adv"})
+	l := pass(t, workflow.Ledger{}, def, "unit-tests", "u1", "A", "w1", hashes)
+	l = pass(t, l, def, "review", "u1", "A", "w2", hashes)
+	reqs := workflow.IntegrationRequirements(def, "", []string{""})
+
+	kept := workflow.KeepReviews(l, reqs, "A", "C", true, hashes, at)
+	assert.Equal(t, []string{"unit-tests"}, ids(workflow.Pending(reqs, kept.Checks, "", "C", hashes)))
+	e, ok := workflow.FindEvidence(kept.Checks, "review", workflow.ScopeIntegration, "")
+	require.True(t, ok)
+	assert.Equal(t, contracts.CheckPassed, e.Status)
+	assert.Equal(t, "C", e.Commit)
+	require.NotEmpty(t, kept.Events)
+	assert.Equal(t, contracts.ReasonPatchIDMatch, kept.Events[len(kept.Events)-1].Reason)
+	assert.Len(t, l.Checks, 2, "the ledger it received is unchanged")
+
+	other := workflow.KeepReviews(l, reqs, "A", "C", false, hashes, at)
+	assert.Equal(t, []string{"unit-tests", "review"}, ids(workflow.Pending(reqs, other.Checks, "", "C", hashes)))
+
+	notReviewed := workflow.KeepReviews(l, reqs, "B", "C", true, hashes, at)
+	assert.Equal(t, []string{"unit-tests", "review"}, ids(workflow.Pending(reqs, notReviewed.Checks, "", "C", hashes)),
+		"the review was not current on the commit the candidate was prepared from")
+
+	changed := map[string]string{"unit-tests": hashes["unit-tests"], "review": "another-prompt"}
+	assert.Equal(t, []string{"unit-tests", "review"}, ids(workflow.Pending(reqs, workflow.KeepReviews(l, reqs, "A", "C", true, changed, at).Checks, "", "C", changed)),
+		"nor under another configuration")
+}

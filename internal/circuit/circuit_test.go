@@ -302,28 +302,55 @@ func TestIntegrateBeforeTheFinalStatus(t *testing.T) {
 			assert.Equal(t, contracts.TaskIntegrating, got.Status)
 			_, err = q.ClaimFor(ctx, "r1", []string{contracts.CapabilityAgent, contracts.CapabilityTool})
 			assert.ErrorIs(t, err, work.ErrNoWork, "a runner without the capability does not get it")
+			_, err = q.ClaimFor(ctx, "r1", []string{contracts.CapabilityIntegrate})
+			assert.ErrorIs(t, err, work.ErrNoWork, "nor does a runner that only integrates without checks")
 			_, err = q.Claim(ctx, "r2")
 			assert.ErrorIs(t, err, work.ErrNoWork, "only the runner holding the branch integrates")
 
-			lease, err = q.ClaimFor(ctx, "r1", []string{contracts.CapabilityIntegrate})
-			require.NoError(t, err)
-			var action contracts.RunnerAction
-			require.NoError(t, json.Unmarshal(lease.Payload, &action))
+			lease, action := claimFor(t, q, "r1", checkedIntegration)
 			assert.Equal(t, contracts.KindIntegrate, lease.Kind)
 			assert.Equal(t, circuit.StepIntegrate, action.StepID)
-			assert.Equal(t, &contracts.IntegrateSpec{TargetBranch: "main", Commit: "c1"}, action.Integrate)
+			assert.Equal(t, &contracts.IntegrateSpec{TargetBranch: "main", Commit: "c1", Phase: contracts.IntegratePrepare}, action.Integrate)
 			assert.Equal(t, "git@git.example.com:org/repo.git", action.Workspace.RepoURL)
-			complete(t, c, q, lease, integrated(contracts.IntegrateModeCommit, "c9"))
+			// The base did not move: the candidate is the delivery.
+			complete(t, c, q, lease, prepared("c1", "base", "p1", "p1"))
+
+			lease, action = claimFor(t, q, "r1", checkedIntegration)
+			assert.Equal(t, &contracts.IntegrateSpec{TargetBranch: "main", Commit: "c1", Phase: contracts.IntegrateAdvance, ExpectedBase: "base", Candidate: "c1"},
+				action.Integrate, "its evidence holds: nothing runs again before the base advances")
+			complete(t, c, q, lease, integrated(contracts.IntegrateModeCommit, "c1"))
 
 			got, err = c.Get(ctx, task.ID)
 			require.NoError(t, err)
 			assert.Equal(t, tc.final, got.Status)
 			require.NotNil(t, got.Integration)
 			assert.Equal(t, contracts.IntegrateModeCommit, got.Integration.Mode)
-			assert.Equal(t, "c9", got.Integration.Commit)
+			assert.Equal(t, "c1", got.Integration.Commit)
 			assert.Equal(t, "c1", got.LastCommit)
+			require.NotNil(t, got.IntegrationState)
+			assert.Equal(t, contracts.IntegrationDone, got.IntegrationState.Phase)
+			var steps []string
+			for _, ex := range got.Executions {
+				steps = append(steps, ex.StepID)
+			}
+			want := []string{"implement", "integrate", "integrate"}
+			if tc.tests {
+				want = []string{"implement", "tests", "integrate", "integrate"}
+			}
+			assert.Equal(t, want, steps, "prepare and advance")
 		})
 	}
+}
+
+// checkedIntegration are the capabilities of a runner that integrates in
+// phases.
+var checkedIntegration = []string{contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked}
+
+// prepared is the output of a prepare phase: candidate on base, with the
+// patch-id of the candidate and of the commit it was prepared from.
+func prepared(candidate, base, patchID, commitPatchID string) contracts.IntegrateOutput {
+	return contracts.IntegrateOutput{Outcome: contracts.OutcomePrepared, Mode: contracts.IntegrateModeCommit, Branch: "forge/T", Commit: candidate, Commits: 1,
+		Candidate: candidate, BaseTip: base, PatchID: patchID, CommitPatchID: commitPatchID}
 }
 
 func TestIntegrateFailureBlocksTheTask(t *testing.T) {

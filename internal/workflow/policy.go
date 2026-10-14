@@ -37,6 +37,10 @@ const (
 const (
 	ScopeUnit  = "unit"
 	ScopeFinal = "final"
+	// ScopeIntegration is not declared: it holds the evidence of the checks
+	// run again on the candidate of an integration that rebased the
+	// delivery (see IntegrationRequirements).
+	ScopeIntegration = "integration"
 )
 
 var (

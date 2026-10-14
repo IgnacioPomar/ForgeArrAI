@@ -329,21 +329,33 @@ func TestImplementationIntegratesBeforeArchiving(t *testing.T) {
 	assert.Equal(t, contracts.IdeaImplementing, e.get(idea.ID).Status, "the idea waits for the integration")
 	assert.Equal(t, contracts.RunRunning, e.run(runID).Status)
 
-	lease, err := e.queue.ClaimFor(e.ctx, "runner-1", append([]string{contracts.CapabilityIntegrate}, implementCaps...))
-	require.NoError(t, err)
-	require.Equal(t, contracts.KindIntegrate, lease.Kind)
-	var action contracts.RunnerAction
-	require.NoError(t, json.Unmarshal(lease.Payload, &action))
-	assert.Equal(t, &contracts.IntegrateSpec{TargetBranch: "trunk", Commit: "abc123def456"}, action.Integrate)
-	raw, err := json.Marshal(contracts.IntegrateOutput{Outcome: contracts.OutcomeIntegrated, Mode: contracts.IntegrateModeCommit, Branch: task.Branch, Commit: "fedcba9876543210", Commits: 1})
-	require.NoError(t, err)
-	_, err = e.queue.Complete(e.ctx, work.ResultSubmission{
-		WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
-		InputGitCommit: lease.InputGitCommit, IdempotencyKey: "integrate", Output: raw,
-	})
-	require.NoError(t, err)
-	require.NoError(t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
-	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+	// The integration runs in phases: prepare rebases the delivery on the
+	// base, which then advances to the candidate.
+	integrate := func(want contracts.IntegrateSpec, out contracts.IntegrateOutput) {
+		t.Helper()
+		lease, err := e.queue.ClaimFor(e.ctx, "runner-1", append([]string{contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked}, implementCaps...))
+		require.NoError(t, err)
+		require.Equal(t, contracts.KindIntegrate, lease.Kind)
+		var action contracts.RunnerAction
+		require.NoError(t, json.Unmarshal(lease.Payload, &action))
+		assert.Equal(t, &want, action.Integrate)
+		raw, err := json.Marshal(out)
+		require.NoError(t, err)
+		_, err = e.queue.Complete(e.ctx, work.ResultSubmission{
+			WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
+			InputGitCommit: lease.InputGitCommit, IdempotencyKey: "integrate-" + want.Phase, Output: raw,
+		})
+		require.NoError(t, err)
+		require.NoError(t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+		require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+	}
+	integrate(contracts.IntegrateSpec{TargetBranch: "trunk", Commit: "abc123def456", Phase: contracts.IntegratePrepare},
+		contracts.IntegrateOutput{Outcome: contracts.OutcomePrepared, Mode: contracts.IntegrateModeCommit, Branch: task.Branch, Commit: "fedcba9876543210", Commits: 1,
+			Candidate: "fedcba9876543210", BaseTip: "0123456789ab"})
+	assert.Equal(t, contracts.IdeaImplementing, e.get(idea.ID).Status, "the base has not advanced yet")
+	integrate(contracts.IntegrateSpec{TargetBranch: "trunk", Commit: "fedcba9876543210", Phase: contracts.IntegrateAdvance, ExpectedBase: "0123456789ab", Candidate: "fedcba9876543210"},
+		contracts.IntegrateOutput{Outcome: contracts.OutcomeIntegrated, Mode: contracts.IntegrateModeCommit, Branch: task.Branch, Commit: "fedcba9876543210", Commits: 1,
+			Candidate: "fedcba9876543210", BaseTip: "fedcba9876543210"})
 
 	view := e.get(idea.ID)
 	assert.Equal(t, contracts.IdeaDelivered, view.Status)

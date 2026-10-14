@@ -502,3 +502,171 @@ func TestPausedTaskLetsTheRunnerGoOn(t *testing.T) {
 	assert.Contains(t, string(log), "1. Which storage?\n   Answer: Postgres\n2. Which port?\n   Answer: 8080")
 	assert.Contains(t, string(log), "Go on from where you stopped")
 }
+
+// checkScript writes a test command that runs inject the first time only
+// (or every time with always) and then the tests of the worktree. inject
+// runs with $CLONE set to the runner repository.
+func checkScript(t *testing.T, clone, inject string, always bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "check.sh")
+	body := "#!/bin/sh\nset -e\nCLONE='" + clone + "'\n"
+	if always {
+		body += inject + "\n"
+	} else {
+		body += "if [ ! -f '" + filepath.Join(dir, "injected") + "' ]; then\n  touch '" + filepath.Join(dir, "injected") + "'\n" + inject + "\nfi\n"
+	}
+	body += "exec go test -json -count=1 ./...\n"
+	require.NoError(t, os.WriteFile(script, []byte(body), 0o755))
+	return script
+}
+
+// reviewedFlow tests the unit with command and reviews it with the fake
+// adversary (a blocker the first time, nothing afterwards), then integrates
+// it.
+func reviewedFlow(command string) *contracts.FlowRef {
+	def := `{
+  "schema_version": 3,
+  "policy": "development",
+  "checks": {
+    "unit-tests": {"type": "unit", "scope": "unit", "required": true},
+    "review": {"type": "review", "scope": "unit", "required": true}
+  },
+  "unit": [
+    {"id": "implement", "kind": "agent", "prompt": "implementer@1", "session": "unit"},
+    {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["implement"], "check": "unit-tests",
+     "on_fail": {"feedback_to": "implement", "max_attempts": 2}},
+    {"id": "adversary", "kind": "agent", "prompt": "adversary@1", "after": ["unit_tests"], "check": "review",
+     "output": "findings", "on_findings": {"feedback_to": "implement", "max_attempts": 1}}
+  ],
+  "final": [{"id": "integrate", "kind": "integrate"}],
+  "tools": {"unit-tests": {"command": "sh '` + command + `'", "evaluator": "go-test-json"}}
+}`
+	return &contracts.FlowRef{
+		FlowID: "F-1", Name: "reviewed", Version: 1, Definition: json.RawMessage(def),
+		Prompts: []contracts.PinnedPrompt{
+			{Ref: "implementer@1", Sha256: "s1", Content: "FAKE_IMPL unit {{unit.title}}: {{unit.spec}}"},
+			{Ref: "implementer-fix@1", Sha256: "s2", ResumeOf: "implementer@1", Content: "FAKE_RESUME round {{round}}\n{{diagnostics}}\n{{findings}}"},
+			{Ref: "adversary@1", Sha256: "s3", Content: "FAKE_REVIEW. Handoff: {{handoff_path}}"},
+		},
+	}
+}
+
+// integrationRun is how a task ended its integration: the runs of the
+// review, the evidence on the candidate and the base branch.
+type integrationRun struct {
+	view    contracts.TaskView
+	reviews int
+	checks  map[string]string
+}
+
+func integrationOf(view contracts.TaskView) integrationRun {
+	run := integrationRun{view: view, checks: map[string]string{}}
+	for _, ex := range view.Executions {
+		if ex.StepID == "adversary" {
+			run.reviews++
+		}
+	}
+	for _, e := range view.Checks {
+		if e.Scope == "integration" {
+			run.checks[e.CheckID] = e.Status
+		}
+	}
+	return run
+}
+
+// The base advances, while the task is implemented, with a commit that
+// breaks the delivery once combined: the rebased candidate fails its tests
+// and the base is left as it was. The commit added a file, so the patch is
+// the same and the review is not repeated.
+func TestCandidateWithARegressionLeavesTheBase(t *testing.T) {
+	e, clone, url := startInClone(t)
+	inject := `cat > "$CLONE/neg_test.go" <<'GO'
+package demo
+
+import "testing"
+
+func TestSumOfNegatives(t *testing.T) {
+	if got := Sum(-2, -3); got != -6 {
+		t.Fatalf("Sum(-2, -3) = %d, want -6", got)
+	}
+}
+GO
+git -C "$CLONE" add neg_test.go
+git -C "$CLONE" commit -q -m "base: test negatives"`
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoURL: url, BaseRef: "main", Spec: "# Plan\n\nSum.", Integrate: true,
+		Units: []contracts.TaskUnit{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
+		Flow:  reviewedFlow(checkScript(t, clone, inject, false)),
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskWaitingHuman, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskBlockedCorrectionLimit)
+	require.Equal(t, contracts.TaskWaitingHuman, view.Status, view.BlockedReason)
+	require.NotNil(t, view.Pause)
+	assert.Equal(t, "integrate", view.Pause.StepID)
+	assert.Contains(t, view.Pause.Diagnostics, "want -6")
+	require.NotNil(t, view.IntegrationState)
+	candidate := view.IntegrationState.Candidate
+	assert.Equal(t, candidate, view.LastCommit)
+	assert.NotEqual(t, view.IntegrationState.Commit, candidate)
+
+	run := integrationOf(view)
+	assert.Equal(t, map[string]string{"unit-tests": contracts.CheckFailed, "review": contracts.CheckPassed}, run.checks)
+	assert.Equal(t, 2, run.reviews, "same patch: the review of the unit holds")
+	assert.Equal(t, "base: test negatives", gitOut(t, clone, "log", "-1", "--format=%s", "main"), "the base did not move")
+	assert.Equal(t, gitOut(t, clone, "rev-parse", "main"), gitOut(t, clone, "rev-parse", candidate+"~1"), "the candidate is on the tip of the base")
+	assert.Nil(t, view.Integration)
+}
+
+// The base advances with a change next to the code of the delivery: the
+// candidate passes its tests, but its patch is another one, so it is
+// reviewed again before the base advances to it.
+func TestCandidateWithAnotherPatchIsReviewedAgain(t *testing.T) {
+	e, clone, url := startInClone(t)
+	inject := `{ printf '// Package demo sums numbers.\n'; cat "$CLONE/sum.go"; } > "$CLONE/sum.go.new"
+mv "$CLONE/sum.go.new" "$CLONE/sum.go"
+git -C "$CLONE" commit -q -am "base: document the package"`
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoURL: url, BaseRef: "main", Spec: "# Plan\n\nSum.", Integrate: true,
+		Units: []contracts.TaskUnit{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
+		Flow:  reviewedFlow(checkScript(t, clone, inject, false)),
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskWaitingHuman, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskBlockedCorrectionLimit)
+	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	require.NotNil(t, view.Integration)
+	assert.Equal(t, contracts.IntegrateModeCommit, view.Integration.Mode)
+
+	run := integrationOf(view)
+	assert.Equal(t, map[string]string{"unit-tests": contracts.CheckPassed, "review": contracts.CheckPassed}, run.checks)
+	assert.Equal(t, 3, run.reviews, "another patch: the candidate is reviewed again")
+	candidate := view.IntegrationState.Candidate
+	assert.NotEqual(t, view.IntegrationState.PatchID, view.IntegrationState.CommitPatchID)
+	assert.Equal(t, candidate, gitOut(t, clone, "rev-parse", "main"), "the base advanced to the checked candidate")
+	assert.Equal(t, "base: document the package", gitOut(t, clone, "log", "-1", "--format=%s", "main~1"))
+	assert.Equal(t, candidate, view.GreenCommit)
+	assert.Contains(t, gitOut(t, clone, "show", "main:sum.go"), "a + b")
+}
+
+// The base moves every time the candidate is checked: it is prepared again
+// on the new tip, up to the limit, and then the task waits for a person
+// with the base untouched.
+func TestBaseMovingRepeatedlyPausesTheIntegration(t *testing.T) {
+	e, clone, url := startInClone(t)
+	script := checkScript(t, clone, `git -C "$CLONE" commit -q --allow-empty -m moved`, true)
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoURL: url, BaseRef: "main", Spec: "# Plan\n\nSum.", Integrate: true, MaxCorrections: intp(1),
+		TestCommand: []string{"sh", script}, Evaluator: contracts.EvaluatorGoTestJSON,
+		Units: []contracts.TaskUnit{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskWaitingHuman, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskBlockedCorrectionLimit)
+	require.Equal(t, contracts.TaskWaitingHuman, view.Status, view.BlockedReason)
+	require.NotNil(t, view.Pause)
+	assert.Equal(t, "integrate", view.Pause.StepID)
+	assert.Equal(t, contracts.PauseLimit, view.Pause.Reason)
+	require.NotNil(t, view.IntegrationState)
+	assert.Equal(t, contracts.MaxIntegrationMoves+1, view.IntegrationState.Moves)
+	assert.Equal(t, contracts.MaxIntegrationMoves+1, view.IntegrationState.Preparations)
+	assert.Equal(t, "moved", gitOut(t, clone, "log", "-1", "--format=%s", "main"))
+	_, err := exec.Command("git", "-C", clone, "merge-base", "--is-ancestor", view.LastCommit, "main").Output()
+	assert.Error(t, err, "no candidate reached the base")
+	assert.Nil(t, view.Integration)
+}

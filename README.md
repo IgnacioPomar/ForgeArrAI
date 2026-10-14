@@ -64,11 +64,18 @@ POST /api/v1/tasks
       └─ execution_error → BLOCKED_EXECUTION_ERROR
   (sin test_command: implement → [integrate] → DELIVERED)
 
-[integrate] solo con "integrate": true (tareas creadas desde una idea con repositorio):
-  INTEGRATING → integrate (runner dueño, sin IA, sin push)
-      ├─ 1 commit  → rebase sobre la rama base local + fast-forward; se borran rama y worktree
+[integrate] solo con "integrate": true (tareas creadas desde una idea con repositorio), en un runner
+con la capacidad integrate-checked (sin él, la tarea espera). Sin IA y sin push; integration_state
+sigue las fases preparing → checking → advancing → done:
+  INTEGRATING → prepare (runner dueño): rebasa el único commit sobre la punta de la base local, sin moverla
+      ├─ candidato = entrega (la base no se movió) → se conserva la evidencia → advance
+      ├─ candidato rebasado → se repiten sobre él las comprobaciones de herramienta (alcance integration);
+      │     la revisión se conserva si su patch-id es el del commit revisado, si no se repite → advance
+      │     └─ falla una → WAITING_HUMAN (límite) y la base no se mueve; retry vuelve a preparar
       ├─ >1 commit o conflicto/árbol sucio → queda la rama forge/<slug> (modo rama, con motivo)
       └─ fallo real → BLOCKED_FAILURE
+  advance: compare-and-swap de la base desde la punta preparada; se borran rama y worktree
+      └─ la base se movió → se prepara de nuevo (hasta 3 veces; luego WAITING_HUMAN)
 ```
 
 Una entrega del agente solo es válida si se cumplen tres condiciones:

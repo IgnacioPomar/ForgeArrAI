@@ -325,16 +325,21 @@ func (t *task) sharesUnitSession(step workflow.Step) bool {
 	return t.stage() == workflow.StageUnit && step.SessionOrDefault() == workflow.SessionUnit
 }
 
-// modelFor resolves the model of an agent step for the current unit.
+// modelFor resolves the model of an agent step for the current unit. A unit
+// step run again on an integration candidate runs as in the last unit.
 func (t *task) modelFor(step workflow.Step) string {
-	if u := t.unit(); u != nil {
-		m := u.Model
-		if m == "" {
-			m = t.req.Model
+	i := t.view.CurrentUnit
+	if t.unit() == nil {
+		if _, stage, _ := t.flow.def.Step(step.ID); stage != workflow.StageUnit || len(t.view.Units) == 0 {
+			return step.ModelFor(t.req.Model, "")
 		}
-		return step.ModelFor(m, t.req.Units[t.view.CurrentUnit].Complexity)
+		i = len(t.view.Units) - 1
 	}
-	return step.ModelFor(t.req.Model, "")
+	m := t.view.Units[i].Model
+	if m == "" {
+		m = t.req.Model
+	}
+	return step.ModelFor(m, t.req.Units[i].Complexity)
 }
 
 // advance offers the next step of the flow, skipping the ones whose
@@ -458,14 +463,15 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 			st.Status = string(workflow.StepSkipped)
 			return false, nil
 		}
-		if t.blockOnPending() {
+		if t.view.IntegrationState == nil && t.blockOnPending() {
 			// Nothing is integrated without current evidence of every
-			// check the final stage requires.
+			// check the final stage requires. A step run again after a
+			// pause goes on with the integration it started.
 			return true, nil
 		}
 		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
 		t.view.Status = contracts.TaskIntegrating
-		return true, c.enqueueIntegrate(ctx, t, step)
+		return true, c.startIntegration(ctx, t, step)
 	case workflow.KindHuman:
 		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
 		t.pause(contracts.TaskPause{Reason: contracts.PauseGate, StepID: step.ID, Message: fmt.Sprintf("step %s waits for a person", step.ID)})

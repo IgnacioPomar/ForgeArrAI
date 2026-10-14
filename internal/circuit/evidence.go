@@ -24,12 +24,24 @@ func (t *task) setLedger(l workflow.Ledger) {
 	t.view.Checks, t.view.CheckAttempts, t.view.Events = l.Checks, l.Attempts, l.Events
 }
 
-// scope is the scope of the checks of the current stage.
+// scope is the scope of the checks of the current stage: in the final
+// stage, the integration scope once the integration rebased the delivery its
+// evidence is on.
 func (t *task) scope() string {
-	if t.stage() == workflow.StageFinal {
-		return workflow.ScopeFinal
+	if t.stage() != workflow.StageFinal {
+		return workflow.ScopeUnit
 	}
-	return workflow.ScopeUnit
+	if in := t.view.IntegrationState; in != nil && in.Commit != "" && t.head() != in.Commit {
+		return workflow.ScopeIntegration
+	}
+	return workflow.ScopeFinal
+}
+
+// integrating reports whether the integrate step runs: it checks its
+// candidate itself, so nothing of the final stage opens again meanwhile.
+func (t *task) integrating() bool {
+	in := t.view.IntegrationState
+	return t.stage() == workflow.StageFinal && in != nil && in.Phase != contracts.IntegrationDone
 }
 
 // unitKey is the unit the evidence of the current stage is kept under: the
@@ -60,12 +72,24 @@ func (t *task) head() string {
 }
 
 // requirements are the checks the current scope requires for the risk of
-// the task and the complexity of the unit. A check whose step was skipped by
-// its condition is not required on this head: only a v2 test step under a
-// "when" can be, as a v3 one runs whenever its check is required.
+// the task and the complexity of the unit (of every unit, on an integration
+// candidate). A check whose step was skipped by its condition is not
+// required on this head: only a v2 test step under a "when" can be, as a v3
+// one runs whenever its check is required.
 func (t *task) requirements() []workflow.CheckView {
+	reqs := workflow.Requirements(t.flow.def, t.scope(), t.req.Risk, t.complexity())
+	if t.scope() == workflow.ScopeIntegration {
+		complexities := []string{""}
+		if len(t.req.Units) > 0 {
+			complexities = complexities[:0]
+			for _, u := range t.req.Units {
+				complexities = append(complexities, u.Complexity)
+			}
+		}
+		reqs = workflow.IntegrationRequirements(t.flow.def, t.req.Risk, complexities)
+	}
 	var out []workflow.CheckView
-	for _, r := range workflow.Requirements(t.flow.def, t.scope(), t.req.Risk, t.complexity()) {
+	for _, r := range reqs {
 		if st := t.flowStep(r.StepID); st != nil && st.Status == string(workflow.StepSkipped) {
 			continue
 		}
@@ -130,7 +154,8 @@ func (t *task) seed(at time.Time) {
 // stage that produce a check, and the human steps approved on another
 // commit, open again to run on new, and Evaluate schedules them after their
 // dependencies. A step that only modifies code (a formatter, a cleaner) is
-// not reopened: its pass is done.
+// not reopened: its pass is done. While the integrate step runs (a rebase
+// of the delivery), nothing opens again: it checks its candidate itself.
 func (t *task) codeChanged(stepID, old, new, reason string, at time.Time) {
 	t.view.LastCommit = new
 	if u := t.unit(); u != nil {
@@ -140,6 +165,9 @@ func (t *task) codeChanged(stepID, old, new, reason string, at time.Time) {
 	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: at, Kind: contracts.EventTransition, Unit: unit, StepID: stepID,
 		Reason: reason, OldCommit: old, NewCommit: new})
 	t.setLedger(workflow.Invalidate(t.ledger(), t.scope(), unit, old, new, reason, at))
+	if t.integrating() {
+		return
+	}
 	t.reopen(nil)
 	for _, s := range t.flow.def.StageSteps(t.stage()) {
 		st := t.flowStep(s.ID)
@@ -152,8 +180,12 @@ func (t *task) codeChanged(stepID, old, new, reason string, at time.Time) {
 }
 
 // reopen puts back to pending the steps of the current stage that produce a
-// check (of checks only, when it is not nil) and already ended.
+// check (of checks only, when it is not nil) and already ended; none while
+// the integrate step runs, which runs again the checks its candidate lacks.
 func (t *task) reopen(checks map[string]bool) {
+	if t.integrating() {
+		return
+	}
 	for _, s := range t.flow.def.StageSteps(t.stage()) {
 		c, ok := t.flow.checks[s.ID]
 		if !ok || checks != nil && !checks[c.ID] {
@@ -214,22 +246,36 @@ func (t *task) countPass(step workflow.Step, old, new string) bool {
 // with a result_rejected event and changes nothing else. It reports whether
 // the result was accepted.
 func (c *Circuit) recordResult(ctx context.Context, t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported string) (bool, error) {
+	switch c.recordCheck(t, step, ex, check, passed, diagnostics, reported) {
+	case workflow.VerdictAccepted:
+		return true, nil
+	case workflow.VerdictDuplicate:
+		return false, nil
+	}
+	return false, c.rerun(ctx, t, step, ex)
+}
+
+// recordCheck stores the result of the run ex of check, in the scope it was
+// launched in, and returns the verdict of the evidence engine.
+func (c *Circuit) recordCheck(t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported string) workflow.Verdict {
 	commit := ex.targetCommit
 	if reported != "" && t.req.Spec != "" {
 		commit = reported
 	}
-	l, verdict := workflow.Record(t.ledger(), workflow.Result{CheckID: check.ID, Scope: check.Scope, Unit: ex.unit, StepID: step.ID,
+	scope := ex.scope
+	if scope == "" {
+		scope = check.Scope // launched before executions recorded it
+	}
+	l, verdict := workflow.Record(t.ledger(), workflow.Result{CheckID: check.ID, Scope: scope, Unit: ex.unit, StepID: step.ID,
 		WorkItemID: ex.itemID, Attempt: ex.checkAttempt, Commit: commit, Passed: passed, Diagnostics: diagnostics, At: c.clock()}, t.head())
 	t.setLedger(l)
 	switch verdict {
-	case workflow.VerdictAccepted:
-		return true, nil
 	case workflow.VerdictDuplicate:
 		ex.message = "the result of this run of the check is already recorded: ignored"
-		return false, nil
+	case workflow.VerdictRejected:
+		ex.message = "result rejected (" + l.Events[len(l.Events)-1].Reason + "): it is not current evidence of the check on the head"
 	}
-	ex.message = "result rejected (" + l.Events[len(l.Events)-1].Reason + "): it is not current evidence of the check on the head"
-	return false, c.rerun(ctx, t, step, ex)
+	return verdict
 }
 
 // reject keeps out of the flow the result of a tool that is not a check,

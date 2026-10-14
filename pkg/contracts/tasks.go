@@ -168,6 +168,9 @@ type TaskView struct {
 	LastHandoff    json.RawMessage `json:"last_handoff,omitempty"`
 	// Integration is the result of the integrate step, when the task has one.
 	Integration *IntegrateOutput `json:"integration,omitempty"`
+	// IntegrationState is the checked integration of the delivery while it
+	// runs and once it ended (see TaskIntegration).
+	IntegrationState *TaskIntegration `json:"integration_state,omitempty"`
 	// Units of development, when the task has them, and the index of the
 	// current one.
 	Units       []TaskUnitView `json:"units,omitempty"`
@@ -403,7 +406,50 @@ const (
 	// ReasonChecksRebuilt: a task in flight before the evidence existed got
 	// it rebuilt as pending.
 	ReasonChecksRebuilt = "checks_rebuilt"
+	// ReasonRebase: the integration rebased the delivery on the base, as a
+	// candidate whose checks run again in the integration scope.
+	ReasonRebase = "rebase"
+	// ReasonPatchIDMatch: a review is kept on the candidate, whose patch-id
+	// is the one of the reviewed commit.
+	ReasonPatchIDMatch = "patch_id_match"
+	// ReasonBaseMoved: the base moved before it advanced to the candidate,
+	// whose approval no longer holds: it is prepared again.
+	ReasonBaseMoved = "base_moved"
+	// ReasonBaseAdvanced: the base advanced to the checked candidate.
+	ReasonBaseAdvanced = "base_advanced"
 )
+
+// Phases of a checked integration (TaskIntegration.Phase).
+const (
+	IntegrationPreparing = "preparing" // the runner rebases the delivery on the base, without moving it
+	IntegrationChecking  = "checking"  // the checks run on the rebased candidate
+	IntegrationAdvancing = "advancing" // the base moves to the candidate if it is still at the expected tip
+	IntegrationDone      = "done"      // integrated, or left as a branch (TaskView.Integration)
+)
+
+// TaskIntegration is the checked integration of a task: Commit, the
+// delivery whose evidence is current, is prepared as Candidate on BaseTip;
+// a candidate other than Commit has its checks run again (integration
+// scope) before the base advances to it, with compare-and-swap. A review is
+// kept on a candidate whose PatchID is CommitPatchID, the patch-id of
+// Commit. Preparations counts the prepare phases and Moves the times the
+// base moved before advancing (at most MaxIntegrationMoves of them). Reason
+// says why it stopped or why the branch was left.
+type TaskIntegration struct {
+	Phase         string `json:"phase"`
+	Commit        string `json:"commit"`
+	CommitPatchID string `json:"commit_patch_id,omitempty"`
+	Candidate     string `json:"candidate,omitempty"`
+	BaseTip       string `json:"base_tip,omitempty"`
+	PatchID       string `json:"patch_id,omitempty"`
+	Preparations  int    `json:"preparations"`
+	Moves         int    `json:"moves,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+// MaxIntegrationMoves is how many times an integration prepares its
+// candidate again because the base moved; one more move pauses the task.
+const MaxIntegrationMoves = 3
 
 // TaskEvent is something that changed the evidence of a task: an
 // invalidation (the code moved from OldCommit to NewCommit; with StepID and

@@ -60,10 +60,78 @@ func Hashes(def Definition, prompts map[string]string) map[string]string {
 	return out
 }
 
-// scopeUnit is the unit evidence of scope is kept under: none in the final
-// scope.
+// IntegrationRequirements returns, in the order of the steps that produce
+// them, the checks the candidate of an integration that rebased the delivery
+// requires, in the integration scope: every check required in the final
+// scope, or in the unit scope for one of complexities (those of the units;
+// [""] without units).
+func IntegrationRequirements(def Definition, risk string, complexities []string) []CheckView {
+	required := map[string]CheckView{}
+	for _, r := range Requirements(def, ScopeFinal, risk, "") {
+		required[r.ID] = r
+	}
+	for _, complexity := range complexities {
+		for _, r := range Requirements(def, ScopeUnit, risk, complexity) {
+			required[r.ID] = r
+		}
+	}
+	var out []CheckView
+	for _, g := range def.stages() {
+		for _, s := range g.steps {
+			for _, id := range sortedKeys(required) {
+				if r := required[id]; r.StepID == s.ID {
+					r.Scope = ScopeIntegration
+					out = append(out, r)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// KeepReviews seeds the evidence of reqs (IntegrationRequirements) on
+// candidate, the delivery reviewed rebased on the base: a check without
+// evidence is pending, and one without current evidence on candidate keeps
+// it, to run again. Only a review current on reviewed is kept, when the
+// candidate has the same patch (samePatch: the git patch-id --stable of both
+// is equal): it becomes passed on candidate, with an integration event.
+func KeepReviews(l Ledger, reqs []CheckView, reviewed, candidate string, samePatch bool, hashes map[string]string, at time.Time) Ledger {
+	l = l.clone()
+	for _, r := range reqs {
+		hash := hashes[r.ID]
+		i := findEvidence(l.Checks, r.ID, ScopeIntegration, "")
+		if i >= 0 && Current(l.Checks[i], candidate, hash) {
+			continue
+		}
+		e := contracts.CheckEvidence{CheckID: r.ID, Type: r.Type, Scope: ScopeIntegration, Required: true, Status: contracts.CheckPending, UpdatedAt: at}
+		if i >= 0 {
+			e = l.Checks[i]
+		}
+		if r.Type == CheckReview && samePatch {
+			if j := slices.IndexFunc(l.Checks, func(o contracts.CheckEvidence) bool {
+				return o.CheckID == r.ID && o.Scope != ScopeIntegration && Current(o, reviewed, hash)
+			}); j >= 0 {
+				src := l.Checks[j]
+				e.Status, e.Commit, e.ConfigHash, e.WorkItemID, e.Attempt = contracts.CheckPassed, candidate, hash, src.WorkItemID, src.Attempt
+				e.Diagnostics = "kept: the candidate has the patch-id of the reviewed commit " + reviewed
+				l.Attempts = append(l.Attempts, contracts.CheckAttempt{CheckEvidence: e})
+				l.Events = append(l.Events, contracts.TaskEvent{At: at, Kind: contracts.EventIntegration, StepID: r.StepID, CheckID: r.ID,
+					Reason: contracts.ReasonPatchIDMatch, OldCommit: reviewed, NewCommit: candidate})
+			}
+		}
+		if i >= 0 {
+			l.Checks[i] = e
+		} else {
+			l.Checks = append(l.Checks, e)
+		}
+	}
+	return l
+}
+
+// scopeUnit is the unit evidence of scope is kept under: none out of the
+// unit scope.
 func scopeUnit(scope, unit string) string {
-	if scope == ScopeFinal {
+	if scope != ScopeUnit {
 		return ""
 	}
 	return unit

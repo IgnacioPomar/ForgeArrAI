@@ -162,13 +162,15 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts
 
 	now := c.clock()
 	t.view.UpdatedAt = now
-	// The evidence of the units replaced and of the final stage was produced
-	// on code the task goes back from.
+	// The evidence of the units replaced, of the final stage and of an
+	// integration candidate was produced on code the task goes back from.
 	l := t.ledger()
 	for _, u := range t.view.Units[kept:] {
 		l = workflow.Invalidate(l, workflow.ScopeUnit, u.ID, u.Commit, base, contracts.ReasonReplan, now)
 	}
-	t.setLedger(workflow.Invalidate(l, workflow.ScopeFinal, "", t.view.LastCommit, base, contracts.ReasonReplan, now))
+	l = workflow.Invalidate(l, workflow.ScopeFinal, "", t.view.LastCommit, base, contracts.ReasonReplan, now)
+	t.setLedger(workflow.Invalidate(l, workflow.ScopeIntegration, "", t.view.LastCommit, base, contracts.ReasonReplan, now))
+	t.view.IntegrationState, t.view.Integration = nil, nil
 	t.req.Spec = spec
 	t.req.Units = append(slices.Clone(t.req.Units[:kept]), rest...)
 	views := unitViews(t.req.Units)

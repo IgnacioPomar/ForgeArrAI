@@ -48,7 +48,8 @@ const (
 var (
 	toolSchema      = work.Schema{Required: []string{"outcome", "target_commit"}, Properties: map[string]string{"outcome": "string", "target_commit": "string", "exit_code": "integer"}}
 	agentSchema     = work.Schema{Required: []string{"outcome", "commit", "session_id", "handoff"}, Properties: map[string]string{"outcome": "string", "commit": "string", "session_id": "string", "handoff": "object"}}
-	integrateSchema = work.Schema{Required: []string{"outcome", "mode", "branch", "commit"}, Properties: map[string]string{"outcome": "string", "mode": "string", "branch": "string", "commit": "string", "commits": "integer"}}
+	integrateSchema = work.Schema{Required: []string{"outcome", "mode", "branch", "commit"}, Properties: map[string]string{"outcome": "string", "mode": "string", "branch": "string", "commit": "string", "commits": "integer",
+		"candidate": "string", "base_tip": "string", "patch_id": "string", "commit_patch_id": "string", "moved": "boolean"}}
 )
 
 type execution struct {
@@ -62,14 +63,19 @@ type execution struct {
 	promptRef    string
 	promptSha256 string
 	// checkAttempt numbers the run of the check the step produces, if any:
-	// only the result of the latest run becomes its evidence.
+	// only the result of the latest run becomes its evidence, in scope (that
+	// of the check, or the integration scope on a candidate).
 	checkAttempt int
-	output       json.RawMessage
-	outcome      string
-	errorKind    string
-	message      string
-	createdAt    time.Time
-	endedAt      *time.Time
+	scope        string
+	// phase is the phase of an integrate execution; empty for the one-shot
+	// integration queued before checked integration.
+	phase     string
+	output    json.RawMessage
+	outcome   string
+	errorKind string
+	message   string
+	createdAt time.Time
+	endedAt   *time.Time
 }
 
 type task struct {
@@ -243,6 +249,9 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		ex.message = fmt.Sprintf("step %q is not in the flow of the task", ex.stepID)
 		return nil
 	}
+	if ex.scope == workflow.ScopeIntegration {
+		return c.candidateChecked(ctx, t, step, ex, output)
+	}
 
 	switch ex.kind {
 	case "agent":
@@ -267,9 +276,7 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 			return err
 		}
 		ex.outcome = out.Outcome
-		t.view.Integration = &out
-		t.stepDone(step)
-		return c.advance(ctx, t)
+		return c.integrateDone(ctx, t, step, ex, out)
 	}
 	return nil
 }
@@ -304,7 +311,7 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 		ex.endedAt = &now
 		t.view.Status = contracts.TaskBlockedFailure
 		t.view.BlockedReason = fmt.Sprintf("%s failed: %s", ex.stepID, sub.ErrorKind)
-		if st := t.flowStep(ex.stepID); st != nil {
+		if st := t.flowStep(t.ownerStep(ex)); st != nil {
 			st.Status = string(workflow.StepFailed)
 		}
 		if ex.unit != "" {
@@ -400,16 +407,13 @@ func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step) 
 	return c.enqueue(ctx, t, step.ID, "tool", input, t.view.OwnerRunner, toolSchema, contracts.RunnerAction{Tool: &tool}, execution{})
 }
 
-// enqueueIntegrate queues the integration of the delivered commit into the
-// base branch. The final stage starts once every unit closed with current
-// evidence, and integrate only runs with that of the final checks (see
-// start): the delivery is the verified commit.
-func (c *Circuit) enqueueIntegrate(ctx context.Context, t *task, step workflow.Step) error {
-	commit := t.view.LastCommit
-	t.view.Integration = nil
-	spec := &contracts.IntegrateSpec{TargetBranch: t.view.BaseRef, Commit: commit, Units: len(t.view.Units)}
-	// The branch and its worktree live on the runner that delivered.
-	return c.enqueue(ctx, t, step.ID, contracts.KindIntegrate, commit, t.view.OwnerRunner, integrateSchema, contracts.RunnerAction{Integrate: spec}, execution{})
+// enqueueIntegrate queues a phase of the checked integration of the
+// delivery into the base branch (see startIntegration). The branch and its
+// worktree live on the runner that delivered; only a runner that runs the
+// phases gets it, so without one the task waits.
+func (c *Circuit) enqueueIntegrate(ctx context.Context, t *task, step workflow.Step, spec contracts.IntegrateSpec) error {
+	spec.TargetBranch, spec.Units = t.view.BaseRef, len(t.view.Units)
+	return c.enqueue(ctx, t, step.ID, contracts.KindIntegrate, spec.Commit, t.view.OwnerRunner, integrateSchema, contracts.RunnerAction{Integrate: &spec}, execution{phase: spec.Phase})
 }
 
 // finalStatus is TESTS_GREEN for a task whose policy has tests and whose
@@ -433,7 +437,7 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	case kind == "agent":
 		capability = implementCapability(action.Agent.Model)
 	case kind == contracts.KindIntegrate:
-		capability = contracts.CapabilityIntegrate
+		capability = work.Capabilities(contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked)
 	}
 	round := t.view.Round
 	itemID := fmt.Sprintf("%s-%s-r%d", t.view.ID, step, round)
@@ -484,7 +488,12 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	ex.itemID, ex.stepID, ex.unit, ex.kind, ex.round, ex.targetCommit, ex.createdAt = itemID, step, unit, kind, round, target, c.clock()
 	if producer {
 		// Only the result of this run becomes the evidence of the check.
-		ex.checkAttempt = t.flowStep(step).Runs
+		ex.scope, ex.checkAttempt = check.Scope, t.flowStep(step).Runs
+		if t.scope() == workflow.ScopeIntegration {
+			// The check runs again on the candidate of the integration.
+			ex.scope, ex.checkAttempt = workflow.ScopeIntegration, t.integrationRuns(step)+1
+		}
+		check.Scope = ex.scope
 		t.setLedger(workflow.Start(t.ledger(), check, unit, workflow.Run{WorkItemID: itemID, Attempt: ex.checkAttempt, Commit: target},
 			t.flow.hashes[check.ID], ex.createdAt))
 	}
@@ -529,7 +538,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 					view.BlockedReason = unitPrefix(t) + view.BlockedReason
 					t.failUnit()
 				}
-				if st := t.flowStep(ex.stepID); st != nil {
+				if st := t.flowStep(t.ownerStep(ex)); st != nil {
 					st.Status = string(workflow.StepFailed)
 				}
 				t.view.Status, t.view.BlockedReason = view.Status, view.BlockedReason
@@ -544,6 +553,10 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 		view.Pause = &p
 	}
 	view.PauseHistory = slices.Clone(t.view.PauseHistory)
+	if t.view.IntegrationState != nil {
+		in := *t.view.IntegrationState
+		view.IntegrationState = &in
+	}
 	view.Checks, view.CheckAttempts, view.Events = slices.Clone(t.view.Checks), slices.Clone(t.view.CheckAttempts), slices.Clone(t.view.Events)
 	if t.view.Flow != nil {
 		f := *t.view.Flow
