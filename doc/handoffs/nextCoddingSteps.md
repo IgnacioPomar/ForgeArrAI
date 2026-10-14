@@ -102,7 +102,7 @@ Antes de la entrega 3 se inserta una versión rápida de las entregas 2, 4 y 5 c
 - Se guarda todo para análisis posterior; la definición de «desviación» queda para otra fase.
 - Conectar el plan aprobado con el circuito de desarrollo queda fuera de esta fase.
 
-**Línea base verificada:** `go test ./...` pasa en circuit, runner, server, watch y work; fallan auth, feature, plan, progress y workflow (funciones aún sin implementar). `claude` y `codex` no están instalados en el devcontainer; `psql` sí.
+**Línea base verificada:** `go test ./...` pasa en circuit, runner, server, watch y work; tenían skips en `auth`, `feature`, `plan` y `progress` (esqueletos sin implementar; `feature`, `plan` y `progress` se retiraron después, ver [auditoría](../auditoria_pendientes.md)). `claude` y `codex` no están instalados en el devcontainer; `psql` sí.
 
 **Estado:** implementada (ver «Estado de implementación» en el [plan de la fase](fase_idea_plan_revision.md)). Las pruebas usan los binarios de `claude` y `codex` de las extensiones de VS Code; la imagen del devcontainer los instala en `PATH` al reconstruirla.
 

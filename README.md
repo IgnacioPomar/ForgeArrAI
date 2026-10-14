@@ -2,7 +2,7 @@
 
 Procesos Go descritos en `doc/`:
 
-- `cmd/server`: control plane HTTP. Expone la API del runner (`/runner/v1/*`), la fase de planificación (`/api/v1/ideas`, `/api/v1/runs`) y una API mínima de tareas (`/api/v1/tasks`). Con `DATABASE_URL` usa PostgreSQL: todas las tablas, también el historial de migraciones de goose, viven en el esquema `forgearrai` (`--db-schema` o `FORGEARRAI_DB_SCHEMA`), que se crea y migra al arrancar. Sirve la web de `web/dist`; sin ella la cola vive en memoria y la planificación está desactivada. Las tareas de desarrollo siguen en memoria.
+- `cmd/server`: control plane HTTP. Expone la API del runner (`/runner/v1/*`), la fase de planificación (`/api/v1/ideas`, `/api/v1/runs`) y una API mínima de tareas (`/api/v1/tasks`). Con `DATABASE_URL` usa PostgreSQL: todas las tablas, también el historial de migraciones de goose, viven en el esquema `forgearrai` (`--db-schema` o `FORGEARRAI_DB_SCHEMA`), que se crea y migra al arrancar. Sirve la web de `web/dist`; sin ella la cola vive en memoria y la planificación está desactivada. Las tareas de desarrollo se persisten en la tabla `tasks` y se restauran al arrancar; sin `DATABASE_URL` viven en memoria.
 - `cmd/runner`: binario con dos modos.
   - `runner worker`: pide trabajo, mantiene el lease y ejecuta agente y herramientas en un worktree por tarea.
   - `runner watch`: visor de terminal con dos paneles (agente y herramientas). Cerrarlo no detiene el worker.
@@ -162,6 +162,7 @@ Al arrancar, `runner worker` averigua quién es y lo registra en el servidor, qu
 
 ## Pendiente
 
-- Persistencia y recuperación de las tareas de desarrollo (la cola ya está en PostgreSQL).
 - Autenticación del runner y JWT del agente.
-- Rutas de features y paquetes `workflow`, `plan`, `feature`, `progress` y `auth`, cuyos tests siguen en rojo.
+- Autenticación de agente (`internal/auth`, sin conectar): los skips de sus tests enlazan [doc/historias_pendientes/jwt_agente.md](doc/historias_pendientes/jwt_agente.md).
+- El resto de pendientes, con su historia, en [doc/historias_pendientes/](doc/historias_pendientes/README.md).
+- Retiradas (sustituidas por ideas, units y flows): rutas `/api/v1/features/*` y `/runner/v1/checkpoint`, y los paquetes `feature`, `plan` y `progress`. Ver [doc/auditoria_pendientes.md](doc/auditoria_pendientes.md).

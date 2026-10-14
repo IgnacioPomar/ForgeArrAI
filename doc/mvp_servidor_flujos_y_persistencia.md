@@ -3,6 +3,8 @@
 **Estado:** propuesta revisada  
 **Referencias:** [especificación general](especificacion_plataforma_coordinacion_agentes.md) y [stack tecnológico](stack_tecnologico_plataforma_coordinacion_agentes.md)
 
+> **Nota (2026-10-14):** el modelo de feature, fases, `progress_json` y workflows de este documento quedó **sustituido** por el de ideas, units y flows (ver [fase de idea → plan](handoffs/fase_idea_plan_revision.md) y `internal/workflow`). Los paquetes `feature`, `plan` y `progress` y las rutas `/api/v1/features/*` se retiraron; no hay tablas `features`, `phases` ni `phase_steps`. Lo que sigue es la propuesta original, conservada como referencia. Ver [auditoría de pendientes](auditoria_pendientes.md).
+
 ## 1. Principio
 
 El servidor conserva el expediente y el estado, interpreta workflows y decide de forma determinista qué paso está listo. **No ejecuta IA, embeddings ni pruebas.** El runner ejecuta agentes y herramientas. Sin runners, la UI permite consultar peticiones, especificaciones, revisiones, preguntas, pruebas y progreso; también permite comentar, responder y aprobar. El trabajo listo espera en la cola.

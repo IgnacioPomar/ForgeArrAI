@@ -60,7 +60,7 @@ F. Vistas de desviación (después, sobre los datos ya guardados).
 
 ## Estado de implementación (2026-10-08)
 
-Implementados los pasos A–E. Verificado con `go test ./...` (verdes circuit, planning, runner, server, store, watch y work; siguen rojos los mismos paquetes de la línea base: auth, feature, plan, progress, workflow), con Postgres del devcontainer, y a mano con los CLI reales (Haiku + Codex): idea → ronda con pregunta → respuesta → ronda reanudada → revisión → triage → ronda con hallazgo → aprobación, y estado intacto tras reiniciar el servidor (coste total 0,04 $).
+Implementados los pasos A–E. Verificado con `go test ./...` (verdes circuit, planning, runner, server, store, watch y work; la línea base tenía skips en `auth` (esqueleto del JWT de agente, enlazado a su historia) y en `feature`, `plan` y `progress`, paquetes retirados después; ver [auditoría](../auditoria_pendientes.md)), con Postgres del devcontainer, y a mano con los CLI reales (Haiku + Codex): idea → ronda con pregunta → respuesta → ronda reanudada → revisión → triage → ronda con hallazgo → aprobación, y estado intacto tras reiniciar el servidor (coste total 0,04 $).
 
 | Paso | Dónde |
 |---|---|
@@ -89,6 +89,6 @@ Implementados los pasos A–E. Verificado con `go test ./...` (verdes circuit, p
 - Codex en el devcontainer no puede ejecutar comandos con `--sandbox read-only` (ver spike); decidir si se desactiva el sandbox en el runner.
 - El runner anuncia adaptadores, no modelos; la lista de modelos es configuración del servidor (`--plan-models`, `--review-models`).
 - No hay límite de turnos (esta versión del CLI no tiene `--max-turns`): límites por presupuesto (`--plan-budget-usd`) y timeout.
-- El circuito de desarrollo sigue en memoria aunque sus work items vivan en Postgres.
+- El circuito de desarrollo se persiste en la tabla `tasks` con PostgreSQL y se restaura al arrancar; sin base de datos sigue en memoria.
 - SSE, vistas de desviación (F), login con usuarios y JWT por ejecución quedan para después. El enlace plan aprobado → `Spec` del circuito, fuera de esta fase (el plan aprobado queda identificado por `ideas.approved_plan_version`).
 - No se filtra contenido sensible en ideas ni transcripts: no pegar secretos.
