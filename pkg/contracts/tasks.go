@@ -186,10 +186,22 @@ type TaskView struct {
 	SupersededBy string       `json:"superseded_by,omitempty"`
 	// ResetTo is the commit the worktree goes back to when the next unit
 	// starts: the last green commit, after a redesign.
-	ResetTo    string          `json:"reset_to,omitempty"`
-	CreatedAt  time.Time       `json:"created_at"`
-	UpdatedAt  time.Time       `json:"updated_at"`
-	Executions []ExecutionView `json:"executions"`
+	ResetTo string `json:"reset_to,omitempty"`
+	// ChecksVersion is the version of the evidence contract (ChecksVersion)
+	// the task records; empty for tasks created before it, whose evidence
+	// is rebuilt as pending.
+	ChecksVersion string `json:"checks_version,omitempty"`
+	// Policy is the delivery profile of the flow the task runs.
+	Policy string `json:"policy,omitempty"`
+	// Checks is the current evidence of every check per scope (and unit);
+	// CheckAttempts every result received, never deleted; Events the
+	// invalidations, rejected results and transitions, oldest first.
+	Checks        []CheckEvidence `json:"checks,omitempty"`
+	CheckAttempts []CheckAttempt  `json:"check_attempts,omitempty"`
+	Events        []TaskEvent     `json:"events,omitempty"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+	Executions    []ExecutionView `json:"executions"`
 }
 
 // TaskReplan is a new plan a task continued with after a redesign: it kept
@@ -244,6 +256,8 @@ type TaskFlowView struct {
 	Stage    string         `json:"stage"` // unit | final
 	HasTests bool           `json:"has_tests"`
 	Steps    []FlowStepView `json:"steps"`
+	// Policy is the delivery profile of the flow (legacy for v2 flows).
+	Policy string `json:"policy,omitempty"`
 }
 
 // FlowStepView is one step of the flow. Status is PENDING, RUNNING, DONE,
@@ -259,6 +273,9 @@ type FlowStepView struct {
 	Feedbacks    int    `json:"feedbacks,omitempty"`
 	MaxFeedbacks int    `json:"max_feedbacks,omitempty"`
 	SessionID    string `json:"session_id,omitempty"`
+	// Commit is the commit the step ended on: a human step approved on a
+	// commit opens again when the code changes.
+	Commit string `json:"commit,omitempty"`
 }
 
 // TaskUnit is a unit of development of a task. Spec is its own scope (the
@@ -300,4 +317,87 @@ type TaskUnitView struct {
 	SessionID  string          `json:"session_id,omitempty"`
 	Round      int             `json:"round"`
 	Handoff    json.RawMessage `json:"handoff,omitempty"`
+}
+
+// ChecksVersion is the version of the evidence contract: CheckEvidence,
+// CheckAttempt and TaskEvent.
+const ChecksVersion = "checks/v1"
+
+// Statuses of the evidence of a check (CheckEvidence.Status).
+const (
+	CheckPending     = "pending"
+	CheckRunning     = "running"
+	CheckPassed      = "passed"
+	CheckFailed      = "failed"
+	CheckStale       = "stale" // the code or its configuration changed after it
+	CheckNotRequired = "not_required"
+)
+
+// CheckEvidence is the current evidence of a check in a scope: in the unit
+// scope, of the unit Unit; in the final scope Unit is empty. It is valid
+// only while Status is passed, Commit is the delivered commit and ConfigHash
+// is the hash of the configuration that produces the check. WorkItemID and
+// Attempt are the latest execution launched for it: any other result is
+// rejected.
+type CheckEvidence struct {
+	CheckID     string    `json:"check_id"`
+	Type        string    `json:"type"`
+	Scope       string    `json:"scope"`
+	Unit        string    `json:"unit,omitempty"`
+	Required    bool      `json:"required"`
+	Status      string    `json:"status"`
+	Commit      string    `json:"commit,omitempty"`
+	ConfigHash  string    `json:"config_hash,omitempty"`
+	WorkItemID  string    `json:"work_item_id,omitempty"`
+	Attempt     int       `json:"attempt,omitempty"`
+	Diagnostics string    `json:"diagnostics,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// CheckAttempt is one result received for a check, kept with its
+// diagnostics even once obsolete. Superseded is set when it is not, or no
+// longer, the current evidence, and StaleReason says why.
+type CheckAttempt struct {
+	CheckEvidence
+	Superseded  bool   `json:"superseded,omitempty"`
+	StaleReason string `json:"stale_reason,omitempty"`
+}
+
+// Kinds of TaskEvent.
+const (
+	EventTransition     = "transition"
+	EventInvalidation   = "invalidation"
+	EventResultRejected = "result_rejected"
+	EventIntegration    = "integration"
+)
+
+// Reasons of an invalidation or a rejected result (TaskEvent.Reason,
+// CheckAttempt.StaleReason) set by the evidence engine. An invalidation
+// caused by a change of code carries the reason given by the caller.
+const (
+	ReasonConfigChanged = "config_changed"
+	// ReasonSupersededAttempt: the result is not of the latest attempt
+	// launched for the check.
+	ReasonSupersededAttempt = "superseded_attempt"
+	// ReasonCommitMismatch: the result is of a commit that is not the head.
+	ReasonCommitMismatch = "commit_mismatch"
+	// ReasonNotRunning: the run is no longer awaited, its evidence went
+	// stale meanwhile.
+	ReasonNotRunning = "not_running"
+	// ReasonSuperseded: a later result of the check replaced this one.
+	ReasonSuperseded = "superseded"
+)
+
+// TaskEvent is something that changed the evidence of a task: an
+// invalidation (the code moved from OldCommit to NewCommit), a rejected
+// result, a transition or a phase of the integration.
+type TaskEvent struct {
+	At        time.Time `json:"at"`
+	Kind      string    `json:"kind"`
+	Unit      string    `json:"unit,omitempty"`
+	StepID    string    `json:"step_id,omitempty"`
+	CheckID   string    `json:"check_id,omitempty"`
+	Reason    string    `json:"reason,omitempty"`
+	OldCommit string    `json:"old_commit,omitempty"`
+	NewCommit string    `json:"new_commit,omitempty"`
 }
