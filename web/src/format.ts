@@ -103,3 +103,34 @@ export const triageLabel: Record<string, string> = {
 export function modelLabel(model?: string): string {
   return model ? model : 'predeterminado del CLI'
 }
+
+// Delivery profiles of a flow (internal/workflow/policy.go).
+export const policyLabel: Record<string, string> = {
+  development: 'desarrollo (pruebas + revisión)',
+  development_system: 'desarrollo + sistema',
+  untested: 'entrega sin pruebas',
+  legacy: 'heredado (v2)',
+}
+
+export const checkStatusLabel: Record<string, string> = {
+  pending: 'pendiente',
+  running: 'en curso',
+  passed: 'superada',
+  failed: 'fallida',
+  stale: 'obsoleta',
+  not_required: 'no exigida',
+}
+
+export const eventKindLabel: Record<string, string> = {
+  transition: 'transición',
+  invalidation: 'invalidación',
+  result_rejected: 'resultado rechazado',
+  integration: 'integración',
+}
+
+export const integrationPhaseLabel: Record<string, string> = {
+  preparing: 'preparando el candidato',
+  checking: 'comprobando el candidato',
+  advancing: 'avanzando la base',
+  done: 'integrada',
+}

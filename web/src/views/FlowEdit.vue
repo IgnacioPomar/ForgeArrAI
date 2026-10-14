@@ -39,6 +39,7 @@ import ToolsPanel from '../flows/ToolsPanel.vue'
 import { KIND_ICONS, KIND_LABELS } from '../flows/view'
 import { dateTime } from '../format'
 import { useSession } from '../stores/session'
+import { policyLabel } from '../format'
 import type { FlowDetail, FlowIssue, FlowVersionView, PromptTemplateView, ValidateFlowResponse } from '../types'
 
 // Graphical editor of a flow. The draft is editable; published versions are
@@ -142,7 +143,7 @@ watch(
         const r = await flowsApi.validate(definition.value)
         if (seq === validateSeq) validation.value = r
       } catch (e) {
-        if (seq === validateSeq) validation.value = { valid: false, has_tests: false, issues: [{ code: 'validate_failed', detail: (e as Error).message }] }
+        if (seq === validateSeq) validation.value = { valid: false, has_tests: false, policy: undefined, issues: [{ code: 'validate_failed', detail: (e as Error).message }] }
       }
     }, 400)
   },
@@ -155,8 +156,11 @@ const issuesByStep = computed(() => {
   for (const i of issues.value) if (i.step_id) (out[i.step_id] ??= []).push(`${i.code}: ${i.detail ?? ''}`)
   return out
 })
+// Issues located on a check, grouped by its id.
+const checkIssues = computed(() => issues.value.filter((i) => i.check && !i.step_id))
+const schemaVersion = computed(() => (definition.value as { schema_version?: number } | null)?.schema_version)
 const toolIssues = computed(() => issues.value.filter((i) => i.tool))
-const flowIssues = computed(() => issues.value.filter((i) => !i.step_id && !i.tool))
+const flowIssues = computed(() => issues.value.filter((i) => !i.step_id && !i.tool && !i.check))
 
 const selectedNode = computed(() => nodes.value.filter(isStepNode).find((n) => n.id === selected.value))
 const agentsOfStage = computed(() =>
@@ -246,7 +250,7 @@ async function act(fn: () => Promise<number | undefined>, ok: string) {
     notice.value = ok
   } catch (e) {
     error.value = (e as Error).message
-    if (e instanceof ApiError && e.issues.length) validation.value = { valid: false, has_tests: false, issues: e.issues }
+    if (e instanceof ApiError && e.issues.length) validation.value = { valid: false, has_tests: false, policy: undefined, issues: e.issues }
   } finally {
     busy.value = false
   }
@@ -337,9 +341,14 @@ const diffAfter = computed(() => stableJSON(defOf(diffTo.value) ?? {}))
       <span v-if="validation" class="badge" :class="validation.valid ? 'ok' : 'bad'">
         {{ validation.valid ? 'válido' : `${validation.issues.length} problema${validation.issues.length === 1 ? '' : 's'}` }}
       </span>
-      <span v-if="validation && !validation.has_tests" class="badge bad" title="Ningún paso ejecuta una herramienta de tests (evaluador go-test-json)">entrega sin tests</span>
+      <span v-if="validation?.policy" class="badge" title="Perfil de entrega del flujo">perfil: {{ policyLabel[validation.policy] ?? validation.policy }}</span>
+      <span v-if="validation?.policy === 'untested'" class="badge bad" title="Ninguna comprobación obligatoria: la entrega no se prueba">entrega sin pruebas</span>
+      <span v-if="schemaVersion !== 3" class="badge bad" title="Las tareas nuevas rechazan los flujos v1/v2 y no se pueden publicar">v2: no ejecutable, migrar a v3</span>
     </div>
     <div v-if="notice" class="alert ok small">{{ notice }}</div>
+    <ul v-if="checkIssues.length" class="alert bad small issues">
+      <li v-for="(i, n) in checkIssues" :key="n">comprobación <code>{{ i.check }}</code>: <code>{{ i.code }}</code> {{ i.detail }}</li>
+    </ul>
     <ul v-if="flowIssues.length" class="alert bad small issues">
       <li v-for="(i, n) in flowIssues" :key="n"><code>{{ i.code }}</code> {{ i.detail }}</li>
     </ul>
@@ -353,7 +362,7 @@ const diffAfter = computed(() => stableJSON(defOf(diffTo.value) ?? {}))
       <button :class="{ active: tab === 'diff' }" @click="tab = 'diff'">Diff</button>
     </div>
     <div v-if="!editable" class="alert warn small">
-      Esta versión no usa <code>schema_version: 2</code>: el editor gráfico no la edita. Duplícala y reescríbela o
+      Esta versión no usa <code>schema_version: 2</code> (por ejemplo, un v3 con comprobaciones): el editor gráfico no la edita. Duplícala y reescríbela o
       consulta su JSON.
     </div>
 

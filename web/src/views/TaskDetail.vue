@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
 import StatusBadge from '../components/StatusBadge.vue'
+import TaskChecks from '../components/TaskChecks.vue'
 import TaskPausePanel from '../components/TaskPausePanel.vue'
 import TaskSteps from '../components/TaskSteps.vue'
 import Transcript from '../components/Transcript.vue'
@@ -99,7 +100,7 @@ async function transcriptDone() {
           <span v-else class="muted">Sin idea</span>
         </dd>
         <dt>Rama</dt><dd class="mono">{{ task.branch }} · base {{ task.base_ref }}</dd>
-        <dt>Commits</dt><dd class="mono">último {{ shortSha(task.last_commit) }}<template v-if="task.green_commit"> · en verde {{ shortSha(task.green_commit) }}</template></dd>
+        <dt>Commits</dt><dd class="mono">último {{ shortSha(task.last_commit) }}<template v-if="task.green_commit"> · con evidencia vigente {{ shortSha(task.green_commit) }}</template></dd>
         <template v-if="task.integration"><dt>Integración</dt><dd class="mono">{{ integrationText(task.integration, task.base_ref) }}</dd></template>
         <dt>Ronda</dt><dd>{{ task.round }} de {{ task.max_corrections }} correcciones</dd>
         <dt>Modelo</dt><dd class="mono">{{ task.model || 'predeterminado' }}</dd>
@@ -109,6 +110,8 @@ async function transcriptDone() {
 
     <h2>Pasos</h2>
     <TaskSteps :task="task" />
+
+    <TaskChecks :task="task" />
 
     <h2>Ejecución</h2>
     <div v-if="!run" class="alert warn">Sin ejecución registrada.</div>

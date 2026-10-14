@@ -304,9 +304,17 @@ export interface TaskView {
   base_ref: string
   round: number
   max_corrections: number
+  // Derived: the last commit when all the required evidence is current.
   green_commit?: string
   last_commit?: string
   integration?: IntegrateOutput
+  integration_state?: TaskIntegration
+  // Evidence of the quality checks per commit, their history and the events that invalidated them.
+  checks_version?: string
+  policy?: string
+  checks?: CheckEvidence[] | null
+  check_attempts?: CheckAttempt[] | null
+  events?: TaskEvent[] | null
   // Units of development, when the task has them, and the current one.
   units?: TaskUnit[] | null
   current_unit?: number
@@ -321,6 +329,53 @@ export interface TaskView {
   created_at: string
   updated_at: string
   executions?: TaskExecution[] | null
+}
+
+export type CheckStatus = 'pending' | 'running' | 'passed' | 'failed' | 'stale' | 'not_required'
+
+// Mirrors pkg/contracts/tasks.go CheckEvidence (contract checks/v1).
+export interface CheckEvidence {
+  check_id: string
+  type: string
+  scope: string
+  unit?: string
+  required: boolean
+  status: CheckStatus
+  commit?: string
+  config_hash?: string
+  work_item_id?: string
+  attempt?: number
+  diagnostics?: string
+  updated_at: string
+}
+
+export interface CheckAttempt extends CheckEvidence {
+  superseded?: boolean
+  stale_reason?: string
+}
+
+export interface TaskEvent {
+  at: string
+  kind: 'transition' | 'invalidation' | 'result_rejected' | 'integration'
+  unit?: string
+  step_id?: string
+  check_id?: string
+  reason?: string
+  old_commit?: string
+  new_commit?: string
+}
+
+// Checked integration: preparing → checking → advancing → done.
+export interface TaskIntegration {
+  phase: 'preparing' | 'checking' | 'advancing' | 'done'
+  commit: string
+  commit_patch_id?: string
+  candidate?: string
+  base_tip?: string
+  patch_id?: string
+  preparations: number
+  moves?: number
+  reason?: string
 }
 
 export type PauseReason = 'questions' | 'redesign' | 'limit' | 'gate'
@@ -598,6 +653,7 @@ export interface FlowView {
   published_version: number
   has_draft: boolean
   has_tests: boolean
+  policy?: string
   created_at: string
   updated_at: string
 }
@@ -610,6 +666,7 @@ export interface FlowVersionView {
   definition: unknown
   layout?: unknown
   has_tests: boolean
+  policy?: string
   created_at: string
   published_at?: string
 }
@@ -621,6 +678,7 @@ export interface FlowDetail extends FlowView {
 export interface FlowIssue {
   step_id?: string
   tool?: string
+  check?: string
   code: string
   detail?: string
 }
@@ -628,6 +686,7 @@ export interface FlowIssue {
 export interface ValidateFlowResponse {
   valid: boolean
   has_tests: boolean
+  policy?: string
   issues: FlowIssue[]
 }
 
@@ -638,6 +697,10 @@ export interface ResolvedFlow {
   source: 'idea' | 'space' | 'global'
   source_space_id?: string
   has_tests: boolean
+  policy?: string
+  // false for v2 flows: new tasks cannot pin them.
+  runnable?: boolean
+  not_runnable_reason?: string
 }
 
 export interface PromptTemplateView {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { flowsApi } from '../api'
+import { policyLabel } from '../format'
 import type { FlowView, ResolvedFlow } from '../types'
 
 // Flow of a notebook (its default, inherited by the children) or of an idea
@@ -53,7 +54,9 @@ async function change() {
       → <router-link :to="`/flows/${resolved.flow_id}`">{{ resolved.name }}</router-link> v{{ resolved.version }}
       (de {{ sourceLabel[resolved.source] ?? resolved.source }})
     </span>
-    <span v-if="resolved && !resolved.has_tests" class="badge bad">entrega sin tests</span>
+    <span v-if="resolved && resolved.policy" class="badge">{{ policyLabel[resolved.policy] ?? resolved.policy }}</span>
+    <span v-if="resolved && resolved.runnable === false" class="badge bad" :title="resolved.not_runnable_reason">no ejecutable (v2): publique una v3</span>
+    <span v-else-if="resolved && resolved.policy === 'untested'" class="badge bad">entrega sin pruebas</span>
     <span v-if="error" class="alert bad">{{ error }}</span>
   </div>
 </template>

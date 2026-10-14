@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { flowsApi } from '../api'
-import { since } from '../format'
+import { policyLabel, since } from '../format'
 import { layoutOf, definitionToGraph, SEED_DEFINITION } from '../flows/graph'
 import { useSpaces } from '../stores/spaces'
 import type { FlowView } from '../types'
@@ -85,7 +85,7 @@ async function makeDefault(f: FlowView) {
     <p v-else-if="!list.length" class="muted">No hay flujos.</p>
     <table v-else>
       <thead>
-        <tr><th>Nombre</th><th>Ámbito</th><th>Publicada</th><th>Tests</th><th>Actualizado</th><th></th></tr>
+        <tr><th>Nombre</th><th>Ámbito</th><th>Publicada</th><th>Perfil</th><th>Actualizado</th><th></th></tr>
       </thead>
       <tbody>
         <tr v-for="f in sorted" :key="f.id" class="clickable" @click="router.push(`/flows/${f.id}`)">
@@ -104,8 +104,9 @@ async function makeDefault(f: FlowView) {
           </td>
           <td>
             <span v-if="!f.published_version" class="muted">—</span>
-            <span v-else-if="f.has_tests" class="badge ok">con tests</span>
-            <span v-else class="badge bad">entrega sin tests</span>
+            <span v-else-if="f.policy === 'legacy'" class="badge bad" title="Flujo v2: las tareas nuevas no pueden usarlo. Duplíquelo como borrador y publique una v3.">v2 no ejecutable</span>
+            <span v-else-if="f.policy === 'untested' || !f.has_tests" class="badge bad">entrega sin pruebas</span>
+            <span v-else class="badge ok">{{ policyLabel[f.policy ?? ''] ?? f.policy ?? 'con pruebas' }}</span>
           </td>
           <td class="small muted nowrap">{{ since(f.updated_at) }}</td>
           <td>
