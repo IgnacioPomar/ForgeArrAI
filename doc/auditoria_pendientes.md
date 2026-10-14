@@ -147,7 +147,35 @@ Los huecos G1 y G2 se recogen como preguntas abiertas de `autorizacion_flujos_y_
 
 ## 5. Resultados finales
 
-*Pendiente.* Se completa en la unidad de verificación final con: `go build ./...`, `go vet ./...`, `go test -count=1 -v ./...` (SKIP esperados: 13 de `auth`, con el motivo actualizado y enlazado a su historia, y 1 auxiliar de `identity`), `npm run typecheck`, `npm run build`, arranque del servidor con comprobación de las rutas principales y la relación de capacidades no comprobadas (la web no tiene tests de comportamiento). La suite no se presentará como completamente verde mientras queden SKIP.
+Verificación sobre el árbol final de la rama, con `DATABASE_URL` (base aislada del devcontainer; nunca `FORGEARRAI_DATABASE_URL`).
+
+| Comprobación | Resultado |
+|---|---|
+| `go build ./...` | correcto |
+| `go vet ./...` | correcto |
+| `go test -count=1 -v ./...` | sin ningún FAIL: **370 tests de primer nivel en PASS y 14 en SKIP** (línea base: 373 PASS y 30 SKIP) |
+| `npm ci && npm run typecheck` (`web/`) | correcto |
+| `npm run build` (`web/`) | correcto |
+| Arranque del servidor (`cmd/server`, esquema temporal eliminado después) | arranca con persistencia; `GET /healthz` 200, `GET /` sirve la web, `GET /api/v1/tasks` 401 sin token y 200 con el token de API, `POST /runner/v1/next-action` con el token de runner responde 400 a un cuerpo vacío (llega al handler) |
+
+### 5.1 Diferencia frente a la línea base
+
+- PASS 373 → 370: desaparecen los tests de los paquetes y rutas retirados (`feature`, `plan`, `progress`, handlers de features y checkpoint), incluido el pase trivial de `TestComputeOmitsEmptyBlockedReason`. Los 16 SKIP de `feature`, `plan` y `progress` desaparecen con ellos.
+- SKIP 30 → 14. Los restantes son los esperados:
+  - 13 de `internal/auth` (`agent_token_test.go`), con el motivo actualizado y enlazado a [`jwt_agente.md`](historias_pendientes/jwt_agente.md);
+  - 1 auxiliar de `internal/identity` (`TestHelperResolveDevcontainer`), que no es un pendiente.
+- **La suite no está completamente verde en sentido estricto**: los 13 SKIP de `auth` siguen sin ejecutar su comportamiento hasta que se aborde la historia del JWT de agente.
+
+### 5.2 Rutas retiradas, comprobadas en el servidor
+
+- `GET /api/v1/features/{id}/decisions` ya no responde 501: no tiene ruta y, al ser un `GET`, lo atiende el manejador de la web (`GET /`), que devuelve `index.html` con 200. Un cliente que dependiera del 501 verá ese cambio.
+- `POST /runner/v1/checkpoint` responde ahora 405 (solo coincide el patrón `GET /`); antes respondía 204.
+
+### 5.3 Capacidades no comprobadas
+
+- `web/` no tiene tests de comportamiento: solo se comprobó que compila y pasa el typecheck; no se abrió la interfaz en un navegador.
+- El arranque se limitó a rutas básicas; no se ejecutó un flujo completo idea → plan → run con un runner real ni agentes LLM.
+- `auth` sigue sin conectar al servidor ni al runner (sin consumidor, por decisión del usuario).
 
 ## 6. Historias
 
