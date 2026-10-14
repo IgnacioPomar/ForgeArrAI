@@ -250,3 +250,13 @@ func TestConfigHash(t *testing.T) {
 	d.Checks["unit-tests"] = workflow.CheckDef{Type: "unit", Scope: "unit", Required: new(bool)}
 	assert.NotEqual(t, base, workflow.ConfigHash(d, "unit-tests", prompts), "the declaration changes it")
 }
+
+// The v3 seed fixture mirrors the flow the migrations publish: it parses,
+// validates, can be published and is a delivery with tests.
+func TestSeedV3Fixture(t *testing.T) {
+	def := loadFixture(t, "seed.v3.json")
+	require.NoError(t, workflow.Validate(def))
+	require.NoError(t, workflow.ValidatePublishable(def))
+	assert.Equal(t, workflow.PolicyDevelopment, def.PolicyOf())
+	assert.True(t, def.HasTests())
+}

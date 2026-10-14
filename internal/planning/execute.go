@@ -242,6 +242,8 @@ func (s *Service) pinFlow(ctx context.Context, ideaID string) (*contracts.FlowRe
 	}
 	ref, err := s.flows.PinIdeaFlow(ctx, ideaID)
 	switch {
+	case errors.Is(err, flows.ErrNotRunnable):
+		return nil, fmt.Errorf("%w: %v", ErrFlowNotRunnable, err)
 	case errors.Is(err, flows.ErrConflict), errors.Is(err, flows.ErrNotFound), errors.Is(err, flows.ErrInvalid):
 		return nil, conflictf("the flow of the idea cannot run: %v", err)
 	case err != nil:

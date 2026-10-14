@@ -32,6 +32,9 @@ var (
 	ErrNotFound = errors.New("planning: not found")
 	ErrInvalid  = errors.New("planning: invalid request")
 	ErrConflict = errors.New("planning: conflict")
+	// ErrFlowNotRunnable: the flow of the idea resolves to a version new tasks
+	// cannot pin (schema v2). The API answers 422.
+	ErrFlowNotRunnable = errors.New("planning: flow not runnable")
 )
 
 func invalidf(format string, args ...any) error {

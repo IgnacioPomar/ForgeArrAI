@@ -12,6 +12,36 @@ import (
 	"dor/pkg/contracts"
 )
 
+// A flow whose current version is v2 resolves as not runnable and cannot be
+// pinned by a new task.
+func TestV2FlowIsNotRunnable(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	idea := newIdea(t, e, space.PersonalID)
+	const v2ID = "01900000-0000-7000-8000-0000000000f9"
+	_, err := e.pool.Exec(ctx, `INSERT INTO flows (id, name) VALUES ($1, 'Antiguo')`, v2ID)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(ctx, `INSERT INTO flow_versions (flow_id, version, status, definition_json, published_at)
+		VALUES ($1, 1, 'published', $2::jsonb, now())`, v2ID, flowV2JSON)
+	require.NoError(t, err)
+	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, &[]string{v2ID}[0]))
+
+	res, err := e.svc.ResolveIdea(ctx, idea)
+	require.NoError(t, err)
+	assert.False(t, res.Runnable)
+	assert.Equal(t, "legacy", res.Policy)
+	assert.Equal(t, "the flow Antiguo@1 is v2; publish a v3 version", res.NotRunnableReason)
+
+	_, err = e.svc.PinIdeaFlow(ctx, idea)
+	assert.ErrorIs(t, err, flows.ErrNotRunnable)
+
+	// The global default is the v3 seed and runs.
+	g, err := e.svc.ResolveSpace(ctx, space.PersonalID)
+	require.NoError(t, err)
+	assert.True(t, g.Runnable)
+	assert.Empty(t, g.NotRunnableReason)
+}
+
 // The pin of an idea carries the definition of the resolved version and the
 // text of its prompts, with the latest published "-fix" prompt that resumes
 // each agent step.
@@ -24,14 +54,16 @@ func TestPinIdeaFlow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, seedFlowID, ref.FlowID)
 	assert.Equal(t, "Por defecto", ref.Name)
-	assert.Equal(t, 1, ref.Version)
+	assert.Equal(t, 2, ref.Version, "the v3 seed is the current version")
 	assert.Contains(t, string(ref.Definition), `"unit-tests"`)
-	require.Len(t, ref.Prompts, 2)
+	require.Len(t, ref.Prompts, 3)
 	assert.Equal(t, "implementer@1", ref.Prompts[0].Ref)
 	assert.Empty(t, ref.Prompts[0].ResumeOf)
 	assert.Equal(t, flows.Hash(ref.Prompts[0].Content), ref.Prompts[0].Sha256)
 	assert.Contains(t, ref.Prompts[0].Content, "{{handoff_path}}")
 	assert.Equal(t, contracts.PinnedPrompt{Ref: "implementer-fix@1", ResumeOf: "implementer@1", Sha256: ref.Prompts[1].Sha256, Content: ref.Prompts[1].Content}, ref.Prompts[1])
+	assert.Equal(t, "adversary@1", ref.Prompts[2].Ref, "the reviewer is pinned too")
+	assert.Empty(t, ref.Prompts[2].ResumeOf)
 
 	// A newer published resume prompt is pinned; a draft is not.
 	_, err = e.svc.SavePromptDraft(ctx, "implementer-fix", contracts.SavePromptDraftRequest{Content: "Fix it: {{diagnostics}}"})

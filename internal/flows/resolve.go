@@ -2,10 +2,13 @@ package flows
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/internal/uuid"
+	"dor/internal/workflow"
 	"dor/pkg/contracts"
 )
 
@@ -56,10 +59,24 @@ func usable(ctx context.Context, q *db.Queries, flowID string) (db.Flow, db.Flow
 
 func resolved(f db.Flow, v db.FlowVersion, source, spaceID string) contracts.ResolvedFlow {
 	has, policy := hasTests(v.DefinitionJson)
-	return contracts.ResolvedFlow{
+	r := contracts.ResolvedFlow{
 		FlowID: f.ID, Name: f.Name, Version: int(v.Version), Source: source,
 		SourceSpaceID: spaceID, HasTests: has, Policy: policy,
 	}
+	r.Runnable, r.NotRunnableReason = runnable(v.DefinitionJson, f.Name, int(v.Version))
+	return r
+}
+
+// runnable reports whether new tasks can pin a version: only schema v3 runs.
+func runnable(def json.RawMessage, name string, version int) (bool, string) {
+	d, err := workflow.Parse(def)
+	if err != nil {
+		return false, fmt.Sprintf("the flow %s@%d does not parse: %v", name, version, err)
+	}
+	if d.SchemaVersion != workflow.SchemaVersion {
+		return false, fmt.Sprintf("the flow %s@%d is v%d; publish a v3 version", name, version, d.SchemaVersion)
+	}
+	return true, ""
 }
 
 // resolve applies the precedence idea > closest notebook > global default.

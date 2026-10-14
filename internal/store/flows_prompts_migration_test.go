@@ -97,6 +97,27 @@ func TestFlowsPromptsMigration(t *testing.T) {
 		}
 	})
 
+	t.Run("seed flow v3 is the current version and v1 stays as history", func(t *testing.T) {
+		flow, err := q.GetGlobalDefaultFlow(ctx)
+		require.NoError(t, err)
+		latest, err := q.LatestPublishedFlowVersion(ctx, flow.ID)
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, latest.Version)
+		def, err := workflow.Parse(latest.DefinitionJson)
+		require.NoError(t, err)
+		assert.Equal(t, workflow.SchemaVersion, def.SchemaVersion)
+		assert.Equal(t, workflow.PolicyDevelopment, def.PolicyOf())
+		require.NoError(t, workflow.ValidatePublishable(def))
+		old, err := q.GetFlowVersion(ctx, db.GetFlowVersionParams{FlowID: flow.ID, Version: 1})
+		require.NoError(t, err)
+		oldDef, err := workflow.Parse(old.DefinitionJson)
+		require.NoError(t, err)
+		assert.Equal(t, workflow.SchemaVersionFlow, oldDef.SchemaVersion)
+		v, err := q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: "adversary", Version: 1})
+		require.NoError(t, err)
+		assert.Equal(t, "published", v.Status)
+	})
+
 	t.Run("published versions are immutable, drafts change", func(t *testing.T) {
 		flow, err := q.GetGlobalDefaultFlow(ctx)
 		require.NoError(t, err)
@@ -107,14 +128,14 @@ func TestFlowsPromptsMigration(t *testing.T) {
 
 		now := time.Now().UTC()
 		require.NoError(t, q.InsertFlowVersion(ctx, db.InsertFlowVersionParams{
-			FlowID: flow.ID, Version: 2, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
+			FlowID: flow.ID, Version: 3, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
 		}))
 		require.NoError(t, q.UpdateFlowDraft(ctx, db.UpdateFlowDraftParams{
-			FlowID: flow.ID, Version: 2, DefinitionJson: []byte(`{"schema_version":2}`),
+			FlowID: flow.ID, Version: 3, DefinitionJson: []byte(`{"schema_version":2}`),
 		}))
 		// One draft per flow.
 		assert.Error(t, q.InsertFlowVersion(ctx, db.InsertFlowVersionParams{
-			FlowID: flow.ID, Version: 3, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
+			FlowID: flow.ID, Version: 4, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
 		}))
 	})
 

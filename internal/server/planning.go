@@ -389,6 +389,8 @@ func (a *api) planningError(w http.ResponseWriter, err error) {
 		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, bad.Error(), requestID(a.deps))
 	case errors.Is(err, planning.ErrNotFound):
 		a.fail(w, http.StatusNotFound, CodeNotFound)
+	case errors.Is(err, planning.ErrFlowNotRunnable):
+		writeErrorMessage(w, http.StatusUnprocessableEntity, CodeInvalidRequest, err.Error(), requestID(a.deps))
 	case errors.Is(err, planning.ErrInvalid):
 		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, err.Error(), requestID(a.deps))
 	case errors.Is(err, planning.ErrConflict):

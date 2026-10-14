@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -39,6 +40,7 @@ type env struct {
 	svc    *flows.Service
 	spaces *space.Service
 	q      *db.Queries
+	pool   *pgxpool.Pool
 }
 
 func newEnv(t *testing.T, auth flows.Authorizer) env {
@@ -47,6 +49,7 @@ func newEnv(t *testing.T, auth flows.Authorizer) env {
 		svc:    flows.New(pool, auth, time.Now, nil),
 		spaces: space.New(pool, time.Now, nil),
 		q:      db.New(pool),
+		pool:   pool,
 	}
 }
 
@@ -124,8 +127,8 @@ func TestPublishingNeedsSchemaV3(t *testing.T) {
 	// The published v2 seed stays visible and can be duplicated to migrate it.
 	seed, err := e.svc.GetFlow(ctx, seedFlowID)
 	require.NoError(t, err)
-	assert.Equal(t, 1, seed.PublishedVersion)
-	assert.Equal(t, "legacy", seed.Policy)
+	assert.Equal(t, 2, seed.PublishedVersion, "the v3 seed is the current version")
+	assert.Equal(t, "development", seed.Policy)
 	dup, err := e.svc.DuplicateFlowVersion(ctx, seedFlowID, 1)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.VersionDraft, dup.Status)
@@ -193,43 +196,43 @@ func TestPromptLifecycleAndRender(t *testing.T) {
 	_, err = e.svc.CreatePrompt(ctx, contracts.CreatePromptRequest{Key: "Bad Key", Name: "x", Role: "x", Content: "x"})
 	assert.ErrorIs(t, err, flows.ErrInvalid)
 
-	_, err = e.svc.CreatePrompt(ctx, contracts.CreatePromptRequest{Key: "adversary", Name: "Adversario", Role: "adversary", Content: "Review {{typo}}", OutputSchema: `{"type":"object"}`})
+	_, err = e.svc.CreatePrompt(ctx, contracts.CreatePromptRequest{Key: "reviewer", Name: "Adversario", Role: "adversary", Content: "Review {{typo}}", OutputSchema: `{"type":"object"}`})
 	require.NoError(t, err)
-	_, err = e.svc.PublishPrompt(ctx, "adversary")
+	_, err = e.svc.PublishPrompt(ctx, "reviewer")
 	assert.ErrorIs(t, err, flows.ErrInvalid, "unknown variables do not publish")
 
-	_, err = e.svc.SavePromptDraft(ctx, "adversary", contracts.SavePromptDraftRequest{Content: "Review {{unit.spec}} against {{diagnostics}}", OutputSchema: "[1]"})
+	_, err = e.svc.SavePromptDraft(ctx, "reviewer", contracts.SavePromptDraftRequest{Content: "Review {{unit.spec}} against {{diagnostics}}", OutputSchema: "[1]"})
 	assert.ErrorIs(t, err, flows.ErrInvalid, "the schema must be an object")
-	_, err = e.svc.SavePromptDraft(ctx, "adversary", contracts.SavePromptDraftRequest{Content: "Review {{unit.spec}} against {{diagnostics}}", OutputSchema: `{"type":"object"}`})
+	_, err = e.svc.SavePromptDraft(ctx, "reviewer", contracts.SavePromptDraftRequest{Content: "Review {{unit.spec}} against {{diagnostics}}", OutputSchema: `{"type":"object"}`})
 	require.NoError(t, err)
 
-	_, err = e.svc.RenderRef(ctx, "adversary@1", nil, false)
+	_, err = e.svc.RenderRef(ctx, "reviewer@1", nil, false)
 	assert.ErrorIs(t, err, flows.ErrInvalid, "only published versions run")
 
-	pub, err := e.svc.PublishPrompt(ctx, "adversary")
+	pub, err := e.svc.PublishPrompt(ctx, "reviewer")
 	require.NoError(t, err)
 	assert.Equal(t, 1, pub.Version)
 	assert.Equal(t, `{"type":"object"}`, pub.OutputSchema)
 
-	r, err := e.svc.RenderRef(ctx, "adversary@1", map[string]string{"unit.spec": "do X"}, false)
+	r, err := e.svc.RenderRef(ctx, "reviewer@1", map[string]string{"unit.spec": "do X"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, "Review do X against ", r.Text)
 	assert.Equal(t, []string{"diagnostics"}, r.Missing)
 	assert.Equal(t, pub.Sha256, r.Sha256, "the run records the hash of the template")
 
 	// Editing opens v2; v1 keeps its text and hash.
-	v2, err := e.svc.SavePromptDraft(ctx, "adversary", contracts.SavePromptDraftRequest{Content: "Stricter review of {{unit.spec}}"})
+	v2, err := e.svc.SavePromptDraft(ctx, "reviewer", contracts.SavePromptDraftRequest{Content: "Stricter review of {{unit.spec}}"})
 	require.NoError(t, err)
 	assert.Equal(t, 2, v2.Version)
-	again, err := e.svc.RenderRef(ctx, "adversary@1", map[string]string{"unit.spec": "do X"}, false)
+	again, err := e.svc.RenderRef(ctx, "reviewer@1", map[string]string{"unit.spec": "do X"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, r, again)
-	_, err = e.svc.DuplicatePromptVersion(ctx, "adversary", 1)
+	_, err = e.svc.DuplicatePromptVersion(ctx, "reviewer", 1)
 	assert.ErrorIs(t, err, flows.ErrConflict)
 
 	_, err = e.svc.RenderRef(ctx, "ghost@1", nil, false)
 	assert.ErrorIs(t, err, flows.ErrNotFound)
-	_, err = e.svc.RenderRef(ctx, "adversary", nil, false)
+	_, err = e.svc.RenderRef(ctx, "reviewer", nil, false)
 	assert.ErrorIs(t, err, flows.ErrInvalid, "the version is mandatory")
 }
 
@@ -257,13 +260,13 @@ func TestResolutionIdeaOverNotebookOverGlobal(t *testing.T) {
 
 	g, err := e.svc.ResolveSpace(ctx, child)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: seedFlowID, Name: "Por defecto", Version: 1, Source: contracts.FlowSourceGlobal, HasTests: true, Policy: "legacy"}, g)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: seedFlowID, Name: "Por defecto", Version: 2, Source: contracts.FlowSourceGlobal, HasTests: true, Policy: "development", Runnable: true}, g)
 
 	pf := publish("Del padre", &parent)
 	require.NoError(t, e.svc.SetSpaceFlow(ctx, parent, &pf))
 	r, err := e.svc.ResolveSpace(ctx, child)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: pf, Name: "Del padre", Version: 1, Source: contracts.FlowSourceSpace, SourceSpaceID: parent, HasTests: true, Policy: "development"}, r, "children inherit")
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: pf, Name: "Del padre", Version: 1, Source: contracts.FlowSourceSpace, SourceSpaceID: parent, HasTests: true, Policy: "development", Runnable: true}, r, "children inherit")
 
 	cf := publish("De la hija", &child)
 	require.NoError(t, e.svc.SetSpaceFlow(ctx, child, &cf))
@@ -289,7 +292,7 @@ func TestResolutionIdeaOverNotebookOverGlobal(t *testing.T) {
 	gf := publish("Global alternativo", nil)
 	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, &gf))
 	r, _ = e.svc.ResolveIdea(ctx, idea)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: gf, Name: "Global alternativo", Version: 1, Source: contracts.FlowSourceIdea, HasTests: true, Policy: "development"}, r)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: gf, Name: "Global alternativo", Version: 1, Source: contracts.FlowSourceIdea, HasTests: true, Policy: "development", Runnable: true}, r)
 	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, nil))
 	r, _ = e.svc.ResolveIdea(ctx, idea)
 	assert.Equal(t, cf, r.FlowID, "clearing the override goes back to the notebook")

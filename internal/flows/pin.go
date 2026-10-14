@@ -30,6 +30,9 @@ func (s *Service) PinIdeaFlow(ctx context.Context, ideaID string) (contracts.Flo
 		if err != nil {
 			return err
 		}
+		if !res.Runnable {
+			return fmt.Errorf("%w: %s", ErrNotRunnable, res.NotRunnableReason)
+		}
 		v, err := q.GetFlowVersion(ctx, db.GetFlowVersionParams{FlowID: res.FlowID, Version: int32(res.Version)})
 		if err != nil {
 			return err

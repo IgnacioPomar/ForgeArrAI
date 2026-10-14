@@ -19,8 +19,8 @@ import (
 const seedFlowID = "01900000-0000-7000-8000-0000000000f1"
 
 // publishV3Default publishes a schema v3 version of the global default flow,
-// whose seeded version 1 is v2: the review reuses the seeded implementer
-// prompt.
+// whose seeded versions are 1 (v2) and 2 (v3): the review reuses the seeded
+// implementer prompt.
 func publishV3Default(t *testing.T, svc *flows.Service) {
 	t.Helper()
 	def := json.RawMessage(`{"schema_version": 3, "policy": "development",
@@ -41,15 +41,24 @@ func publishV3Default(t *testing.T, svc *flows.Service) {
 }
 
 // A flow whose latest published version is v2 no longer runs new tasks:
-// executing the idea fails and says how to go on.
+// executing the idea fails with the error the API answers as 422.
 func TestExecuteRefusesAV2Flow(t *testing.T) {
 	e := setupImpl(t)
-	e.svc.SetFlows(flows.New(e.pool, nil, time.Now, nil))
+	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	e.svc.SetFlows(flowSvc)
+	const v2ID = "01900000-0000-7000-8000-0000000000f9"
+	_, err := e.pool.Exec(e.ctx, `INSERT INTO flows (id, name) VALUES ($1, 'Antiguo')`, v2ID)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(e.ctx, `INSERT INTO flow_versions (flow_id, version, status, definition_json, published_at)
+		VALUES ($1, 1, 'published', $2::jsonb, now())`, v2ID, `{"schema_version":2,
+		"unit":[{"id":"implement","kind":"agent","prompt":"implementer@1","session":"unit"}],
+		"final":[{"id":"integrate","kind":"integrate"}]}`)
+	require.NoError(t, err)
 	idea := e.approvedIdea("")
-	_, err := e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
-	require.ErrorIs(t, err, planning.ErrInvalid)
-	assert.Contains(t, err.Error(), "flow Por defecto@1: it is a schema_version 2 flow")
-	assert.Contains(t, err.Error(), "publish a schema_version 3 version of it")
+	require.NoError(t, flowSvc.SetIdeaFlow(e.ctx, idea.ID, &[]string{v2ID}[0]))
+	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+	require.ErrorIs(t, err, planning.ErrFlowNotRunnable)
+	assert.Contains(t, err.Error(), "Antiguo@1 is v2; publish a v3 version")
 	assert.Equal(t, contracts.IdeaApproved, e.get(idea.ID).Status)
 }
 
@@ -66,7 +75,7 @@ func TestExecutePinsTheFlowOfTheIdea(t *testing.T) {
 	task := e.execute(idea.ID)
 	require.NotNil(t, task.Flow)
 	assert.Equal(t, "Por defecto", task.Flow.Name)
-	assert.Equal(t, 2, task.Flow.Version)
+	assert.Equal(t, 3, task.Flow.Version, "the seed v3 is version 2, this test publishes the next one")
 	assert.True(t, task.Flow.HasTests)
 	assert.Equal(t, "development", task.Policy)
 

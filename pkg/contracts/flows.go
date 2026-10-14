@@ -119,6 +119,10 @@ type ResolvedFlow struct {
 	SourceSpaceID string `json:"source_space_id,omitempty"`
 	Policy        string `json:"policy,omitempty"`
 	HasTests      bool   `json:"has_tests"`
+	// Runnable is false when new tasks cannot pin this version (a v2 flow);
+	// NotRunnableReason says what to do.
+	Runnable          bool   `json:"runnable"`
+	NotRunnableReason string `json:"not_runnable_reason,omitempty"`
 }
 
 // PromptTemplateView is a prompt with a summary of its versions.
