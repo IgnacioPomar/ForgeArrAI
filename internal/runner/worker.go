@@ -87,7 +87,7 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 		cfg.ToolOutputLimit = defaultToolOutputLimit
 	}
 	if cfg.Capabilities == nil {
-		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool, contracts.CapabilityIntegrate}
+		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool, contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked}
 		if _, err := exec.LookPath(cfg.ClaudeBin); err == nil {
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityPlanClaude)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)
@@ -246,10 +246,15 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		out, err = w.runIntegrate(execCtx, action, log)
 		output = out
 		w.hub.UpdateStatus(func(s *Status) {
-			if err == nil {
-				s.State = "integrado (" + out.Mode + ")"
-			} else {
+			switch {
+			case err != nil:
 				s.State = "integración fallida"
+			case out.Outcome == contracts.OutcomePrepared:
+				s.State = "candidato de integración preparado"
+			case out.Moved:
+				s.State = "la base se movió durante la integración"
+			default:
+				s.State = "integrado (" + out.Mode + ")"
 			}
 		})
 	default:

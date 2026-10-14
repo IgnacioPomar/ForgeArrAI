@@ -80,6 +80,22 @@ const KindIntegrate = "integrate"
 // older runner never receives it.
 const CapabilityIntegrate = "integrate"
 
+// CapabilityIntegrateChecked is announced by runners that run the phases of
+// a checked integration (IntegratePrepare, IntegrateAdvance), so an older
+// runner never receives them.
+const CapabilityIntegrateChecked = "integrate-checked"
+
+// Phases of a checked integration. Prepare rebases the single commit of the
+// task on the current tip of the base without moving it, so the candidate
+// can be checked; advance then moves the base to the candidate only if it
+// is still at the expected tip (compare-and-swap), never rebasing again. An
+// empty phase is the one-shot integration of runners and tasks before
+// checked integration.
+const (
+	IntegratePrepare = "prepare"
+	IntegrateAdvance = "advance"
+)
+
 // IntegrateSpec asks the runner holding the task branch to integrate Commit
 // (the delivered or green commit) into TargetBranch (the BaseRef of the task).
 type IntegrateSpec struct {
@@ -88,18 +104,28 @@ type IntegrateSpec struct {
 	// Units is the number of units of development of the task (one commit
 	// each); 0 for a task without units.
 	Units int `json:"units,omitempty"`
+	// Phase is IntegratePrepare, IntegrateAdvance or empty (one-shot).
+	// Prepare integrates Commit; advance moves the base from ExpectedBase
+	// to Candidate, both taken from the output of prepare.
+	Phase        string `json:"phase,omitempty"`
+	ExpectedBase string `json:"expected_base,omitempty"`
+	Candidate    string `json:"candidate,omitempty"`
 }
 
-// Integration outcome and modes.
+// Integration outcome and modes. OutcomeIntegrated is final; prepared and
+// base_moved only come from the phases of a checked integration.
 const (
 	OutcomeIntegrated   = "integrated"
-	IntegrateModeCommit = "commit" // the single commit is now on the base branch
-	IntegrateModeBranch = "branch" // the task branch is left in the repository
+	OutcomePrepared     = "prepared"   // the candidate is ready to be checked; the base did not move
+	OutcomeBaseMoved    = "base_moved" // advance found the base off the expected tip and left it
+	IntegrateModeCommit = "commit"     // the single commit is now on the base branch
+	IntegrateModeBranch = "branch"     // the task branch is left in the repository
 )
 
 // IntegrateOutput is the result of an integrate action. Commit is the final
 // commit on the base branch (commit mode) or the tip of Branch (branch
-// mode); Reason says why it fell back to branch mode.
+// mode); Reason says why it fell back to branch mode. A prepared candidate
+// is in commit mode with Commit = Candidate, not yet on the base.
 type IntegrateOutput struct {
 	Outcome string `json:"outcome"`
 	Mode    string `json:"mode"`
@@ -107,6 +133,20 @@ type IntegrateOutput struct {
 	Commit  string `json:"commit"`
 	Commits int    `json:"commits"`
 	Reason  string `json:"reason,omitempty"`
+	// Candidate is the single commit rebased on BaseTip, now the tip of
+	// the task branch (prepare, advance).
+	Candidate string `json:"candidate,omitempty"`
+	// BaseTip is the tip of the base the candidate is on (prepare), the
+	// new tip (advance) or the one found when the base moved (Moved).
+	BaseTip string `json:"base_tip,omitempty"`
+	// PatchID and CommitPatchID are the git patch-id --stable of the
+	// candidate and of the commit it was prepared from (prepare): equal
+	// when rebasing did not change the change.
+	PatchID       string `json:"patch_id,omitempty"`
+	CommitPatchID string `json:"commit_patch_id,omitempty"`
+	// Moved reports that advance found the base off ExpectedBase and did
+	// not touch it (OutcomeBaseMoved): the candidate must be prepared again.
+	Moved bool `json:"moved,omitempty"`
 }
 
 // Evaluators the runner knows how to apply to a tool run.

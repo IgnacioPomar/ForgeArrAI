@@ -71,6 +71,7 @@ func startPlanning(t *testing.T) *planEnv {
 	require.Contains(t, w.Capabilities(), contracts.CapabilityPlanClaude)
 	require.Contains(t, w.Capabilities(), contracts.CapabilityReviewCodex)
 	require.Contains(t, w.Capabilities(), "plan:claude/claude-opus-5-5")
+	require.Contains(t, w.Capabilities(), contracts.CapabilityIntegrateChecked)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

@@ -1,10 +1,12 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,13 +19,28 @@ import (
 // the local base branch, which then moves forward only by fast-forward; the
 // task branch and worktree are removed. Several commits, or anything that
 // prevents the commit mode (conflict, dirty tree, a base that is not a
-// branch, a base that keeps moving), leave the task branch in the repository
-// with the reason. Only real problems (an unreadable repository, a worktree
-// that is not the delivery) are failures.
+// branch, a base that moved), leave the task branch in the repository with
+// the reason. Only real problems (an unreadable repository, a worktree that
+// is not the delivery) are failures.
+//
+// A checked integration splits it in two phases (see IntegratePrepare): the
+// prepared candidate stays on the task branch, in its worktree, to be
+// checked there, and advance only moves the base if it did not move since.
 func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerAction, log *slog.Logger) (contracts.IntegrateOutput, error) {
 	spec, ws := action.Integrate, action.Workspace
 	if ws == nil {
 		return contracts.IntegrateOutput{}, &deliveryError{"workspace", "action has no workspace"}
+	}
+	want := spec.Commit
+	switch spec.Phase {
+	case "", contracts.IntegratePrepare:
+	case contracts.IntegrateAdvance:
+		if spec.Candidate == "" || spec.ExpectedBase == "" {
+			return contracts.IntegrateOutput{}, &deliveryError{"unsupported_action", "advance without candidate or expected base"}
+		}
+		want = spec.Candidate
+	default:
+		return contracts.IntegrateOutput{}, &deliveryError{"unsupported_action", fmt.Sprintf("unknown integrate phase %q", spec.Phase)}
 	}
 	repo, err := taskRepo(ctx, w.cfg.RepoRoot, ws)
 	if err != nil {
@@ -47,30 +64,45 @@ func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerActio
 	if err != nil {
 		return contracts.IntegrateOutput{}, workspaceError(err)
 	}
-	if spec.Commit != "" && !sameCommit(head, spec.Commit) {
-		return contracts.IntegrateOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the commit to integrate %s", head, spec.Commit)}
+	if want != "" && !sameCommit(head, want) {
+		return contracts.IntegrateOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the commit to integrate %s", head, want)}
 	}
 	if dirty, err := dirtyFiles(ctx, dir); err != nil || dirty != "" {
 		return contracts.IntegrateOutput{}, &deliveryError{"workspace", "worktree has uncommitted changes:\n" + dirty}
 	}
 
 	in := integration{repo: repo, dir: dir, branch: ws.Branch, base: strings.TrimPrefix(spec.TargetBranch, "refs/heads/")}
-	out, err := in.run(ctx)
+	var out contracts.IntegrateOutput
+	switch spec.Phase {
+	case contracts.IntegratePrepare:
+		out, err = in.prepare(ctx)
+	case contracts.IntegrateAdvance:
+		out, err = in.advanceTo(ctx, spec.ExpectedBase, head)
+	default:
+		out, err = in.run(ctx)
+	}
 	if err != nil {
 		return out, workspaceError(err)
+	}
+	if out.Moved {
+		w.hub.Line(PanelTools, integrationLine(out))
+		return out, nil
 	}
 	out.Reason = unitsReason(out, spec.Units)
 	if spec.Units > 0 && out.Commits != spec.Units {
 		log.Warn("the task branch does not have one commit per unit", "branch", ws.Branch, "commits", out.Commits, "units", spec.Units)
 	}
-	// The task branch stays (branch mode) or is already on the base (commit
-	// mode): the worktree is no longer needed.
-	if _, err := git(ctx, repo, "worktree", "remove", dir); err != nil {
-		log.Warn("task worktree not removed", "dir", dir, "error", err)
-	}
-	if out.Mode == contracts.IntegrateModeCommit {
-		if _, err := git(ctx, repo, "update-ref", "-d", "refs/heads/"+ws.Branch, out.Commit); err != nil {
-			log.Warn("task branch not deleted", "branch", ws.Branch, "error", err)
+	if out.Outcome == contracts.OutcomeIntegrated {
+		// The task branch stays (branch mode) or is already on the base
+		// (commit mode): the worktree is no longer needed. A prepared
+		// candidate keeps both, to be checked and then advanced.
+		if _, err := git(ctx, repo, "worktree", "remove", dir); err != nil {
+			log.Warn("task worktree not removed", "dir", dir, "error", err)
+		}
+		if out.Mode == contracts.IntegrateModeCommit {
+			if _, err := git(ctx, repo, "update-ref", "-d", "refs/heads/"+ws.Branch, out.Commit); err != nil {
+				log.Warn("task branch not deleted", "branch", ws.Branch, "error", err)
+			}
 		}
 	}
 	w.hub.Line(PanelTools, integrationLine(out))
@@ -94,7 +126,12 @@ func unitsReason(out contracts.IntegrateOutput, units int) string {
 }
 
 func integrationLine(out contracts.IntegrateOutput) string {
-	if out.Mode == contracts.IntegrateModeCommit {
+	switch {
+	case out.Moved:
+		return fmt.Sprintf("✖ la base se movió a %s: el candidato %s no se integra (sin push)", short(out.BaseTip), short(out.Candidate))
+	case out.Outcome == contracts.OutcomePrepared:
+		return fmt.Sprintf("✔ candidato %s preparado sobre %s, pendiente de comprobar", short(out.Candidate), short(out.BaseTip))
+	case out.Mode == contracts.IntegrateModeCommit:
 		return fmt.Sprintf("✔ integrado en la rama base local como %s (sin push)", short(out.Commit))
 	}
 	line := fmt.Sprintf("✔ rama %s con %d commits (sin push)", out.Branch, out.Commits)
@@ -110,7 +147,29 @@ type integration struct {
 	repo, dir, branch, base string
 }
 
+// run is the one-shot integration: prepare and advance right away, with no
+// checks in between. A base that moves in between leaves the branch.
 func (in integration) run(ctx context.Context) (contracts.IntegrateOutput, error) {
+	out, err := in.prepare(ctx)
+	if err != nil || out.Outcome != contracts.OutcomePrepared {
+		return out, err
+	}
+	adv, err := in.advanceTo(ctx, out.BaseTip, out.Candidate)
+	if err != nil {
+		return adv, err
+	}
+	if adv.Moved {
+		adv.Outcome, adv.Mode, adv.Moved, adv.BaseTip = contracts.OutcomeIntegrated, contracts.IntegrateModeBranch, false, ""
+	}
+	return adv, nil
+}
+
+// prepare rebases the single commit of the task branch on the current tip
+// of the base, in the task worktree, and leaves the base where it is. The
+// result is the candidate (the same commit when the base did not move) and
+// the tip it is on, or the branch mode with the reason when the task cannot
+// be integrated as one commit.
+func (in integration) prepare(ctx context.Context) (contracts.IntegrateOutput, error) {
 	head, err := headCommit(ctx, in.dir)
 	if err != nil {
 		return contracts.IntegrateOutput{}, err
@@ -153,36 +212,100 @@ func (in integration) run(ctx context.Context) (contracts.IntegrateOutput, error
 	if _, err := git(ctx, in.dir, "rev-parse", "--verify", "--quiet", "HEAD^2"); err == nil {
 		return asBranch("el commit es un merge")
 	}
-
-	// One retry when the base moves between the rebase and its update.
-	var reason string
-	for range 2 {
-		old, err := git(ctx, in.repo, "rev-parse", "--verify", "--quiet", baseRef)
+	// A base that cannot move is known now: checking a candidate for it
+	// would be in vain.
+	if why, err := in.blocked(ctx); err != nil || why != "" {
 		if err != nil {
 			return out, err
 		}
-		if _, err := git(ctx, in.dir, "rebase", "--quiet", "--onto", old, "HEAD~1"); err != nil {
+		return asBranch(why)
+	}
+
+	tip, err := git(ctx, in.repo, "rev-parse", "--verify", "--quiet", baseRef)
+	if err != nil {
+		return out, err
+	}
+	parent, err := git(ctx, in.dir, "rev-parse", "HEAD~1")
+	if err != nil {
+		return out, err
+	}
+	if parent != tip {
+		if _, err := git(ctx, in.dir, "rebase", "--quiet", "--onto", tip, "HEAD~1"); err != nil {
 			_, _ = git(ctx, in.dir, "rebase", "--abort")
 			return asBranch(fmt.Sprintf("conflicto al rebasar sobre %s", in.base))
 		}
-		next, err := headCommit(ctx, in.dir)
-		if err != nil {
-			return out, err
-		}
-		moved, why, err := in.advance(ctx, old, next)
-		if err != nil {
-			return out, err
-		}
-		if why == "" {
-			out.Mode, out.Commit, out.Reason = contracts.IntegrateModeCommit, next, ""
-			return out, nil
-		}
-		reason = why
-		if !moved {
-			break
-		}
 	}
-	return asBranch(reason)
+	candidate, err := headCommit(ctx, in.dir)
+	if err != nil {
+		return out, err
+	}
+	if out.PatchID, err = patchID(ctx, in.dir, candidate); err != nil {
+		return out, err
+	}
+	if out.CommitPatchID, err = patchID(ctx, in.dir, head); err != nil {
+		return out, err
+	}
+	out.Outcome, out.Mode, out.Reason = contracts.OutcomePrepared, contracts.IntegrateModeCommit, ""
+	out.Commit, out.Candidate, out.BaseTip = candidate, candidate, tip
+	return out, nil
+}
+
+// advanceTo moves the base from expected to candidate, a single commit on
+// top of expected, with compare-and-swap: a base that is no longer at
+// expected is left untouched (Moved), and nothing is rebased again.
+func (in integration) advanceTo(ctx context.Context, expected, candidate string) (contracts.IntegrateOutput, error) {
+	out := contracts.IntegrateOutput{Outcome: contracts.OutcomeIntegrated, Mode: contracts.IntegrateModeBranch, Branch: in.branch, Commit: candidate, Candidate: candidate, Commits: 1}
+	local, _, ok, err := in.baseRefs(ctx)
+	if err != nil {
+		return out, err
+	}
+	if !ok {
+		return out, fmt.Errorf("la base %q no es una rama", in.base)
+	}
+	// update-ref does not check that the move is a fast-forward: the
+	// candidate must be exactly one commit on the expected tip.
+	parents, err := git(ctx, in.repo, "rev-list", "--parents", "-n", "1", candidate)
+	if err != nil {
+		return out, err
+	}
+	if fields := strings.Fields(parents); len(fields) != 2 || fields[1] != expected {
+		return out, fmt.Errorf("el candidato %s no es un único commit sobre %s", short(candidate), short(expected))
+	}
+	moved, why, err := in.advance(ctx, expected, candidate)
+	if err != nil {
+		return out, err
+	}
+	switch {
+	case why == "":
+		out.Mode, out.BaseTip = contracts.IntegrateModeCommit, candidate
+	case moved:
+		out.Outcome, out.Mode, out.Moved, out.Reason = contracts.OutcomeBaseMoved, "", true, why
+		if out.BaseTip, err = git(ctx, in.repo, "rev-parse", "--verify", "--quiet", local); err != nil {
+			return out, err
+		}
+	default:
+		out.Reason = why
+	}
+	return out, nil
+}
+
+// patchID is the git patch-id --stable of commit: the same for the same
+// change whatever its parent, empty for a commit without changes.
+func patchID(ctx context.Context, dir, commit string) (string, error) {
+	diff, err := git(ctx, dir, "diff-tree", "-p", "--no-color", "--full-index", "--no-commit-id", commit)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, "git", "patch-id", "--stable")
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(diff + "\n")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git patch-id --stable: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	id, _, _ := strings.Cut(strings.TrimSpace(stdout.String()), " ")
+	return id, nil
 }
 
 // baseRefs resolves the base: the local branch, created from the remote one
@@ -211,10 +334,28 @@ func (in integration) baseRefs(ctx context.Context) (local, remote string, ok bo
 	return local, remote, true, nil
 }
 
+// blocked says why the base cannot move: it is checked out in a tree with
+// uncommitted changes. Untracked files do not block a fast-forward unless
+// it would overwrite them, and then merge refuses.
+func (in integration) blocked(ctx context.Context) (string, error) {
+	tree, err := in.checkedOut(ctx, "refs/heads/"+in.base)
+	if err != nil || tree == "" {
+		return "", err
+	}
+	dirty, err := git(ctx, tree, "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return "", err
+	}
+	if dirty != "" {
+		return fmt.Sprintf("%s está desprotegida en %s con cambios sin confirmar", in.base, tree), nil
+	}
+	return "", nil
+}
+
 // advance moves the base from old to next by fast-forward: with merge
 // --ff-only in the worktree that has it checked out (only if that tree is
-// clean), or atomically with update-ref otherwise. why says why it did not
-// move; moved reports that the base was no longer old (worth a retry).
+// clean and its HEAD is old), or atomically with update-ref otherwise. why
+// says why it did not move; moved reports that the base was no longer old.
 func (in integration) advance(ctx context.Context, old, next string) (moved bool, why string, err error) {
 	local := "refs/heads/" + in.base
 	tree, err := in.checkedOut(ctx, local)
@@ -222,14 +363,8 @@ func (in integration) advance(ctx context.Context, old, next string) (moved bool
 		return false, "", err
 	}
 	if tree != "" {
-		// Untracked files do not block a fast-forward unless it would
-		// overwrite them, and then merge refuses.
-		dirty, err := git(ctx, tree, "status", "--porcelain", "--untracked-files=no")
-		if err != nil {
-			return false, "", err
-		}
-		if dirty != "" {
-			return false, fmt.Sprintf("%s está desprotegida en %s con cambios sin confirmar", in.base, tree), nil
+		if why, err := in.blocked(ctx); err != nil || why != "" {
+			return false, why, err
 		}
 		if cur, err := headCommit(ctx, tree); err != nil {
 			return false, "", err

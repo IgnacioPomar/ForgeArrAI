@@ -151,3 +151,209 @@ func TestIntegrateRejectsAnotherCommit(t *testing.T) {
 	require.ErrorAs(t, err, &dErr)
 	assert.Equal(t, "workspace", dErr.kind)
 }
+
+func runPhase(t *testing.T, r runnerRepo, task string, spec contracts.IntegrateSpec) (contracts.IntegrateOutput, error) {
+	t.Helper()
+	spec.TargetBranch = "main"
+	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
+	return w.runIntegrate(context.Background(), &contracts.RunnerAction{
+		Kind: contracts.KindIntegrate, TaskID: task, StepID: "integrate", Workspace: r.ws(task), Integrate: &spec,
+	}, slog.New(slog.DiscardHandler))
+}
+
+func prepare(t *testing.T, r runnerRepo, task, commit string) contracts.IntegrateOutput {
+	t.Helper()
+	out, err := runPhase(t, r, task, contracts.IntegrateSpec{Phase: contracts.IntegratePrepare, Commit: commit})
+	require.NoError(t, err)
+	return out
+}
+
+func advance(t *testing.T, r runnerRepo, task string, prepared contracts.IntegrateOutput) contracts.IntegrateOutput {
+	t.Helper()
+	out, err := runPhase(t, r, task, contracts.IntegrateSpec{Phase: contracts.IntegrateAdvance, Commit: prepared.Candidate, Candidate: prepared.Candidate, ExpectedBase: prepared.BaseTip})
+	require.NoError(t, err)
+	return out
+}
+
+func worktreeOf(r runnerRepo, task string) string {
+	return filepath.Join(r.workdir, "tasks", task, "worktree")
+}
+
+func TestPrepareRebasesWithoutMovingTheBase(t *testing.T) {
+	r := newRunnerRepo(t)
+	_, head := deliver(t, r, "T-1", "feature.txt")
+	moved := commitFile(t, r.clone, "local.txt", "local work\n")
+
+	out := prepare(t, r, "T-1", head)
+	assert.Equal(t, contracts.OutcomePrepared, out.Outcome)
+	assert.Equal(t, contracts.IntegrateModeCommit, out.Mode)
+	assert.NotEqual(t, head, out.Candidate, "rebased on the moved base")
+	assert.Equal(t, out.Candidate, out.Commit)
+	assert.Equal(t, moved, out.BaseTip)
+	assert.Equal(t, moved, mustGit(t, r.clone, "rev-parse", "main"), "the base does not move")
+	assert.NoFileExists(t, filepath.Join(r.clone, "feature.txt"))
+	assert.Equal(t, out.Candidate, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/T-1"), "the candidate is the tip of the task branch")
+	assert.Equal(t, out.Candidate, mustGit(t, worktreeOf(r, "T-1"), "rev-parse", "HEAD"), "the worktree stays on the candidate, to check it")
+	assert.Equal(t, moved, mustGit(t, worktreeOf(r, "T-1"), "rev-parse", "HEAD~1"))
+	assert.NotEmpty(t, out.PatchID)
+	assert.Equal(t, out.CommitPatchID, out.PatchID, "a clean rebase keeps the patch-id")
+}
+
+func TestPrepareOnAnUnmovedBaseKeepsTheCommit(t *testing.T) {
+	r := newRunnerRepo(t)
+	main := mustGit(t, r.clone, "rev-parse", "main")
+	_, head := deliver(t, r, "T-1", "feature.txt")
+
+	out := prepare(t, r, "T-1", head)
+	assert.Equal(t, contracts.OutcomePrepared, out.Outcome)
+	assert.Equal(t, head, out.Candidate)
+	assert.Equal(t, main, out.BaseTip)
+	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "main"))
+}
+
+func TestPreparePatchIDChangesWithTheContext(t *testing.T) {
+	r := newRunnerRepo(t)
+	lines := "1\n2\n3\n4\n5\n6\n7\n8\n9\n"
+	commitFile(t, r.clone, "n.txt", lines)
+	mustGit(t, r.clone, "push", "-q", "origin", "main")
+	dir, err := ensureWorktree(context.Background(), r.workdir, r.clone, "T-1", r.ws("T-1"))
+	require.NoError(t, err)
+	head := commitFile(t, dir, "n.txt", "1\n2\n3\n4\nfive\n6\n7\n8\n9\n")
+	// A change in the context of the hunk rebases cleanly but changes it.
+	commitFile(t, r.clone, "n.txt", "1\ntwo\n3\n4\n5\n6\n7\n8\n9\n")
+
+	out := prepare(t, r, "T-1", head)
+	assert.Equal(t, contracts.OutcomePrepared, out.Outcome)
+	assert.NotEmpty(t, out.PatchID)
+	assert.NotEqual(t, out.CommitPatchID, out.PatchID)
+}
+
+func TestPrepareKeepsTheBranchModes(t *testing.T) {
+	t.Run("several commits", func(t *testing.T) {
+		r := newRunnerRepo(t)
+		main := mustGit(t, r.clone, "rev-parse", "main")
+		_, head := deliver(t, r, "T-1", "one.txt", "two.txt")
+
+		out := prepare(t, r, "T-1", head)
+		assert.Equal(t, contracts.OutcomeIntegrated, out.Outcome)
+		assert.Equal(t, contracts.IntegrateModeBranch, out.Mode)
+		assert.Equal(t, 2, out.Commits)
+		assert.Empty(t, out.Candidate)
+		assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "main"))
+		assert.Equal(t, head, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/T-1"))
+		assert.NoDirExists(t, worktreeOf(r, "T-1"), "the branch mode is final")
+	})
+	t.Run("conflict", func(t *testing.T) {
+		r := newRunnerRepo(t)
+		_, head := deliver(t, r, "T-1", "a.txt")
+		moved := commitFile(t, r.clone, "a.txt", "conflicting\n")
+
+		out := prepare(t, r, "T-1", head)
+		assert.Equal(t, contracts.IntegrateModeBranch, out.Mode)
+		assert.Contains(t, out.Reason, "conflicto")
+		assert.Equal(t, moved, mustGit(t, r.clone, "rev-parse", "main"))
+		assert.Equal(t, head, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/T-1"))
+	})
+	t.Run("dirty base", func(t *testing.T) {
+		r := newRunnerRepo(t)
+		_, head := deliver(t, r, "T-1", "feature.txt")
+		require.NoError(t, os.WriteFile(filepath.Join(r.clone, "a.txt"), []byte("uncommitted\n"), 0o644))
+
+		out := prepare(t, r, "T-1", head)
+		assert.Equal(t, contracts.IntegrateModeBranch, out.Mode)
+		assert.Contains(t, out.Reason, "cambios sin confirmar")
+	})
+}
+
+func TestAdvanceFastForwardsACleanCheckedOutBase(t *testing.T) {
+	r := newRunnerRepo(t)
+	_, head := deliver(t, r, "T-1", "feature.txt")
+	moved := commitFile(t, r.clone, "local.txt", "local work\n")
+	prepared := prepare(t, r, "T-1", head)
+
+	out := advance(t, r, "T-1", prepared)
+	assert.Equal(t, contracts.OutcomeIntegrated, out.Outcome)
+	assert.Equal(t, contracts.IntegrateModeCommit, out.Mode)
+	assert.False(t, out.Moved)
+	assert.Equal(t, prepared.Candidate, out.Commit)
+	assert.Equal(t, prepared.Candidate, mustGit(t, r.clone, "rev-parse", "main"))
+	assert.Equal(t, moved, mustGit(t, r.clone, "rev-parse", "main~1"))
+	assert.FileExists(t, filepath.Join(r.clone, "feature.txt"), "the checked out main moved with its files")
+	assert.Empty(t, mustGit(t, r.clone, "status", "--porcelain"))
+	assert.NoDirExists(t, worktreeOf(r, "T-1"))
+	assert.False(t, hasRef(r, "refs/heads/forge/T-1"))
+}
+
+func TestAdvanceUpdatesABaseNotCheckedOut(t *testing.T) {
+	r := newRunnerRepo(t)
+	mustGit(t, r.clone, "checkout", "-q", "-b", "elsewhere")
+	_, head := deliver(t, r, "T-1", "feature.txt")
+	prepared := prepare(t, r, "T-1", head)
+
+	out := advance(t, r, "T-1", prepared)
+	assert.Equal(t, contracts.IntegrateModeCommit, out.Mode)
+	assert.Equal(t, head, mustGit(t, r.clone, "rev-parse", "main"))
+	assert.Equal(t, "elsewhere", mustGit(t, r.clone, "rev-parse", "--abbrev-ref", "HEAD"))
+}
+
+func TestAdvanceLeavesABaseThatMoved(t *testing.T) {
+	for name, checkedOut := range map[string]bool{"checked out": true, "not checked out": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newRunnerRepo(t)
+			if !checkedOut {
+				mustGit(t, r.clone, "checkout", "-q", "-b", "elsewhere")
+			}
+			_, head := deliver(t, r, "T-1", "feature.txt")
+			prepared := prepare(t, r, "T-1", head)
+			// The base moves while the candidate is being checked.
+			other := t.TempDir()
+			mustGit(t, r.clone, "worktree", "add", "-q", "--detach", other, "main")
+			mustGit(t, other, "checkout", "-q", "-B", "tmp")
+			moved := commitFile(t, other, "local.txt", "local work\n")
+			mustGit(t, r.clone, "update-ref", "refs/heads/main", moved, prepared.BaseTip)
+			if checkedOut {
+				mustGit(t, r.clone, "reset", "-q", "--hard", "main")
+			}
+
+			out := advance(t, r, "T-1", prepared)
+			assert.Equal(t, contracts.OutcomeBaseMoved, out.Outcome)
+			assert.True(t, out.Moved)
+			assert.Equal(t, moved, out.BaseTip)
+			assert.Equal(t, prepared.Candidate, out.Candidate)
+			assert.Equal(t, moved, mustGit(t, r.clone, "rev-parse", "main"), "the base is not overwritten")
+			assert.Equal(t, prepared.Candidate, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/T-1"), "nothing is rebased again")
+			assert.DirExists(t, worktreeOf(r, "T-1"), "the candidate is kept to prepare it again")
+
+			again := prepare(t, r, "T-1", prepared.Candidate)
+			assert.Equal(t, contracts.OutcomePrepared, again.Outcome)
+			assert.Equal(t, moved, again.BaseTip)
+			assert.Equal(t, prepared.PatchID, again.PatchID)
+		})
+	}
+}
+
+func TestAdvanceRejectsACandidateOffTheExpectedBase(t *testing.T) {
+	r := newRunnerRepo(t)
+	main := mustGit(t, r.clone, "rev-parse", "main")
+	_, head := deliver(t, r, "T-1", "one.txt", "two.txt")
+
+	_, err := runPhase(t, r, "T-1", contracts.IntegrateSpec{Phase: contracts.IntegrateAdvance, Commit: head, Candidate: head, ExpectedBase: main})
+	var dErr *deliveryError
+	require.ErrorAs(t, err, &dErr)
+	assert.Equal(t, "workspace", dErr.kind)
+	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "main"), "update-ref would not have checked the fast-forward")
+}
+
+func TestIntegrateRejectsAnInvalidPhase(t *testing.T) {
+	r := newRunnerRepo(t)
+	_, head := deliver(t, r, "T-1", "feature.txt")
+	for _, spec := range []contracts.IntegrateSpec{
+		{Phase: "squash", Commit: head},
+		{Phase: contracts.IntegrateAdvance, Commit: head},
+	} {
+		_, err := runPhase(t, r, "T-1", spec)
+		var dErr *deliveryError
+		require.ErrorAs(t, err, &dErr, spec.Phase)
+		assert.Equal(t, "unsupported_action", dErr.kind)
+	}
+}
