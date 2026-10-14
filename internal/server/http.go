@@ -8,11 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"dor/internal/circuit"
-	"dor/internal/feature"
 	"dor/internal/work"
 	"dor/pkg/contracts"
 )
@@ -49,22 +47,6 @@ type ResultListener interface {
 	FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error
 }
 
-// Artifact is one version of a dossier document read from the published
-// Git commit.
-type Artifact struct {
-	Kind    string
-	Version int
-	Commit  string
-	Body    []byte
-}
-
-// FeatureService serves the user API. Implementations return
-// feature.ErrNotFound and feature.ErrVersionConflict.
-type FeatureService interface {
-	Artifact(ctx context.Context, featureID, kind string) (Artifact, error)
-	Decide(ctx context.Context, featureID string, expectedVersion int, idempotencyKey string, req contracts.DecisionRequest) (contracts.DecisionResponse, error)
-}
-
 // TaskService creates and reports development tasks and is notified of
 // stored results and failures. Implementations return circuit.ErrNotFound
 // and circuit.ErrInvalid.
@@ -81,7 +63,6 @@ type TaskService interface {
 
 type Deps struct {
 	Queue    RunnerQueue
-	Features FeatureService
 	Tasks    TaskService
 	Planning PlanningService
 	Spaces   SpaceService
@@ -117,14 +98,9 @@ func NewHandler(deps Deps) http.Handler {
 	})
 	mux.HandleFunc("POST /runner/v1/next-action", a.nextAction)
 	mux.HandleFunc("POST /runner/v1/heartbeat", a.heartbeat)
-	mux.HandleFunc("POST /runner/v1/checkpoint", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
 	mux.HandleFunc("POST /runner/v1/result", a.result)
 	mux.HandleFunc("POST /runner/v1/failure", a.failure)
 	mux.HandleFunc("POST /runner/v1/events", a.events)
-	mux.HandleFunc("GET /api/v1/features/{id}/artifacts/{kind}", a.artifact)
-	mux.HandleFunc("POST /api/v1/features/{id}/decisions", a.decide)
 	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
 	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
 	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
@@ -353,72 +329,6 @@ func (a *api) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (a *api) artifact(w http.ResponseWriter, r *http.Request) {
-	if a.deps.Features == nil {
-		a.fail(w, http.StatusNotImplemented, "not_implemented")
-		return
-	}
-	art, err := a.deps.Features.Artifact(r.Context(), r.PathValue("id"), r.PathValue("kind"))
-	if errors.Is(err, feature.ErrNotFound) {
-		a.fail(w, http.StatusNotFound, CodeNotFound)
-		return
-	}
-	if err != nil {
-		a.log.Error("artifact read failed", "error", err)
-		a.fail(w, http.StatusInternalServerError, CodeInternal)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("ETag", strconv.Quote(art.Commit))
-	w.Header().Set("X-Artifact-Version", strconv.Itoa(art.Version))
-	w.Header().Set("X-Git-Commit", art.Commit)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(art.Body)
-}
-
-func (a *api) decide(w http.ResponseWriter, r *http.Request) {
-	if a.deps.Features == nil {
-		a.fail(w, http.StatusNotImplemented, "not_implemented")
-		return
-	}
-	ifMatch := r.Header.Get("If-Match")
-	if ifMatch == "" {
-		a.fail(w, http.StatusPreconditionRequired, CodePreconditionRequired)
-		return
-	}
-	key := r.Header.Get("Idempotency-Key")
-	if key == "" {
-		a.fail(w, http.StatusBadRequest, CodeIdempotencyKeyRequired)
-		return
-	}
-	expected, err := strconv.Atoi(strings.Trim(ifMatch, `"`))
-	if err != nil {
-		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
-		return
-	}
-	var req contracts.DecisionRequest
-	if err := decode(r, &req); err != nil || req.ArtifactKind == "" || req.Version <= 0 ||
-		(req.Verdict != string(feature.VerdictApprove) && req.Verdict != string(feature.VerdictReject)) {
-		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
-		return
-	}
-	resp, err := a.deps.Features.Decide(r.Context(), r.PathValue("id"), expected, key, req)
-	switch {
-	case errors.Is(err, feature.ErrVersionConflict):
-		a.fail(w, http.StatusPreconditionFailed, CodeVersionConflict)
-		return
-	case errors.Is(err, feature.ErrNotFound):
-		a.fail(w, http.StatusNotFound, CodeNotFound)
-		return
-	case err != nil:
-		a.log.Error("decision failed", "error", err)
-		a.fail(w, http.StatusInternalServerError, CodeInternal)
-		return
-	}
-	w.Header().Set("ETag", strconv.Quote(strconv.Itoa(resp.FeatureVersion)))
-	writeJSON(w, http.StatusOK, resp)
 }
 
 func (a *api) createTask(w http.ResponseWriter, r *http.Request) {
