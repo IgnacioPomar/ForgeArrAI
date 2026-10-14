@@ -205,6 +205,13 @@ type ToolOutput struct {
 	// Commit is the commit a ToolSpec.Commit tool created on top of
 	// TargetCommit; empty when it changed nothing.
 	Commit string `json:"commit,omitempty"`
+	// TreeChanged: a ToolSpec.Commit tool left changes in the tree without
+	// succeeding (failure, timeout, cancellation). Discarded: the runner
+	// saved them under refs/forge/abandoned/<task>/ and took the tree back
+	// to TargetCommit. Either way the evidence on TargetCommit is not
+	// trusted.
+	TreeChanged bool `json:"tree_changed,omitempty"`
+	Discarded   bool `json:"discarded,omitempty"`
 }
 
 // AgentOutput is the result published when an agent delivers.

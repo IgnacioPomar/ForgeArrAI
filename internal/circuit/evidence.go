@@ -302,3 +302,16 @@ func (c *Circuit) restoreEvidence(t *task) {
 func inFlight(status string) bool {
 	return isActive(status) || status == contracts.TaskWaitingHuman || status == contracts.TaskAwaitingPlan
 }
+
+// treeAltered is called when a tool that modifies the tree failed leaving
+// changes: the runner discarded them, but the tree was not as the evidence
+// saw it, so every check of the scope goes stale (conservatively, on the
+// same commit too) and the steps that produce one open again.
+func (t *task) treeAltered(stepID string, at time.Time) {
+	unit, head := t.unitKey(), t.head()
+	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: at, Kind: contracts.EventTransition, Unit: unit, StepID: stepID,
+		Reason: contracts.ReasonToolDiscarded, OldCommit: head, NewCommit: head})
+	// No commit equals "": nothing in the scope is spared.
+	t.setLedger(workflow.Invalidate(t.ledger(), t.scope(), unit, head, "", contracts.ReasonToolDiscarded, at))
+	t.reopen(nil)
+}

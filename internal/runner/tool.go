@@ -114,7 +114,7 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 	// A tool that commits leaves the tree as it found it unless it succeeds.
 	discard := func() {
 		if spec.Commit {
-			discardChanges(dir, head)
+			out.TreeChanged, out.Discarded = discardAltered(dir, action.TaskID, head)
 		}
 	}
 	switch {
@@ -220,12 +220,62 @@ func commitToolChanges(ctx context.Context, dir, stepID string, command []string
 	return headCommit(ctx, dir)
 }
 
-// discardChanges puts the worktree back on commit, which was verified clean
-// before the tool ran. It is best effort and independent of the action context,
-// which may be the reason the tool stopped.
-func discardChanges(dir, commit string) {
+// discardAltered puts the worktree back on commit, which was verified clean
+// before the tool ran. What the tool left (changes, untracked files, commits)
+// is first saved under refs/forge/abandoned/<task>/. It reports whether the
+// tree was altered and whether it was discarded. It is best effort and
+// independent of the action context, which may be the reason the tool
+// stopped.
+func discardAltered(dir, taskID, commit string) (changed, discarded bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_, _ = git(ctx, dir, "reset", "--hard", "--quiet", commit)
-	_, _ = git(ctx, dir, "clean", "-fdq")
+	head, err := headCommit(ctx, dir)
+	dirty, derr := dirtyFiles(ctx, dir)
+	if err != nil || derr != nil {
+		changed = true // unknown: it is not trusted
+	} else {
+		changed = dirty != "" || !sameCommit(head, commit)
+	}
+	if !changed {
+		return false, false
+	}
+	if err == nil {
+		saved := head
+		if dirty != "" {
+			if c, serr := saveAltered(ctx, dir, head); serr == nil {
+				saved = c
+			}
+		}
+		_, _ = git(ctx, dir, "update-ref", "refs/forge/abandoned/"+taskID+"/"+saved, saved)
+	}
+	_, e1 := git(ctx, dir, "reset", "--hard", "--quiet", commit)
+	_, e2 := git(ctx, dir, "clean", "-fdq")
+	return true, e1 == nil && e2 == nil
+}
+
+// saveAltered builds a commit with the dirty state of the tree on top of
+// parent, through a temporary index: neither the index nor the branch move.
+func saveAltered(ctx context.Context, dir, parent string) (string, error) {
+	idx := filepath.Join(os.TempDir(), fmt.Sprintf("forge-index-%d", time.Now().UnixNano()))
+	defer os.Remove(idx)
+	run := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+idx,
+			"GIT_AUTHOR_NAME=forge", "GIT_AUTHOR_EMAIL=forge@localhost",
+			"GIT_COMMITTER_NAME=forge", "GIT_COMMITTER_EMAIL=forge@localhost")
+		b, err := cmd.Output()
+		return strings.TrimSpace(string(b)), err
+	}
+	if _, err := run("read-tree", parent); err != nil {
+		return "", err
+	}
+	if _, err := run("add", "-A"); err != nil {
+		return "", err
+	}
+	tree, err := run("write-tree")
+	if err != nil {
+		return "", err
+	}
+	return run("commit-tree", tree, "-p", parent, "-m", "forge: tree left by a failed tool")
 }

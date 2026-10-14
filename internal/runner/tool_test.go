@@ -80,3 +80,25 @@ func TestToolCommitIsSquashedIntoTheUnit(t *testing.T) {
 	assert.Equal(t, base, mustGit(t, dir, "rev-parse", "HEAD~1"), "still one commit on top of the base")
 	assert.Equal(t, "change unit.txt", mustGit(t, dir, "log", "-1", "--format=%s"))
 }
+
+// A modifying tool that fails leaving changes: the runner saves the state
+// under refs/forge/abandoned, takes the tree back to the target and says so.
+func TestFailingModifierReportsAndSavesWhatItLeft(t *testing.T) {
+	r := newRunnerRepo(t)
+	dir, head := deliver(t, r, "T-3", "one.txt")
+
+	out := runToolIn(t, r, "T-3", head, true, "sh", "-c", "echo broken >> one.txt; echo junk > junk.txt; exit 3")
+	assert.True(t, out.TreeChanged)
+	assert.True(t, out.Discarded)
+	assert.Equal(t, head, mustGit(t, dir, "rev-parse", "HEAD"))
+	assert.Empty(t, mustGit(t, dir, "status", "--porcelain"))
+	refs := mustGit(t, dir, "for-each-ref", "--format=%(refname)", "refs/forge/abandoned/T-3/")
+	require.NotEmpty(t, refs)
+	saved := mustGit(t, dir, "rev-parse", refs)
+	assert.Contains(t, mustGit(t, dir, "show", saved+":junk.txt"), "junk")
+
+	// A failure that changed nothing reports no change.
+	out = runToolIn(t, r, "T-3", head, true, "sh", "-c", "exit 3")
+	assert.False(t, out.TreeChanged)
+	assert.False(t, out.Discarded)
+}

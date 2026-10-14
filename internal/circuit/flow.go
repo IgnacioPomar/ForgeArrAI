@@ -569,6 +569,9 @@ func (c *Circuit) toolDone(ctx context.Context, t *task, step workflow.Step, ex 
 	} else if t.req.Spec != "" && out.TargetCommit != head {
 		return c.reject(ctx, t, step, ex, out.TargetCommit)
 	}
+	if out.TreeChanged {
+		t.treeAltered(step.ID, c.clock())
+	}
 	// A tool that modifies the tree (formatter, autofix) committed.
 	moved := out.Commit != "" && out.Commit != out.TargetCommit
 	if moved {

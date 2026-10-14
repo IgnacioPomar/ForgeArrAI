@@ -559,3 +559,32 @@ func TestRedesignKeepsOnlyUnitsWithCurrentEvidence(t *testing.T) {
 	assert.Equal(t, "sub", action.Agent.Unit.ID)
 	assert.Equal(t, "base0", action.Agent.ResetTo)
 }
+
+// A cleaner that fails leaving changes in the tree (the runner discarded
+// them) does not leave a green behind: the evidence of the unit goes stale on
+// the same commit and the tests and the review run again before it closes.
+func TestFailedModifierWithChangesInvalidatesTheEvidence(t *testing.T) {
+	c, q := setup(t)
+	ctx := context.Background()
+	task, err := c.Create(ctx, oneUnit(cleanFlow))
+	require.NoError(t, err)
+
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("A", a.Agent.SessionID) })
+	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("A") })
+	step(t, c, q, "review", reviewed("A"))
+	step(t, c, q, "clean", func(contracts.RunnerAction) any {
+		out := tested(contracts.OutcomeTestsFailed, "A")
+		out.TreeChanged, out.Discarded = true, true
+		return out
+	})
+	got, _ := c.Get(ctx, task.ID)
+	assert.Empty(t, got.GreenCommit)
+	assert.NotEqual(t, contracts.UnitDone, got.Units[0].Status)
+	for id, e := range evidence(got, "unit", "sub") {
+		assert.NotEqual(t, "passed@A", e, id)
+	}
+	assert.Len(t, eventsOf(got, contracts.EventInvalidation), 2)
+	for _, e := range eventsOf(got, contracts.EventInvalidation) {
+		assert.Equal(t, contracts.ReasonToolDiscarded, e.Reason)
+	}
+}

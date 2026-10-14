@@ -396,6 +396,8 @@ const (
 const (
 	ReasonAgentCommit = "agent_commit" // an agent step delivered a new commit
 	ReasonToolCommit  = "tool_commit"  // a tool that modifies the tree committed
+	// ReasonToolDiscarded: a tool that modifies the tree failed leaving changes.
+	ReasonToolDiscarded = "tool_discarded"
 	// ReasonReplan: a redesign continued from an earlier commit.
 	ReasonReplan = "replan"
 	// ReasonChecksRebuilt: a task in flight before the evidence existed got
