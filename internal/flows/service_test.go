@@ -201,13 +201,13 @@ func TestResolutionIdeaOverNotebookOverGlobal(t *testing.T) {
 
 	g, err := e.svc.ResolveSpace(ctx, child)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: seedFlowID, Name: "Por defecto", Version: 1, Source: contracts.FlowSourceGlobal, HasTests: true}, g)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: seedFlowID, Name: "Por defecto", Version: 1, Source: contracts.FlowSourceGlobal, HasTests: true, Policy: "legacy"}, g)
 
 	pf := publish("Del padre", &parent)
 	require.NoError(t, e.svc.SetSpaceFlow(ctx, parent, &pf))
 	r, err := e.svc.ResolveSpace(ctx, child)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: pf, Name: "Del padre", Version: 1, Source: contracts.FlowSourceSpace, SourceSpaceID: parent, HasTests: true}, r, "children inherit")
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: pf, Name: "Del padre", Version: 1, Source: contracts.FlowSourceSpace, SourceSpaceID: parent, HasTests: true, Policy: "legacy"}, r, "children inherit")
 
 	cf := publish("De la hija", &child)
 	require.NoError(t, e.svc.SetSpaceFlow(ctx, child, &cf))
@@ -233,7 +233,7 @@ func TestResolutionIdeaOverNotebookOverGlobal(t *testing.T) {
 	gf := publish("Global alternativo", nil)
 	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, &gf))
 	r, _ = e.svc.ResolveIdea(ctx, idea)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: gf, Name: "Global alternativo", Version: 1, Source: contracts.FlowSourceIdea, HasTests: true}, r)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: gf, Name: "Global alternativo", Version: 1, Source: contracts.FlowSourceIdea, HasTests: true, Policy: "legacy"}, r)
 	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, nil))
 	r, _ = e.svc.ResolveIdea(ctx, idea)
 	assert.Equal(t, cf, r.FlowID, "clearing the override goes back to the notebook")

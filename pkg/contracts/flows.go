@@ -25,11 +25,13 @@ type FlowView struct {
 	Name          string  `json:"name"`
 	GlobalDefault bool    `json:"global_default"`
 	// PublishedVersion is the latest published version, 0 if none.
-	PublishedVersion int       `json:"published_version"`
-	HasDraft         bool      `json:"has_draft"`
-	HasTests         bool      `json:"has_tests"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	PublishedVersion int  `json:"published_version"`
+	HasDraft         bool `json:"has_draft"`
+	// Policy is the delivery profile of the published version.
+	Policy    string    `json:"policy,omitempty"`
+	HasTests  bool      `json:"has_tests"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // FlowVersionView is one version. Definition is definition_json; Layout is
@@ -40,6 +42,7 @@ type FlowVersionView struct {
 	Status      string          `json:"status"`
 	Definition  json.RawMessage `json:"definition"`
 	Layout      json.RawMessage `json:"layout,omitempty"`
+	Policy      string          `json:"policy,omitempty"`
 	HasTests    bool            `json:"has_tests"`
 	CreatedAt   time.Time       `json:"created_at"`
 	PublishedAt *time.Time      `json:"published_at,omitempty"`
@@ -78,12 +81,14 @@ type ValidateFlowRequest struct {
 type FlowIssue struct {
 	StepID string `json:"step_id,omitempty"`
 	Tool   string `json:"tool,omitempty"`
+	Check  string `json:"check,omitempty"`
 	Code   string `json:"code"`
 	Detail string `json:"detail,omitempty"`
 }
 
 type ValidateFlowResponse struct {
 	Valid    bool        `json:"valid"`
+	Policy   string      `json:"policy,omitempty"`
 	HasTests bool        `json:"has_tests"`
 	Issues   []FlowIssue `json:"issues"`
 }
@@ -112,6 +117,7 @@ type ResolvedFlow struct {
 	Source  string `json:"source"`
 	// SourceSpaceID is the notebook that supplied the flow, for source space.
 	SourceSpaceID string `json:"source_space_id,omitempty"`
+	Policy        string `json:"policy,omitempty"`
 	HasTests      bool   `json:"has_tests"`
 }
 

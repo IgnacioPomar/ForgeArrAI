@@ -116,10 +116,14 @@ func optionalJSON(raw json.RawMessage, what string) (json.RawMessage, error) {
 	return jsonObject(raw, what)
 }
 
-// hasTests reports "delivery with tests" of a stored definition.
-func hasTests(def json.RawMessage) bool {
+// hasTests reports "delivery with tests" of a stored definition and its
+// delivery profile.
+func hasTests(def json.RawMessage) (bool, string) {
 	d, err := workflow.Parse(def)
-	return err == nil && d.HasTests()
+	if err != nil {
+		return false, ""
+	}
+	return d.HasTests(), d.PolicyOf()
 }
 
 // ---- Flows ----
@@ -139,15 +143,16 @@ func (s *Service) flowView(ctx context.Context, q *db.Queries, f db.Flow) (contr
 			continue
 		}
 		v.PublishedVersion = int(ver.Version)
-		v.HasTests = hasTests(ver.DefinitionJson)
+		v.HasTests, v.Policy = hasTests(ver.DefinitionJson)
 	}
 	return v, nil
 }
 
 func versionView(v db.FlowVersion) contracts.FlowVersionView {
+	has, policy := hasTests(v.DefinitionJson)
 	return contracts.FlowVersionView{
 		FlowID: v.FlowID, Version: int(v.Version), Status: v.Status,
-		Definition: v.DefinitionJson, Layout: v.LayoutJson, HasTests: hasTests(v.DefinitionJson),
+		Definition: v.DefinitionJson, Layout: v.LayoutJson, HasTests: has, Policy: policy,
 		CreatedAt: v.CreatedAt, PublishedAt: v.PublishedAt,
 	}
 }
@@ -379,10 +384,10 @@ func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (
 	var verr *workflow.ValidationError
 	if err := workflow.Validate(def); errors.As(err, &verr) {
 		for _, i := range verr.Issues {
-			resp.Issues = append(resp.Issues, contracts.FlowIssue{StepID: i.StepID, Tool: i.Tool, Code: string(i.Code), Detail: i.Detail})
+			resp.Issues = append(resp.Issues, contracts.FlowIssue{StepID: i.StepID, Tool: i.Tool, Check: i.Check, Code: string(i.Code), Detail: i.Detail})
 		}
 	}
-	if def.SchemaVersion == workflow.SchemaVersion {
+	if def.SchemaVersion >= workflow.SchemaVersionFlow {
 		err := s.read(ctx, func(q *db.Queries) error {
 			for _, group := range [][]workflow.Step{def.Unit, def.Final} {
 				for _, st := range group {
@@ -411,7 +416,7 @@ func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (
 		}
 	}
 	resp.Valid = len(resp.Issues) == 0
-	resp.HasTests = def.HasTests()
+	resp.HasTests, resp.Policy = def.HasTests(), def.PolicyOf()
 	return resp, nil
 }
 

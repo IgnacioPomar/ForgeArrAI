@@ -55,9 +55,10 @@ func usable(ctx context.Context, q *db.Queries, flowID string) (db.Flow, db.Flow
 }
 
 func resolved(f db.Flow, v db.FlowVersion, source, spaceID string) contracts.ResolvedFlow {
+	has, policy := hasTests(v.DefinitionJson)
 	return contracts.ResolvedFlow{
 		FlowID: f.ID, Name: f.Name, Version: int(v.Version), Source: source,
-		SourceSpaceID: spaceID, HasTests: hasTests(v.DefinitionJson),
+		SourceSpaceID: spaceID, HasTests: has, Policy: policy,
 	}
 }
 

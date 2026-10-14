@@ -61,8 +61,8 @@ func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int) (*flowRun, 
 	if err != nil {
 		return nil, invalid("%v", err)
 	}
-	if def.SchemaVersion != workflow.SchemaVersion {
-		return nil, invalid("a task runs schema_version %d flows", workflow.SchemaVersion)
+	if def.SchemaVersion != workflow.SchemaVersionFlow {
+		return nil, invalid("a task runs schema_version %d flows", workflow.SchemaVersionFlow)
 	}
 	if err := workflow.Validate(def); err != nil {
 		return nil, invalid("%v", err)
@@ -107,7 +107,7 @@ func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int) (*flowRun, 
 // maxCorrections times, then integrate. A command-only task (no spec) runs
 // TestCommand once.
 func builtinFlow(req contracts.CreateTaskRequest, maxCorrections int) *flowRun {
-	def := workflow.Definition{SchemaVersion: workflow.SchemaVersion}
+	def := workflow.Definition{SchemaVersion: workflow.SchemaVersionFlow}
 	tests := workflow.Step{ID: StepTests, Kind: workflow.KindTool, Tool: StepTests}
 	switch {
 	case req.Spec == "":

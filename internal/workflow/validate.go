@@ -17,10 +17,10 @@ func Validate(def Definition) error {
 	switch def.SchemaVersion {
 	case SchemaVersionPhases:
 		v.phases()
-	case SchemaVersion:
+	case SchemaVersionFlow, SchemaVersion:
 		v.flow()
 	default:
-		v.add("", IssueUnsupportedSchema, fmt.Sprintf("schema_version %d is not supported (use 1 or 2)", def.SchemaVersion))
+		v.add("", IssueUnsupportedSchema, fmt.Sprintf("schema_version %d is not supported (use 1, 2 or 3)", def.SchemaVersion))
 	}
 	if len(v.issues) == 0 {
 		return nil
@@ -48,6 +48,9 @@ func (v *validator) phases() {
 	if len(d.Unit) > 0 || len(d.Final) > 0 || len(d.Tools) > 0 {
 		v.add("", IssueFieldNotInSchema, "unit, final and tools belong to schema_version 2")
 	}
+	if d.Policy != "" || len(d.Checks) > 0 {
+		v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3")
+	}
 	if !slices.Contains(PhaseTypes, d.PhaseType) {
 		v.add("", IssueUnknownPhaseType, fmt.Sprintf("phase_type %q", d.PhaseType))
 	}
@@ -67,6 +70,7 @@ func (v *validator) flow() {
 	if len(d.Unit) == 0 {
 		v.add("", IssueNoSteps, "the unit stage has no steps")
 	}
+	v.policyAndChecks()
 	v.declare(d.Unit, StageUnit)
 	v.declare(d.Final, StageFinal)
 	v.tools()
@@ -123,7 +127,7 @@ func (v *validator) step(s Step, stage Stage) {
 			v.add(s.ID, IssueUnknownPredicate, err.Error())
 		}
 	}
-	v2 := v.def.SchemaVersion == SchemaVersion
+	v2 := v.def.SchemaVersion >= SchemaVersionFlow
 	switch s.Kind {
 	case KindAgent:
 		if !v2 {
@@ -218,6 +222,9 @@ func (v *validator) fieldsForKind(s Step, v2 bool) {
 		{"on_findings", s.OnFindings != nil, []Kind{KindAgent}, false},
 		{"on_fail", s.OnFail != nil, []Kind{KindTool}, false},
 		{"optional", s.Optional, []Kind{KindAgent, KindTool, KindHuman}, false},
+	}
+	if s.Check != "" && v.def.SchemaVersion != SchemaVersion {
+		v.add(s.ID, IssueFieldNotInSchema, "check belongs to schema_version 3")
 	}
 	for _, f := range fields {
 		if !f.set {
@@ -397,6 +404,50 @@ func (v *validator) tools() {
 		}
 		if t.TimeoutSeconds < 0 {
 			v.addTool(name, IssueInvalidTool, "timeout_seconds cannot be negative")
+		}
+	}
+}
+
+// policyAndChecks validates the v3 declarations and rejects them in v2. How
+// steps relate to checks is validated separately.
+func (v *validator) policyAndChecks() {
+	d := v.def
+	if d.SchemaVersion != SchemaVersion {
+		if d.Policy != "" || len(d.Checks) > 0 {
+			v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3")
+		}
+		return
+	}
+	switch {
+	case d.Policy == "":
+		v.add("", IssueMissingPolicy, "schema_version 3 needs a policy")
+	case !slices.Contains(Policies(), d.Policy):
+		v.add("", IssueUnknownPolicy, fmt.Sprintf("policy %q is not one of %v", d.Policy, Policies()))
+	}
+	if d.Checks == nil {
+		v.add("", IssueMissingChecks, "schema_version 3 needs checks (an empty object for none)")
+	}
+	ids := make([]string, 0, len(d.Checks))
+	for id := range d.Checks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		c := d.Checks[id]
+		bad := func(detail string) {
+			v.issues = append(v.issues, Issue{Check: id, Code: IssueInvalidCheck, Detail: detail})
+		}
+		if !idRE.MatchString(id) {
+			bad("the id of a check must match " + idRE.String())
+		}
+		if !slices.Contains(CheckTypes, c.Type) {
+			bad(fmt.Sprintf("type %q is not one of %v", c.Type, CheckTypes))
+		}
+		if !slices.Contains(CheckScopes, c.Scope) {
+			bad(fmt.Sprintf("scope %q is not one of %v", c.Scope, CheckScopes))
+		}
+		if c.Required == nil {
+			bad("required is mandatory")
 		}
 	}
 }

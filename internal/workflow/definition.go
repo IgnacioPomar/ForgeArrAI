@@ -23,7 +23,11 @@ var (
 // Schema versions understood. SchemaVersion is the current one.
 const (
 	SchemaVersionPhases = 1
-	SchemaVersion       = 2
+	// SchemaVersionFlow (v2) is interpreted only for tasks that already
+	// exist; its policy is derived as legacy.
+	SchemaVersionFlow = 2
+	// SchemaVersion (v3) adds the policy and the explicit checks.
+	SchemaVersion = 3
 )
 
 type Kind string
@@ -92,6 +96,10 @@ type Definition struct {
 	Unit  []Step             `json:"unit,omitempty"`
 	Final []Step             `json:"final,omitempty"`
 	Tools map[string]ToolDef `json:"tools,omitempty"`
+
+	// v3 only: the delivery profile and the quality checks.
+	Policy string              `json:"policy,omitempty"`
+	Checks map[string]CheckDef `json:"checks,omitempty"`
 }
 
 type Step struct {
@@ -125,6 +133,11 @@ type Step struct {
 	// OnFindings sends the blocking findings of an adversary back to an
 	// agent (agent with Output findings).
 	OnFindings *OnFindings `json:"on_findings,omitempty"`
+
+	// v3 only.
+
+	// Check is the id of the check this step produces.
+	Check string `json:"check,omitempty"`
 }
 
 // OnFail resumes the session of FeedbackTo with the diagnostics of the
@@ -187,6 +200,12 @@ const (
 	IssueInvalidFeedbackTarget IssueCode = "invalid_feedback_target"
 	IssueFeedbackWithoutOutput IssueCode = "feedback_without_findings_output"
 	IssueInvalidSeverity       IssueCode = "invalid_severity"
+
+	// v3.
+	IssueMissingPolicy IssueCode = "missing_policy"
+	IssueUnknownPolicy IssueCode = "unknown_policy"
+	IssueMissingChecks IssueCode = "missing_checks"
+	IssueInvalidCheck  IssueCode = "invalid_check"
 )
 
 // Issue is one validation problem. StepID locates it in a step; Tool in an
@@ -196,6 +215,8 @@ type Issue struct {
 	Code   IssueCode
 	Detail string
 	Tool   string
+	// Check locates it in an entry of "checks".
+	Check string
 }
 
 // ValidationError reports every problem found, not only the first one.
@@ -211,6 +232,9 @@ func (e *ValidationError) Error() string {
 		where := issue.StepID
 		if where == "" && issue.Tool != "" {
 			where = "tool:" + issue.Tool
+		}
+		if where == "" && issue.Check != "" {
+			where = "check:" + issue.Check
 		}
 		parts = append(parts, fmt.Sprintf("%s(%s)", issue.Code, where))
 	}
@@ -255,23 +279,6 @@ func (d Definition) Step(id string) (Step, Stage, bool) {
 		}
 	}
 	return Step{}, "", false
-}
-
-// HasTests reports whether the flow runs tests: a tool step whose evaluator
-// reads test results or that sends its failure back to an agent. The UI
-// marks flows without them as "delivery without tests".
-func (d Definition) HasTests() bool {
-	for _, group := range d.stages() {
-		for _, s := range group.steps {
-			if s.Kind != KindTool {
-				continue
-			}
-			if s.OnFail != nil || d.Tools[s.Tool].Evaluator == evaluatorGoTestJSON {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 type stageSteps struct {
