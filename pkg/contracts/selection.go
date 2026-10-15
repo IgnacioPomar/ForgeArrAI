@@ -1,6 +1,9 @@
 package contracts
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Factors scored by the planner for every unit, each 0..2.
 const (
@@ -209,4 +212,52 @@ type SelectionSnapshot struct {
 	// ProposedIgnored keeps a model/effort proposed by the LLM, which the
 	// server ignores.
 	ProposedIgnored json.RawMessage `json:"proposed_ignored,omitempty"`
+}
+
+// SelectionPolicyVersionView is one version of the selection policy.
+type SelectionPolicyVersionView struct {
+	Version     int             `json:"version"`
+	Status      string          `json:"status"`
+	Policy      SelectionPolicy `json:"policy"`
+	CreatedBy   string          `json:"created_by,omitempty"`
+	CreatedAt   time.Time       `json:"created_at"`
+	PublishedBy string          `json:"published_by,omitempty"`
+	PublishedAt *time.Time      `json:"published_at,omitempty"`
+	// Problems are what keeps a draft from being published.
+	Problems []string `json:"problems,omitempty"`
+}
+
+// SaveSelectionPolicyDraftRequest replaces the content of the draft,
+// creating it when there is none. The draft may be incomplete; it is
+// validated on publication.
+type SaveSelectionPolicyDraftRequest struct {
+	Policy SelectionPolicy `json:"policy"`
+	Author string          `json:"author,omitempty"`
+}
+
+// PublishSelectionPolicyRequest publishes the draft.
+type PublishSelectionPolicyRequest struct {
+	Author string `json:"author,omitempty"`
+}
+
+// SelectionPolicyPreviewRequest simulates scores -> assignment. Without
+// Policy it uses the active version.
+type SelectionPolicyPreviewRequest struct {
+	Policy     *SelectionPolicy `json:"policy,omitempty"`
+	Assessment UnitAssessment   `json:"assessment"`
+}
+
+// SelectionPolicyPreviewResponse is the selection the policy would assign.
+type SelectionPolicyPreviewResponse struct {
+	Selection  UnitSelection `json:"selection"`
+	Complexity string        `json:"complexity,omitempty"`
+}
+
+// SelectionPolicyValidationError is the 422 for a policy that cannot be
+// published.
+type SelectionPolicyValidationError struct {
+	Code      string   `json:"code"`
+	Message   string   `json:"message"`
+	RequestID string   `json:"request_id"`
+	Problems  []string `json:"problems"`
 }

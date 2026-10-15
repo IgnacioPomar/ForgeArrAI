@@ -479,6 +479,22 @@ type RunnerProcess struct {
 	EndedAt         *time.Time
 }
 
+type SelectionPolicy struct {
+	ID        string
+	CreatedAt time.Time
+}
+
+type SelectionPolicyVersion struct {
+	PolicyID    string
+	Version     int32
+	Status      string
+	PolicyJson  json.RawMessage
+	CreatedBy   string
+	CreatedAt   time.Time
+	PublishedBy string
+	PublishedAt *time.Time
+}
+
 type Space struct {
 	ID            string
 	ParentID      *string

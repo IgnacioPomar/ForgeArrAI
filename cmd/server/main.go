@@ -20,6 +20,7 @@ import (
 	"dor/internal/circuit"
 	"dor/internal/flows"
 	"dor/internal/planning"
+	"dor/internal/policy"
 	"dor/internal/registry"
 	"dor/internal/server"
 	"dor/internal/space"
@@ -92,6 +93,7 @@ func main() {
 		deps.Spaces = space.New(pool, time.Now, logger)
 		flowSvc = flows.New(pool, nil, time.Now, logger)
 		deps.Flows = flowSvc
+		deps.Policy = policy.New(pool, cfg.PlanModels, time.Now, logger)
 		deps.Registry = registry.New(pool, registry.Config{HeartbeatInterval: *runnerHeartbeat}, time.Now, logger)
 	}
 	deps.Queue = queue

@@ -68,6 +68,7 @@ type Deps struct {
 	Spaces   SpaceService
 	Registry RegistryService
 	Flows    FlowService
+	Policy   PolicyService
 	Logger   *slog.Logger
 	// RunnerToken and APIToken, when set, are required as bearer tokens on
 	// /runner/v1 and /api/v1 respectively.
@@ -109,6 +110,7 @@ func NewHandler(deps Deps) http.Handler {
 	a.spaceRoutes(mux)
 	a.registryRoutes(mux)
 	a.flowRoutes(mux)
+	a.policyRoutes(mux)
 	if deps.Web != nil {
 		mux.Handle("GET /", deps.Web)
 	}
