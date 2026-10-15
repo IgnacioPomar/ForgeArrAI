@@ -105,6 +105,26 @@ UPDATE integration_operations SET idea_tip = @idea_tip, target_tip = @target_tip
     updated_at = @updated_at, completed_at = @completed_at
 WHERE id = @id AND revision = @expected_revision;
 
+-- name: StartIntegrationPublish :execrows
+-- The candidate starts to be published: only from ready, at the revision the
+-- caller saw and with the candidate it named.
+UPDATE integration_operations SET status = 'publishing', publish_key = @publish_key, reason = '', revision = revision + 1,
+    updated_at = @updated_at
+WHERE id = @id AND status = 'ready' AND revision = @expected_revision AND candidate_sha = @candidate_sha;
+
+-- name: AbortIntegrationPublish :execrows
+-- A publication that could not start leaves the candidate ready again, and
+-- its key free.
+UPDATE integration_operations SET status = 'ready', publish_key = '', reason = @reason, revision = revision + 1,
+    updated_at = @updated_at
+WHERE id = @id AND status = 'publishing' AND publish_key = @publish_key;
+
+-- name: SetIntegrationOperationReport :exec
+-- Links the merge report of the operation once it exists. It names the
+-- report of the operation, not a change of it: the revision stays.
+UPDATE integration_operations SET merge_report_id = @merge_report_id
+WHERE id = @id AND merge_report_id = '';
+
 -- name: InsertMergeReport :exec
 INSERT INTO merge_reports (id, idea_id, task_id, operation, operation_id, status, outcome, report_id,
     content, content_md, narrative, created_at, finalized_at)

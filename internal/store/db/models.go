@@ -306,6 +306,7 @@ type IntegrationOperation struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	CompletedAt    *time.Time
+	PublishKey     string
 }
 
 type MergeReport struct {

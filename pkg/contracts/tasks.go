@@ -445,11 +445,21 @@ type TaskFinalization struct {
 // operation (IntegrationOperation): preparing while the runner prepares
 // (checkpoint empty) and while the gate checks the candidate
 // (candidate_created); ready once the gate holds (checked); resolving when
-// the merge stopped on Conflicts, which wait to be resolved; no_changes when
-// the idea adds nothing to the target; stale when the idea moved; failed
-// when the candidate could not be prepared or a check failed. Reason says
-// why it stopped and Diagnostics what git or the check said; Title is the
-// title of the merge commit. Nothing moves in Target meanwhile.
+// the merge stopped on Conflicts, which wait to be resolved; publishing
+// while the target advances to the candidate (checked, then ref_advanced
+// once the runner reported the target at the candidate, Result);
+// integrated once the platform recorded it (completed); no_changes when the
+// idea adds nothing to the target; stale when the idea, the target or the
+// candidate branch moved; cancelled by a person; failed when the candidate
+// could not be prepared or a check failed. Reason says why it stopped (or
+// why a publication did not finish and the candidate is ready again) and
+// Diagnostics what git or the check said; Title is the title of the merge
+// commit. Nothing moves in Target until the operation publishes, and
+// nothing is pushed. Publications counts the attempts to publish; Cleaned
+// and Warnings are what the runner removed, and left, once the target held
+// the candidate or the operation was cancelled. MergeReportID is the merge
+// report of the operation and ReportFinal says that its final report is
+// recorded.
 type TaskIdeaIntegration struct {
 	OperationID   string                `json:"operation_id"`
 	Title         string                `json:"title,omitempty"`
@@ -464,10 +474,16 @@ type TaskIdeaIntegration struct {
 	CandidateRef  string                `json:"candidate_ref,omitempty"`
 	Candidate     string                `json:"candidate,omitempty"`
 	CandidateTree string                `json:"candidate_tree,omitempty"`
+	Result        string                `json:"result,omitempty"`
 	Conflicts     []IntegrationConflict `json:"conflicts,omitempty"`
 	Reason        string                `json:"reason,omitempty"`
 	Diagnostics   string                `json:"diagnostics,omitempty"`
 	Preparations  int                   `json:"preparations"`
+	Publications  int                   `json:"publications,omitempty"`
+	Cleaned       []string              `json:"cleaned,omitempty"`
+	Warnings      []string              `json:"warnings,omitempty"`
+	MergeReportID string                `json:"merge_report_id,omitempty"`
+	ReportFinal   bool                  `json:"report_final,omitempty"`
 }
 
 // Phases of the publication of a unit (UnitPublication.Phase).
@@ -632,6 +648,16 @@ const (
 	ReasonCandidateChecked = "candidate_checked"
 	ReasonIdeaMoved        = "idea_moved"
 	ReasonIntegrationFail  = "integration_failed"
+	// Reasons of the events of the publication of the candidate: the target
+	// reached it (OldCommit the tip the candidate was merged on, NewCommit
+	// the candidate); it did not advance and the candidate is ready to be
+	// published again (the target is checked out with uncommitted changes,
+	// or the run failed); a tip moved, so the candidate is stale; or a
+	// person cancelled the operation.
+	ReasonIntegrated   = "integrated"
+	ReasonNotPublished = "not_published"
+	ReasonStale        = "stale"
+	ReasonCancelled    = "cancelled"
 )
 
 // Phases of a checked integration (TaskIntegration.Phase).

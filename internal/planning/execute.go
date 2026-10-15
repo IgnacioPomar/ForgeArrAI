@@ -31,8 +31,15 @@ type Tasks interface {
 	Replan(ctx context.Context, id, spec string, units []contracts.TaskUnit) (contracts.TaskView, error)
 	Supersede(ctx context.Context, id, by string) (contracts.TaskView, error)
 	// PrepareIntegration starts the integration operation of the idea of
-	// a task that ended with the idea ready to integrate.
+	// a task that ended with the idea ready to integrate; PublishIntegration
+	// publishes its checked candidate into the target and
+	// CancelIntegration cancels it.
 	PrepareIntegration(ctx context.Context, id string, req circuit.IntegrationRequest) (contracts.TaskView, error)
+	PublishIntegration(ctx context.Context, id string, req circuit.IntegrationPublishRequest) (contracts.TaskView, error)
+	CancelIntegration(ctx context.Context, id, op string) (contracts.TaskView, error)
+	// ReconcileIntegrations applies what a restart left pending in the
+	// integration operations of ideas.
+	ReconcileIntegrations(ctx context.Context) error
 }
 
 // SetTasks enables Execute. Call it before serving.

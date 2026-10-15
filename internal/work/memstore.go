@@ -2,6 +2,7 @@ package work
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"sort"
 	"strings"
@@ -33,6 +34,17 @@ func (s *MemStore) ResultVersions(workItemID string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.counts[workItemID]
+}
+
+// LatestOutput returns the newest result stored for an item.
+func (s *MemStore) LatestOutput(_ context.Context, workItemID string) (json.RawMessage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	versions := s.outputs[workItemID]
+	if len(versions) == 0 {
+		return nil, ErrNotFound
+	}
+	return append(json.RawMessage(nil), versions[len(versions)-1]...), nil
 }
 
 func (s *MemStore) Insert(ctx context.Context, item WorkItem) error {

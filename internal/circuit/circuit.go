@@ -518,7 +518,8 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 		capability = implementCapability(action.Agent.Model)
 	case kind == contracts.KindIntegrate:
 		capability = work.Capabilities(contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked)
-	case kind == contracts.KindPublishUnit, kind == contracts.KindIntegrationPrepare:
+	case kind == contracts.KindPublishUnit, kind == contracts.KindIntegrationPrepare, kind == contracts.KindIntegrationPublish,
+		kind == contracts.KindIntegrationCancel:
 		capability = work.Capabilities(contracts.CapabilityIdeaBranches)
 	}
 	round := t.view.Round
@@ -545,8 +546,9 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	action.MaxCorrections = t.view.MaxCorrections
 	action.Workspace = c.workspace(t)
 	if extra.operation != "" {
-		// The integration of the idea works on its own candidate.
-		action.Workspace = t.integrationWorkspace(kind != contracts.KindIntegrationPrepare)
+		// The integration of the idea works on its own candidate: its
+		// checks run in a worktree of it.
+		action.Workspace = t.integrationWorkspace(kind == "agent" || kind == "tool")
 	}
 	payload, err := json.Marshal(action)
 	if err != nil {
@@ -669,8 +671,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 		view.Finalization = &fin
 	}
 	if in := t.view.IdeaIntegration; in != nil {
-		integration := *in
-		integration.Conflicts = slices.Clone(in.Conflicts)
+		integration := cloneIntegration(*in)
 		view.IdeaIntegration = &integration
 	}
 	if t.view.Pause != nil {

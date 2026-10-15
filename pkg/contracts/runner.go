@@ -41,6 +41,10 @@ type RunnerAction struct {
 	PublishUnit *PublishUnitSpec `json:"publish_unit,omitempty"`
 	// IntegrationPrepare is set on KindIntegrationPrepare actions.
 	IntegrationPrepare *IntegrationPrepareSpec `json:"integration_prepare,omitempty"`
+	// IntegrationPublish is set on KindIntegrationPublish actions.
+	IntegrationPublish *IntegrationPublishSpec `json:"integration_publish,omitempty"`
+	// IntegrationCancel is set on KindIntegrationCancel actions.
+	IntegrationCancel *IntegrationCancelSpec `json:"integration_cancel,omitempty"`
 
 	// IdeaID is set by the planning phase; its actions carry Plan or Review.
 	IdeaID string      `json:"idea_id,omitempty"`
@@ -143,6 +147,9 @@ const (
 	KindIntegrationPrepare = "integration_prepare"
 	// KindIntegrationPublish advances the target branch to the candidate.
 	KindIntegrationPublish = "integration_publish"
+	// KindIntegrationCancel removes the candidate branch and the worktrees
+	// of a cancelled integration operation.
+	KindIntegrationCancel = "integration_cancel"
 	// KindResolveConflicts is the agent that resolves the conflicts of a
 	// candidate.
 	KindResolveConflicts = "resolve_conflicts"
@@ -313,6 +320,89 @@ type IntegrationPrepareOutput struct {
 	Diagnostics   string                `json:"diagnostics,omitempty"`
 	Cleaned       []string              `json:"cleaned,omitempty"`
 	Warnings      []string              `json:"warnings,omitempty"`
+}
+
+// IntegrationPublishSpec asks the runner holding the branch of an idea to
+// publish the candidate of the integration operation OperationID: the local
+// branch Target advances from TargetTip, the tip the candidate was merged
+// on, to exactly Candidate, the merge commit the integration gate checked
+// (first parent TargetTip, second IdeaTip, on CandidateRef), with
+// compare-and-swap: by fast-forward in the worktree that has Target checked
+// out, only if it is clean, or atomically otherwise. Nothing is pushed.
+// Repeating it is harmless: a target that already holds the candidate is
+// integrated without publishing again.
+type IntegrationPublishSpec struct {
+	OperationID  string `json:"operation_id"`
+	IdeaID       string `json:"idea_id,omitempty"`
+	IdeaBranch   string `json:"idea_branch"`
+	IdeaTip      string `json:"idea_tip"`
+	Target       string `json:"target"`
+	TargetTip    string `json:"target_tip"`
+	CandidateRef string `json:"candidate_ref"`
+	Candidate    string `json:"candidate"`
+}
+
+// Outcomes of an integration_publish action besides OutcomeIntegrated (the
+// target holds the candidate), OutcomeNoChanges (the target moved, but it
+// already contains the idea: there is nothing left to integrate) and
+// OutcomeBlocked (the target is checked out in a worktree with uncommitted
+// changes and cannot advance; nothing was touched).
+const (
+	// OutcomeStale: the target, the branch of the idea or the candidate
+	// branch moved since the candidate was checked, so it is no longer what
+	// would be published; nothing was touched, and the candidate must be
+	// prepared again in a new operation.
+	OutcomeStale = "stale"
+)
+
+// IntegrationPublishOutput is the result of an integration_publish action.
+// Candidate is the commit published, TargetTip the tip of the target after
+// the action (the candidate once integrated, the one found otherwise) and
+// IdeaTip the tip found on the branch of the idea. AlreadyIntegrated says that
+// the target held the candidate before the action, as an earlier attempt whose
+// result was lost left it: nothing was published again. Reason explains every
+// outcome but integrated. Once the target holds the candidate, the candidate
+// branch and the worktrees of the operation are removed (Cleaned); Warnings
+// lists what was left and why.
+type IntegrationPublishOutput struct {
+	Outcome           string   `json:"outcome"`
+	Candidate         string   `json:"candidate,omitempty"`
+	TargetTip         string   `json:"target_tip,omitempty"`
+	IdeaTip           string   `json:"idea_tip,omitempty"`
+	AlreadyIntegrated bool     `json:"already_integrated,omitempty"`
+	Reason            string   `json:"reason,omitempty"`
+	Cleaned           []string `json:"cleaned,omitempty"`
+	Warnings          []string `json:"warnings,omitempty"`
+}
+
+// IntegrationCancelSpec asks the runner holding the branch of an idea to
+// remove what the cancelled integration operation OperationID left: its
+// worktrees (<workdir>/tasks/<task>/integrations/<op>/candidate and
+// /check) and its candidate branch CandidateRef. The candidate branch is
+// removed when what it holds is the operation's (Candidate, or a commit made
+// by the operation) or is already in Target or in IdeaBranch; otherwise it is
+// left. Neither the target nor the idea is touched.
+type IntegrationCancelSpec struct {
+	OperationID  string `json:"operation_id"`
+	IdeaID       string `json:"idea_id,omitempty"`
+	IdeaBranch   string `json:"idea_branch"`
+	Target       string `json:"target"`
+	CandidateRef string `json:"candidate_ref"`
+	Candidate    string `json:"candidate,omitempty"`
+}
+
+// OutcomeCancelled is the outcome of an integration_cancel action: what the
+// operation left is gone, or was kept for the reasons in Warnings.
+const OutcomeCancelled = "cancelled"
+
+// IntegrationCancelOutput is the result of an integration_cancel action:
+// Cleaned lists what was removed and Warnings what was left and why (the
+// uncommitted changes of a worktree are kept under
+// refs/forge/abandoned/<task>/ and listed first).
+type IntegrationCancelOutput struct {
+	Outcome  string   `json:"outcome"`
+	Cleaned  []string `json:"cleaned,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Phases of a checked integration. Prepare rebases the single commit of the

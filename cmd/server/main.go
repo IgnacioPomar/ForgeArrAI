@@ -91,7 +91,6 @@ func main() {
 		flowSvc = flows.New(pool, nil, time.Now, logger)
 		deps.Flows = flowSvc
 		deps.Registry = registry.New(pool, registry.Config{HeartbeatInterval: *runnerHeartbeat}, time.Now, logger)
-		go reconcile(ctx, plans, logger)
 	}
 	deps.Queue = queue
 	tasks := circuit.New(queue, time.Now)
@@ -109,6 +108,9 @@ func main() {
 		tasks.SetUnitBranchRecorder(plans.RecordUnitBranch)
 		tasks.SetPublications(plans)
 		tasks.SetIntegrations(plans)
+		// Once the tasks are restored and wired: the reconciliation also
+		// completes the integrations a restart left pending.
+		go reconcile(ctx, plans, logger)
 	}
 	deps.Tasks = tasks
 	if st, err := os.Stat(filepath.Join(*webDir, "index.html")); err == nil && !st.IsDir() {

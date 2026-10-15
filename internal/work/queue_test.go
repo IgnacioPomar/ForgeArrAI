@@ -198,6 +198,24 @@ func TestCompleteStoresResult(t *testing.T) {
 	assert.Equal(t, work.ItemDone, item.Status)
 }
 
+// The stored result can be read back, so that a transition lost to a
+// restart is applied again.
+func TestLatestOutputReturnsTheStoredResult(t *testing.T) {
+	q, _, _ := newQueue(readyItem("w1"), readyItem("w2"))
+	ctx := context.Background()
+	lease, err := q.Claim(ctx, "r1")
+	require.NoError(t, err)
+	res := validResult(lease, "k1")
+	_, err = q.Complete(ctx, res)
+	require.NoError(t, err)
+
+	out, err := q.LatestOutput(ctx, lease.WorkItemID)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(res.Output), string(out))
+	_, err = q.LatestOutput(ctx, "w2")
+	assert.ErrorIs(t, err, work.ErrNotFound, "no result yet")
+}
+
 func TestCompleteIsIdempotent(t *testing.T) {
 	q, store, clock := newQueue(readyItem("w1"))
 	ctx := context.Background()

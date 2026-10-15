@@ -3,6 +3,7 @@ package circuit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -41,15 +42,48 @@ import (
 // while the runner prepares and checks the candidate. Every change of the
 // state is recorded (Integrations); one that cannot be recorded fails the
 // operation.
+//
+// The publication of the candidate (PublishIntegration) is what moves the
+// target, and nothing else does:
+//
+//   - publishing (checkpoint checked): under the lease of the branch of the
+//     idea, the runner advances the target from the tip the candidate was
+//     merged on to exactly the candidate, with compare-and-swap. A target
+//     that already holds it (an earlier attempt whose result was lost) is
+//     integrated without publishing again.
+//   - ref_advanced: the runner reported the target at the candidate. The
+//     platform records it, then the operation is integrated (completed) and
+//     its idea archived. A record that fails leaves it at ref_advanced, and
+//     ReconcileIntegrations completes it later, without publishing again.
+//   - stale: the target, the idea or the candidate branch moved; no_changes
+//     when the target already contains the idea. A target checked out with
+//     uncommitted changes, or a run of the publication that failed, leaves
+//     the candidate ready to be published again, with the reason.
+//
+// CancelIntegration ends an operation that is not publishing: its runs are
+// cancelled and the runner removes its candidate branch and worktrees,
+// without touching the target or the idea. Every operation has a merge
+// report: provisional while it runs, final once it ended (once cancelled,
+// when what it left was removed).
 
-// stepIntegrationPrepare names the work items of the preparation of an
-// integration: it is not a step of the flow.
-const stepIntegrationPrepare = "integration_prepare"
+// Ids of the work items of an integration: they are not steps of the flow.
+const (
+	stepIntegrationPrepare = "integration_prepare"
+	stepIntegrationPublish = "integration_publish"
+	stepIntegrationCancel  = "integration_cancel"
+)
 
-var integrationPrepareSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
-	"candidate_ref": "string", "candidate": "string", "candidate_tree": "string", "idea_tip": "string", "idea_tree": "string",
-	"target_tip": "string", "target_tree": "string", "merge_base": "string", "fast_forward": "boolean", "worktree": "string",
-	"conflicts": "array", "reason": "string", "diagnostics": "string", "cleaned": "array", "warnings": "array"}}
+var (
+	integrationPrepareSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
+		"candidate_ref": "string", "candidate": "string", "candidate_tree": "string", "idea_tip": "string", "idea_tree": "string",
+		"target_tip": "string", "target_tree": "string", "merge_base": "string", "fast_forward": "boolean", "worktree": "string",
+		"conflicts": "array", "reason": "string", "diagnostics": "string", "cleaned": "array", "warnings": "array"}}
+	integrationPublishSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
+		"candidate": "string", "target_tip": "string", "idea_tip": "string", "already_integrated": "boolean", "reason": "string",
+		"cleaned": "array", "warnings": "array"}}
+	integrationCancelSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
+		"cleaned": "array", "warnings": "array"}}
+)
 
 // IntegrationRequest asks the circuit to prepare the integration operation
 // OperationID of the idea of a task into the branch Target. IdeaTip is the
@@ -156,6 +190,8 @@ func (t *task) canIntegrate(req *IntegrationRequest) error {
 	}
 	if in := t.view.IdeaIntegration; in != nil && integrationInFlight(in.Status) {
 		return fmt.Errorf("%w: the integration %s of the idea is %s", ErrConflict, in.OperationID, in.Status)
+	} else if in != nil && (in.Status == contracts.IntegrationOpIntegrated || in.Status == contracts.IntegrationOpNoChanges) {
+		return fmt.Errorf("%w: the idea is already in %s (integration %s, %s)", ErrConflict, in.Target, in.OperationID, in.Status)
 	}
 	if req.IdeaTip == "" {
 		req.IdeaTip = t.view.IdeaTipSHA
@@ -217,16 +253,23 @@ func (t *task) integrationWorkspace(check bool) *contracts.Workspace {
 
 // awaitsIntegration reports whether ex is the run the integration of the
 // idea awaits: of its current operation, while it prepares (the latest
-// preparation) or checks its candidate (the latest run of the step).
+// preparation), checks its candidate (the latest run of the step), publishes
+// it (the latest publication, until the target reached it) or, once
+// cancelled, removes what it left (the latest removal).
 func (t *task) awaitsIntegration(ex *execution) bool {
 	in := t.view.IdeaIntegration
-	if in == nil || in.OperationID != ex.operation || in.Status != contracts.IntegrationOpPreparing {
+	if in == nil || in.OperationID != ex.operation {
 		return false
 	}
-	if ex.kind == contracts.KindIntegrationPrepare {
-		return in.Checkpoint == "" && t.latestOf(ex.operation, contracts.KindIntegrationPrepare) == ex
+	switch ex.kind {
+	case contracts.KindIntegrationPrepare:
+		return in.Status == contracts.IntegrationOpPreparing && in.Checkpoint == "" && t.latestOf(ex.operation, ex.kind) == ex
+	case contracts.KindIntegrationPublish:
+		return in.Status == contracts.IntegrationOpPublishing && in.Checkpoint == contracts.CheckpointChecked && t.latestOf(ex.operation, ex.kind) == ex
+	case contracts.KindIntegrationCancel:
+		return in.Status == contracts.IntegrationOpCancelled && t.latestOf(ex.operation, ex.kind) == ex
 	}
-	return in.Checkpoint == contracts.CheckpointCandidateCreated && t.latest(ex.stepID) == ex
+	return in.Status == contracts.IntegrationOpPreparing && in.Checkpoint == contracts.CheckpointCandidateCreated && t.latest(ex.stepID) == ex
 }
 
 // latestOf is the latest execution of kind of the integration operation op.
@@ -240,10 +283,12 @@ func (t *task) latestOf(op, kind string) *execution {
 }
 
 // integrationResult applies the result of an execution of the integration
-// of the idea: a preparation, or a check of the gate on the candidate. Only
-// the awaited run counts.
+// of the idea: a preparation, a check of the gate on the candidate, its
+// publication or the removal of what a cancelled operation left. Only the
+// awaited run counts.
 func (c *Circuit) integrationResult(ctx context.Context, t *task, ex *execution, output json.RawMessage) error {
-	if ex.kind == contracts.KindIntegrationPrepare {
+	switch ex.kind {
+	case contracts.KindIntegrationPrepare:
 		var out contracts.IntegrationPrepareOutput
 		if err := json.Unmarshal(output, &out); err != nil {
 			return err
@@ -254,6 +299,30 @@ func (c *Circuit) integrationResult(ctx context.Context, t *task, ex *execution,
 			return nil
 		}
 		return c.integrationPrepared(ctx, t, out)
+	case contracts.KindIntegrationPublish:
+		var out contracts.IntegrationPublishOutput
+		if err := json.Unmarshal(output, &out); err != nil {
+			return err
+		}
+		ex.outcome = out.Outcome
+		if !t.awaitsIntegration(ex) {
+			ex.message = "the integration no longer awaits this publication: result ignored"
+			return nil
+		}
+		c.integrationPublished(ctx, t, out)
+		return nil
+	case contracts.KindIntegrationCancel:
+		var out contracts.IntegrationCancelOutput
+		if err := json.Unmarshal(output, &out); err != nil {
+			return err
+		}
+		ex.outcome = out.Outcome
+		if !t.awaitsIntegration(ex) {
+			ex.message = "the integration no longer awaits this removal: result ignored"
+			return nil
+		}
+		c.integrationDiscarded(ctx, t, out.Cleaned, out.Warnings)
+		return nil
 	}
 	step, ok := t.flow.step(ex.stepID)
 	if !ok {
@@ -283,6 +352,7 @@ func (c *Circuit) integrationPrepared(ctx context.Context, t *task, out contract
 			c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("the candidate %s was created, but the platform could not record it", shortSHA(out.Candidate)), err.Error())
 			return nil
 		}
+		c.reportIntegration(ctx, t)
 		demand, cand := t.integrationDemand(), t.integrationCandidate()
 		l, _ := workflow.ApplyGate(t.ledger(), demand, cand, t.flow.hashes, c.clock())
 		// The candidate holds exactly the reviewed change when it has the
@@ -450,32 +520,48 @@ func (c *Circuit) integrationReady(ctx context.Context, t *task) error {
 	}
 	c.integrationEvent(t, contracts.ReasonCandidateChecked, in.TargetTip, in.Candidate)
 	c.releaseIntegrationLease(ctx, t, in.OperationID)
+	c.reportIntegration(ctx, t)
 	return nil
 }
 
 // stopIntegration ends the preparation in status (no_changes, resolving,
-// stale or failed): the lease of the branch of the idea is given back and
-// the state recorded. A merge in conflict is left for its resolution; the
-// target did not move.
+// stale or failed): see endIntegration. A merge in conflict is left for its
+// resolution; the target did not move.
 func (c *Circuit) stopIntegration(ctx context.Context, t *task, status, reason, diagnostics string) {
-	in := t.view.IdeaIntegration
-	in.Status, in.Reason, in.Diagnostics = status, reason, diagnostics
 	event := map[string]string{contracts.IntegrationOpNoChanges: contracts.ReasonNoChanges, contracts.IntegrationOpResolving: contracts.ReasonConflicts,
 		contracts.IntegrationOpStale: contracts.ReasonIdeaMoved}[status]
 	if event == "" {
 		event = contracts.ReasonIntegrationFail
 	}
+	c.endIntegration(ctx, t, status, event, reason, diagnostics)
+}
+
+// endIntegration leaves the operation in status with the event: the lease of
+// the branch of the idea is given back, the state recorded and the merge
+// report brought up to date (final once the operation ended).
+func (c *Circuit) endIntegration(ctx context.Context, t *task, status, event, reason, diagnostics string) {
+	in := t.view.IdeaIntegration
+	in.Status, in.Reason, in.Diagnostics = status, reason, diagnostics
 	c.integrationEvent(t, event, in.TargetTip, in.Candidate)
 	c.releaseIntegrationLease(ctx, t, in.OperationID)
 	if err := c.recordIntegration(ctx, t); err != nil {
 		in.Reason = strings.TrimSpace(in.Reason + " (the platform could not record it: " + err.Error() + ")")
 	}
+	c.reportIntegration(ctx, t)
 }
 
 // integrationEvent records a step of the integration in the events of the
-// task.
+// task, under the work item that took it: the preparation, the publication
+// or the cancellation.
 func (c *Circuit) integrationEvent(t *task, reason, old, new string) {
-	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: c.clock(), Kind: contracts.EventIntegration, StepID: stepIntegrationPrepare,
+	step := stepIntegrationPrepare
+	switch in := t.view.IdeaIntegration; {
+	case reason == contracts.ReasonCancelled:
+		step = stepIntegrationCancel
+	case in != nil && in.Publications > 0:
+		step = stepIntegrationPublish
+	}
+	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: c.clock(), Kind: contracts.EventIntegration, StepID: step,
 		Reason: reason, OldCommit: old, NewCommit: new})
 }
 
@@ -485,9 +571,14 @@ func (c *Circuit) recordIntegration(ctx context.Context, t *task) error {
 	if c.integrations == nil {
 		return nil
 	}
-	in := *t.view.IdeaIntegration
-	in.Conflicts = slices.Clone(in.Conflicts)
-	return c.integrations.RecordIntegration(ctx, IntegrationRecord{IdeaID: t.req.IdeaID, IdeaBranchID: t.view.IdeaBranchID, TaskID: t.view.ID, Integration: in})
+	return c.integrations.RecordIntegration(ctx, IntegrationRecord{IdeaID: t.req.IdeaID, IdeaBranchID: t.view.IdeaBranchID, TaskID: t.view.ID,
+		Integration: cloneIntegration(*t.view.IdeaIntegration)})
+}
+
+// cloneIntegration copies an integration operation with its own slices.
+func cloneIntegration(in contracts.TaskIdeaIntegration) contracts.TaskIdeaIntegration {
+	in.Conflicts, in.Cleaned, in.Warnings = slices.Clone(in.Conflicts), slices.Clone(in.Cleaned), slices.Clone(in.Warnings)
+	return in
 }
 
 // holdIntegrationLease renews the lease of the branch of the idea for the
@@ -517,12 +608,403 @@ func (c *Circuit) releaseIntegrationLease(ctx context.Context, t *task, op strin
 	}
 }
 
-// integrationItemFailed fails the operation whose awaited run ex failed for
-// good (the runner could not run it, or its lease expired with no attempts
-// left).
+// integrationItemFailed applies the failure for good of the awaited run ex
+// of the operation (the runner could not run it, or its lease expired with
+// no attempts left): a preparation or a check fails the operation; a
+// publication leaves the candidate ready to be published again, as nothing
+// says whether the target moved; a removal ends the cancellation with what
+// it could not remove.
 func (c *Circuit) integrationItemFailed(ctx context.Context, t *task, ex *execution, reason, message string) {
 	if !t.awaitsIntegration(ex) {
 		return
 	}
-	c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, reason, message)
+	if ex.endedAt == nil {
+		now := c.clock()
+		ex.endedAt = &now
+	}
+	switch ex.kind {
+	case contracts.KindIntegrationPublish:
+		c.publishHeld(ctx, t, fmt.Sprintf("%s: nothing says whether %s moved; publishing again finds out, without publishing twice", reason,
+			t.view.IdeaIntegration.Target), message)
+	case contracts.KindIntegrationCancel:
+		c.integrationDiscarded(ctx, t, nil, []string{strings.TrimSpace(fmt.Sprintf("the candidate branch and the worktrees of the operation could not be removed (%s): %s",
+			reason, message))})
+	default:
+		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, reason, message)
+	}
+}
+
+// IntegrationPublishRequest asks the circuit to publish Candidate, the
+// checked candidate of the integration operation OperationID, into its
+// target branch.
+type IntegrationPublishRequest struct {
+	OperationID string
+	Candidate   string
+}
+
+// PublishIntegration publishes the checked candidate of the integration
+// operation req.OperationID of the idea of the task id into its target: the
+// runner that holds its branches advances the target to exactly that
+// candidate, under the lease of the branch of the idea, and nothing is
+// pushed. Asked again while it publishes, or once it is integrated, it
+// returns the task as it is. It fails with ErrConflict when the operation is
+// not the current one of the idea, the candidate is another one, it is not
+// ready to be published, or another operation holds the branch of the idea.
+func (c *Circuit) PublishIntegration(ctx context.Context, id string, req IntegrationPublishRequest) (contracts.TaskView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[id]
+	if !ok {
+		return contracts.TaskView{}, ErrNotFound
+	}
+	in, err := t.currentIntegration(req.OperationID)
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	if req.Candidate == "" || req.Candidate != in.Candidate {
+		return contracts.TaskView{}, fmt.Errorf("%w: the candidate of the integration %s is %q, not %q", ErrConflict, in.OperationID, in.Candidate, req.Candidate)
+	}
+	switch in.Status {
+	case contracts.IntegrationOpPublishing, contracts.IntegrationOpIntegrated:
+		return c.viewLocked(ctx, t), nil
+	case contracts.IntegrationOpReady:
+	default:
+		return contracts.TaskView{}, fmt.Errorf("%w: the integration %s is %s: only a checked candidate is published", ErrConflict, in.OperationID, in.Status)
+	}
+	if c.publications != nil {
+		held, err := c.publications.AcquireIdeaBranchLease(ctx, t.view.IdeaBranchID, in.OperationID)
+		if err != nil {
+			return contracts.TaskView{}, err
+		}
+		if !held {
+			return contracts.TaskView{}, fmt.Errorf("%w: the branch of the idea %s is held by another operation", ErrConflict, t.view.Branch)
+		}
+	}
+	prev := cloneIntegration(*in)
+	in.Status, in.Reason, in.Diagnostics = contracts.IntegrationOpPublishing, "", ""
+	in.Publications++
+	if err := c.enqueueIntegrationPublish(ctx, t); err != nil {
+		*in = prev
+		c.releaseIntegrationLease(ctx, t, in.OperationID)
+		return contracts.TaskView{}, err
+	}
+	// The platform recorded the request already: this record only repeats
+	// it, and the next step records the state anyway.
+	_ = c.recordIntegration(ctx, t)
+	c.reportIntegration(ctx, t)
+	t.view.UpdatedAt = c.clock()
+	if err := c.save(ctx, t); err != nil {
+		return contracts.TaskView{}, err
+	}
+	return c.viewLocked(ctx, t), nil
+}
+
+// currentIntegration is the integration operation op of the idea of t, which
+// must be its current one, with the flow of the task available.
+func (t *task) currentIntegration(op string) (*contracts.TaskIdeaIntegration, error) {
+	in := t.view.IdeaIntegration
+	switch {
+	case t.flow == nil || t.view.Flow == nil:
+		return nil, fmt.Errorf("%w: the flow of the task is not available", ErrConflict)
+	case in == nil:
+		return nil, fmt.Errorf("%w: the idea of task %s has no integration %s", ErrConflict, t.view.ID, op)
+	case in.OperationID != op:
+		return nil, fmt.Errorf("%w: the integration of the idea of task %s is %s, not %s", ErrConflict, t.view.ID, in.OperationID, op)
+	}
+	return in, nil
+}
+
+// enqueueIntegrationPublish queues the publication of the candidate on the
+// runner that holds the branches of the task.
+func (c *Circuit) enqueueIntegrationPublish(ctx context.Context, t *task) error {
+	in := t.view.IdeaIntegration
+	spec := contracts.IntegrationPublishSpec{OperationID: in.OperationID, IdeaID: t.req.IdeaID, IdeaBranch: t.view.Branch, IdeaTip: in.IdeaTip,
+		Target: in.Target, TargetTip: in.TargetTip, CandidateRef: in.CandidateRef, Candidate: in.Candidate}
+	return c.enqueue(ctx, t, stepIntegrationPublish, contracts.KindIntegrationPublish, in.Candidate, t.view.OwnerRunner, integrationPublishSchema,
+		contracts.RunnerAction{IntegrationPublish: &spec}, execution{operation: in.OperationID})
+}
+
+// integrationPublished applies the outcome of the publication: a target that
+// holds the candidate completes the operation; one that moved makes it stale,
+// or leaves nothing to integrate when it already contains the idea; one that
+// could not advance leaves the candidate ready to be published again.
+func (c *Circuit) integrationPublished(ctx context.Context, t *task, out contracts.IntegrationPublishOutput) {
+	in := t.view.IdeaIntegration
+	switch out.Outcome {
+	case contracts.OutcomeIntegrated:
+		in.Result, in.Checkpoint = in.Candidate, contracts.CheckpointRefAdvanced
+		in.Cleaned, in.Warnings = slices.Clone(out.Cleaned), slices.Clone(out.Warnings)
+		c.integrationEvent(t, contracts.ReasonIntegrated, in.TargetTip, in.Candidate)
+		c.completeIntegration(ctx, t)
+	case contracts.OutcomeNoChanges:
+		in.Checkpoint = contracts.CheckpointCompleted
+		in.Cleaned, in.Warnings = slices.Clone(out.Cleaned), slices.Clone(out.Warnings)
+		c.stopIntegration(ctx, t, contracts.IntegrationOpNoChanges, out.Reason, "")
+	case contracts.OutcomeStale:
+		in.Cleaned, in.Warnings = slices.Clone(out.Cleaned), slices.Clone(out.Warnings)
+		c.endIntegration(ctx, t, contracts.IntegrationOpStale, contracts.ReasonStale, out.Reason, "")
+	case contracts.OutcomeBlocked:
+		c.publishHeld(ctx, t, out.Reason, "")
+	default:
+		c.publishHeld(ctx, t, fmt.Sprintf("the runner reported the unknown publication outcome %q: nothing says whether %s moved; publishing again finds out",
+			out.Outcome, in.Target), out.Reason)
+	}
+}
+
+// completeIntegration ends an operation whose target reached its candidate
+// (checkpoint ref_advanced): the platform records it there, then integrated
+// (checkpoint completed), which archives the idea; the lease is given back
+// and the merge report is final. When a record fails the operation stays at
+// ref_advanced: ReconcileIntegrations completes it later, without
+// publishing again.
+func (c *Circuit) completeIntegration(ctx context.Context, t *task) {
+	in := t.view.IdeaIntegration
+	if err := c.recordIntegration(ctx, t); err != nil {
+		c.integrationUnrecorded(t, err)
+		return
+	}
+	in.Status, in.Checkpoint, in.Reason, in.Diagnostics = contracts.IntegrationOpIntegrated, contracts.CheckpointCompleted, "", ""
+	if err := c.recordIntegration(ctx, t); err != nil {
+		in.Status, in.Checkpoint = contracts.IntegrationOpPublishing, contracts.CheckpointRefAdvanced
+		c.integrationUnrecorded(t, err)
+		return
+	}
+	c.releaseIntegrationLease(ctx, t, in.OperationID)
+	c.reportIntegration(ctx, t)
+}
+
+// integrationUnrecorded says why an operation whose target reached the
+// candidate waits at ref_advanced.
+func (c *Circuit) integrationUnrecorded(t *task, err error) {
+	in := t.view.IdeaIntegration
+	in.Reason = fmt.Sprintf("%s reached the candidate %s, but the platform could not record it yet: it is completed later, without publishing again",
+		in.Target, shortSHA(in.Candidate))
+	in.Diagnostics = err.Error()
+}
+
+// publishHeld brings the operation back to ready when its candidate was not
+// published: the target is checked out with uncommitted changes (nothing
+// moved), or the run of the publication did not finish (and nothing says
+// whether the target moved: publishing again finds out, and a target that
+// already holds the candidate is integrated without publishing twice). The
+// candidate is kept and the lease given back.
+func (c *Circuit) publishHeld(ctx context.Context, t *task, reason, diagnostics string) {
+	in := t.view.IdeaIntegration
+	in.Status, in.Checkpoint, in.Reason, in.Diagnostics = contracts.IntegrationOpReady, contracts.CheckpointChecked, reason, diagnostics
+	c.integrationEvent(t, contracts.ReasonNotPublished, in.TargetTip, in.Candidate)
+	c.releaseIntegrationLease(ctx, t, in.OperationID)
+	if err := c.recordIntegration(ctx, t); err != nil {
+		in.Reason = strings.TrimSpace(in.Reason + " (the platform could not record it: " + err.Error() + ")")
+	}
+	c.reportIntegration(ctx, t)
+}
+
+// CancelIntegration cancels the integration operation op of the idea of the
+// task id while it prepares, waits for its conflicts to be resolved or waits
+// to be published: the operation is recorded as cancelled first (the idea is
+// ready to integrate again), then its runs in flight are cancelled and the
+// runner that holds its branches removes its candidate branch and
+// worktrees, keeping what they held uncommitted under a hidden ref; neither
+// the target nor the branch of the idea is touched. Asked again once
+// cancelled, it returns the task as it is. It fails with ErrConflict while
+// the candidate is being published or once the operation ended otherwise.
+func (c *Circuit) CancelIntegration(ctx context.Context, id, op string) (contracts.TaskView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[id]
+	if !ok {
+		return contracts.TaskView{}, ErrNotFound
+	}
+	in, err := t.currentIntegration(op)
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	switch in.Status {
+	case contracts.IntegrationOpCancelled:
+		return c.viewLocked(ctx, t), nil
+	case contracts.IntegrationOpPreparing, contracts.IntegrationOpResolving, contracts.IntegrationOpReady:
+	case contracts.IntegrationOpPublishing:
+		return contracts.TaskView{}, fmt.Errorf("%w: the candidate of the integration %s is being published into %s: it ends integrated, stale or ready again, and cannot be cancelled meanwhile",
+			ErrConflict, op, in.Target)
+	default:
+		return contracts.TaskView{}, fmt.Errorf("%w: the integration %s already ended %s", ErrConflict, op, in.Status)
+	}
+	prev := cloneIntegration(*in)
+	in.Status, in.Reason, in.Diagnostics = contracts.IntegrationOpCancelled, "cancelled by a person", ""
+	if err := c.recordIntegration(ctx, t); err != nil {
+		*in = prev
+		return contracts.TaskView{}, fmt.Errorf("the cancellation of the integration %s could not be recorded: %w", op, err)
+	}
+	c.integrationEvent(t, contracts.ReasonCancelled, in.TargetTip, in.Candidate)
+	c.releaseIntegrationLease(ctx, t, op)
+	c.cancelIntegrationRuns(ctx, t, op)
+	if err := c.enqueueIntegrationCancel(ctx, t); err != nil {
+		in.Warnings = append(in.Warnings, fmt.Sprintf("the removal of the candidate could not be queued (%v): the cleanup of the idea removes it when it is archived", err))
+	}
+	c.reportIntegration(ctx, t)
+	t.view.UpdatedAt = c.clock()
+	if err := c.save(ctx, t); err != nil {
+		return contracts.TaskView{}, err
+	}
+	return c.viewLocked(ctx, t), nil
+}
+
+// cancelIntegrationRuns cancels the runs of the operation op still in
+// flight: one not taken yet fails at once; the runner of one in progress
+// learns it on its next heartbeat and stops. Their results, if any arrive,
+// are ignored.
+func (c *Circuit) cancelIntegrationRuns(ctx context.Context, t *task, op string) {
+	now := c.clock()
+	for _, ex := range t.executions {
+		if ex.operation != op || ex.endedAt != nil {
+			continue
+		}
+		if immediate, err := c.queue.Cancel(ctx, ex.itemID); err == nil && immediate {
+			ex.endedAt, ex.errorKind, ex.message = &now, "cancelled", "the integration was cancelled before the run started"
+		}
+	}
+}
+
+// enqueueIntegrationCancel queues the removal of what the cancelled
+// operation left on the runner that holds the branches of the task.
+func (c *Circuit) enqueueIntegrationCancel(ctx context.Context, t *task) error {
+	in := t.view.IdeaIntegration
+	spec := contracts.IntegrationCancelSpec{OperationID: in.OperationID, IdeaID: t.req.IdeaID, IdeaBranch: t.view.Branch, Target: in.Target,
+		CandidateRef: in.CandidateRef, Candidate: in.Candidate}
+	return c.enqueue(ctx, t, stepIntegrationCancel, contracts.KindIntegrationCancel, in.IdeaTip, t.view.OwnerRunner, integrationCancelSchema,
+		contracts.RunnerAction{IntegrationCancel: &spec}, execution{operation: in.OperationID})
+}
+
+// integrationDiscarded ends the cancellation with what the runner removed
+// and what it left: the merge report becomes final.
+func (c *Circuit) integrationDiscarded(ctx context.Context, t *task, cleaned, warnings []string) {
+	in := t.view.IdeaIntegration
+	in.Cleaned, in.Warnings = append(in.Cleaned, cleaned...), append(in.Warnings, warnings...)
+	c.reportIntegration(ctx, t)
+}
+
+// discardEnded reports whether the removal of what a cancelled operation
+// left ended (or was never queued).
+func (t *task) discardEnded() bool {
+	ex := t.latestOf(t.view.IdeaIntegration.OperationID, contracts.KindIntegrationCancel)
+	return ex == nil || ex.endedAt != nil
+}
+
+// integrationOutcome is where the integration operation of the idea stands
+// for its merge report, and whether the report is final: once the operation
+// ended and, when cancelled, once what it left was removed.
+func (t *task) integrationOutcome() (string, bool) {
+	in := t.view.IdeaIntegration
+	switch in.Status {
+	case contracts.IntegrationOpIntegrated:
+		return contracts.MergeOutcomeIntegrated, true
+	case contracts.IntegrationOpNoChanges:
+		return contracts.MergeOutcomeNoChanges, true
+	case contracts.IntegrationOpStale:
+		return contracts.MergeOutcomeStale, true
+	case contracts.IntegrationOpFailed:
+		return contracts.MergeOutcomeFailed, true
+	case contracts.IntegrationOpCancelled:
+		if t.discardEnded() {
+			return contracts.MergeOutcomeCancelled, true
+		}
+	case contracts.IntegrationOpReady:
+		if in.Reason != "" {
+			return contracts.MergeOutcomePaused, false // a publication that did not finish waits for a person
+		}
+	}
+	return contracts.MergeOutcomeInProgress, false
+}
+
+// reportIntegration stores the merge report of the integration operation of
+// the idea of t and keeps its id. A provisional report is a record of
+// progress: when it cannot be stored the operation goes on. A final one is
+// recorded once; when it cannot be, ReconcileIntegrations records it later.
+func (c *Circuit) reportIntegration(ctx context.Context, t *task) {
+	in := t.view.IdeaIntegration
+	if c.publications == nil || in == nil || in.ReportFinal {
+		return
+	}
+	outcome, final := t.integrationOutcome()
+	id, err := c.publications.RecordMergeReport(ctx, t.integrationReport(outcome, final))
+	if err == nil {
+		in.MergeReportID, in.ReportFinal = id, final
+	}
+}
+
+// ReconcileIntegrations applies what a restart of the server, or a step the
+// platform could not record, left pending in the integration operations of
+// ideas: the result or the failure of a run of an operation that was stored
+// but never applied is applied now; an operation whose target already
+// reached its candidate (ref_advanced) is completed, without publishing
+// again; and the final merge report of an operation that ended is recorded
+// if it was not. Repeating it changes nothing.
+func (c *Circuit) ReconcileIntegrations(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var errs []error
+	for _, id := range c.order {
+		t := c.tasks[id]
+		if t.flow == nil || t.view.Flow == nil || t.view.IdeaIntegration == nil {
+			continue
+		}
+		changed, err := c.reconcileIntegration(ctx, t)
+		errs = append(errs, err)
+		if changed {
+			t.view.UpdatedAt = c.clock()
+			errs = append(errs, c.save(ctx, t))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// reconcileIntegration reconciles the integration operation of t (see
+// ReconcileIntegrations) and reports whether it changed.
+func (c *Circuit) reconcileIntegration(ctx context.Context, t *task) (bool, error) {
+	changed := false
+	op := t.view.IdeaIntegration.OperationID
+	for _, ex := range slices.Clone(t.executions) {
+		if ex.operation != op || ex.endedAt != nil {
+			continue
+		}
+		item, err := c.queue.Get(ctx, ex.itemID)
+		if err != nil {
+			return changed, err
+		}
+		switch item.Status {
+		case work.ItemDone:
+			output, err := c.queue.LatestOutput(ctx, ex.itemID)
+			if err != nil {
+				return changed, err
+			}
+			now := c.clock()
+			ex.output, ex.endedAt, changed = output, &now, true
+			if err := c.integrationResult(ctx, t, ex, output); err != nil {
+				return changed, err
+			}
+		case work.ItemFailed:
+			kind, message := "lease_expired", "the lease expired with no attempts left"
+			if item.CancelRequested {
+				kind, message = "cancelled", "the run was cancelled"
+			}
+			if ex.errorKind == "" {
+				ex.errorKind, ex.message = kind, message
+			}
+			now := c.clock()
+			ex.endedAt, changed = &now, true
+			c.integrationItemFailed(ctx, t, ex, fmt.Sprintf("%s failed: %s", ex.stepID, ex.errorKind), ex.message)
+		}
+	}
+	in := t.view.IdeaIntegration
+	if in.Status == contracts.IntegrationOpPublishing && in.Checkpoint == contracts.CheckpointRefAdvanced {
+		c.completeIntegration(ctx, t)
+		changed = true
+	}
+	if !integrationInFlight(in.Status) && !in.ReportFinal {
+		if _, final := t.integrationOutcome(); final {
+			c.reportIntegration(ctx, t)
+			changed = changed || in.ReportFinal
+		}
+	}
+	return changed, nil
 }

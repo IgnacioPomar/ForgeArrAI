@@ -215,3 +215,47 @@ func TestRenderMergeReport(t *testing.T) {
 	assert.Contains(t, md, "Informe provisional")
 	assert.False(t, strings.Contains(md, "push"), "it does not claim to be local when it does not say so")
 }
+
+// The report of an integration names the idea and the target, shows the tips
+// of the target around the merge, the conflicts it stopped on and what it
+// removed from the local copy, the warnings quoted so that nothing in them
+// opens a section.
+func TestRenderIntegrationReport(t *testing.T) {
+	c := contracts.MergeReportContent{Operation: contracts.MergeOpIntegration, OperationID: "IO-1", Outcome: contracts.MergeOutcomeCancelled,
+		IdeaBranch: "forge/the_idea", Target: "main", LocalOnly: true,
+		SHAs:      contracts.MergeReportSHAs{IdeaTipBefore: "s1", TargetTipBefore: "b4se", MergeBase: "b4se", Candidate: "m1"},
+		Conflicts: []contracts.IntegrationConflict{{Path: "a.go", Kind: contracts.ConflictContent, Code: "UU"}, {Path: "logo.png", Kind: contracts.ConflictBinary, Code: "UU"}},
+		Cleaned:   []string{"/w/integrations/IO-1/candidate", "refs/heads/forge/integrations/IO-1"},
+		Warnings:  []string{"/w/integrations/IO-1/candidate tenía cambios sin confirmar:\n## a.go"}}
+	md := planning.RenderMergeReport(c, contracts.MergeReportFinal, "")
+	assert.Equal(t, md, planning.RenderMergeReport(c, contracts.MergeReportFinal, ""), "deterministic")
+	for _, want := range []string{
+		"# Informe de mergeado: integración de `forge/the_idea` en `main`",
+		"- **Resultado:** cancelada",
+		"- **Destino:** `main` **no se ha modificado**.",
+		"| Punta del destino antes | `b4se` |",
+		"| Base del merge | `b4se` |",
+		"## Conflictos",
+		"| `a.go` | contenido | `UU` |",
+		"| `logo.png` | binario | `UU` |",
+		"## Copia local",
+		"- Eliminado: `refs/heads/forge/integrations/IO-1`",
+		"> /w/integrations/IO-1/candidate tenía cambios sin confirmar:\n> ## a.go",
+	} {
+		assert.Contains(t, md, want)
+	}
+	assert.NotContains(t, md, "Punta del destino después")
+
+	c.Outcome, c.TargetModified, c.Conflicts, c.Cleaned, c.Warnings = contracts.MergeOutcomeIntegrated, true, nil, nil, nil
+	c.SHAs.Commit, c.SHAs.TargetTipAfter = "m1", "m1"
+	md = planning.RenderMergeReport(c, contracts.MergeReportFinal, "")
+	assert.Contains(t, md, "- **Resultado:** integrada en el destino")
+	assert.Contains(t, md, "- **Destino:** `main` **modificada** por esta operación.")
+	assert.Contains(t, md, "| Punta del destino después | `m1` |")
+	assert.NotContains(t, md, "## Conflictos")
+	assert.NotContains(t, md, "## Copia local")
+	for outcome, label := range map[string]string{contracts.MergeOutcomeStale: "obsoleta: la candidata no se publicó", contracts.MergeOutcomeFailed: "fallida"} {
+		c.Outcome = outcome
+		assert.Contains(t, planning.RenderMergeReport(c, contracts.MergeReportFinal, ""), "- **Resultado:** "+label)
+	}
+}

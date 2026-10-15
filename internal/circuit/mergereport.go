@@ -2,6 +2,8 @@ package circuit
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"dor/internal/workflow"
 	"dor/pkg/contracts"
@@ -13,12 +15,15 @@ import (
 // the tips, the candidate and, for every check the publish_unit gate
 // demands, whether it ran on the candidate, was reused from an identical
 // tree or was skipped by urgency. The platform stores and renders it
-// (Publications.RecordMergeReport).
+// (Publications.RecordMergeReport). So does every integration operation of
+// the idea, from its candidate on: final once it ended integrated, without
+// changes, stale, failed or cancelled.
 
-// PublicationReport is the merge report of a publication as the circuit
-// hands it over: the operation is OperationID of the unit UnitID of the task
-// TaskID, on the branch of the idea IdeaBranchID. A report that is not Final
-// replaces the provisional one of the same operation.
+// PublicationReport is the merge report of an operation as the circuit
+// hands it over: the operation is OperationID (the publication of a unit,
+// or an integration) of the task TaskID, on the branch of the idea
+// IdeaBranchID. A report that is not Final replaces the provisional one of
+// the same operation.
 type PublicationReport struct {
 	IdeaBranchID string
 	IdeaID       string
@@ -115,4 +120,53 @@ func (c *Circuit) reportPublication(ctx context.Context, t *task, outcome, reaso
 		u.MergeReportID = id
 	}
 	return err
+}
+
+// integrationReport builds the report of the integration operation of the
+// idea of t: where it stands (outcome), the tips of the idea and of the
+// target, the candidate, the conflicts and, for every check the integration
+// gate demands, how it was settled on the candidate. Only the final report
+// of an operation that integrated says that the target changed.
+func (t *task) integrationReport(outcome string, final bool) PublicationReport {
+	in := t.view.IdeaIntegration
+	reason := strings.TrimSpace(in.Reason)
+	if d := strings.TrimSpace(in.Diagnostics); d != "" {
+		reason = strings.TrimSpace(reason + "\n\n" + d)
+	}
+	c := contracts.MergeReportContent{
+		Version: contracts.MergeReportVersion, Operation: contracts.MergeOpIntegration, OperationID: in.OperationID,
+		Outcome: outcome, Reason: reason, Attempts: in.Publications,
+		IdeaID: t.req.IdeaID, TaskID: t.view.ID, IdeaBranch: t.view.Branch, Target: in.Target, LocalOnly: true,
+		TargetModified: final && outcome == contracts.MergeOutcomeIntegrated,
+		SHAs: contracts.MergeReportSHAs{IdeaBase: t.view.IdeaBaseSHA, IdeaTipBefore: in.IdeaTip, TargetTipBefore: in.TargetTip, MergeBase: in.MergeBase,
+			Candidate: in.Candidate, CandidateTree: in.CandidateTree},
+		Checks:    t.integrationChecks(),
+		Conflicts: slices.Clone(in.Conflicts),
+		Cleaned:   slices.Clone(in.Cleaned),
+		Warnings:  slices.Clone(in.Warnings),
+	}
+	if !final {
+		c.Phase = in.Status
+	} else {
+		c.SHAs.IdeaTipAfter = in.IdeaTip
+		if c.TargetModified {
+			c.SHAs.TargetTipAfter, c.SHAs.Commit = in.Result, in.Result
+		}
+	}
+	return PublicationReport{IdeaBranchID: t.view.IdeaBranchID, IdeaID: t.req.IdeaID, TaskID: t.view.ID, OperationID: in.OperationID, Final: final, Content: c}
+}
+
+// integrationChecks is how each check the integration gate demands was
+// settled on the candidate, in the order of the gate; none while there is
+// no candidate.
+func (t *task) integrationChecks() []contracts.MergeReportCheck {
+	cand := t.integrationCandidate()
+	if cand.Commit == "" {
+		return nil
+	}
+	var out []contracts.MergeReportCheck
+	for _, r := range t.integrationDemand().Checks {
+		out = append(out, t.settledCheck(r, cand))
+	}
+	return out
 }

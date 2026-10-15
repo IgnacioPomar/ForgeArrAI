@@ -104,16 +104,26 @@ type IntegrationOperation struct {
 	TargetTip      string     `json:"target_tip"`
 	CandidateRef   string     `json:"candidate_ref,omitempty"`
 	CandidateSHA   string     `json:"candidate_sha,omitempty"`
-	ResultSHA      string     `json:"result_sha,omitempty"` // tip of the target after publishing
+	ResultSHA      string     `json:"result_sha,omitempty"` // the candidate, once the target holds it
 	Status         string     `json:"status"`
 	Checkpoint     string     `json:"checkpoint,omitempty"`
 	Revision       int        `json:"revision"`
 	IdempotencyKey string     `json:"idempotency_key,omitempty"`
+	PublishKey     string     `json:"publish_key,omitempty"` // idempotency key of the request that publishes the candidate
 	Reason         string     `json:"reason,omitempty"`
 	MergeReportID  string     `json:"merge_report_id,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+}
+
+// PublishIntegrationRequest asks to publish the checked candidate of an
+// integration operation into its target branch: CandidateSHA must be the
+// candidate of the operation and ExpectedRevision the revision the caller
+// saw, so that nothing it did not see is published.
+type PublishIntegrationRequest struct {
+	CandidateSHA     string `json:"candidate_sha"`
+	ExpectedRevision int    `json:"expected_revision"`
 }
 
 // Operations a merge report describes (MergeReport.Operation).
@@ -165,10 +175,13 @@ const MergeReportVersion = "merge-report/v1"
 const (
 	MergeOutcomeInProgress = "in_progress"
 	MergeOutcomePaused     = "paused"
-	MergeOutcomePublished  = "published" // a squash (or the merge) reached the branch
+	MergeOutcomePublished  = "published"  // a squash reached the branch of the idea
+	MergeOutcomeIntegrated = "integrated" // the merge reached the target branch
 	MergeOutcomeNoChanges  = "no_changes"
 	MergeOutcomeCancelled  = "cancelled"
 	MergeOutcomeSuperseded = "superseded" // a redesign replaced the work
+	MergeOutcomeStale      = "stale"      // a tip moved: the candidate was not published
+	MergeOutcomeFailed     = "failed"
 )
 
 // How a check of the gate of an operation was settled
@@ -204,6 +217,13 @@ type MergeReportContent struct {
 	SHAs           MergeReportSHAs     `json:"shas"`
 	Checks         []MergeReportCheck  `json:"checks,omitempty"`
 	Urgency        *MergeReportUrgency `json:"urgency,omitempty"`
+	// Conflicts are the paths the merge of an integration stopped on.
+	Conflicts []IntegrationConflict `json:"conflicts,omitempty"`
+	// Cleaned lists what the operation removed from the local copy
+	// (worktrees, branches) and Warnings what it left and why, such as the
+	// uncommitted changes of a worktree, kept under a hidden ref first.
+	Cleaned  []string `json:"cleaned,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // MergeReportUnit is the unit a publication or repair is about.
@@ -217,17 +237,23 @@ type MergeReportUnit struct {
 // tips that stay under hidden refs until the idea is archived and are not
 // ancestors of any branch. IdeaTipBefore is the tip of the branch of the
 // idea the operation started from and IdeaTipAfter the one it left (the same
-// when it changed nothing). Candidate is the squash prepared and Commit the
-// one that reached the branch.
+// when it changed nothing). Candidate is the squash (or the merge) prepared
+// and Commit the one that reached the branch. An integration also has the
+// tip of the target its candidate was merged on (TargetTipBefore), the one
+// it left once published (TargetTipAfter) and the merge base of the idea
+// and the target.
 type MergeReportSHAs struct {
-	IdeaBase      string `json:"idea_base,omitempty"`
-	IdeaTipBefore string `json:"idea_tip_before,omitempty"`
-	IdeaTipAfter  string `json:"idea_tip_after,omitempty"`
-	SourceTip     string `json:"source_tip,omitempty"` // private tip of the unit
-	PrivateRef    string `json:"private_ref,omitempty"`
-	Candidate     string `json:"candidate,omitempty"`
-	CandidateTree string `json:"candidate_tree,omitempty"`
-	Commit        string `json:"commit,omitempty"`
+	IdeaBase        string `json:"idea_base,omitempty"`
+	IdeaTipBefore   string `json:"idea_tip_before,omitempty"`
+	IdeaTipAfter    string `json:"idea_tip_after,omitempty"`
+	SourceTip       string `json:"source_tip,omitempty"` // private tip of the unit
+	PrivateRef      string `json:"private_ref,omitempty"`
+	TargetTipBefore string `json:"target_tip_before,omitempty"`
+	TargetTipAfter  string `json:"target_tip_after,omitempty"`
+	MergeBase       string `json:"merge_base,omitempty"`
+	Candidate       string `json:"candidate,omitempty"`
+	CandidateTree   string `json:"candidate_tree,omitempty"`
+	Commit          string `json:"commit,omitempty"`
 }
 
 // MergeReportCheck is how one check demanded by the gate of the operation

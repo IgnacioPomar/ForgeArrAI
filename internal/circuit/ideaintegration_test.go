@@ -17,16 +17,22 @@ import (
 )
 
 // fakeIntegrations keeps every state of the integrations it records, in
-// order; fail fails the next record.
+// order; fail fails the next record, and failOn the next record of that
+// status.
 type fakeIntegrations struct {
 	records []circuit.IntegrationRecord
 	fail    error
+	failOn  string
 }
 
 func (f *fakeIntegrations) RecordIntegration(_ context.Context, r circuit.IntegrationRecord) error {
 	if err := f.fail; err != nil {
 		f.fail = nil
 		return err
+	}
+	if f.failOn != "" && f.failOn == r.Integration.Status {
+		f.failOn = ""
+		return errors.New("database down")
 	}
 	f.records = append(f.records, r)
 	return nil

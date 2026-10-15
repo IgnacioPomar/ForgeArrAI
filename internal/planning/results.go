@@ -263,14 +263,16 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 // Reconcile repairs runs whose transition was lost: a result stored but not
 // applied (e.g. the server stopped in between), or a work item that failed
 // because its lease expired with no attempts left. Implementation runs also
-// fail when their runner stops sending heartbeats.
+// fail when their runner stops sending heartbeats. The integration
+// operations of ideas are brought back in step with their tasks
+// (reconcileIntegrations).
 func (s *Service) Reconcile(ctx context.Context) error {
 	q := s.q()
 	runs, err := q.ListActiveRuns(ctx)
 	if err != nil {
 		return err
 	}
-	var errs []error
+	errs := []error{s.reconcileIntegrations(ctx)}
 	for _, r := range runs {
 		if r.Kind == contracts.KindImplementation {
 			errs = append(errs, s.reconcileImplementation(ctx, r))

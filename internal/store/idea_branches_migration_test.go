@@ -177,3 +177,29 @@ func TestIdeaBranchesConstraints(t *testing.T) {
 	assert.True(t, skips[0].Enabled)
 	assert.False(t, skips[1].Enabled)
 }
+
+// A transaction that holds an idea serializes its changes without blocking
+// the rows that reference it: the circuit inserts the merge report of an
+// operation of the idea while a request that holds the idea waits for the
+// circuit. Two holders of the idea still wait for each other.
+func TestHoldingAnIdeaDoesNotBlockItsReferences(t *testing.T) {
+	ctx, pool, _ := openIdeaBranchesSchema(t)
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = db.New(tx).GetIdeaForUpdate(ctx, "I-1")
+	require.NoError(t, err)
+
+	quick, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	require.NoError(t, db.New(pool).InsertMergeReport(quick, db.InsertMergeReportParams{ID: "MR-IO-1", IdeaID: "I-1", Operation: "integration",
+		OperationID: "IO-1", Status: "provisional", Content: []byte(`{}`), CreatedAt: time.Now()}), "the reference is not blocked")
+
+	held, cancelHeld := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancelHeld()
+	other, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = other.Rollback(ctx) }()
+	_, err = db.New(other).GetIdeaForUpdate(held, "I-1")
+	assert.Error(t, err, "another holder waits")
+}

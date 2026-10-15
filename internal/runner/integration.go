@@ -32,11 +32,8 @@ func (w *Worker) runIntegrationPrepare(ctx context.Context, action *contracts.Ru
 	if err := checkIntegrationSpec(spec, ws); err != nil {
 		return contracts.IntegrationPrepareOutput{}, err
 	}
-	repo, err := taskRepo(ctx, w.cfg.RepoRoot, ws)
+	repo, err := integrationRepo(ctx, w.cfg.RepoRoot, ws)
 	if err != nil {
-		return contracts.IntegrationPrepareOutput{}, workspaceError(err)
-	}
-	if repo, err = mainWorktree(ctx, repo); err != nil {
 		return contracts.IntegrationPrepareOutput{}, workspaceError(err)
 	}
 	dir := integrationDir(w.cfg.Workdir, action.TaskID, spec.OperationID)
@@ -365,29 +362,14 @@ func (m candidateMerge) message(out contracts.IntegrationPrepareOutput) string {
 }
 
 // discard removes the worktrees of the operation and its candidate branch,
-// which only the operation uses. What a worktree held uncommitted is listed
-// in a warning and kept under refs/forge/abandoned/<task>/ first; what is
-// not the operation's to remove is left.
+// which only the operation uses (see discardOperation). What a worktree held
+// uncommitted is listed in a warning and kept under
+// refs/forge/abandoned/<task>/ first; what is not the operation's to remove
+// is left.
 func (m candidateMerge) discard(ctx context.Context, out *contracts.IntegrationPrepareOutput) {
-	for _, dir := range []string{m.checkDir, m.dir} {
-		removed, warning := removeOwnWorktree(ctx, m.repo, dir, m.taskID)
-		if removed {
-			out.Cleaned = append(out.Cleaned, dir)
-		}
-		if warning != "" {
-			out.Warnings = append(out.Warnings, warning)
-		}
-	}
-	_ = os.Remove(filepath.Dir(m.dir)) // only once it is empty
-	if cur, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", m.spec.CandidateRef); err == nil {
-		if _, err := git(ctx, m.repo, "update-ref", "-d", m.spec.CandidateRef, cur); err != nil {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("la rama candidata %s no se borró: %v", m.branch(), err))
-		} else {
-			out.Cleaned = append(out.Cleaned, m.spec.CandidateRef)
-		}
-	}
-	_, _ = git(ctx, m.repo, "config", "--remove-section", "branch."+m.branch())
-	_, _ = git(ctx, m.repo, "worktree", "prune")
+	cleaned, warnings := discardOperation(ctx, operationFiles{repo: m.repo, taskID: m.taskID, op: m.spec.OperationID, dir: filepath.Dir(m.dir),
+		candidateRef: m.spec.CandidateRef, target: m.spec.Target, idea: m.spec.IdeaBranch})
+	out.Cleaned, out.Warnings = append(out.Cleaned, cleaned...), append(out.Warnings, warnings...)
 }
 
 // removeOwnWorktree removes the worktree dir of repo, if there is one and it
@@ -526,3 +508,345 @@ func integrationPrepareLine(spec *contracts.IntegrationPrepareSpec, out contract
 // forgeOperationKey, under branch.<name>., marks the candidate branch with
 // the integration operation it belongs to.
 const forgeOperationKey = "forge-operation"
+
+// integrationRepo is the main worktree of the repository of an action of
+// the integration of an idea, where its branches and worktrees live.
+func integrationRepo(ctx context.Context, repoRoot string, ws *contracts.Workspace) (string, error) {
+	repo, err := taskRepo(ctx, repoRoot, ws)
+	if err != nil {
+		return "", err
+	}
+	return mainWorktree(ctx, repo)
+}
+
+// runIntegrationPublish publishes the checked candidate of an integration
+// operation into its target branch, without AI and without pushing (see
+// IntegrationPublishSpec). The target advances from the tip the candidate
+// was merged on to exactly the candidate, with compare-and-swap
+// (advanceBranch), only while the target, the branch of the idea and the
+// candidate branch are where the candidate was checked: when one moved
+// nothing is published (stale), unless the target already contains the idea
+// some other way (no changes). A target checked out with uncommitted changes
+// blocks it, touching nothing. A target that already holds the candidate is
+// integrated without publishing again, so repeating it is harmless (an
+// earlier attempt whose result was lost). Once the operation ends, its
+// candidate branch and worktrees are removed: the merge, if it was
+// published, is in the target. Only an action that cannot be run as it was
+// asked (an invalid spec, a candidate that is not the merge of its tips) is
+// a failure.
+func (w *Worker) runIntegrationPublish(ctx context.Context, action *contracts.RunnerAction, log *slog.Logger) (contracts.IntegrationPublishOutput, error) {
+	spec, ws := action.IntegrationPublish, action.Workspace
+	if err := checkPublishIntegrationSpec(spec, ws); err != nil {
+		return contracts.IntegrationPublishOutput{}, err
+	}
+	repo, err := integrationRepo(ctx, w.cfg.RepoRoot, ws)
+	if err != nil {
+		return contracts.IntegrationPublishOutput{}, workspaceError(err)
+	}
+	p := candidatePublication{repo: repo, taskID: action.TaskID, spec: spec, dir: integrationDir(w.cfg.Workdir, action.TaskID, spec.OperationID)}
+	out, err := p.publish(ctx)
+	if err != nil {
+		return out, workspaceError(err)
+	}
+	for _, warning := range out.Warnings {
+		log.Warn("the publication of the integration left something behind", "operation", spec.OperationID, "warning", warning)
+	}
+	w.hub.Line(PanelTools, integrationPublishLine(spec, out))
+	return out, nil
+}
+
+// checkPublishIntegrationSpec rejects an integration_publish action that
+// lacks what it needs.
+func checkPublishIntegrationSpec(spec *contracts.IntegrationPublishSpec, ws *contracts.Workspace) error {
+	unsupported := func(format string, args ...any) error {
+		return &deliveryError{"unsupported_action", fmt.Sprintf(format, args...)}
+	}
+	switch {
+	case spec == nil:
+		return unsupported("integration_publish without its spec")
+	case ws == nil:
+		return unsupported("integration_publish without a workspace")
+	case spec.OperationID == "" || spec.Candidate == "" || spec.IdeaTip == "" || spec.TargetTip == "":
+		return unsupported("integration_publish without operation, candidate, idea tip or target tip")
+	case gitname.IntegrationRef(spec.OperationID) == "" || spec.CandidateRef != gitname.IntegrationRef(spec.OperationID):
+		return unsupported("the candidate ref %q is not the one of the operation %q", spec.CandidateRef, spec.OperationID)
+	case !gitname.Valid(spec.IdeaBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
+		return unsupported("integration_publish with an invalid idea branch %q or target %q", spec.IdeaBranch, spec.Target)
+	}
+	return nil
+}
+
+// candidatePublication is one integration_publish action on repo; dir is
+// where the worktrees of the operation live (integrationDir).
+type candidatePublication struct {
+	repo, taskID string
+	spec         *contracts.IntegrationPublishSpec
+	dir          string
+}
+
+// publish advances the target to the candidate if nothing moved since it was
+// checked, and finds out what an earlier attempt did.
+func (p candidatePublication) publish(ctx context.Context) (contracts.IntegrationPublishOutput, error) {
+	out := contracts.IntegrationPublishOutput{Candidate: p.spec.Candidate}
+	candidate, targetTip, ideaTip, err := p.resolve(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.Candidate = candidate
+	target := "refs/heads/" + p.spec.Target
+	tip, err := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", target)
+	if err != nil {
+		return p.stale(ctx, out, fmt.Sprintf("el destino %s ya no es una rama de %s: la candidata no se publica", p.spec.Target, p.repo)), nil
+	}
+	out.TargetTip = tip
+	out.IdeaTip, _ = git(ctx, p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.spec.IdeaBranch)
+	if ancestorOf(ctx, p.repo, candidate, tip) {
+		// An earlier attempt advanced it and its result was lost: it is
+		// not published again.
+		out.Outcome, out.AlreadyIntegrated = contracts.OutcomeIntegrated, true
+		return p.finish(ctx, out), nil
+	}
+	switch {
+	case tip != targetTip && ancestorOf(ctx, p.repo, ideaTip, tip):
+		out.Outcome = contracts.OutcomeNoChanges
+		out.Reason = fmt.Sprintf("%s se movió de %s a %s, que ya contiene la idea en %s: no queda nada que integrar", p.spec.Target, short(targetTip), short(tip), short(ideaTip))
+		return p.finish(ctx, out), nil
+	case tip != targetTip:
+		return p.stale(ctx, out, fmt.Sprintf("el destino %s se movió de %s a %s desde que se preparó la candidata %s: hay que regenerarla",
+			p.spec.Target, short(targetTip), short(tip), short(candidate))), nil
+	case out.IdeaTip != ideaTip:
+		return p.stale(ctx, out, fmt.Sprintf("la rama de la idea %s %s, no en la punta %s que fusiona la candidata: hay que regenerarla",
+			p.spec.IdeaBranch, refAt(out.IdeaTip), short(ideaTip))), nil
+	}
+	if cur, _ := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", p.spec.CandidateRef); cur != candidate {
+		return p.stale(ctx, out, fmt.Sprintf("la rama candidata %s %s, no en la candidata comprobada %s: hay que regenerarla",
+			strings.TrimPrefix(p.spec.CandidateRef, "refs/heads/"), refAt(cur), short(candidate))), nil
+	}
+	moved, why, err := advanceBranch(ctx, p.repo, p.spec.Target, targetTip, candidate)
+	switch {
+	case err != nil:
+		return out, err
+	case moved:
+		now, err := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", target)
+		if err != nil {
+			return out, err
+		}
+		out.TargetTip = now
+		if ancestorOf(ctx, p.repo, candidate, now) {
+			out.Outcome = contracts.OutcomeIntegrated
+			return p.finish(ctx, out), nil
+		}
+		return p.stale(ctx, out, fmt.Sprintf("el destino %s se movió a %s mientras avanzaba a la candidata %s: hay que regenerarla", p.spec.Target, short(now), short(candidate))), nil
+	case why != "":
+		out.Outcome, out.Reason = contracts.OutcomeBlocked, why+": no se toca nada; la candidata sigue lista para publicarse"
+		return out, nil
+	}
+	if now, err := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", target); err != nil || now != candidate {
+		return out, fmt.Errorf("the target %s is at %q after advancing it to the candidate %s", p.spec.Target, now, short(candidate))
+	}
+	out.Outcome, out.TargetTip = contracts.OutcomeIntegrated, candidate
+	return p.finish(ctx, out), nil
+}
+
+// resolve finds the candidate and the tips it merges, as full shas. The
+// candidate must be the merge commit of exactly those tips, the target
+// first: what the integration gate checked.
+func (p candidatePublication) resolve(ctx context.Context) (candidate, targetTip, ideaTip string, err error) {
+	invalid := func(format string, args ...any) error {
+		return &deliveryError{"publish_invalid", fmt.Sprintf(format, args...)}
+	}
+	for _, c := range []struct {
+		sha  string
+		into *string
+	}{{p.spec.Candidate, &candidate}, {p.spec.TargetTip, &targetTip}, {p.spec.IdeaTip, &ideaTip}} {
+		if *c.into, err = git(ctx, p.repo, "rev-parse", "--verify", "--quiet", c.sha+"^{commit}"); err != nil {
+			return "", "", "", invalid("the commit %s of the integration %s is not in %s", c.sha, p.spec.OperationID, p.repo)
+		}
+	}
+	parents, err := git(ctx, p.repo, "rev-list", "--parents", "-n", "1", candidate)
+	if err != nil {
+		return "", "", "", err
+	}
+	if parents != strings.Join([]string{candidate, targetTip, ideaTip}, " ") {
+		return "", "", "", invalid("the candidate %s is not the merge of %s and %s: its parents are %q", short(candidate), short(targetTip), short(ideaTip), parents)
+	}
+	return candidate, targetTip, ideaTip, nil
+}
+
+// stale reports a candidate that is no longer what would be published:
+// nothing is published, and the operation, which ends, leaves nothing
+// behind.
+func (p candidatePublication) stale(ctx context.Context, out contracts.IntegrationPublishOutput, reason string) contracts.IntegrationPublishOutput {
+	out.Outcome, out.Reason = contracts.OutcomeStale, reason
+	return p.finish(ctx, out)
+}
+
+// finish removes what the operation left once it ended: its worktrees and
+// its candidate branch, which only the operation uses.
+func (p candidatePublication) finish(ctx context.Context, out contracts.IntegrationPublishOutput) contracts.IntegrationPublishOutput {
+	cleaned, warnings := discardOperation(ctx, operationFiles{repo: p.repo, taskID: p.taskID, op: p.spec.OperationID, dir: p.dir,
+		candidateRef: p.spec.CandidateRef, target: p.spec.Target, idea: p.spec.IdeaBranch, known: []string{p.spec.Candidate}})
+	out.Cleaned, out.Warnings = append(out.Cleaned, cleaned...), append(out.Warnings, warnings...)
+	return out
+}
+
+// runIntegrationCancel removes what a cancelled integration operation left
+// in the repository (see IntegrationCancelSpec): its worktrees, after
+// keeping their uncommitted changes under refs/forge/abandoned/<task>/, and
+// its candidate branch when nothing that is not the operation's would be
+// lost. Neither the target nor the branch of the idea is touched; what is not
+// the operation's to remove is left, with a warning. Repeating it finds
+// nothing left to remove.
+func (w *Worker) runIntegrationCancel(ctx context.Context, action *contracts.RunnerAction, log *slog.Logger) (contracts.IntegrationCancelOutput, error) {
+	spec, ws := action.IntegrationCancel, action.Workspace
+	if err := checkCancelIntegrationSpec(spec, ws); err != nil {
+		return contracts.IntegrationCancelOutput{}, err
+	}
+	repo, err := integrationRepo(ctx, w.cfg.RepoRoot, ws)
+	if err != nil {
+		return contracts.IntegrationCancelOutput{}, workspaceError(err)
+	}
+	out := contracts.IntegrationCancelOutput{Outcome: contracts.OutcomeCancelled}
+	out.Cleaned, out.Warnings = discardOperation(ctx, operationFiles{repo: repo, taskID: action.TaskID, op: spec.OperationID,
+		dir: integrationDir(w.cfg.Workdir, action.TaskID, spec.OperationID), candidateRef: spec.CandidateRef, target: spec.Target,
+		idea: spec.IdeaBranch, known: []string{spec.Candidate}})
+	for _, warning := range out.Warnings {
+		log.Warn("the cancellation of the integration left something behind", "operation", spec.OperationID, "warning", warning)
+	}
+	w.hub.Line(PanelTools, integrationCancelLine(spec, out))
+	return out, nil
+}
+
+// checkCancelIntegrationSpec rejects an integration_cancel action that lacks
+// what it needs.
+func checkCancelIntegrationSpec(spec *contracts.IntegrationCancelSpec, ws *contracts.Workspace) error {
+	unsupported := func(format string, args ...any) error {
+		return &deliveryError{"unsupported_action", fmt.Sprintf(format, args...)}
+	}
+	switch {
+	case spec == nil:
+		return unsupported("integration_cancel without its spec")
+	case ws == nil:
+		return unsupported("integration_cancel without a workspace")
+	case gitname.IntegrationRef(spec.OperationID) == "" || spec.CandidateRef != gitname.IntegrationRef(spec.OperationID):
+		return unsupported("the candidate ref %q is not the one of the operation %q", spec.CandidateRef, spec.OperationID)
+	case !gitname.Valid(spec.IdeaBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
+		return unsupported("integration_cancel with an invalid idea branch %q or target %q", spec.IdeaBranch, spec.Target)
+	}
+	return nil
+}
+
+// operationFiles is what an integration operation op of a task leaves in
+// repo: its worktrees under dir (candidate, check) and its candidate branch
+// candidateRef. target and idea are the branches whose commits are never
+// lost by removing it, and known the commits of the candidate the platform
+// knows.
+type operationFiles struct {
+	repo, taskID, op, dir string
+	candidateRef          string
+	target, idea          string
+	known                 []string
+}
+
+// discardOperation removes the worktrees of the operation and its candidate
+// branch (see dropCandidateBranch). What a worktree held uncommitted is
+// listed in a warning and kept under refs/forge/abandoned/<task>/ first;
+// what is not the operation's to remove is left, with a warning.
+func discardOperation(ctx context.Context, f operationFiles) (cleaned, warnings []string) {
+	for _, dir := range []string{filepath.Join(f.dir, "check"), filepath.Join(f.dir, "candidate")} {
+		removed, warning := removeOwnWorktree(ctx, f.repo, dir, f.taskID)
+		if removed {
+			cleaned = append(cleaned, dir)
+		}
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
+	_ = os.Remove(f.dir) // only once it is empty
+	_, _ = git(ctx, f.repo, "worktree", "prune")
+	removed, warning := dropCandidateBranch(ctx, f)
+	if removed != "" {
+		cleaned = append(cleaned, removed)
+	}
+	if warning != "" {
+		warnings = append(warnings, warning)
+	}
+	return cleaned, warnings
+}
+
+// dropCandidateBranch removes the candidate branch of the operation when
+// nothing of others would be lost with it: its tip is a commit the platform
+// knows as the candidate, a commit the operation made (it carries its
+// Forge-Operation trailer), or one already in the target or in the branch of
+// the idea. A candidate branch checked out somewhere, or that holds commits
+// that are not the operation's, is left.
+func dropCandidateBranch(ctx context.Context, f operationFiles) (removed, warning string) {
+	tip, err := git(ctx, f.repo, "rev-parse", "--verify", "--quiet", f.candidateRef)
+	if err != nil {
+		return "", ""
+	}
+	branch := strings.TrimPrefix(f.candidateRef, "refs/heads/")
+	if tree, _ := checkedOutAt(ctx, f.repo, f.candidateRef); tree != "" {
+		return "", fmt.Sprintf("la rama candidata %s está desprotegida en %s: se deja", branch, tree)
+	}
+	if !operationOwns(ctx, f, tip) {
+		return "", fmt.Sprintf("la rama candidata %s está en %s, con commits que no son de la operación %s: se deja", branch, short(tip), f.op)
+	}
+	if _, err := git(ctx, f.repo, "update-ref", "-d", f.candidateRef, tip); err != nil {
+		return "", fmt.Sprintf("la rama candidata %s no se borró: %v", branch, err)
+	}
+	_, _ = git(ctx, f.repo, "config", "--remove-section", "branch."+branch)
+	return f.candidateRef, ""
+}
+
+// operationOwns reports whether removing tip from the candidate branch loses
+// nothing that is not the operation's (see dropCandidateBranch).
+func operationOwns(ctx context.Context, f operationFiles, tip string) bool {
+	for _, k := range f.known {
+		if sameCommit(tip, k) {
+			return true
+		}
+	}
+	if op, err := git(ctx, f.repo, "log", "-1", "--format=%(trailers:key=Forge-Operation,valueonly)", tip); err == nil && strings.TrimSpace(op) == f.op {
+		return true
+	}
+	for _, b := range []string{f.target, f.idea} {
+		if b != "" && ancestorOf(ctx, f.repo, tip, "refs/heads/"+b) {
+			return true
+		}
+	}
+	return false
+}
+
+// integrationPublishLine is the panel line of an integration_publish action.
+func integrationPublishLine(spec *contracts.IntegrationPublishSpec, out contracts.IntegrationPublishOutput) string {
+	switch out.Outcome {
+	case contracts.OutcomeIntegrated:
+		if out.AlreadyIntegrated {
+			return fmt.Sprintf("✔ %s ya contenía la candidata %s: integración completada sin volver a publicar (sin push)", spec.Target, short(out.Candidate))
+		}
+		return fmt.Sprintf("✔ %s avanzó a la candidata %s, merge de %s (sin push)", spec.Target, short(out.Candidate), spec.IdeaBranch)
+	case contracts.OutcomeNoChanges:
+		return "✔ integración sin cambios: " + out.Reason
+	case contracts.OutcomeBlocked:
+		return "✖ integración bloqueada: " + out.Reason
+	}
+	return "✖ candidata obsoleta, no se publica: " + out.Reason
+}
+
+// integrationCancelLine is the panel line of an integration_cancel action.
+func integrationCancelLine(spec *contracts.IntegrationCancelSpec, out contracts.IntegrationCancelOutput) string {
+	line := fmt.Sprintf("✔ integración %s cancelada: %d elementos eliminados", spec.OperationID, len(out.Cleaned))
+	if len(out.Warnings) > 0 {
+		line += fmt.Sprintf(", %d avisos", len(out.Warnings))
+	}
+	return line
+}
+
+// refAt says where a branch whose tip is sha is.
+func refAt(sha string) string {
+	if sha == "" {
+		return "ya no existe"
+	}
+	return "está en " + short(sha)
+}

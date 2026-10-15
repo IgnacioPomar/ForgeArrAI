@@ -302,9 +302,13 @@ func (q *Queries) GetIdea(ctx context.Context, id string) (Idea, error) {
 }
 
 const getIdeaForUpdate = `-- name: GetIdeaForUpdate :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas WHERE id = $1 FOR UPDATE
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas WHERE id = $1 FOR NO KEY UPDATE
 `
 
+// Serializes the changes of an idea. FOR NO KEY UPDATE, as an UPDATE that
+// keeps the id: it does not block the rows that reference the idea (a merge
+// report the circuit inserts while a transaction holding the idea waits for
+// the circuit), which FOR UPDATE would, deadlocking both.
 func (q *Queries) GetIdeaForUpdate(ctx context.Context, id string) (Idea, error) {
 	row := q.db.QueryRow(ctx, getIdeaForUpdate, id)
 	var i Idea

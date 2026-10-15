@@ -26,12 +26,13 @@ import (
 // names it, so recording it twice is the same report.
 func mergeReportID(operationID string) string { return "MR-" + operationID }
 
-// RecordMergeReport stores the merge report of a publication of a unit
-// (circuit.Publications) and returns its id. The first report of the
-// operation creates it; a provisional one replaces the provisional report,
-// and a final one makes it final. A report that is already final is
-// immutable: a later one, final or not, leaves it as it is and returns its
-// id.
+// RecordMergeReport stores the merge report of an operation, the
+// publication of a unit or an integration (circuit.Publications), and
+// returns its id. The first report of the operation creates it (an
+// integration operation is linked to it); a provisional one replaces the
+// provisional report, and a final one makes it final. A report that is
+// already final is immutable: a later one, final or not, leaves it as it is
+// and returns its id.
 func (s *Service) RecordMergeReport(ctx context.Context, r circuit.PublicationReport) (string, error) {
 	var id string
 	err := s.tx(ctx, func(q *db.Queries) error {
@@ -103,10 +104,19 @@ func (s *Service) recordMergeReport(ctx context.Context, q *db.Queries, in merge
 	md := RenderMergeReport(c, status, narrative)
 	if !exists {
 		id := mergeReportID(c.OperationID)
-		return id, q.InsertMergeReport(ctx, db.InsertMergeReportParams{
+		if err := q.InsertMergeReport(ctx, db.InsertMergeReportParams{
 			ID: id, IdeaID: in.IdeaID, TaskID: in.TaskID, Operation: c.Operation, OperationID: c.OperationID, Status: status,
 			Outcome: c.Outcome, Content: body, ContentMd: md, Narrative: narrative, CreatedAt: now, FinalizedAt: finalized,
-		})
+		}); err != nil {
+			return "", err
+		}
+		if c.Operation == contracts.MergeOpIntegration {
+			// The operation names its report from the first one on.
+			if err := q.SetIntegrationOperationReport(ctx, db.SetIntegrationOperationReportParams{ID: c.OperationID, MergeReportID: id}); err != nil {
+				return "", err
+			}
+		}
+		return id, nil
 	}
 	// A report finalized by a concurrent operation between the read and the
 	// write updates no row and stays as it is.
@@ -196,9 +206,20 @@ var outcomeLabels = map[string]string{
 	contracts.MergeOutcomeInProgress: "en curso",
 	contracts.MergeOutcomePaused:     "en pausa, a la espera de una persona",
 	contracts.MergeOutcomePublished:  "publicada",
+	contracts.MergeOutcomeIntegrated: "integrada en el destino",
 	contracts.MergeOutcomeNoChanges:  "sin cambios",
 	contracts.MergeOutcomeCancelled:  "cancelada",
 	contracts.MergeOutcomeSuperseded: "sustituida por un rediseño",
+	contracts.MergeOutcomeStale:      "obsoleta: la candidata no se publicó",
+	contracts.MergeOutcomeFailed:     "fallida",
+}
+
+var conflictLabels = map[string]string{
+	contracts.ConflictContent:      "contenido",
+	contracts.ConflictBinary:       "binario",
+	contracts.ConflictAddAdd:       "añadido en ambos lados",
+	contracts.ConflictModifyDelete: "modificado y borrado",
+	contracts.ConflictRename:       "renombrado",
 }
 
 var checkModeLabels = map[string]string{
@@ -224,6 +245,9 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 	title := labelOf(operationLabels, c.Operation)
 	if c.Unit != nil {
 		title += " «" + singleLine(c.Unit.Title) + "»"
+	}
+	if c.Operation == contracts.MergeOpIntegration && c.IdeaBranch != "" && c.Target != "" {
+		title += fmt.Sprintf(" de `%s` en `%s`", c.IdeaBranch, c.Target)
 	}
 	fmt.Fprintf(&b, "# Informe de mergeado: %s\n\n", title)
 	if status == contracts.MergeReportFinal {
@@ -270,9 +294,12 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 		{"Punta de la idea antes", c.SHAs.IdeaTipBefore},
 		{"Punta de la idea después", c.SHAs.IdeaTipAfter},
 		{"Punta privada de la unidad", c.SHAs.SourceTip},
+		{"Punta del destino antes", c.SHAs.TargetTipBefore},
+		{"Base del merge", c.SHAs.MergeBase},
 		{"Candidato", c.SHAs.Candidate},
 		{"Árbol del candidato", c.SHAs.CandidateTree},
 		{"Commit publicado", c.SHAs.Commit},
+		{"Punta del destino después", c.SHAs.TargetTipAfter},
 	} {
 		if row[1] != "" {
 			fmt.Fprintf(&b, "| %s | `%s` |\n", row[0], row[1])
@@ -293,6 +320,27 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 		for _, k := range c.Checks {
 			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n", tableCell(k.ID), tableCell(k.Type), labelOf(checkStatusLabels, k.Status),
 				labelOf(checkModeLabels, k.Mode), codeSpan(k.Tree), codeSpan(k.ConfigHash), codeSpan(k.SourceCommit))
+		}
+	}
+
+	if len(c.Conflicts) > 0 {
+		b.WriteString("\n## Conflictos\n\n")
+		b.WriteString("| Ruta | Tipo | Código |\n|---|---|---|\n")
+		for _, k := range c.Conflicts {
+			fmt.Fprintf(&b, "| %s | %s | %s |\n", codeSpan(tableCell(k.Path)), labelOf(conflictLabels, k.Kind), codeSpan(k.Code))
+		}
+	}
+
+	if len(c.Cleaned) > 0 || len(c.Warnings) > 0 {
+		b.WriteString("\n## Copia local\n\n")
+		if len(c.Cleaned) == 0 {
+			b.WriteString("No se ha eliminado nada.\n")
+		}
+		for _, item := range c.Cleaned {
+			fmt.Fprintf(&b, "- Eliminado: %s\n", codeSpan(singleLine(item)))
+		}
+		for _, w := range c.Warnings {
+			fmt.Fprintf(&b, "\n**Aviso:**\n\n%s\n", blockQuote(w))
 		}
 	}
 

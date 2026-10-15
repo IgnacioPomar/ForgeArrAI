@@ -11,6 +11,34 @@ import (
 	"time"
 )
 
+const abortIntegrationPublish = `-- name: AbortIntegrationPublish :execrows
+UPDATE integration_operations SET status = 'ready', publish_key = '', reason = $1, revision = revision + 1,
+    updated_at = $2
+WHERE id = $3 AND status = 'publishing' AND publish_key = $4
+`
+
+type AbortIntegrationPublishParams struct {
+	Reason     string
+	UpdatedAt  time.Time
+	ID         string
+	PublishKey string
+}
+
+// A publication that could not start leaves the candidate ready again, and
+// its key free.
+func (q *Queries) AbortIntegrationPublish(ctx context.Context, arg AbortIntegrationPublishParams) (int64, error) {
+	result, err := q.db.Exec(ctx, abortIntegrationPublish,
+		arg.Reason,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.PublishKey,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const acquireIdeaBranchLease = `-- name: AcquireIdeaBranchLease :execrows
 UPDATE idea_branches SET lease_owner = $1, lease_expires_at = $2, updated_at = $3
 WHERE id = $4 AND (lease_owner = '' OR lease_owner = $1 OR lease_expires_at < $3)
@@ -188,7 +216,7 @@ func (q *Queries) GetIdeaCleanup(ctx context.Context, ideaID string) (IdeaCleanu
 }
 
 const getInFlightIntegrationOperation = `-- name: GetInFlightIntegrationOperation :one
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at FROM integration_operations
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations
 WHERE idea_id = $1 AND status IN ('preparing', 'resolving', 'ready', 'publishing')
 `
 
@@ -215,12 +243,13 @@ func (q *Queries) GetInFlightIntegrationOperation(ctx context.Context, ideaID st
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CompletedAt,
+		&i.PublishKey,
 	)
 	return i, err
 }
 
 const getIntegrationOperation = `-- name: GetIntegrationOperation :one
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at FROM integration_operations WHERE id = $1
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations WHERE id = $1
 `
 
 func (q *Queries) GetIntegrationOperation(ctx context.Context, id string) (IntegrationOperation, error) {
@@ -246,12 +275,13 @@ func (q *Queries) GetIntegrationOperation(ctx context.Context, id string) (Integ
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CompletedAt,
+		&i.PublishKey,
 	)
 	return i, err
 }
 
 const getIntegrationOperationByKey = `-- name: GetIntegrationOperationByKey :one
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at FROM integration_operations WHERE idea_id = $1 AND idempotency_key = $2
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations WHERE idea_id = $1 AND idempotency_key = $2
 `
 
 type GetIntegrationOperationByKeyParams struct {
@@ -282,12 +312,13 @@ func (q *Queries) GetIntegrationOperationByKey(ctx context.Context, arg GetInteg
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CompletedAt,
+		&i.PublishKey,
 	)
 	return i, err
 }
 
 const getIntegrationOperationForUpdate = `-- name: GetIntegrationOperationForUpdate :one
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at FROM integration_operations WHERE id = $1 FOR UPDATE
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetIntegrationOperationForUpdate(ctx context.Context, id string) (IntegrationOperation, error) {
@@ -313,6 +344,7 @@ func (q *Queries) GetIntegrationOperationForUpdate(ctx context.Context, id strin
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CompletedAt,
+		&i.PublishKey,
 	)
 	return i, err
 }
@@ -617,7 +649,7 @@ func (q *Queries) ListIdeaBranches(ctx context.Context, ideaID string) ([]IdeaBr
 }
 
 const listIntegrationOperations = `-- name: ListIntegrationOperations :many
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at FROM integration_operations WHERE idea_id = $1 ORDER BY created_at DESC, id DESC
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations WHERE idea_id = $1 ORDER BY created_at DESC, id DESC
 `
 
 // Operations of an idea, newest first.
@@ -650,6 +682,7 @@ func (q *Queries) ListIntegrationOperations(ctx context.Context, ideaID string) 
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CompletedAt,
+			&i.PublishKey,
 		); err != nil {
 			return nil, err
 		}
@@ -662,7 +695,7 @@ func (q *Queries) ListIntegrationOperations(ctx context.Context, ideaID string) 
 }
 
 const listIntegrationOperationsInFlight = `-- name: ListIntegrationOperationsInFlight :many
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at FROM integration_operations
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations
 WHERE status IN ('preparing', 'resolving', 'ready', 'publishing') ORDER BY created_at, id
 `
 
@@ -696,6 +729,7 @@ func (q *Queries) ListIntegrationOperationsInFlight(ctx context.Context) ([]Inte
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CompletedAt,
+			&i.PublishKey,
 		); err != nil {
 			return nil, err
 		}
@@ -943,6 +977,23 @@ func (q *Queries) SetIdeaBranchStatus(ctx context.Context, arg SetIdeaBranchStat
 	return err
 }
 
+const setIntegrationOperationReport = `-- name: SetIntegrationOperationReport :exec
+UPDATE integration_operations SET merge_report_id = $1
+WHERE id = $2 AND merge_report_id = ''
+`
+
+type SetIntegrationOperationReportParams struct {
+	MergeReportID string
+	ID            string
+}
+
+// Links the merge report of the operation once it exists. It names the
+// report of the operation, not a change of it: the revision stays.
+func (q *Queries) SetIntegrationOperationReport(ctx context.Context, arg SetIntegrationOperationReportParams) error {
+	_, err := q.db.Exec(ctx, setIntegrationOperationReport, arg.MergeReportID, arg.ID)
+	return err
+}
+
 const setUnitBranchStatus = `-- name: SetUnitBranchStatus :exec
 UPDATE unit_branches SET status = $1, updated_at = $2 WHERE id = $3
 `
@@ -971,6 +1022,36 @@ type SetUnitBranchTipParams struct {
 func (q *Queries) SetUnitBranchTip(ctx context.Context, arg SetUnitBranchTipParams) error {
 	_, err := q.db.Exec(ctx, setUnitBranchTip, arg.TipSha, arg.UpdatedAt, arg.ID)
 	return err
+}
+
+const startIntegrationPublish = `-- name: StartIntegrationPublish :execrows
+UPDATE integration_operations SET status = 'publishing', publish_key = $1, reason = '', revision = revision + 1,
+    updated_at = $2
+WHERE id = $3 AND status = 'ready' AND revision = $4 AND candidate_sha = $5
+`
+
+type StartIntegrationPublishParams struct {
+	PublishKey       string
+	UpdatedAt        time.Time
+	ID               string
+	ExpectedRevision int32
+	CandidateSha     string
+}
+
+// The candidate starts to be published: only from ready, at the revision the
+// caller saw and with the candidate it named.
+func (q *Queries) StartIntegrationPublish(ctx context.Context, arg StartIntegrationPublishParams) (int64, error) {
+	result, err := q.db.Exec(ctx, startIntegrationPublish,
+		arg.PublishKey,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.ExpectedRevision,
+		arg.CandidateSha,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const unitBranchNameTaken = `-- name: UnitBranchNameTaken :one

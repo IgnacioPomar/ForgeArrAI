@@ -6,7 +6,11 @@ VALUES (@id, @title, @status, @repo_path, @branch, @model, @review_model, @round
 SELECT * FROM ideas WHERE id = @id;
 
 -- name: GetIdeaForUpdate :one
-SELECT * FROM ideas WHERE id = @id FOR UPDATE;
+-- Serializes the changes of an idea. FOR NO KEY UPDATE, as an UPDATE that
+-- keeps the id: it does not block the rows that reference the idea (a merge
+-- report the circuit inserts while a transaction holding the idea waits for
+-- the circuit), which FOR UPDATE would, deadlocking both.
+SELECT * FROM ideas WHERE id = @id FOR NO KEY UPDATE;
 
 -- name: ListIdeas :many
 -- Archived ideas are left out unless include_archived; an empty statuses

@@ -185,6 +185,10 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			s.State = "publicando la unidad en " + action.PublishUnit.IdeaBranch
 		} else if action.IntegrationPrepare != nil {
 			s.State = "preparando la integración de " + action.IntegrationPrepare.IdeaBranch + " en " + action.IntegrationPrepare.Target
+		} else if action.IntegrationPublish != nil {
+			s.State = "publicando la integración de " + action.IntegrationPublish.IdeaBranch + " en " + action.IntegrationPublish.Target
+		} else if action.IntegrationCancel != nil {
+			s.State = "cancelando la integración " + action.IntegrationCancel.OperationID
 		} else {
 			s.State = "ejecutando herramienta"
 			s.ToolState = "ejecutando"
@@ -282,6 +286,28 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "preparación de la integración fallida"
 			} else {
 				s.State = "integración: " + out.Outcome
+			}
+		})
+	case action.Kind == contracts.KindIntegrationPublish && action.IntegrationPublish != nil:
+		var out contracts.IntegrationPublishOutput
+		out, err = w.runIntegrationPublish(execCtx, action, log)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "publicación de la integración fallida"
+			} else {
+				s.State = "integración publicada: " + out.Outcome
+			}
+		})
+	case action.Kind == contracts.KindIntegrationCancel && action.IntegrationCancel != nil:
+		var out contracts.IntegrationCancelOutput
+		out, err = w.runIntegrationCancel(execCtx, action, log)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "cancelación de la integración fallida"
+			} else {
+				s.State = "integración cancelada"
 			}
 		})
 	default:

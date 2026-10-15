@@ -117,6 +117,22 @@ func (q *Queue) Get(ctx context.Context, id string) (WorkItem, error) {
 	return q.store.Get(ctx, id)
 }
 
+// outputReader is a Store that returns the results it stored.
+type outputReader interface {
+	LatestOutput(ctx context.Context, workItemID string) (json.RawMessage, error)
+}
+
+// LatestOutput returns the newest result stored for an item, so that a
+// transition lost to a restart can be applied again. ErrNotFound when there
+// is none, or the store cannot return it.
+func (q *Queue) LatestOutput(ctx context.Context, id string) (json.RawMessage, error) {
+	r, ok := q.store.(outputReader)
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return r.LatestOutput(ctx, id)
+}
+
 // Claim leases the next available item (READY with available_at <= now, or
 // LEASED with an expired lease) to runnerID and increments its attempt count.
 // A lease is expired when now >= its expiry. A retryable failure makes the
