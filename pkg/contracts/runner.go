@@ -59,6 +59,13 @@ type Workspace struct {
 	Branch   string `json:"branch"`
 	BaseRef  string `json:"base_ref"`
 	ReadOnly bool   `json:"read_only,omitempty"`
+	// IdeaBranch makes Branch the branch of an idea (LifecycleIdeaBranchV1):
+	// the runner creates it from the exact tip of BaseRef, atomically and
+	// with a numeric suffix if the name is taken, instead of taking it as
+	// it finds it. IdeaBaseSHA is set once the runner reported the branch
+	// created: Branch then exists and is only reused.
+	IdeaBranch  bool   `json:"idea_branch,omitempty"`
+	IdeaBaseSHA string `json:"idea_base_sha,omitempty"`
 	// ContextRepos are further repositories of the notebook (docs, specs)
 	// that the agent may read.
 	ContextRepos []ContextRepo `json:"context_repos,omitempty"`
@@ -295,9 +302,21 @@ type AgentOutput struct {
 	UnitBase string `json:"unit_base,omitempty"`
 	// Findings of an agent whose step outputs findings (an adversary).
 	Findings []Finding `json:"findings,omitempty"`
+	// IdeaBranch reports the branch of the idea the runner created, until
+	// the server has recorded it (Workspace.IdeaBaseSHA).
+	IdeaBranch *IdeaBranchCreated `json:"idea_branch,omitempty"`
 	// NeedsHuman is set with OutcomeNeedsHuman. Commit is then the HEAD
 	// where the agent stopped, which may have no new commit.
 	NeedsHuman *NeedsHuman `json:"needs_human,omitempty"`
+}
+
+// IdeaBranchCreated is the branch of an idea as the runner created it: the
+// effective Name (suffixed if the wanted one existed), the Target branch it
+// was created from and BaseSHA, the exact tip of the target at that moment.
+type IdeaBranchCreated struct {
+	Name    string `json:"name"`
+	Target  string `json:"target"`
+	BaseSHA string `json:"base_sha"`
 }
 
 // NeedsHuman is what an agent asks before it can go on: questions, or a

@@ -680,3 +680,28 @@ func TestBaseMovingRepeatedlyPausesTheIntegration(t *testing.T) {
 	assert.Error(t, err, "no candidate reached the base")
 	assert.Nil(t, view.Integration)
 }
+
+// A task with a branch per idea gets its branch from the exact tip of the
+// target, reports it, and is delivered on it without touching the target.
+func TestIdeaBranchTaskIsDeliveredOnItsOwnBranch(t *testing.T) {
+	e, clone, url := startInClone(t)
+	main := gitOut(t, clone, "rev-parse", "main")
+	// The name the server reserved is taken in the repository without it
+	// knowing: the runner takes the next free one and reports it.
+	gitOut(t, clone, "branch", "forge/the_idea", main)
+
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoURL: url, BaseRef: "main", Spec: "Implement Sum.", Branch: "forge/the_idea",
+		Lifecycle: contracts.LifecycleIdeaBranchV1, IdeaBranchID: "IB-1",
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskDelivered, contracts.TaskBlockedFailure)
+	require.Equal(t, contracts.TaskDelivered, view.Status, view.BlockedReason)
+
+	assert.Equal(t, "forge/the_idea_2", view.Branch)
+	assert.Equal(t, main, view.IdeaBaseSHA)
+	assert.Nil(t, view.Integration)
+	assert.Equal(t, main, gitOut(t, clone, "rev-parse", "main"), "the target did not move")
+	assert.Equal(t, main, gitOut(t, clone, "rev-parse", "forge/the_idea"), "the branch that was there did not move")
+	assert.Equal(t, main, gitOut(t, clone, "rev-parse", "forge/the_idea_2~1"), "the idea branch starts at the tip of the target")
+	assert.Equal(t, main, gitOut(t, clone, "rev-parse", "origin/main"), "nothing is pushed")
+}

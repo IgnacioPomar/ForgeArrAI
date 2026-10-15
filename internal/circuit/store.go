@@ -6,6 +6,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"dor/pkg/contracts"
 )
 
 // Record is the persisted form of a task: the request, the view and the
@@ -128,6 +130,7 @@ func (c *Circuit) Restore(ctx context.Context, store Store) error {
 		if err := json.Unmarshal(rec.View, &t.view); err != nil {
 			return err
 		}
+		t.view.Lifecycle = contracts.EffectiveLifecycle(t.view.Lifecycle)
 		if err := json.Unmarshal(rec.Executions, &docs); err != nil {
 			return err
 		}

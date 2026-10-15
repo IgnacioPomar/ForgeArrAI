@@ -187,7 +187,7 @@ func (s *Service) applyRedesign(ctx context.Context, q *db.Queries, idea db.Idea
 	}
 	model := orDefault(idea.ExecutionModel, idea.Model)
 	if view.RedesignMode == contracts.DecisionRestart {
-		task, err := s.launch(ctx, q, idea, model)
+		task, err := s.launch(ctx, q, idea, model, view.UrgentSkipPublishChecks)
 		if err != nil {
 			return err
 		}

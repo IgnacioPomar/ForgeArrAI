@@ -100,6 +100,9 @@ type Circuit struct {
 	// branchTaken reports branch names held outside the tasks (the branches
 	// of the ideas). It is called under mu, so it must not block.
 	branchTaken func(name string) bool
+	// ideaBranch records the branch of an idea the runner created for a task.
+	// It is called under mu.
+	ideaBranch func(ctx context.Context, ideaBranchID string, created contracts.IdeaBranchCreated) error
 }
 
 func New(queue *work.Queue, clock func() time.Time) *Circuit {
@@ -134,6 +137,10 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 	}
 	if req.Branch != "" && !gitname.Valid(req.Branch) {
 		return contracts.TaskView{}, fmt.Errorf("%w: invalid branch name %q", ErrInvalid, req.Branch)
+	}
+	lifecycle := contracts.EffectiveLifecycle(req.Lifecycle)
+	if err := validateLifecycle(req, lifecycle); err != nil {
+		return contracts.TaskView{}, err
 	}
 	maxCorrections := defaultMaxCorrections
 	if req.MaxCorrections != nil {
@@ -173,10 +180,15 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		Flow:           flow.progress(req.Flow),
 		Risk:           req.Risk,
 		ChecksVersion:  contracts.ChecksVersion,
+		Lifecycle:      lifecycle,
+		IdeaBranchID:   req.IdeaBranchID,
 		Policy:         flow.def.PolicyOf(),
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}}
+	if req.UrgentSkipPublishChecks {
+		t.view.UrgentSkipPublishChecks, t.view.UrgentSkipBy, t.view.UrgentSkipAt = true, req.UrgentSkipBy, &now
+	}
 	if req.Spec != "" {
 		t.view.SessionID = newUUID()
 		if u := t.unit(); u != nil {
@@ -343,7 +355,8 @@ func (c *Circuit) lookup(workItemID string) (*task, *execution) {
 }
 
 func (c *Circuit) workspace(t *task) *contracts.Workspace {
-	return &contracts.Workspace{RepoPath: t.view.RepoPath, RepoURL: t.view.RepoURL, Branch: t.view.Branch, BaseRef: t.view.BaseRef, ContextRepos: t.req.ContextRepos}
+	return &contracts.Workspace{RepoPath: t.view.RepoPath, RepoURL: t.view.RepoURL, Branch: t.view.Branch, BaseRef: t.view.BaseRef, ContextRepos: t.req.ContextRepos,
+		IdeaBranch: t.view.Lifecycle == contracts.LifecycleIdeaBranchV1, IdeaBaseSHA: t.view.IdeaBaseSHA}
 }
 
 // enqueueAgent queues an agent step. With fb it resumes the session of the
@@ -621,6 +634,44 @@ func (c *Circuit) SetBranchTaken(fn func(name string) bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.branchTaken = fn
+}
+
+// SetIdeaBranchRecorder sets what is called when the runner reports the
+// branch of an idea it created for a task (effective name, target and the
+// exact commit it started from). If it fails the report is not applied and
+// the runner repeats it.
+func (c *Circuit) SetIdeaBranchRecorder(fn func(ctx context.Context, ideaBranchID string, created contracts.IdeaBranchCreated) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ideaBranch = fn
+}
+
+// validateLifecycle checks the fields that depend on the lifecycle of a
+// request: a task with a branch per idea never integrates by itself and
+// needs the branch the server reserved for it; only it can switch off the
+// checks of the publish_unit gate.
+func validateLifecycle(req contracts.CreateTaskRequest, lifecycle string) error {
+	switch lifecycle {
+	case contracts.LifecycleLegacyIntegrate:
+		if req.IdeaBranchID != "" {
+			return fmt.Errorf("%w: idea_branch_id requires the %s lifecycle", ErrInvalid, contracts.LifecycleIdeaBranchV1)
+		}
+		if req.UrgentSkipPublishChecks {
+			return fmt.Errorf("%w: urgent_skip_publish_checks requires the %s lifecycle", ErrInvalid, contracts.LifecycleIdeaBranchV1)
+		}
+	case contracts.LifecycleIdeaBranchV1:
+		switch {
+		case req.Spec == "":
+			return fmt.Errorf("%w: the %s lifecycle requires a spec", ErrInvalid, lifecycle)
+		case req.IdeaBranchID == "":
+			return fmt.Errorf("%w: the %s lifecycle requires idea_branch_id", ErrInvalid, lifecycle)
+		case req.Integrate:
+			return fmt.Errorf("%w: the %s lifecycle does not integrate by itself", ErrInvalid, lifecycle)
+		}
+	default:
+		return fmt.Errorf("%w: unknown lifecycle %q", ErrInvalid, req.Lifecycle)
+	}
+	return nil
 }
 
 // uniqueBranchLocked returns name, or name_2, name_3… when another task

@@ -489,6 +489,9 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 // the reviewer moves the code; a step whose result is rejected does not
 // advance.
 func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, ex *execution, runnerID string, out contracts.AgentOutput) error {
+	if err := c.ideaBranchCreated(ctx, t, out.IdeaBranch); err != nil {
+		return err
+	}
 	st := t.flowStep(step.ID)
 	t.view.OwnerRunner = runnerID
 	if out.SessionID != "" {
@@ -774,4 +777,24 @@ func (f *flowRun) legacyProgress(t *task) *contracts.TaskFlowView {
 		}
 	}
 	return v
+}
+
+// ideaBranchCreated applies the report of the branch of the idea the runner
+// created for the task: the task goes on with the effective name, which the
+// server records with the commit the branch started from. It does nothing
+// once the branch is recorded or for a task of another lifecycle.
+func (c *Circuit) ideaBranchCreated(ctx context.Context, t *task, created *contracts.IdeaBranchCreated) error {
+	if created == nil || t.view.Lifecycle != contracts.LifecycleIdeaBranchV1 || t.view.IdeaBaseSHA != "" {
+		return nil
+	}
+	if created.Name == "" || created.BaseSHA == "" {
+		return fmt.Errorf("the runner reported an idea branch without name or base commit")
+	}
+	if c.ideaBranch != nil {
+		if err := c.ideaBranch(ctx, t.view.IdeaBranchID, *created); err != nil {
+			return fmt.Errorf("record the idea branch %s: %w", created.Name, err)
+		}
+	}
+	t.view.Branch, t.view.IdeaBaseSHA = created.Name, created.BaseSHA
+	return nil
 }

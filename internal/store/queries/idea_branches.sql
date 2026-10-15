@@ -146,3 +146,10 @@ VALUES (@task_id, @enabled, @actor, @reason, @created_at);
 -- name: ListTaskUrgentSkips :many
 -- History of the switch, oldest first.
 SELECT * FROM task_urgent_skips WHERE task_id = @task_id ORDER BY id;
+
+-- name: RecordIdeaBranchCreated :execrows
+-- The runner created the branch: the effective name, the target it was
+-- created from and the exact commit of the target. Recorded once; the tip is
+-- then that commit.
+UPDATE idea_branches SET name = @name, target = @target, base_sha = @base_sha, tip_sha = @base_sha, updated_at = @updated_at
+WHERE id = @id AND base_sha = '';

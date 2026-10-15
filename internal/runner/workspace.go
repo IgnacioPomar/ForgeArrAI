@@ -44,45 +44,117 @@ func workspaceError(err error) error {
 // repository (e.g. of a clone made by an older runner) is an error and is
 // left untouched, since it may hold work.
 func ensureWorktree(ctx context.Context, workdir, repoRoot, taskID string, ws *contracts.Workspace) (string, error) {
+	dir, _, err := ensureTaskWorktree(ctx, workdir, repoRoot, taskID, ws)
+	return dir, err
+}
+
+// ensureTaskWorktree is ensureWorktree that also returns the branch of the
+// idea the runner created for the task, for as long as the server has not
+// recorded it (Workspace.IdeaBaseSHA): see createIdeaBranch.
+func ensureTaskWorktree(ctx context.Context, workdir, repoRoot, taskID string, ws *contracts.Workspace) (string, *contracts.IdeaBranchCreated, error) {
 	if ws == nil {
-		return "", fmt.Errorf("action has no workspace")
+		return "", nil, fmt.Errorf("action has no workspace")
 	}
 	dir := filepath.Join(workdir, "tasks", taskID, "worktree")
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		repo, err := taskRepo(ctx, repoRoot, ws)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if same, err := sameRepo(ctx, dir, repo); err != nil || !same {
-			return "", fmt.Errorf("task worktree %s does not belong to %s (left by an older runner?): integrate or remove it by hand", dir, repo)
+			return "", nil, fmt.Errorf("task worktree %s does not belong to %s (left by an older runner?): integrate or remove it by hand", dir, repo)
 		}
-		return dir, nil
+		if ws.IdeaBranch && ws.IdeaBaseSHA == "" {
+			// The branch was created by an earlier action whose report
+			// the server did not receive: report it again.
+			return dir, recordedIdeaBranch(ctx, dir), nil
+		}
+		return dir, nil, nil
 	}
 	repo, remote, err := sourceRepo(ctx, repoRoot, ws)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if repo == "" {
 		if repo, err = taskRepo(ctx, repoRoot, ws); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	base := ws.BaseRef
 	if base == "" {
 		base = "HEAD"
 	}
+	target := base
 	if remote {
 		base = remoteRef(ctx, repo, base)
 	}
+	if ws.IdeaBranch && ws.IdeaBaseSHA == "" {
+		created, err := createIdeaBranch(ctx, repo, dir, ws.Branch, base, target)
+		return dir, created, err
+	}
 	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+ws.Branch); err == nil {
 		_, err = git(ctx, repo, "worktree", "add", dir, ws.Branch)
-		return dir, err
+		return dir, nil, err
 	}
 	_, err = git(ctx, repo, "worktree", "add", "-b", ws.Branch, dir, base)
-	return dir, err
+	return dir, nil, err
+}
+
+// createIdeaBranch creates the branch of an idea at the exact commit base
+// resolves to, atomically and without touching base or the branch checked
+// out in repo, and puts its worktree in dir. What the server needs to
+// record (effective name, target, base commit) is kept in the configuration
+// of the branch, which git removes with it, so that the report can be
+// repeated until the server has it.
+func createIdeaBranch(ctx context.Context, repo, dir, branch, base, target string) (*contracts.IdeaBranchCreated, error) {
+	sha, err := git(ctx, repo, "rev-parse", "--verify", base+"^{commit}")
+	if err != nil {
+		return nil, fmt.Errorf("the base %s of the idea branch does not resolve to a commit: %w", base, err)
+	}
+	if target == "HEAD" {
+		if head, err := git(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD"); err == nil && head != "" {
+			target = head
+		}
+	}
+	name, err := createRefAtomic(ctx, repo, branch, sha)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := git(ctx, repo, "worktree", "add", dir, name); err != nil {
+		// Nothing else uses the branch yet: do not leave it behind.
+		_, _ = git(ctx, repo, "update-ref", "-d", "refs/heads/"+name, sha)
+		return nil, err
+	}
+	for key, value := range map[string]string{ideaBaseKey: sha, ideaTargetKey: target} {
+		if _, err := git(ctx, dir, "config", "branch."+name+"."+key, value); err != nil {
+			return nil, err
+		}
+	}
+	return &contracts.IdeaBranchCreated{Name: name, Target: target, BaseSHA: sha}, nil
+}
+
+// Keys, under branch.<name>., where createIdeaBranch keeps what it reports.
+const (
+	ideaBaseKey   = "forge-base"
+	ideaTargetKey = "forge-target"
+)
+
+// recordedIdeaBranch reads back what createIdeaBranch kept for the branch
+// checked out in dir; nil if it is not a branch of an idea.
+func recordedIdeaBranch(ctx context.Context, dir string) *contracts.IdeaBranchCreated {
+	name, err := git(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD")
+	if err != nil || name == "" {
+		return nil
+	}
+	sha, err := git(ctx, dir, "config", "--get", "branch."+name+"."+ideaBaseKey)
+	if err != nil || sha == "" {
+		return nil
+	}
+	target, _ := git(ctx, dir, "config", "--get", "branch."+name+"."+ideaTargetKey)
+	return &contracts.IdeaBranchCreated{Name: name, Target: target, BaseSHA: sha}
 }
 
 // taskRepo returns the repository the task worktrees hang from, without

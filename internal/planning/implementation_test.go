@@ -29,6 +29,8 @@ func setupImpl(t *testing.T) *implEnv {
 	e := setup(t)
 	tasks := circuit.New(e.queue, func() time.Time { return e.now })
 	e.svc.SetTasks(tasks)
+	tasks.SetBranchTaken(e.svc.IdeaBranchTaken)
+	tasks.SetIdeaBranchRecorder(e.svc.RecordIdeaBranch)
 	e.svc.RunnerSeen(e.ctx, "runner-1", implementCaps, nil)
 	return &implEnv{env: e, tasks: tasks}
 }
@@ -309,65 +311,6 @@ func TestCancelQueuedImplementation(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, reports, 1)
 	assert.True(t, strings.Contains(reports[0].ContentMD, "La ejecución se canceló"))
-}
-
-func TestImplementationIntegratesBeforeArchiving(t *testing.T) {
-	e := setupImpl(t)
-	spaces := space.New(e.pool, time.Now, nil)
-	nb, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "service", Name: "api"})
-	require.NoError(t, err)
-	_, err = spaces.AddRepository(e.ctx, nb.ID, contracts.AddRepositoryRequest{Role: "source", URL: "https://git.example.com/api.git", DefaultBranch: "trunk"})
-	require.NoError(t, err)
-	idea := e.approvedIdea(nb.ID)
-	task := e.execute(idea.ID)
-	runID := e.get(idea.ID).LastRunID
-
-	e.deliver(e.claimAgent(), map[string]any{"summary": "Sub added", "commit": "abc123def456", "report_md": "## Resumen\n\nSub añadido."})
-	got, err := e.tasks.Get(e.ctx, task.ID)
-	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskIntegrating, got.Status)
-	assert.Equal(t, contracts.IdeaImplementing, e.get(idea.ID).Status, "the idea waits for the integration")
-	assert.Equal(t, contracts.RunRunning, e.run(runID).Status)
-
-	// The integration runs in phases: prepare rebases the delivery on the
-	// base, which then advances to the candidate.
-	integrate := func(want contracts.IntegrateSpec, out contracts.IntegrateOutput) {
-		t.Helper()
-		lease, err := e.queue.ClaimFor(e.ctx, "runner-1", append([]string{contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked}, implementCaps...))
-		require.NoError(t, err)
-		require.Equal(t, contracts.KindIntegrate, lease.Kind)
-		var action contracts.RunnerAction
-		require.NoError(t, json.Unmarshal(lease.Payload, &action))
-		assert.Equal(t, &want, action.Integrate)
-		raw, err := json.Marshal(out)
-		require.NoError(t, err)
-		_, err = e.queue.Complete(e.ctx, work.ResultSubmission{
-			WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
-			InputGitCommit: lease.InputGitCommit, IdempotencyKey: "integrate-" + want.Phase, Output: raw,
-		})
-		require.NoError(t, err)
-		require.NoError(t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
-		require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
-	}
-	integrate(contracts.IntegrateSpec{TargetBranch: "trunk", Commit: "abc123def456", Phase: contracts.IntegratePrepare},
-		contracts.IntegrateOutput{Outcome: contracts.OutcomePrepared, Mode: contracts.IntegrateModeCommit, Branch: task.Branch, Commit: "fedcba9876543210", Commits: 1,
-			Candidate: "fedcba9876543210", BaseTip: "0123456789ab"})
-	assert.Equal(t, contracts.IdeaImplementing, e.get(idea.ID).Status, "the base has not advanced yet")
-	integrate(contracts.IntegrateSpec{TargetBranch: "trunk", Commit: "fedcba9876543210", Phase: contracts.IntegrateAdvance, ExpectedBase: "0123456789ab", Candidate: "fedcba9876543210"},
-		contracts.IntegrateOutput{Outcome: contracts.OutcomeIntegrated, Mode: contracts.IntegrateModeCommit, Branch: task.Branch, Commit: "fedcba9876543210", Commits: 1,
-			Candidate: "fedcba9876543210", BaseTip: "fedcba9876543210"})
-
-	view := e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaDelivered, view.Status)
-	assert.True(t, view.Archived)
-	run := e.run(runID)
-	assert.Equal(t, contracts.RunSucceeded, run.Status)
-	require.NotNil(t, run.Implementation)
-	require.NotNil(t, run.Implementation.Integration)
-	assert.Equal(t, contracts.IntegrateModeCommit, run.Implementation.Integration.Mode)
-	report, err := e.svc.GetReport(e.ctx, run.Implementation.ReportID)
-	require.NoError(t, err)
-	assert.Contains(t, report.ContentMD, "integrado en trunk (local) como `fedcba9876`")
 }
 
 func TestImplementationIntegrationFailure(t *testing.T) {

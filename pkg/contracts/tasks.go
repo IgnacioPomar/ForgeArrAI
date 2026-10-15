@@ -46,6 +46,11 @@ type CreateTaskRequest struct {
 	// UrgentSkipPublishChecks starts the task with the checks of the
 	// publish_unit gate switched off by urgency (see TaskView).
 	UrgentSkipPublishChecks bool `json:"urgent_skip_publish_checks,omitempty"`
+	// UrgentSkipBy is who switched the checks off at creation.
+	UrgentSkipBy string `json:"urgent_skip_by,omitempty"`
+	// IdeaBranchID is the id of the IdeaBranch the server reserved for the
+	// task; Branch is the name reserved in it (LifecycleIdeaBranchV1).
+	IdeaBranchID string `json:"idea_branch_id,omitempty"`
 }
 
 // Lifecycles of a task. The lifecycle is fixed when the task is created and
@@ -234,6 +239,9 @@ type TaskView struct {
 	// IdeaBranchID is the branch of the idea (IdeaBranch) the units of the
 	// task are published on, in LifecycleIdeaBranchV1.
 	IdeaBranchID string `json:"idea_branch_id,omitempty"`
+	// IdeaBaseSHA is the exact tip of the target branch the branch of the
+	// idea was created from; empty until the runner has created it.
+	IdeaBaseSHA string `json:"idea_base_sha,omitempty"`
 	// UrgentSkipPublishChecks switches off the checks of the publish_unit
 	// gate when a unit is published; UrgentSkipBy and UrgentSkipAt record
 	// who did it and when. It never affects the checks of the unit cycle,

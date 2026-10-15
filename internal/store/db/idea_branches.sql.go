@@ -882,6 +882,36 @@ func (q *Queries) PublishUnitBranch(ctx context.Context, arg PublishUnitBranchPa
 	return err
 }
 
+const recordIdeaBranchCreated = `-- name: RecordIdeaBranchCreated :execrows
+UPDATE idea_branches SET name = $1, target = $2, base_sha = $3, tip_sha = $3, updated_at = $4
+WHERE id = $5 AND base_sha = ''
+`
+
+type RecordIdeaBranchCreatedParams struct {
+	Name      string
+	Target    string
+	BaseSha   string
+	UpdatedAt time.Time
+	ID        string
+}
+
+// The runner created the branch: the effective name, the target it was
+// created from and the exact commit of the target. Recorded once; the tip is
+// then that commit.
+func (q *Queries) RecordIdeaBranchCreated(ctx context.Context, arg RecordIdeaBranchCreatedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordIdeaBranchCreated,
+		arg.Name,
+		arg.Target,
+		arg.BaseSha,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const releaseIdeaBranchLease = `-- name: ReleaseIdeaBranchLease :exec
 UPDATE idea_branches SET lease_owner = '', lease_expires_at = NULL, updated_at = $1
 WHERE id = $2 AND lease_owner = $3

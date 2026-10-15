@@ -268,3 +268,129 @@ func TestCreateRefAtomicReturnsOtherFailures(t *testing.T) {
 	_, err = createRefAtomic(ctx, r.clone, "forge/bad name", mustGit(t, r.clone, "rev-parse", "HEAD"))
 	assert.Error(t, err)
 }
+
+// The branch of an idea starts at the exact tip of whichever branch is the
+// target, whatever its name, and the target is not touched.
+func TestEnsureTaskWorktreeCreatesTheIdeaBranchFromTheTarget(t *testing.T) {
+	for _, target := range []string{"main", "master", "production"} {
+		t.Run(target, func(t *testing.T) {
+			r := newRunnerRepo(t)
+			ctx := context.Background()
+			if target != "main" {
+				mustGit(t, r.clone, "branch", target)
+			}
+			// The branch checked out in the clone is another one, ahead of
+			// the target: the idea must not start from it.
+			mustGit(t, r.clone, "checkout", "-q", "-b", "elsewhere")
+			commitFile(t, r.clone, "x.txt", "x\n")
+			tip := mustGit(t, r.clone, "rev-parse", target)
+			dirty := filepath.Join(r.clone, "a.txt")
+			require.NoError(t, os.WriteFile(dirty, []byte("local edit\n"), 0o644))
+
+			ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: target, IdeaBranch: true}
+			dir, created, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+			require.NoError(t, err)
+			require.NotNil(t, created)
+			assert.Equal(t, contracts.IdeaBranchCreated{Name: "forge/idea", Target: target, BaseSHA: tip}, *created)
+
+			assert.Equal(t, tip, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea"))
+			assert.Equal(t, tip, mustGit(t, dir, "rev-parse", "HEAD"))
+			assert.Equal(t, "forge/idea", mustGit(t, dir, "symbolic-ref", "--short", "HEAD"))
+			assert.Equal(t, tip, mustGit(t, r.clone, "rev-parse", target), "the target did not move")
+			assert.Equal(t, "elsewhere", mustGit(t, r.clone, "symbolic-ref", "--short", "HEAD"))
+			content, err := os.ReadFile(dirty)
+			require.NoError(t, err)
+			assert.Equal(t, "local edit\n", string(content), "the checkout of the repository was not touched")
+		})
+	}
+}
+
+// With a remote repository the target is the branch of origin, not a
+// stale local one.
+func TestEnsureTaskWorktreeCreatesTheIdeaBranchFromTheRemoteTarget(t *testing.T) {
+	r := newRunnerRepo(t)
+	ctx := context.Background()
+	other := t.TempDir()
+	mustGit(t, other, "clone", "-q", r.origin, ".")
+	tip := commitFile(t, other, "n.txt", "new\n")
+	mustGit(t, other, "push", "-q", "origin", "HEAD:main")
+
+	ws := r.ws("idea")
+	ws.IdeaBranch = true
+	_, created, err := ensureTaskWorktree(ctx, r.workdir, r.clone, "T-1", ws)
+	require.NoError(t, err)
+	require.NotNil(t, created)
+	assert.Equal(t, tip, created.BaseSHA)
+	assert.Equal(t, "main", created.Target)
+	assert.Equal(t, tip, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea"))
+}
+
+// A target of HEAD is reported as the branch it names.
+func TestEnsureTaskWorktreeNamesTheTargetOfHEAD(t *testing.T) {
+	r := newRunnerRepo(t)
+	ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: "HEAD", IdeaBranch: true}
+	_, created, err := ensureTaskWorktree(context.Background(), r.workdir, "", "T-1", ws)
+	require.NoError(t, err)
+	require.NotNil(t, created)
+	assert.Equal(t, "main", created.Target)
+}
+
+// A branch that already exists is never taken: the idea gets the next free
+// name and reports it.
+func TestEnsureTaskWorktreeDoesNotTakeAnExistingBranch(t *testing.T) {
+	r := newRunnerRepo(t)
+	ctx := context.Background()
+	mustGit(t, r.clone, "branch", "forge/idea")
+	taken := commitFile(t, r.clone, "x.txt", "x\n")
+	mustGit(t, r.clone, "branch", "-f", "forge/idea", taken)
+	mustGit(t, r.clone, "checkout", "-q", "-b", "other", "main~0")
+
+	ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: "main", IdeaBranch: true}
+	dir, created, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+	require.NoError(t, err)
+	require.NotNil(t, created)
+	assert.Equal(t, "forge/idea_2", created.Name)
+	assert.Equal(t, taken, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea"), "the existing branch did not move")
+	assert.Equal(t, "forge/idea_2", mustGit(t, dir, "symbolic-ref", "--short", "HEAD"))
+}
+
+// The report is repeated until the server has it, and the branch is only
+// reused afterwards.
+func TestEnsureTaskWorktreeRepeatsTheReportUntilRecorded(t *testing.T) {
+	r := newRunnerRepo(t)
+	ctx := context.Background()
+	ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: "main", IdeaBranch: true}
+	dir, first, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+
+	// The agent moved the branch on: the base reported does not change.
+	commitFile(t, dir, "work.txt", "work\n")
+	dir2, again, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+	require.NoError(t, err)
+	assert.Equal(t, dir, dir2)
+	assert.Equal(t, first, again)
+
+	ws.IdeaBaseSHA = first.BaseSHA
+	_, recorded, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+	require.NoError(t, err)
+	assert.Nil(t, recorded)
+
+	// The worktree is lost but the branch is there: it is taken as it is.
+	mustGit(t, r.clone, "worktree", "remove", "--force", dir)
+	head := mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea")
+	dir3, recorded, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+	require.NoError(t, err)
+	assert.Nil(t, recorded)
+	assert.Equal(t, head, mustGit(t, dir3, "rev-parse", "HEAD"))
+	assert.Equal(t, "forge/idea", mustGit(t, dir3, "symbolic-ref", "--short", "HEAD"))
+}
+
+// A task without an idea branch creates its branch as before, and reports
+// nothing.
+func TestEnsureTaskWorktreeLegacyReportsNothing(t *testing.T) {
+	r := newRunnerRepo(t)
+	_, created, err := ensureTaskWorktree(context.Background(), r.workdir, r.clone, "T-1", r.ws("legacy"))
+	require.NoError(t, err)
+	assert.Nil(t, created)
+}

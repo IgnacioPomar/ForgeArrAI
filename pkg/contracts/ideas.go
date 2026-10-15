@@ -122,6 +122,9 @@ type StartReviewRequest struct {
 // agent model; it must be one an online runner can run.
 type ExecuteRequest struct {
 	Model string `json:"model"`
+	// UrgentSkipPublishChecks starts the task with the checks of the
+	// publish_unit gate switched off (only in LifecycleIdeaBranchV1).
+	UrgentSkipPublishChecks bool `json:"urgent_skip_publish_checks,omitempty"`
 }
 
 type TriageRequest struct {

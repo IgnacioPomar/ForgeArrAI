@@ -110,7 +110,7 @@ var findingSeverities = []string{"blocker", "should", "nit"}
 // detect a delivery.
 func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.AgentOutput, error) {
 	spec := action.Agent
-	dir, err := ensureWorktree(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
+	dir, ideaBranch, err := ensureTaskWorktree(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
 	if err != nil {
 		return contracts.AgentOutput{}, workspaceError(err)
 	}
@@ -213,7 +213,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", err.Error()}
 		}
 		w.hub.Line(PanelAgent, "⏸ el agente necesita a una persona: "+needsHumanLine(ask))
-		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask}
+		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask, IdeaBranch: ideaBranch}
 		if spec.Unit != nil {
 			out.UnitBase = unitBase
 		}
@@ -261,7 +261,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ entrega: commit %s — %s", short(after), h.Summary))
-	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings}
+	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings, IdeaBranch: ideaBranch}
 	if spec.Unit != nil {
 		out.UnitBase = unitBase
 	}

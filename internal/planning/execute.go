@@ -89,7 +89,7 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 				return err
 			}
 		}
-		task, err = s.launch(ctx, q, idea, model)
+		task, err = s.launch(ctx, q, idea, model, req.UrgentSkipPublishChecks)
 		return err
 	})
 	return task, err
@@ -97,8 +97,12 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 
 // launch creates the task that implements the approved plan of a locked
 // idea with model, and its implementation run; the idea becomes
-// IMPLEMENTING.
-func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model string) (contracts.TaskView, error) {
+// IMPLEMENTING. A task with code gets the lifecycle with a branch per idea
+// (contracts.LifecycleIdeaBranchV1): its branch forge/<idea> is reserved here
+// and created by the runner from the exact tip of the target branch, which is
+// never modified; urgentSkip starts it with the checks of the publish_unit
+// gate switched off. A task without code keeps the legacy lifecycle.
+func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model string, urgentSkip bool) (contracts.TaskView, error) {
 	ideaID := idea.ID
 	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: ideaID, Version: *idea.ApprovedPlanVersion})
 	if err != nil {
@@ -152,6 +156,13 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model
 	if branch == "" {
 		branch = gitname.BranchName(idea.Title, now)
 	}
+	lifecycle, ideaBranchID := contracts.LifecycleLegacyIntegrate, ""
+	if src.hasCode() {
+		lifecycle, ideaBranchID = contracts.LifecycleIdeaBranchV1, newID("IB")
+	}
+	if urgentSkip && lifecycle != contracts.LifecycleIdeaBranchV1 {
+		return contracts.TaskView{}, invalidf("urgent_skip_publish_checks only applies to an idea with code: units are not published without it")
+	}
 	task, err := s.tasks.Create(ctx, contracts.CreateTaskRequest{
 		RepoPath:     src.RepoPath,
 		RepoURL:      src.RepoURL,
@@ -160,17 +171,27 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model
 		Spec:         plan.PlanMd,
 		Model:        model,
 		IdeaID:       ideaID,
-		Integrate:    src.hasCode(),
+		Integrate:    lifecycle == contracts.LifecycleLegacyIntegrate && src.hasCode(),
 		Branch:       branch,
 		Units:        units,
 		Flow:         flow,
 		Risk:         risk,
+		Lifecycle:    lifecycle,
+		IdeaBranchID: ideaBranchID,
+
+		UrgentSkipPublishChecks: urgentSkip,
+		UrgentSkipBy:            urgentSkipActor,
 	})
 	if errors.Is(err, circuit.ErrInvalid) {
 		return contracts.TaskView{}, invalidf("%v", err)
 	}
 	if err != nil {
 		return contracts.TaskView{}, err
+	}
+	if ideaBranchID != "" {
+		if err := s.reserveIdeaBranch(ctx, q, ideaBranchID, idea.ID, task, baseRef, urgentSkip, now); err != nil {
+			return contracts.TaskView{}, err
+		}
 	}
 	if err := s.startImplementation(ctx, q, idea, task, flow, plan.PlanMd, model, warnings, now); err != nil {
 		return contracts.TaskView{}, err
