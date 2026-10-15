@@ -53,23 +53,34 @@ func TestUsageLimitIsNotMissingSession(t *testing.T) {
 }
 
 func TestRecoveryUsesPartialWorkAndFallsBackOnlyForMissingSession(t *testing.T) {
-	for _, mode := range []string{"resume", "missing", "limit"} {
-		t.Run(mode, func(t *testing.T) {
-			r := newRunnerRepo(t)
-			ctx := context.Background()
-			ws := r.ws("T-recovery")
-			dir, err := ensureWorktree(ctx, r.workdir, r.clone, "T-recovery", ws)
-			require.NoError(t, err)
-			base := mustGit(t, dir, "rev-parse", "HEAD")
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "partial.txt"), []byte("keep staged"), 0644))
-			mustGit(t, dir, "add", "partial.txt")
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "partial.txt"), []byte("keep unstaged"), 0644))
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "new.txt"), []byte("keep untracked"), 0644))
-			t.Setenv("RECOVERY_TEST_MODE", mode)
-			calls := filepath.Join(t.TempDir(), "calls")
-			t.Setenv("RECOVERY_TEST_CALLS", calls)
-			cli := filepath.Join(t.TempDir(), "fake-agent")
-			require.NoError(t, os.WriteFile(cli, []byte(`#!/bin/sh
+	for _, lifecycle := range []string{"legacy", "unit-branch"} {
+		t.Run(lifecycle, func(t *testing.T) {
+			for _, mode := range []string{"resume", "missing", "limit"} {
+				t.Run(mode, func(t *testing.T) {
+					r := newRunnerRepo(t)
+					ctx := context.Background()
+					ws := r.ws("T-recovery")
+					var unit *contracts.AgentUnit
+					if lifecycle == "unit-branch" {
+						ws = r.unitWS(1, "current")
+						unit = &contracts.AgentUnit{ID: "current", Index: 1, Total: 2, Title: "Current unit", Spec: "finish preserved work"}
+					}
+					tw, err := prepareTaskWorkspace(ctx, r.workdir, r.clone, "T-recovery", ws)
+					require.NoError(t, err)
+					dir := tw.dir
+					originalBranch := tw.branch
+					ideaTip := mustGit(t, r.clone, "rev-parse", ws.Branch)
+					targetTip := mustGit(t, r.clone, "rev-parse", "main")
+					base := mustGit(t, dir, "rev-parse", "HEAD")
+					require.NoError(t, os.WriteFile(filepath.Join(dir, "partial.txt"), []byte("keep staged"), 0644))
+					mustGit(t, dir, "add", "partial.txt")
+					require.NoError(t, os.WriteFile(filepath.Join(dir, "partial.txt"), []byte("keep unstaged"), 0644))
+					require.NoError(t, os.WriteFile(filepath.Join(dir, "new.txt"), []byte("keep untracked"), 0644))
+					t.Setenv("RECOVERY_TEST_MODE", mode)
+					calls := filepath.Join(t.TempDir(), "calls")
+					t.Setenv("RECOVERY_TEST_CALLS", calls)
+					cli := filepath.Join(t.TempDir(), "fake-agent")
+					require.NoError(t, os.WriteFile(cli, []byte(`#!/bin/sh
 printf '%s\n' "$*" >> "$RECOVERY_TEST_CALLS"
 case "$*" in
   *--resume*)
@@ -91,28 +102,36 @@ git commit -qm 'finish preserved work'
 printf '{"summary":"recovered","commit":"%s"}' "$(git rev-parse HEAD)" > "$FORGE_HANDOFF_PATH"
 printf '{"type":"result","subtype":"success","session_id":"recovered","total_cost_usd":0.25,"num_turns":1}\n'
 `), 0755))
-			w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: cli}, hub: NewHub()}
-			sink := &eventSink{}
-			out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", TaskID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base, Agent: &contracts.AgentSpec{Spec: "finish current unit", SessionID: "old", Recovery: true, Resume: true}}, sink)
-			log, e := os.ReadFile(calls)
-			require.NoError(t, e)
-			if mode == "limit" {
-				require.ErrorContains(t, err, "provider_usage_limit")
-				assert.NotContains(t, string(log), "--session-id")
-				assert.Equal(t, base, mustGit(t, dir, "rev-parse", "HEAD"))
-				assert.Equal(t, "keep staged", mustGit(t, dir, "show", ":partial.txt"))
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, contracts.OutcomeDelivered, out.Outcome)
-			assert.Equal(t, "keep unstaged", mustGit(t, dir, "show", "HEAD:partial.txt"))
-			assert.Equal(t, "keep untracked", mustGit(t, dir, "show", "HEAD:new.txt"))
-			assert.Contains(t, string(log), "RECOVERY of failed execution")
-			assert.Contains(t, string(log), "partial.txt")
-			if mode == "missing" {
-				assert.Contains(t, string(log), "--session-id")
-			} else {
-				assert.NotContains(t, string(log), "--session-id")
+					w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: cli}, hub: NewHub()}
+					sink := &eventSink{}
+					out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", TaskID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base, Agent: &contracts.AgentSpec{Spec: "finish current unit", Unit: unit, UnitBase: base, SessionID: "old", Recovery: true, Resume: true}}, sink)
+					assert.Equal(t, originalBranch, mustGit(t, dir, "symbolic-ref", "--short", "HEAD"))
+					assert.Equal(t, targetTip, mustGit(t, r.clone, "rev-parse", "main"))
+					if lifecycle == "unit-branch" {
+						assert.Equal(t, ideaTip, mustGit(t, r.clone, "rev-parse", ws.Branch), "recovery leaves publication to the publication cycle")
+						assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", "T-recovery", "worktree"))
+					}
+					log, e := os.ReadFile(calls)
+					require.NoError(t, e)
+					if mode == "limit" {
+						require.ErrorContains(t, err, "provider_usage_limit")
+						assert.NotContains(t, string(log), "--session-id")
+						assert.Equal(t, base, mustGit(t, dir, "rev-parse", "HEAD"))
+						assert.Equal(t, "keep staged", mustGit(t, dir, "show", ":partial.txt"))
+						return
+					}
+					require.NoError(t, err)
+					assert.Equal(t, contracts.OutcomeDelivered, out.Outcome)
+					assert.Equal(t, "keep unstaged", mustGit(t, dir, "show", "HEAD:partial.txt"))
+					assert.Equal(t, "keep untracked", mustGit(t, dir, "show", "HEAD:new.txt"))
+					assert.Contains(t, string(log), "RECOVERY of failed execution")
+					assert.Contains(t, string(log), "partial.txt")
+					if mode == "missing" {
+						assert.Contains(t, string(log), "--session-id")
+					} else {
+						assert.NotContains(t, string(log), "--session-id")
+					}
+				})
 			}
 		})
 	}

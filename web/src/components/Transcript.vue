@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
 import type { RunEvent } from '../types'
+import { matchesTranscriptFilters, originOf, stepHeader, unitOf, type Origin } from '../transcript'
 
 const props = defineProps<{ runId: string }>()
 // activity carries the time of the newest line, e.g. for "última actividad".
@@ -13,13 +14,7 @@ const raw = ref(false)
 const showSubagents = ref(true)
 const follow = ref(true)
 const selectedUnit = ref('all')
-type Origin = 'llm' | 'runner' | 'other'
 const selectedOrigin = ref('all')
-function originOf(e: RunEvent): Origin {
-  if (e.stream === 'claude' || e.stream === 'codex') return 'llm'
-  if (['runner', 'tool-stdout', 'tool-stderr'].includes(e.stream)) return 'runner'
-  return 'other'
-}
 function originLabel(origin: Origin): string {
   return origin === 'llm' ? 'LLM' : origin === 'runner' ? 'Runner' : 'Otro'
 }
@@ -140,29 +135,15 @@ function toolRows(e: RunEvent, base: Omit<Row, 'kind' | 'text'>): Row[] {
   return text.trim() ? [{ ...base, kind, text }] : []
 }
 
-// Task steps have work item ids like T-1234-implement-r0; design runs (plan,
-// review) have one item and get no headers.
-const stepPattern = /-(?:u(\d+)-)?([a-z][a-z0-9_]*)-r(\d+)$/
-
-function unitOf(e: RunEvent): string {
-  return stepPattern.exec(e.work_item_id ?? '')?.[1] ?? ''
-}
-
 const units = computed(() => [...new Set(events.value.map(unitOf).filter(Boolean))]
   .sort((a, b) => Number(a) - Number(b)))
 const hasGeneralEvents = computed(() => events.value.some(e => !unitOf(e)))
 const visibleEvents = computed(() => events.value.filter(e =>
-  (selectedUnit.value === 'all' || unitOf(e) === selectedUnit.value)
-  && (selectedOrigin.value === 'all' || originOf(e) === selectedOrigin.value)))
+  matchesTranscriptFilters(e, selectedUnit.value, selectedOrigin.value)))
 
 function changeUnit() {
   follow.value = false
   box.value?.scrollTo({ top: 0 })
-}
-
-function stepHeader(e: RunEvent): string {
-  const m = stepPattern.exec(e.work_item_id ?? '')
-  return m ? `${m[1] ? `Unidad ${m[1]} · ` : ''}${m[2]} · r${m[3]} · intento ${e.attempt}` : ''
 }
 
 // A header row opens every step (and every new attempt of a step).
