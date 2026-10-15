@@ -77,7 +77,8 @@ func TestExecuteReservesTheIdeaBranchForTheTarget(t *testing.T) {
 
 // The branch the runner reports (it may have been suffixed) is the one the
 // task and the store go on with, together with the exact commit of the
-// target; the idea is then delivered on its branch and nothing is merged.
+// target; the idea is then ready to integrate on its branch: nothing is merged
+// and the idea is not archived.
 func TestTheIdeaBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	e := setupImpl(t)
 	idea := e.approvedIdea(e.codeNotebook("api", "master"))
@@ -100,15 +101,17 @@ func TestTheIdeaBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	assert.Equal(t, task.Branch+"_2", rows[0].Name)
 	assert.Equal(t, "master", rows[0].Target)
 	assert.Equal(t, "0123456789ab", rows[0].BaseSha)
-	assert.Equal(t, "0123456789ab", rows[0].TipSha)
-	assert.Equal(t, contracts.IdeaBranchActive, rows[0].Status)
+	assert.Equal(t, "abc123def456", rows[0].TipSha, "a task without units works on the branch of the idea itself: finalized at its last commit")
+	assert.Equal(t, contracts.IdeaBranchReady, rows[0].Status)
 
 	got, err := e.tasks.Get(e.ctx, task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, task.Branch+"_2", got.Branch)
 	assert.Equal(t, "0123456789ab", got.IdeaBaseSHA)
 	assert.Equal(t, contracts.TaskDelivered, got.Status, "no integration step is left to run")
-	assert.Equal(t, contracts.IdeaDelivered, e.get(idea.ID).Status)
+	ready := e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaReadyToIntegrate, ready.Status)
+	assert.False(t, ready.Archived, "it is archived when it is integrated")
 }
 
 // The service records the same report twice without harm and refuses a
@@ -380,4 +383,69 @@ func TestRecordUnitPublicationIsACompareAndSwap(t *testing.T) {
 	rows, err := db.New(e.pool).ListTaskUnitBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.UnitBranchNoChanges, rows[0].Status)
+}
+
+// publishUnit takes the unit in flight through its publication: the squash
+// has the tree 7ree and the idea moves from tip to it.
+func (e *implEnv) publishUnit(tip, squash string) {
+	e.t.Helper()
+	prepare, spec := e.claimPublish()
+	require.Equal(e.t, contracts.PublishPrepare, spec.Phase)
+	e.complete(prepare, contracts.PublishUnitOutput{Outcome: contracts.OutcomePrepared, Candidate: squash, CandidateTree: "7ree", IdeaTip: tip})
+	advance, adv := e.claimPublish()
+	require.Equal(e.t, contracts.PublishAdvance, adv.Phase)
+	e.complete(advance, contracts.PublishUnitOutput{Outcome: contracts.OutcomePublished, Candidate: squash, CandidateTree: "7ree", IdeaTip: squash})
+}
+
+// Once its last unit is published the idea is finalized on its branch: it is
+// ready to integrate, not delivered, and it stays in the list because
+// nothing was merged into the target. The branch is ready at the tip of the
+// last squash, the report tells so, and the plan cannot be executed again.
+func TestTheIdeaIsReadyToIntegrateAfterItsLastUnit(t *testing.T) {
+	e := setupImpl(t)
+	idea := e.approvedUnitsIdea(e.codeNotebook("api", "main"))
+	task := e.execute(idea.ID)
+	const base, first, second = "0123456789ab", "5ba5bed5ba5b", "5ec0ndsqua5h"
+
+	e.deliverFirstUnit(task, "abc123def456", base)
+	e.publishUnit(base, first)
+	assert.Equal(t, contracts.IdeaImplementing, e.get(idea.ID).Status)
+
+	h, err := json.Marshal(map[string]any{"summary": "CLI added", "commit": "def456abc123", "report_md": "## Resumen\n\nCLI."})
+	require.NoError(t, err)
+	e.complete(e.claimAgent(), contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "def456abc123", SessionID: "sess2", Handoff: h, UnitBase: first,
+		UnitBranch: &contracts.UnitBranchCreated{Name: "agent_20261015T080001", BaseSHA: first}})
+	e.publishUnit(first, second)
+
+	view := e.get(idea.ID)
+	assert.Equal(t, contracts.IdeaReadyToIntegrate, view.Status)
+	assert.False(t, view.Archived, "it is archived when it is integrated")
+	got, err := e.tasks.Get(e.ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TaskDelivered, got.Status)
+	assert.Equal(t, second, got.IdeaTipSHA)
+	require.NotNil(t, got.Finalization)
+	assert.Equal(t, contracts.FinalizationDone, got.Finalization.Phase)
+
+	ib := e.ideaBranches(idea.ID)[0]
+	assert.Equal(t, contracts.IdeaBranchReady, ib.Status)
+	assert.Equal(t, second, ib.TipSha)
+	assert.Equal(t, base, ib.BaseSha)
+	assert.Empty(t, ib.LeaseOwner)
+
+	reports, err := e.svc.ListReports(e.ctx, idea.ID)
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	assert.Equal(t, contracts.ReportDelivered, reports[0].Outcome)
+	md := reports[0].ContentMD
+	assert.Contains(t, md, "cada una se publicó en la rama de la idea `"+task.Branch+"` como un commit (squash)")
+	assert.Contains(t, md, "queda lista para integrar: main no se ha tocado")
+	assert.Contains(t, md, "- Commit en la idea: `"+first[:10]+"`")
+	assert.Contains(t, md, "- Commit en la idea: `"+second[:10]+"`")
+	assert.Contains(t, md, "- Rama de la idea: `"+task.Branch+"` (punta `"+second+"`)")
+	assert.Contains(t, md, "- Integración: pendiente")
+
+	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+	assert.ErrorIs(t, err, planning.ErrConflict)
+	assert.ErrorContains(t, err, "already implemented on its branch")
 }

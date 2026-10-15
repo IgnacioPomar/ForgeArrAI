@@ -18,16 +18,22 @@ func TestImplementationTransitions(t *testing.T) {
 	all := []string{
 		contracts.IdeaDraft, contracts.IdeaPlanning, contracts.IdeaAwaitingAnswers, contracts.IdeaPlanReady, contracts.IdeaRoundLimit,
 		contracts.IdeaFailed, contracts.IdeaApproved, contracts.IdeaCancelled,
-		contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaImplementationFailed,
+		contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaImplementationFailed, contracts.IdeaReadyToIntegrate, contracts.IdeaPaused,
 	}
 	valid := map[[2]string]bool{
 		{contracts.IdeaApproved, contracts.IdeaImplementing}:             true,
 		{contracts.IdeaImplementationFailed, contracts.IdeaImplementing}: true,
 		{contracts.IdeaImplementing, contracts.IdeaDelivered}:            true,
+		{contracts.IdeaImplementing, contracts.IdeaReadyToIntegrate}:     true,
+		{contracts.IdeaPaused, contracts.IdeaReadyToIntegrate}:           true,
+		{contracts.IdeaPaused, contracts.IdeaImplementing}:               true,
+		{contracts.IdeaPaused, contracts.IdeaDelivered}:                  true,
+		{contracts.IdeaPaused, contracts.IdeaImplementationFailed}:       true,
+		{contracts.IdeaImplementing, contracts.IdeaPaused}:               true,
 		{contracts.IdeaImplementing, contracts.IdeaImplementationFailed}: true,
 	}
 	for _, from := range all {
-		for _, to := range []string{contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaImplementationFailed} {
+		for _, to := range []string{contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaImplementationFailed, contracts.IdeaReadyToIntegrate} {
 			p := db.UpdateIdeaParams{Status: from}
 			err := transitionImplementation(&p, to, "", now)
 			if valid[[2]string{from, to}] {
@@ -44,6 +50,10 @@ func TestImplementationTransitions(t *testing.T) {
 	require.NoError(t, transitionImplementation(&p, contracts.IdeaDelivered, "", now))
 	require.NotNil(t, p.ArchivedAt, "delivered is archived")
 	assert.Equal(t, now, *p.ArchivedAt)
+
+	p = db.UpdateIdeaParams{Status: contracts.IdeaImplementing, ArchivedAt: &earlier}
+	require.NoError(t, transitionImplementation(&p, contracts.IdeaReadyToIntegrate, "", now))
+	assert.Nil(t, p.ArchivedAt, "ready to integrate stays in the list: its integration archives it")
 
 	p = db.UpdateIdeaParams{Status: contracts.IdeaImplementing}
 	require.NoError(t, transitionImplementation(&p, contracts.IdeaImplementationFailed, "boom", now))

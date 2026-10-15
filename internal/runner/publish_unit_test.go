@@ -365,3 +365,23 @@ func TestCheckOfTheGateRunsOnTheCandidate(t *testing.T) {
 	assert.Equal(t, "refs_moved", out.Classification)
 	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "forge/idea"))
 }
+
+// The steps of the final stage work, like a unit, on a branch of their own
+// that starts at the published tip of the idea; what they change is
+// published into it as one more squash commit, titled for the repair.
+func TestTheRepairOfTheFinalStageIsPublishedLikeAUnit(t *testing.T) {
+	r := newRunnerRepo(t)
+	main := mustGit(t, r.clone, "rev-parse", "main")
+	first := startUnit(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
+	_, published := publish(t, r, first, "Add Sub")
+
+	repair := startUnit(t, r, 2, contracts.FinalUnitID, published.Candidate, [2]string{"sub.txt", "sub, repaired\n"}, [2]string{"fix.txt", "fix\n"})
+	_, last := publish(t, r, repair, "Reparación final de la idea")
+
+	assert.Equal(t, []string{"Reparación final de la idea", "Add Sub"}, strings.Split(mustGit(t, r.clone, "log", "--format=%s", "main..forge/idea"), "\n"))
+	assert.Equal(t, published.Candidate, mustGit(t, r.clone, "rev-parse", last.Candidate+"^"), "on the tip the first unit published")
+	assert.Contains(t, mustGit(t, r.clone, "log", "-1", "--format=%B", last.Candidate), "Forge-Unit: final\n")
+	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "main"), "the target never moves")
+	assert.False(t, hasRef(r, "refs/heads/"+repair.ws.Unit.Branch))
+	assert.NoDirExists(t, repair.dir)
+}

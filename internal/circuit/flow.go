@@ -59,11 +59,11 @@ func (fb *feedback) reply() string {
 
 // newFlowRun builds the flow of a request: the pinned flow, or the built-in
 // one (implement, TestCommand with corrections, integrate). A new task runs
-// a schema v3 flow that could be published; on restore, the v2 flows of the
-// tasks created before v3 run on with the derived legacy policy. Schema v4
-// flows are rejected until the circuit finalizes ideas. A task with a branch
-// per idea and units publishes each unit at the end of its stage
-// (implicitPublish).
+// a schema v3 flow that could be published, or a schema v4 one when it has a
+// branch per idea; on restore, the v2 flows of the tasks created before v3
+// run on with the derived legacy policy. A task with a branch per idea
+// publishes each unit at the end of its stage (implicitPublish) and
+// finalizes the idea at the end of the final one (implicitFinalize).
 func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int, restore bool) (*flowRun, error) {
 	if req.Flow == nil {
 		return builtinFlow(req, maxCorrections), nil
@@ -78,8 +78,9 @@ func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int, restore boo
 	validate := workflow.ValidatePublishable
 	switch {
 	case def.SchemaVersion == workflow.SchemaVersion:
-		return nil, invalid("schema_version %d flows run with the idea branch lifecycle, which this circuit does not run yet",
-			workflow.SchemaVersion)
+		if contracts.EffectiveLifecycle(req.Lifecycle) != contracts.LifecycleIdeaBranchV1 {
+			return nil, invalid("schema_version %d flows run with the %s lifecycle: the task integrates by itself", workflow.SchemaVersion, contracts.LifecycleIdeaBranchV1)
+		}
 	case restore && (def.SchemaVersion == workflow.SchemaVersionChecks || def.SchemaVersion == workflow.SchemaVersionFlow):
 		validate = workflow.Validate
 	case def.SchemaVersion == workflow.SchemaVersionFlow:
@@ -92,6 +93,7 @@ func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int, restore boo
 		return nil, invalid("%v", err)
 	}
 	implicitPublish(req, &def)
+	implicitFinalize(req, &def)
 	f := &flowRun{def: def, tools: map[string]contracts.ToolSpec{}, prompts: map[string]contracts.PinnedPrompt{},
 		resume: map[string]contracts.PinnedPrompt{}}
 	shas := map[string]string{}
@@ -176,6 +178,7 @@ func builtinFlow(req contracts.CreateTaskRequest, maxCorrections int) *flowRun {
 			def.Final = []workflow.Step{{ID: StepIntegrate, Kind: workflow.KindIntegrate}}
 		}
 		implicitPublish(req, &def)
+		implicitFinalize(req, &def)
 	}
 	tool := contracts.ToolSpec{Command: req.TestCommand, Dir: req.TestDir, TimeoutSeconds: req.TimeoutSeconds, Evaluator: req.Evaluator}
 	f := &flowRun{def: def, tools: map[string]contracts.ToolSpec{StepTests: tool}}
@@ -437,8 +440,9 @@ func (c *Circuit) advance(ctx context.Context, t *task) error {
 			return nil
 		}
 		// Every step is resolved: the stage only closes with current
-		// evidence of every check it requires on the head.
-		if t.blockOnPending() {
+		// evidence of every check it requires on the head (an idea finalized
+		// was settled by the checks its gate demands).
+		if !t.finalized() && t.blockOnPending() {
 			return nil
 		}
 		if stage == workflow.StageUnit {
@@ -475,7 +479,7 @@ func (t *task) unitDone() {
 			return
 		}
 	}
-	t.view.Flow.Stage = string(workflow.StageFinal)
+	t.enterFinal()
 }
 
 // start runs a ready step. It reports false for a step that resolved at
@@ -501,7 +505,7 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
 		t.view.Status = contracts.TaskTesting
 		setUnit(contracts.UnitTesting)
-		return true, c.enqueueTool(ctx, t, step)
+		return true, c.enqueueTool(ctx, t, step, execution{})
 	case workflow.KindIntegrate:
 		if !t.req.Integrate || t.req.Spec == "" {
 			st.Status = string(workflow.StepSkipped)
@@ -530,6 +534,14 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 		}
 		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
 		return true, c.startPublication(ctx, t, step)
+	case workflow.KindFinalizeIdea:
+		if !t.ideaBranches() {
+			// Without a branch for the idea there is nothing to finalize.
+			st.Status = string(workflow.StepSkipped)
+			return false, nil
+		}
+		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
+		return true, c.startFinalization(ctx, t, step)
 	case workflow.KindHuman:
 		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
 		t.pause(contracts.TaskPause{Reason: contracts.PauseGate, StepID: step.ID, Message: fmt.Sprintf("step %s waits for a person", step.ID)})
@@ -867,7 +879,7 @@ func (c *Circuit) ideaBranchCreated(ctx context.Context, t *task, created *contr
 // nothing once the branch is recorded or for a task of another lifecycle; a
 // unit reported on another branch than the one it works on is an error.
 func (c *Circuit) unitBranchCreated(ctx context.Context, t *task, created *contracts.UnitBranchCreated) error {
-	u := t.unit()
+	u := t.pubUnit()
 	if created == nil || !t.ideaBranches() || u == nil || u.UnitBranch == created.Name {
 		return nil
 	}

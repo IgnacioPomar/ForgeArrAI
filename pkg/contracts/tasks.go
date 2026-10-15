@@ -248,6 +248,18 @@ type TaskView struct {
 	// IdeaTipSHA is the published tip of the branch of the idea, where the
 	// branch of the next unit starts: IdeaBaseSHA until a unit is published.
 	IdeaTipSHA string `json:"idea_tip_sha,omitempty"`
+	// IdeaTipTree is the git tree of IdeaTipSHA when the platform knows it
+	// (from the publications); finalize_idea reuses by it the evidence of an
+	// identical tree. Empty is unknown.
+	IdeaTipTree string `json:"idea_tip_tree,omitempty"`
+	// FinalUnit is where the final stage works with a branch per idea and
+	// units: like a unit, on a branch agent_<timestamp> of its own, whose
+	// changes (the repair of the idea) are published into the branch of the
+	// idea as one squash commit before the idea is finalized.
+	FinalUnit *TaskUnitView `json:"final_unit,omitempty"`
+	// Finalization is the finalize_idea gate on the tip of the idea, while
+	// it runs and once it ended.
+	Finalization *TaskFinalization `json:"finalization,omitempty"`
 	// UrgentSkipPublishChecks switches off the checks of the publish_unit
 	// gate when a unit is published; UrgentSkipBy and UrgentSkipAt record
 	// who did it and when. It never affects the checks of the unit cycle,
@@ -395,6 +407,29 @@ type TaskUnitView struct {
 	Publication *UnitPublication `json:"publication,omitempty"`
 }
 
+// FinalUnitID is the id of TaskView.FinalUnit, the unit of the final stage.
+const FinalUnitID = "final"
+
+// Phases of the finalization of an idea (TaskFinalization.Phase).
+const (
+	FinalizationChecking = "checking" // the checks of the finalize_idea gate run on the tip of the idea
+	FinalizationDone     = "done"     // the idea is ready to integrate
+	FinalizationStopped  = "stopped"  // the gate failed or could not run; a person decides
+)
+
+// TaskFinalization is the finalize_idea gate of a task with a branch per
+// idea: the checks it demands run on Tip, the tip of the idea, in a
+// worktree apart (reusing the evidence of its tree), and the idea is left
+// ready to integrate. Nothing moves in the target branch. Reason says why it
+// stopped; Runs counts the times the gate started.
+type TaskFinalization struct {
+	Phase  string `json:"phase"`
+	Tip    string `json:"tip"`
+	Tree   string `json:"tree,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Runs   int    `json:"runs"`
+}
+
 // Phases of the publication of a unit (UnitPublication.Phase).
 const (
 	PublicationPreparing = "preparing" // the runner squashes the unit, without moving the idea
@@ -491,6 +526,9 @@ const (
 	// EventGate: a gate reused evidence by tree (ReasonTreeIdentical) or
 	// skipped a check by urgency (ReasonUrgentSkip).
 	EventGate = "gate"
+	// EventFinalization: the idea was finalized at NewCommit, its tip: its
+	// finalize_idea gate passed and it is ready to integrate.
+	EventFinalization = "finalization"
 )
 
 // Reasons of an invalidation or a rejected result (TaskEvent.Reason,

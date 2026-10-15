@@ -68,6 +68,8 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 				return conflictf("the execution of the plan waits for a person (task %s)", idea.ExecutionTaskID)
 			case contracts.IdeaDelivered:
 				return conflictf("the plan was already delivered (task %s)", idea.ExecutionTaskID)
+			case contracts.IdeaReadyToIntegrate, contracts.IdeaIntegrating, contracts.IdeaIntegrated:
+				return conflictf("the plan was already implemented on its branch (task %s, %s)", idea.ExecutionTaskID, idea.Status)
 			}
 			return conflictf("only an approved plan can be executed")
 		}

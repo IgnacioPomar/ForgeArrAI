@@ -24,15 +24,16 @@ func (t *task) setLedger(l workflow.Ledger) {
 	t.view.Checks, t.view.CheckAttempts, t.view.Events = l.Checks, l.Attempts, l.Events
 }
 
-// scope is the scope of the checks of the current stage: in the unit stage,
-// the publish scope while the publication of the unit checks its candidate
-// or advances the idea to it; in the final stage, the integration scope once
-// the integration rebased the delivery its evidence is on.
+// scope is the scope of the checks of the current stage: the publish scope
+// while the publication of the unit (or of the repair of the final stage)
+// checks its candidate or advances the idea to it; in the final stage, the
+// integration scope once the integration rebased the delivery its evidence
+// is on.
 func (t *task) scope() string {
+	if t.publicationCandidate() != "" {
+		return workflow.ScopePublish
+	}
 	if t.stage() != workflow.StageFinal {
-		if t.candidate() != "" {
-			return workflow.ScopePublish
-		}
 		return workflow.ScopeUnit
 	}
 	if in := t.view.IntegrationState; in != nil && in.Commit != "" && t.head() != in.Commit {
@@ -53,10 +54,14 @@ func (t *task) checkingCandidate() bool {
 }
 
 // unitKey is the unit the evidence of the current stage is kept under: the
-// id of the current unit; "" without units and in the final stage.
+// id of the current unit; "" without units and in the final stage, except
+// for the publish scope of the repair of the final stage (FinalUnitID).
 func (t *task) unitKey() string {
 	if u := t.unit(); u != nil {
 		return u.ID
+	}
+	if t.publicationCandidate() != "" {
+		return t.pubUnit().ID
 	}
 	return ""
 }

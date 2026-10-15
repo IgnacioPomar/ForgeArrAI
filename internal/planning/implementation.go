@@ -22,14 +22,15 @@ import (
 var implementationTransitions = map[string][]string{
 	contracts.IdeaApproved:             {contracts.IdeaImplementing},
 	contracts.IdeaImplementationFailed: {contracts.IdeaImplementing}, // retry
-	contracts.IdeaImplementing:         {contracts.IdeaDelivered, contracts.IdeaImplementationFailed, contracts.IdeaPaused},
+	contracts.IdeaImplementing:         {contracts.IdeaDelivered, contracts.IdeaReadyToIntegrate, contracts.IdeaImplementationFailed, contracts.IdeaPaused},
 	// The task waits for a person, then goes on or ends.
-	contracts.IdeaPaused: {contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaImplementationFailed},
+	contracts.IdeaPaused: {contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaReadyToIntegrate, contracts.IdeaImplementationFailed},
 }
 
 // transitionImplementation moves p to status to. A delivery archives the
-// idea; a launch (or retry) brings it back to the list; a failure is not
-// archived.
+// idea; a finalized idea (LifecycleIdeaBranchV1) is ready to integrate and
+// stays in the list until its integration archives it; a launch (or retry)
+// brings it back to the list; a failure is not archived.
 func transitionImplementation(p *db.UpdateIdeaParams, to, reason string, now time.Time) error {
 	if !slices.Contains(implementationTransitions[p.Status], to) {
 		return conflictf("invalid status transition %s → %s", p.Status, to)
@@ -38,7 +39,7 @@ func transitionImplementation(p *db.UpdateIdeaParams, to, reason string, now tim
 	switch to {
 	case contracts.IdeaDelivered:
 		p.ArchivedAt = &now
-	case contracts.IdeaImplementing:
+	case contracts.IdeaImplementing, contracts.IdeaReadyToIntegrate:
 		p.ArchivedAt = nil
 	}
 	return nil
@@ -48,7 +49,8 @@ func transitionImplementation(p *db.UpdateIdeaParams, to, reason string, now tim
 // plan: the plan loop is closed.
 func implementationStatus(status string) bool {
 	switch status {
-	case contracts.IdeaImplementing, contracts.IdeaPaused, contracts.IdeaDelivered, contracts.IdeaImplementationFailed:
+	case contracts.IdeaImplementing, contracts.IdeaPaused, contracts.IdeaDelivered, contracts.IdeaImplementationFailed,
+		contracts.IdeaReadyToIntegrate, contracts.IdeaIntegrating, contracts.IdeaIntegrated:
 		return true
 	}
 	return false
@@ -287,6 +289,11 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 		}
 		p := ideaParams(idea)
 		to, reason := contracts.IdeaDelivered, ""
+		if outcome == contracts.ReportDelivered && view.Lifecycle == contracts.LifecycleIdeaBranchV1 {
+			// Finished and checked on its branch: the target branch is not
+			// touched until a person integrates it.
+			to = contracts.IdeaReadyToIntegrate
+		}
 		if outcome == contracts.ReportFailed {
 			to = contracts.IdeaImplementationFailed
 			reason = fmt.Sprintf("the implementation failed (%s): %s", orDefault(errKind, view.Status), tail(message, 500))

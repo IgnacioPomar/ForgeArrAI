@@ -136,6 +136,7 @@ func failedReport(b *strings.Builder, in reportInput, h agentHandoff) {
 	if len(in.Task.Units) > 0 {
 		b.WriteString("\n")
 		unitSections(b, in.Task)
+		finalSection(b, in.Task)
 	}
 	b.WriteString("\n## Por qué falló\n\n")
 	if in.Reason != "" {
@@ -169,7 +170,16 @@ func verification(b *strings.Builder, t contracts.TaskView) {
 
 func links(b *strings.Builder, in reportInput) {
 	b.WriteString("## Enlaces\n\n")
-	if in.Task.Branch != "" {
+	if in.Task.Branch != "" && in.Task.Lifecycle == contracts.LifecycleIdeaBranchV1 {
+		fmt.Fprintf(b, "- Rama de la idea: `%s`", in.Task.Branch)
+		if tip := orDefault(in.Task.IdeaTipSHA, in.Task.LastCommit); tip != "" {
+			fmt.Fprintf(b, " (punta `%s`)", tip)
+		}
+		b.WriteString("\n")
+		if ideaReady(in.Task) {
+			fmt.Fprintf(b, "- Integración: pendiente, a petición de una persona; %s no se ha tocado\n", orDefault(in.Task.BaseRef, "la rama destino"))
+		}
+	} else if in.Task.Branch != "" {
 		fmt.Fprintf(b, "- Rama: `%s`", in.Task.Branch)
 		if in.Task.LastCommit != "" {
 			fmt.Fprintf(b, " (commit `%s`)", in.Task.LastCommit)
@@ -262,13 +272,21 @@ func integrationLine(t contracts.TaskView) string {
 func unitsReport(b *strings.Builder, in reportInput) {
 	t := in.Task
 	b.WriteString("## Resumen\n\n")
-	fmt.Fprintf(b, "El plan se implementó en %d unidades de desarrollo, un commit por unidad.", len(t.Units))
+	if t.Lifecycle == contracts.LifecycleIdeaBranchV1 {
+		fmt.Fprintf(b, "El plan se implementó en %d unidades de desarrollo; cada una se publicó en la rama de la idea `%s` como un commit (squash) con el título de la unidad.", len(t.Units), t.Branch)
+		if ideaReady(t) {
+			fmt.Fprintf(b, " La idea cumple sus pruebas de finalización y queda lista para integrar: %s no se ha tocado.", orDefault(t.BaseRef, "la rama destino"))
+		}
+	} else {
+		fmt.Fprintf(b, "El plan se implementó en %d unidades de desarrollo, un commit por unidad.", len(t.Units))
+	}
 	if t.Integration != nil && t.Integration.Mode == contracts.IntegrateModeBranch {
 		fmt.Fprintf(b, " La rama `%s` queda pendiente de integrar a mano: %s no se ha tocado.", t.Branch, orDefault(t.BaseRef, "la rama base"))
 	}
 	b.WriteString("\n\n")
 	writeWarnings(b, in.Warnings)
 	unitSections(b, t)
+	finalSection(b, t)
 	b.WriteString("## Verificación\n\n")
 	verification(b, t)
 	b.WriteString("\n")
@@ -285,7 +303,12 @@ func unitSections(b *strings.Builder, t contracts.TaskView) {
 			fmt.Fprintf(b, " (%d correcciones)", u.Round)
 		}
 		b.WriteString("\n")
-		if u.Commit != "" {
+		switch {
+		case u.SquashCommit != "":
+			fmt.Fprintf(b, "- Commit en la idea: `%.10s` (punta privada de la unidad: `%.10s`)\n", u.SquashCommit, u.Commit)
+		case u.Publication != nil && u.Publication.Outcome == contracts.OutcomeNoChanges:
+			fmt.Fprintf(b, "- Sin cambios en la idea (punta privada de la unidad: `%.10s`)\n", u.Commit)
+		case u.Commit != "":
 			fmt.Fprintf(b, "- Commit: `%.10s`\n", u.Commit)
 		}
 		fmt.Fprintf(b, "- Modelo: %s · esfuerzo: %s\n", orDefault(orDefault(u.Model, t.Model), "por defecto"), orDefault(u.Effort, "por defecto"))
@@ -360,4 +383,37 @@ func unitStepLabel(t contracts.TaskView, ex contracts.ExecutionView) string {
 // isTool reports whether an execution ran a tool ("tests" before flows).
 func isTool(ex contracts.ExecutionView) bool {
 	return ex.Kind == "tool" || ex.StepID == "tests"
+}
+
+// ideaReady reports whether the idea of a task with a branch per idea passed
+// its finalize_idea gate: it is ready to integrate.
+func ideaReady(t contracts.TaskView) bool {
+	return t.Finalization != nil && t.Finalization.Phase == contracts.FinalizationDone
+}
+
+// finalSection tells what the final stage did to the idea: the repair it
+// published, if any, and the gate that left the idea ready to integrate.
+func finalSection(b *strings.Builder, t contracts.TaskView) {
+	u := t.FinalUnit
+	worked := u != nil && (u.UnitBranch != "" || u.SquashCommit != "" || u.Publication != nil)
+	if !worked && t.Finalization == nil {
+		return
+	}
+	b.WriteString("## Final de la idea\n\n")
+	if worked {
+		switch {
+		case u.SquashCommit != "":
+			fmt.Fprintf(b, "La etapa final reparó la idea: su trabajo se publicó en la rama `%s` como un commit (squash) `%.10s`.\n\n", t.Branch, u.SquashCommit)
+		case u.Publication != nil && u.Publication.Outcome == contracts.OutcomeNoChanges:
+			b.WriteString("La etapa final no cambió el código: no hay commit de reparación.\n\n")
+		case u.UnitBranch != "":
+			fmt.Fprintf(b, "El trabajo de la etapa final queda en la rama `%s`, sin publicar en la idea.\n\n", u.UnitBranch)
+		}
+	}
+	switch f := t.Finalization; {
+	case ideaReady(t):
+		fmt.Fprintf(b, "La idea superó las pruebas de su punto de control de finalización en `%.10s` y queda lista para integrar. Ninguna rama destino se ha tocado.\n\n", f.Tip)
+	case f != nil && f.Reason != "":
+		fmt.Fprintf(b, "La finalización de la idea no se completó: %s\n\n", oneLine(tail(f.Reason, 500)))
+	}
 }

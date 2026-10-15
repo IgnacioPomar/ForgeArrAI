@@ -33,7 +33,7 @@ type PublicationReport struct {
 // ended; for a final report that published, the idea is left at the
 // candidate.
 func (t *task) publicationReport(outcome, reason string, final bool) PublicationReport {
-	u, p := t.unit(), t.publication()
+	u, p := t.pubUnit(), t.publication()
 	c := contracts.MergeReportContent{
 		Version: contracts.MergeReportVersion, Operation: contracts.MergeOpPublishUnit, OperationID: p.OperationID,
 		Outcome: outcome, Reason: reason, Attempts: p.Preparations,
@@ -106,7 +106,7 @@ func (t *task) settledCheck(r workflow.CheckView, cand workflow.Candidate) contr
 // the next report carries the same facts. It is a no-op without a
 // publication that started or a platform to record it.
 func (c *Circuit) reportPublication(ctx context.Context, t *task, outcome, reason string, final bool) error {
-	u, p := t.unit(), t.publication()
+	u, p := t.pubUnit(), t.publication()
 	if c.publications == nil || u == nil || p == nil || p.OperationID == "" {
 		return nil
 	}

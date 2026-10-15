@@ -170,3 +170,32 @@ func (s *Service) RecordUnitPublication(ctx context.Context, p circuit.Published
 		return fmt.Errorf("the branch %s of unit %s is not recorded", p.UnitBranch, p.UnitID)
 	})
 }
+
+// RecordIdeaFinalized records that the branch of an idea is ready to
+// integrate (circuit.Publications): its finalize_idea gate holds at the tip
+// of the branch. The tip moves with compare-and-swap only when it is not the
+// recorded one, which happens for a task without units that worked on the
+// branch of the idea itself; the branch becomes ready. Recording it again is
+// harmless; a branch recorded at another tip is refused.
+func (s *Service) RecordIdeaFinalized(ctx context.Context, f circuit.FinalizedIdea) error {
+	return s.tx(ctx, func(q *db.Queries) error {
+		now := s.now()
+		b, err := q.GetIdeaBranchForUpdate(ctx, f.IdeaBranchID)
+		if err != nil {
+			return fmt.Errorf("the branch of the idea %s: %w", f.IdeaBranchID, err)
+		}
+		if b.TipSha != f.Tip {
+			rows, err := q.AdvanceIdeaBranchTip(ctx, db.AdvanceIdeaBranchTipParams{ID: b.ID, NewTip: f.Tip, ExpectedTip: f.ExpectedTip, UpdatedAt: now})
+			if err != nil {
+				return err
+			}
+			if rows == 0 {
+				return fmt.Errorf("the branch %s of the idea is recorded at %s, not at %s where the idea was finalized", b.Name, b.TipSha, f.ExpectedTip)
+			}
+		}
+		if b.Status == contracts.IdeaBranchReady {
+			return nil
+		}
+		return q.SetIdeaBranchStatus(ctx, db.SetIdeaBranchStatusParams{ID: b.ID, Status: contracts.IdeaBranchReady, UpdatedAt: now})
+	})
+}

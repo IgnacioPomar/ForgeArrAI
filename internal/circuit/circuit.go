@@ -67,6 +67,9 @@ type execution struct {
 	// of the check, or the integration scope on a candidate).
 	checkAttempt int
 	scope        string
+	// gate is the gate whose candidate a check execution runs on in a worktree
+	// apart, when it is not the one of the scope (finalize_idea).
+	gate string
 	// phase is the phase of an integrate execution; empty for the one-shot
 	// integration queued before checked integration.
 	phase     string
@@ -280,6 +283,9 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 	if ex.scope == workflow.ScopePublish {
 		return c.publishChecked(ctx, t, step, ex, output)
 	}
+	if ex.gate == workflow.GateFinalizeIdea {
+		return c.finalizeChecked(ctx, t, step, ex, output)
+	}
 
 	switch ex.kind {
 	case "agent":
@@ -387,6 +393,8 @@ func (c *Circuit) workspace(t *task) *contracts.Workspace {
 			base = t.ideaTip()
 		}
 		ws.Unit = &contracts.WorkspaceUnit{Index: t.view.CurrentUnit + 1, ID: u.ID, Base: base, Branch: u.UnitBranch, Candidate: t.candidate()}
+	} else if t.ideaBranches() && t.stage() == workflow.StageFinal {
+		ws.Unit = t.finalWorkspaceUnit()
 	}
 	return ws
 }
@@ -441,7 +449,7 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 
 // enqueueTool queues a tool step on the latest delivery (on BaseRef for a
 // command-only task), in the worktree of the runner that holds it.
-func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step) error {
+func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step, extra execution) error {
 	tool := t.flow.tools[step.Tool]
 	tool.Command = slices.Clone(tool.Command)
 	commit := ""
@@ -458,7 +466,7 @@ func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step) 
 	if input == "" {
 		input = t.view.BaseRef
 	}
-	return c.enqueue(ctx, t, step.ID, "tool", input, t.view.OwnerRunner, toolSchema, contracts.RunnerAction{Tool: &tool}, execution{})
+	return c.enqueue(ctx, t, step.ID, "tool", input, t.view.OwnerRunner, toolSchema, contracts.RunnerAction{Tool: &tool}, extra)
 }
 
 // enqueueIntegrate queues a phase of the checked integration of the
@@ -501,6 +509,9 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	if u := t.unit(); u != nil {
 		unit = u.ID
 		itemID = fmt.Sprintf("%s-u%d-%s-r%d", t.view.ID, t.view.CurrentUnit+1, step, round)
+	} else {
+		// The repair of the final stage keeps its evidence under its own unit.
+		unit = t.unitKey()
 	}
 	// A step retried in the same round gets an item of its own.
 	if _, used := c.byItem[itemID]; used {
@@ -545,9 +556,9 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	if producer {
 		// Only the result of this run becomes the evidence of the check.
 		ex.scope, ex.checkAttempt = check.Scope, t.flowStep(step).Runs
-		if scope := t.scope(); scope == workflow.ScopeIntegration || scope == workflow.ScopePublish {
+		if scope := t.scope(); scope == workflow.ScopeIntegration || scope == workflow.ScopePublish || extra.gate != "" {
 			// The check runs again on the candidate of the integration,
-			// or of the publication of the unit.
+			// of the publication of the unit or of the finalization of the idea.
 			ex.scope, ex.checkAttempt = scope, t.scopeRuns(step, scope)+1
 		}
 		check.Scope = ex.scope
@@ -610,6 +621,18 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 			pub := *p
 			view.Units[i].Publication = &pub
 		}
+	}
+	if f := t.view.FinalUnit; f != nil {
+		unit := *f
+		if f.Publication != nil {
+			pub := *f.Publication
+			unit.Publication = &pub
+		}
+		view.FinalUnit = &unit
+	}
+	if f := t.view.Finalization; f != nil {
+		fin := *f
+		view.Finalization = &fin
 	}
 	if t.view.Pause != nil {
 		p := *t.view.Pause

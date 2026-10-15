@@ -12,6 +12,9 @@ export type IdeaStatus =
   | 'IMPLEMENTING'
   | 'PAUSED'
   | 'DELIVERED'
+  | 'READY_TO_INTEGRATE'
+  | 'INTEGRATING'
+  | 'INTEGRATED'
   | 'IMPLEMENTATION_FAILED'
 
 export type RunKind = 'plan' | 'review' | 'implementation'

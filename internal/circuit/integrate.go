@@ -117,7 +117,7 @@ func (c *Circuit) checkCandidate(ctx context.Context, t *task, integrate workflo
 		t.flowStep(step.ID).SessionID = newUUID()
 		return c.enqueueAgent(ctx, t, step, nil)
 	}
-	return c.enqueueTool(ctx, t, step)
+	return c.enqueueTool(ctx, t, step, execution{})
 }
 
 // advanceBase queues the advance of the base to the candidate, from the
@@ -286,7 +286,12 @@ func (t *task) ownerStep(ex *execution) string {
 			return s.ID
 		}
 	case workflow.ScopePublish:
-		if s, ok := t.flow.publishStep(); ok {
+		if s, ok := t.closingStep(); ok {
+			return s.ID
+		}
+	}
+	if ex.gate == workflow.GateFinalizeIdea {
+		if s, ok := t.flow.finalizeStep(); ok {
 			return s.ID
 		}
 	}

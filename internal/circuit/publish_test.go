@@ -43,6 +43,8 @@ type fakePublications struct {
 	records            []circuit.PublishedUnit
 	reports            []circuit.PublicationReport
 	failReport         error
+	finalized          []circuit.FinalizedIdea
+	failFinalize       error
 }
 
 func (f *fakePublications) AcquireIdeaBranchLease(_ context.Context, ideaBranchID, owner string) (bool, error) {
@@ -67,6 +69,16 @@ func (f *fakePublications) RecordMergeReport(_ context.Context, r circuit.Public
 	}
 	f.reports = append(f.reports, r)
 	return "MR-" + r.OperationID, nil
+}
+
+// RecordIdeaFinalized keeps what it is given; failFinalize fails the next one.
+func (f *fakePublications) RecordIdeaFinalized(_ context.Context, r circuit.FinalizedIdea) error {
+	if err := f.failFinalize; err != nil {
+		f.failFinalize = nil
+		return err
+	}
+	f.finalized = append(f.finalized, r)
+	return nil
 }
 
 func (f *fakePublications) RecordUnitPublication(_ context.Context, p circuit.PublishedUnit) error {
@@ -133,7 +145,7 @@ func TestUnitsArePublishedReusingTheEvidenceOfTheirTree(t *testing.T) {
 	ctx := context.Background()
 	task, err := c.Create(ctx, publishTask())
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"implement": "RUNNING", "tests": "PENDING", "publish": "PENDING"}, flowStatus(t, task))
+	assert.Equal(t, map[string]string{"implement": "RUNNING", "tests": "PENDING", "publish": "PENDING", "finalize": "PENDING"}, flowStatus(t, task))
 
 	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
 	prepare := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se")).PublishUnit
@@ -451,7 +463,7 @@ func TestRestoredIdeaTaskGetsThePublishStep(t *testing.T) {
 
 	c = circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, c.Restore(ctx, store))
-	assert.Equal(t, []string{"implement", "tests", "publish"}, stepIDs(get(t, c, task.ID)))
+	assert.Equal(t, []string{"implement", "tests", "publish", "finalize"}, stepIDs(get(t, c, task.ID)))
 	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se"))
 }
@@ -474,7 +486,7 @@ func TestOnlyUnitsOfAnIdeaArePublished(t *testing.T) {
 	req.Lifecycle, req.IdeaBranchID, req.Branch = contracts.LifecycleIdeaBranchV1, "IB-1", "forge/the_idea"
 	named, err := c.Create(ctx, req)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"implement", "publish", "publish_2"}, stepIDs(named), "a free id after every step of the unit")
+	assert.Equal(t, []string{"implement", "publish", "publish_2", "finalize"}, stepIDs(named), "a free id after every step of the unit")
 }
 
 func stepIDs(v contracts.TaskView) []string {

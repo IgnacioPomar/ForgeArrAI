@@ -193,12 +193,13 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts
 	t.resetStage(workflow.StageUnit)
 	t.resetStage(workflow.StageFinal)
 	t.view.Flow.Stage = string(workflow.StageUnit)
+	t.view.FinalUnit, t.view.Finalization = nil, nil
 	if u := t.unit(); u != nil {
 		u.BaseCommit, u.SessionID = base, newUUID()
 		t.view.SessionID = u.SessionID
 		t.view.ResetTo = base
 	} else {
-		t.view.Flow.Stage = string(workflow.StageFinal)
+		t.enterFinal()
 	}
 	err := c.advance(ctx, t)
 	if serr := c.save(ctx, t); err == nil {

@@ -82,7 +82,7 @@ const pendingFindings = computed(() => idea.value?.reviews.flatMap((r) => r.find
 const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING', 'PUBLISHING'].includes(task.value.status))
 // The plan loop is closed once the plan is approved, also while and after it
 // is implemented.
-const approved = computed(() => ['APPROVED', 'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'IMPLEMENTATION_FAILED'].includes(idea.value?.status ?? ''))
+const approved = computed(() => ['APPROVED', 'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'READY_TO_INTEGRATE', 'INTEGRATING', 'INTEGRATED', 'IMPLEMENTATION_FAILED'].includes(idea.value?.status ?? ''))
 const implFailed = computed(() => idea.value?.status === 'IMPLEMENTATION_FAILED')
 // An approved plan runs once; a failed implementation may be launched again.
 const executable = computed(() => implFailed.value || (idea.value?.status === 'APPROVED' && !taskRunning.value && (!task.value || task.value.status.startsWith('BLOCKED'))))
