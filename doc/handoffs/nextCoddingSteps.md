@@ -127,3 +127,7 @@ Priorizar pruebas del comportamiento que hace fiable cada entrega: recorrido API
 El siguiente tema de diseño es la entrega 1: **Circuito servidor → runner → resultado**. Sus contratos, creación del trabajo, consulta del resultado y comportamiento ante fallos deben concretarse antes de implementarla.
 
 El diseño discutido se recoge en [Handoff: circuito servidor, runner, agente y herramientas](handoff_circuito_runner_agente.md), incluyendo continuidad de sesión, correcciones y terminal dividida. Ese documento está pendiente de revisión y amplía el recorrido inicial con capacidades de las entregas posteriores.
+
+## Actualización 2026-10-15: integración explícita
+
+La integración automática de la entrega (rebase + fast-forward al terminar la tarea) queda sustituida, para las tareas nuevas, por ramas por idea y por unidad, una integración `merge --no-ff` que decide una persona y la limpieza de la copia local al archivar. Diseño, piezas y verificación: [ramas_idea_integracion_explicita.md](ramas_idea_integracion_explicita.md). Las tareas restauradas sin `lifecycle` conservan el ciclo heredado.

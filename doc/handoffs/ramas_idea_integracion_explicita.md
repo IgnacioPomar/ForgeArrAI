@@ -1,0 +1,64 @@
+# Ramas por idea y por unidad, integración explícita y copia local limpia
+
+Estado: implementado (17 unidades). Sustituye la integración automática (rebase + fast-forward al entregar) por un ciclo en el que **nada llega al destino sin que una persona lo decida**. El README resume el modelo y la API ([sección](../../README.md#ramas-por-idea-integración-explícita-y-copia-local-limpia)); este documento recoge el diseño, dónde vive cada pieza y cómo se verifica.
+
+## Modelo
+
+1. **Rama de la idea** `forge/<slug>`: se crea al ejecutar el plan desde el SHA exacto del destino.
+2. **Una rama por unidad** `agent_yyyymmddThhmmss`, con su worktree, desde el último tip publicado de la idea. Al aprobarse se publica en la idea como **un commit** (squash) titulado con la unidad; después rama y worktree desaparecen y el tip privado queda en `refs/forge/ideas/<idea>/units/<op>` hasta archivar.
+3. **Integración** en dos pasos: preparar (rama candidata `forge/integrations/<op>`, merge `--no-ff` comprobado, con los conflictos resueltos si los hubo) e integrar (publica exactamente esa candidata). Al integrarse la idea se archiva sola.
+4. **Copia local limpia**: al archivar desaparecen worktrees, ramas y referencias que ya no hacen falta. Una idea archivada sin integrar conserva solo su rama.
+5. **Pruebas por punto de control** (`gates`, schema 4): qué tipos de prueba se pasan al publicar una unidad, al finalizar la idea y al integrar; se omiten si el árbol ya fue comprobado y se pueden apagar por urgencia solo en `publish_unit`.
+
+## Dónde vive cada pieza
+
+| Pieza | Código |
+|---|---|
+| Ciclo de vida por tarea (`legacy_integrate` / `idea_branch_v1`), contratos | `pkg/contracts/tasks.go`, `idea_branches.go`, `runner.go`, `ideas.go` |
+| Tablas `idea_branches`, `unit_branches`, `integration_operations`, `merge_reports`, limpieza y urgencia | migración `00014_idea_branches.sql`, consultas sqlc en `internal/store` |
+| Nombres de rama y referencias ocultas (`IdeaBranchName`, `AgentBranchName`, `IntegrationRef`, `HiddenPrefix`) | `internal/gitname` |
+| Schema 4 de flujos (`publish_unit`, `finalize_idea`, sin `integrate`), `gates`, ámbito `publish`, reutilización por árbol | `internal/workflow` (`gates.go`, `evidence.go`, `validate.go`), `internal/flows`, seed `00015` |
+| Creación atómica de ramas, worktree por unidad, `guardRefs` | `internal/runner/workspace.go`, `unit_worktree.go` |
+| Publicar unidad por squash | `internal/runner/publish_unit.go`, `internal/circuit/publish.go` |
+| Final de idea | `internal/circuit/finalize.go` |
+| Preparar, publicar y cancelar la integración; reconciliación | `internal/runner/integration.go`, `internal/circuit/ideaintegration.go`, `internal/planning/integration.go` |
+| Resolutor de conflictos | `internal/runner/resolve.go`, `internal/circuit/resolve.go` |
+| Informes de mergeado | `internal/circuit/mergereport.go`, `internal/planning/merge_report.go` |
+| Limpieza | `internal/runner/cleanup.go`, `internal/planning/cleanup.go` |
+| `continue` / `restart` con generaciones | `internal/circuit/redesign.go`, `internal/planning/redesign.go` |
+| API HTTP | `internal/server/planning.go` |
+| Web | `IntegrationPanel.vue`, `MergeReports.vue`, `flows/` (editor de gates), conmutador de urgencia, estado de limpieza, distintivo heredado |
+
+## Invariantes que conviene no romper
+
+- Git y SQL no son atómicos: cada operación guarda checkpoints, avanza las referencias con compare-and-swap y se reconcilia tras una caída (`ReconcileIntegrations`, reconciliación de la limpieza). Una publicación repetida o una caída después de `ref_advanced` no publican dos veces.
+- Una unidad pasa a `done` solo después de publicar y persistir; la publicación se serializa con un lease por `idea_branch_id`.
+- Se reutiliza evidencia solo con hash de árbol **y** de configuración (`config_hash`) idénticos; el entorno forma parte del hash.
+- La urgencia nunca presenta un check como verde (`skipped`, `urgent_skip`) y no afecta a las pruebas de la unidad, de `finalize_idea` ni de la integración.
+- La limpieza valida la pertenencia contra las tablas y nunca toca el destino ni lo ajeno; un destino abierto con cambios locales bloquea la publicación.
+- Un flujo v4 no puede volver a la integración automática (`integrate_removed`).
+
+## Verificación
+
+- **Unitarios con git real** (`isolateGit`, `newRunnerRepo`, `mustGit`): grafos, padres y árboles; colisión de nombres `_2`; destinos `main`, `master` y `production`; `no_changes`; conflictos de texto, borrado/modificación, renombrado y binarios; destino movido, abierto limpio o sucio; publicación repetida; caída tras `ref_advanced`; cancelación; `guardRefs`; limpieza y sus salvaguardas.
+- **Extremo a extremo** (`internal/runner/units_e2e_test.go`, `idea_e2e_test.go`; circuito real, runner real y repositorios git reales, con `testdata/fake-claude.sh`, `fake-resolver.sh` y el despachador `fake-claude-idea.sh`):
+
+  | Test | Qué recorre |
+  |---|---|
+  | `TestUnitsOfAnIdeaEndToEnd` | Dos unidades: ramas `agent_…`, squashes titulados, tips privados, sin repetir pruebas (`tree_identical`), sin tocar el destino. |
+  | `TestIdeaFromUnitsToACleanLocalCopyEndToEnd` | Unidades → final → candidata de dos padres con evidencia reutilizada → integración → limpieza: sin ramas salvo `main`, sin worktrees, sin referencias `refs/forge`, historial intacto. |
+  | `TestIntegrationOnATargetThatMovedRunsTheTestsAgain` | Destino movido: el árbol del merge es nuevo y la integración ejecuta las pruebas. |
+  | `TestPublishingACandidateWhoseTargetMovedLeavesItAlone` | Candidata `stale`, el destino no se toca, nueva operación y limpieza de ambas candidatas. |
+  | `TestPublishingIntoADirtyTargetIsHeld` | Destino con cambios locales: publicación retenida, cambios intactos, se integra al limpiarlos. |
+  | `TestCancellingTheIntegrationKeepsTheIdea` | Cancelar borra candidata y worktree y conserva la rama de la idea. |
+  | `TestAnIdeaNotIntegratedKeepsOnlyItsBranch` | Archivada sin integrar: solo queda `forge/<idea>`; repetir no hace nada. |
+  | `TestUrgentSkipOnlyAffectsThePublicationOfTheUnits` | Urgencia: `skipped`/`urgent_skip` en los squashes, la tarea no queda en verde, el ciclo de la unidad sí prueba. |
+  | `TestIntegrationWithAConflictIsResolvedEndToEnd` | Conflicto real: el resolutor edita sin hacer commit, el runner hace el merge, el gate lo revisa y el destino avanza a esa candidata. |
+  | `TestLegacyUnitsEndToEnd` | Variante heredada con el ciclo anterior. |
+
+- **Comandos**: `go build ./... && go vet ./... && go test ./...`, y en `web/`: `npm run typecheck && npm run build`. Los tests de `internal/store`, `internal/planning` y los de planificación de `internal/runner` necesitan `DATABASE_URL`.
+- **Manual**: evaluación del modelo del resolutor sobre conflictos reales (los tests usan un agente simulado).
+
+## Fuera de alcance
+
+Push, PR y despliegue; estrategias de integración distintas de `merge --no-ff`; unidades en paralelo; reset de flujos; `git gc` explícito; omitir por urgencia las pruebas de `finalize_idea` o de la integración.

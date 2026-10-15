@@ -38,21 +38,104 @@ Todo el trabajo cuelga de un cuaderno (`space` en el código). Los cuadernos for
 - **Tipo** (`personal`, `company`, `product`, `service`, `library`…): es estructural y cerrado. `space.SuggestedParents` define qué padres encajan con cada tipo. Un anidamiento distinto se acepta y la respuesta lo avisa en `warnings`.
 - **Etiquetas**: son libres, transversales e independientes del tipo. No se heredan.
 - **Repositorios con rol** (`source`, `docs`, `specs`, `infra`, `design`, `other`): cada rol tiene como mucho un repositorio principal, y el primero que se añade lo es. No se heredan; la UI ofrece "copiar repositorios del padre". Las URL con credenciales se rechazan.
-- **Ejecución**: un plan se implementa sobre el repositorio `source` principal del propio cuaderno, en su `default_branch`. El runner no lo clona: trabaja sobre el repositorio en el que se ejecuta, cuyo `origin` debe ser esa URL (si no lo es, o si el runner no está dentro de un repositorio, la ejecución falla de inmediato con `repo_mismatch`, sin reintento). Antes hace `git fetch --prune origin` y crea la rama de la tarea, `forge/<slug>`, en un worktree de su repositorio principal, ubicado en `<workdir>/tasks/<tarea>/worktree`. Al entregar, la tarea pasa por `INTEGRATING` y el runner integra el resultado **solo en local** (nunca hace push): si hay un único commit, lo rebasa sobre la rama base local y la avanza en fast-forward (sin tocar nunca un árbol con cambios), y elimina la rama y el worktree; si hay varios commits, o si algo lo impide (conflicto, árbol sucio, base que no es una rama), deja la rama `forge/<slug>` con el motivo. Después la idea se entrega y se archiva. Los repositorios `docs` y `specs` llegan al agente como contexto. Si no hay `source` ni `repo_path`, el runner trabaja sobre el repositorio donde se ejecuta. El `repo_path` de una idea, si lo tiene, sustituye al repositorio del cuaderno.
-- **Rama de la tarea**: `forge/<slug>`, donde el slug sale del `proposed_branch` que propone el planificador en su ronda (aprobada) o, si no hay, del título de la idea. Se normaliza a ASCII en minúsculas (se quitan acentos, emojis y otros caracteres no ASCII) con las palabras unidas por `_`; si supera 40 caracteres se recorta por la última palabra completa y se añade `_yyyymmdd` (fecha de ejecución). Si ya existe una tarea con esa rama (por ejemplo, al reejecutar tras `IMPLEMENTATION_FAILED`) se añade `_2`, `_3`… Si ni la propuesta ni el título dan un slug, la rama es `forge/<tarea>` (`forge/T-…`). No confundir con la rama de la idea (`branch`), que es la rama base de la que se parte. El planificador también propone un título, que la UI permite adoptar.
-- **Unidades de desarrollo**: el planificador divide el plan en `units` ordenadas, sin máximo, cada una con su complejidad (`low|medium|high`) y su motivo, su modelo (uno de los permitidos) y su esfuerzo (`low|medium|high|xhigh|max`), y propone como `split_suggestions` las partes sin relación con el resto (la pestaña del plan permite crearlas como ideas en borrador; nunca se crean solas). Al ejecutar, la tarea recorre las unidades en serie en la misma rama y el mismo worktree: cada una se implementa en una sesión nueva con su modelo y esfuerzo (el modelo de la ejecución es el valor por defecto), se prueba y se corrige hasta `max_corrections` veces **por unidad**; la siguiente parte del commit verde de la anterior y va al runner dueño del worktree, por eso el primer paso exige un runner que tenga **todos** los modelos de la tarea. El runner deja exactamente un commit por unidad (aplasta los commits de la unidad con `git reset --soft` sobre su base; un merge invalida la entrega). Con varias unidades la integración deja la rama con sus N commits para integrarla a mano; con una sola, fast-forward como siempre. El esfuerzo se pasa a Claude Code con `--effort <nivel>` si `claude --help` lo lista y, si no, con `--settings '{"effortLevel":"<nivel>"}'`. Un plan sin unidades se ejecuta como antes, en una sola intervención.
+- **Ejecución**: un plan se implementa sobre el repositorio `source` principal del propio cuaderno, a partir de su `default_branch` (la rama destino: `main`, `master`, `production`…). El runner no lo clona: trabaja sobre el repositorio en el que se ejecuta, cuyo `origin` debe ser esa URL (si no lo es, o si el runner no está dentro de un repositorio, la ejecución falla de inmediato con `repo_mismatch`, sin reintento). Antes hace `git fetch --prune origin`. Las tareas nuevas con código usan el ciclo `idea_branch_v1` (ver [Ramas por idea e integración explícita](#ramas-por-idea-integración-explícita-y-copia-local-limpia)): una rama por idea, una por unidad y una integración que decide una persona; **nada llega al destino mientras se desarrolla**. Las tareas restauradas sin ese campo conservan el ciclo `legacy_integrate` (integración automática con rebase y fast-forward, descrita en [Circuito](#circuito-implementación--tests--corrección)). Los repositorios `docs` y `specs` llegan al agente como contexto. Si no hay `source` ni `repo_path`, el runner trabaja sobre el repositorio donde se ejecuta. El `repo_path` de una idea, si lo tiene, sustituye al repositorio del cuaderno.
+- **Rama de la idea** (en el ciclo heredado, de la tarea): `forge/<slug>`, donde el slug sale del `proposed_branch` que propone el planificador en su ronda (aprobada) o, si no hay, del título de la idea. Se normaliza a ASCII en minúsculas (se quitan acentos, emojis y otros caracteres no ASCII) con las palabras unidas por `_`; si supera 40 caracteres se recorta por la última palabra completa y se añade `_yyyymmdd` (fecha de ejecución). Si ya existe una tarea con esa rama (por ejemplo, al reejecutar tras `IMPLEMENTATION_FAILED`) se añade `_2`, `_3`… Si ni la propuesta ni el título dan un slug, la rama es `forge/<tarea>` (`forge/T-…`). No confundir con la rama de la idea (`branch`), que es la rama base de la que se parte. El planificador también propone un título, que la UI permite adoptar.
+- **Unidades de desarrollo**: el planificador divide el plan en `units` ordenadas, sin máximo, cada una con su complejidad (`low|medium|high`) y su motivo, su modelo (uno de los permitidos) y su esfuerzo (`low|medium|high|xhigh|max`), y propone como `split_suggestions` las partes sin relación con el resto (la pestaña del plan permite crearlas como ideas en borrador; nunca se crean solas). Al ejecutar, la tarea recorre las unidades en serie. Cada una se implementa en una sesión nueva con su modelo y esfuerzo (el modelo de la ejecución es el valor por defecto), se prueba y se corrige hasta `max_corrections` veces **por unidad**; la siguiente parte del tip publicado de la idea y va al runner dueño del repositorio, por eso el primer paso exige un runner que tenga **todos** los modelos de la tarea. En el ciclo `idea_branch_v1` cada unidad trabaja en su rama `agent_yyyymmddThhmmss` y se publica en `forge/<slug>` como **un commit** titulado con la unidad (ver más abajo); en el heredado, las unidades comparten la rama y el worktree de la tarea y el runner aplasta sus commits con `git reset --soft`, de modo que la rama termina con N commits para integrarla a mano (con una sola unidad, fast-forward como siempre). El esfuerzo se pasa a Claude Code con `--effort <nivel>` si `claude --help` lo lista y, si no, con `--settings '{"effortLevel":"<nivel>"}'`. Un plan sin unidades se ejecuta como antes, en una sola intervención.
 - **Ciclos**: mover un cuaderno bajo sí mismo o bajo un descendiente se rechaza. Los movimientos se serializan en una transacción. Las consultas recursivas llevan `CYCLE`, así que un ciclo en los datos no las cuelga: se registra como error de integridad.
 
 API: `GET/POST /api/v1/spaces` (filtros `parent_id`, `type`, `status`, `tag`, `tree`, `include_descendants`), `GET/PATCH/DELETE /api/v1/spaces/{id}`, `POST …/move`, `…/archive` (`{"cascade":true}`), `…/unarchive`, `GET/POST …/repositories`, `PATCH/DELETE …/repositories/{repoId}`, `PUT/DELETE …/tags/{tagId}`, `GET/POST /api/v1/tags`, `PATCH/DELETE /api/v1/tags/{id}` y `GET /api/v1/meta/space-types`. `GET /api/v1/ideas?space_id=…&include_descendants=true` filtra las ideas por cuaderno. La migración crea el cuaderno raíz "Personal" y mueve las ideas que ya existían a Personal › Inbox.
 
 ## Implementación de un plan aprobado: estado, archivado, informes y ejecuciones
 
-- **Estados**: `POST /api/v1/ideas/{id}/execute` pasa la idea de `APPROVED` (o de `IMPLEMENTATION_FAILED`, para reintentar) a `IMPLEMENTING`. Cuando la tarea entrega (sin tests o con tests en verde) pasa a `DELIVERED` y se archiva (`archived_at`). Mientras su tarea espera a una persona (`WAITING_HUMAN`) la idea queda en `PAUSED`, con el motivo, y vuelve a `IMPLEMENTING` al responder. Si se bloquea, se cancela o el runner deja de enviar latidos más de `--heartbeat-grace` tras caducar su lease, pasa a `IMPLEMENTATION_FAILED` y no se archiva. Cancelar el run de una idea en pausa detiene la tarea. Las transiciones están centralizadas en `planning.transitionImplementation`.
+- **Estados**: `POST /api/v1/ideas/{id}/execute` pasa la idea de `APPROVED` (o de `IMPLEMENTATION_FAILED`, para reintentar) a `IMPLEMENTING`. En el ciclo heredado, cuando la tarea entrega (sin tests o con tests en verde) pasa a `DELIVERED` y se archiva (`archived_at`). Con una rama por idea la idea pasa a `READY_TO_INTEGRATE` (terminada y comprobada en `forge/<slug>`, sin tocar el destino), a `INTEGRATING` mientras corre una operación de integración y a `INTEGRATED` cuando el destino contiene el merge; solo entonces, o al archivarla a mano, se archiva. Mientras su tarea espera a una persona (`WAITING_HUMAN`) la idea queda en `PAUSED`, con el motivo, y vuelve a `IMPLEMENTING` al responder. Si se bloquea, se cancela o el runner deja de enviar latidos más de `--heartbeat-grace` tras caducar su lease, pasa a `IMPLEMENTATION_FAILED` y no se archiva. Cancelar el run de una idea en pausa detiene la tarea. Las transiciones están centralizadas en `planning.transitionImplementation`.
 - **Archivado**: `GET /api/v1/ideas` excluye las archivadas salvo con `include_archived=true`; `status=A,B` filtra por estado. `POST /api/v1/ideas/{id}/archive` y `…/unarchive` no cambian el estado. En la web, «Mostrar archivadas» se guarda en `?archived=1`.
 - **Ejecuciones**: cada implementación es un run `kind=implementation` que sigue a su tarea (`task_id`). La transcripción del agente se publica por `/runner/v1/events` (con credenciales enmascaradas). `GET /api/v1/runs?type=…&idea_id=…`, `GET /api/v1/runs/{id}` (con `implementation`: rama, commit, error e informe) y `GET /api/v1/runs/{id}/transcript?cursor=…`.
 - **Informes**: uno por run, también si falla. El implementador escribe `report_md` en su handoff; si no lo hace, la plataforma lo genera a partir del handoff y de la transcripción. `GET /api/v1/ideas/{id}/reports` (el más reciente primero) y `GET /api/v1/reports/{id}`.
 
+## Ramas por idea, integración explícita y copia local limpia
+
+Las tareas nuevas con código usan el ciclo `idea_branch_v1` (`CreateTaskRequest.lifecycle`; las tareas restauradas sin el campo son `legacy_integrate` y la UI las marca como «Integración heredada»). Todo es **local**: nunca hay push, PR ni despliegue.
+
+```text
+main (destino) ──────────────────────────────────────────────────────► merge --no-ff
+   │ SHA exacto                                                        ▲   (publicar)
+   └─ forge/<idea> ◄─ squash U1 ◄─ squash U2 ◄─ …  (finalize_idea)     │
+          ▲ publica cada unidad como UN commit                         │
+          └─ agent_yyyymmddThhmmss (rama y worktree de la unidad; desaparecen al publicar)
+                                                    forge/integrations/<op>  (candidata, comprobada)
+```
+
+- **Rama de la idea** `forge/<slug>`: se crea al ejecutar el plan desde el SHA exacto del destino (el `default_branch` del cuaderno o la `branch` de la idea). Se persiste en `idea_branches` (generación, destino, SHA base, tip y estado `active|ready|integrated|superseded|abandoned|cleaned`). Si el nombre ya existe en el repositorio, el runner crea la rama de forma atómica con `_2`, `_3`… Cambiar el título de la idea no la renombra.
+- **Rama de unidad** `agent_yyyymmddThhmmss` (UTC): nace del tip **publicado** de la idea, con worktree propio en `<workdir>/tasks/<tarea>/units/<n>/worktree`. Implementador, adversario y corrector comparten rama. Tras cada intervención, `guardRefs` comprueba que no se movieron la rama de la idea, el destino ni los remotos; si pasó, la entrega es inválida y la referencia se restaura con compare-and-swap.
+- **Publicar la unidad (squash)**: `git merge --squash` de la rama de la unidad en un worktree aislado sobre el tip esperado de la idea. El commit tiene un solo padre, el título de la unidad y los trailers `Forge-Idea`, `Forge-Unit`, `Forge-Operation`, `Forge-Source-Branch` y `Forge-Source-Tip`. La idea avanza por compare-and-swap, serializado por un lease por rama de idea. Sin cambios se registra `no_changes` (no hay commit vacío). Después desaparecen la rama `agent_…` y su worktree; el tip privado queda en `refs/forge/ideas/<idea>/units/<op>` hasta archivar. Si falla, se pausa o se cancela, se conserva todo.
+- **Final de la idea**: `finalize_idea` aplica su punto de control sobre el tip de la idea, en un worktree aparte. Una reparación se publica también por squash. Con la evidencia vigente la idea pasa a `READY_TO_INTEGRATE`; no se archiva.
+- **Integración idea → destino** (`merge --no-ff`, siempre un merge de dos padres: el destino primero, la idea después, aunque fuera posible un fast-forward). Es una operación (`integration_operations`) en dos pasos que decide una persona:
+  1. **Preparar**: crea la rama candidata `forge/integrations/<op>` en un worktree dedicado y la comprueba con el punto de control `integration`. Si la idea ya está en el destino, o el árbol resultante es el del destino, termina en `no_changes`. Ante un **conflicto** lanza al resolutor; un error operativo se registra como diagnóstico sin invocar al LLM.
+  2. **Integrar**: publica **exactamente** esa candidata. Recibe `candidate_sha`, `expected_revision` y la cabecera `Idempotency-Key`, y avanza el destino por compare-and-swap. Si el destino o la idea se movieron, la candidata queda `stale` y hay que prepararla de nuevo; si el destino está abierto en un árbol con cambios locales, la publicación se retiene (la candidata sigue lista) y esos cambios no se tocan.
+  3. **Cancelar**: borra la candidata y su worktree y conserva la rama de la idea.
+
+  Al terminar en `INTEGRATED` (o `no_changes`) la idea se archiva sola y se encola la limpieza. Un intento fallido no cambia `READY_TO_INTEGRATE`. Los puntos de control de la operación (`candidate_created → checked → ref_advanced → completed`) permiten reconciliarla tras una caída sin publicar dos veces.
+- **Resolutor de conflictos**: rol `conflict-resolver` con el prompt `conflict-resolver@1` (Sonnet por defecto, fijados en cada tarea desde el registro de roles). Trabaja en el worktree de la candidata, a mitad del merge: edita archivos e índice, **sin commit ni mover referencias**. El runner verifica que no quedan entradas sin resolver, los padres del commit y el diff completo (todo cambio fuera de los archivos en conflicto necesita justificación) y hace el commit él mismo. Después pasan las pruebas del punto de control y una revisión adversaria, que nunca se omite sobre una resolución. Hay presupuesto de intentos y de tiempo; los binarios, la ambigüedad y el límite agotado pausan para una persona (`POST …/respond`).
+
+### Pruebas por punto de control (`gates`, schema 4)
+
+Un flujo v4 declara qué tipos de prueba se pasan al publicar una unidad, al finalizar la idea y al integrar. El schema 4 **rechaza** el paso `integrate` (`integrate_removed`) y añade los pasos de cierre `publish_unit` (etapa `unit`) y `finalize_idea` (etapa `final`); un `DuplicateFlowVersion` que aún contenga `integrate` no puede publicarse.
+
+```json
+"gates": {
+  "publish_unit":  {"check_types": ["unit"], "skip_if_tree_tested": true, "allow_urgent_skip": true},
+  "finalize_idea": {"check_types": ["unit", "system", "mutation", "review"], "skip_if_tree_tested": true},
+  "integration":   {"check_types": ["unit", "system", "mutation", "review"], "skip_if_tree_tested": true}
+}
+```
+
+| Punto de control | Por defecto (si el flujo omite `gates`) |
+|---|---|
+| `publish_unit` | Solo los checks `unit`; nada de mutación, sistema ni integración. |
+| `finalize_idea` | Los checks `final` obligatorios según el perfil. |
+| `integration` | Todos los checks obligatorios según el perfil. |
+
+- `check_types` filtra por `type` los checks declarados en `checks`; un tipo sin productor en el flujo es un error de validación.
+- **`skip_if_tree_tested`**: si el árbol del candidato (`git rev-parse <c>^{tree}`) es el de un commit con evidencia vigente del check y el `config_hash` coincide, la evidencia se reutiliza con el motivo `tree_identical` y la herramienta no se vuelve a ejecutar. En el squash de una unidad es el caso normal (mismo contenido que el tip probado). En la integración solo ocurre si el destino no se movió desde la base de la idea; si se movió, el árbol del merge es otro y las pruebas se ejecutan.
+- Los checks `review` no se repiten en el squash; en la integración se repiten si hubo resolución de conflictos o el árbol cambió.
+- **Urgencia** (`urgent_skip_publish_checks`, al ejecutar la idea con `POST /api/v1/ideas/{id}/execute` o después con `PATCH /api/v1/tasks/{id}`): omite solo las pruebas de `publish_unit`, y solo si el flujo lo permite (`allow_urgent_skip`). Queda registrado con quién y cuándo, la evidencia es `skipped` con el motivo `urgent_skip` (nunca verde: sin evidencia verde sobre el squash la tarea termina `DELIVERED`, no `TESTS_GREEN`) y el informe lo muestra como «pruebas omitidas por urgencia». No afecta a las pruebas del ciclo de la unidad, a `finalize_idea` ni a la integración.
+
+### Informes de mergeado
+
+Cada operación (publicar una unidad, reparar, integrar y limpiar) deja un informe, también si falla, se cancela, queda obsoleta o no cambia nada. Es provisional mientras dura y final e inmutable al terminar. Su contenido sale solo del estado de la plataforma: si se modificó el destino, que la operación es local (sin push ni despliegue), los SHAs (también los tips privados) y, por cada check, si se ejecutó, se reutilizó por `tree_identical` o se omitió por urgencia, con el árbol y la configuración. La narrativa del agente aparece marcada como tal. Formatos JSON y Markdown, enlazados al informe de implementación.
+
+### Limpieza de la copia local
+
+Archivar una idea (a mano, al integrarse o al entregarse una tarea heredada) deja su limpieza `pending` en la misma transacción y encola `cleanup_idea` en el runner del repositorio, cuando ninguna de sus tareas tiene pasos en curso. Es idempotente y su estado (`pending|done|failed`) se ve en la UI y en `IdeaView.cleanup`; archivar de nuevo repite una fallida.
+
+- **Elimina**: los worktrees de la idea (unidades, candidatas, comprobaciones, el de una tarea heredada y el checkout de planificación), las ramas `agent_…` y `forge/integrations/<op>`, las referencias `refs/forge/ideas/<idea>/…` y `refs/forge/abandoned/<tarea>/…`, y la rama `forge/<slug>` si ya está contenida en el destino.
+- **Idea archivada sin integrar**: conserva **solo** su rama `forge/<slug>` (y las generaciones `superseded` no integradas).
+- **Salvaguardas**: nunca toca el destino ni lo que no pertenezca a la idea (la pertenencia se valida contra las tablas); si un worktree está sucio, sus archivos se registran en el informe antes de forzar el borrado; desarchivar no recrea nada. El historial queda en `git log` y en los informes.
+
+### API
+
+Con el bearer `--api-token`:
+
+| Método y ruta | Para qué |
+|---|---|
+| `POST /api/v1/ideas/{id}/execute` | Ejecuta el plan; admite `urgent_skip_publish_checks`. |
+| `PATCH /api/v1/tasks/{id}` | Activa o desactiva la urgencia (`urgent_skip_publish_checks`, `reason`). |
+| `POST /api/v1/ideas/{id}/integration/prepare` | Prepara la candidata (acepta `Idempotency-Key`). |
+| `GET /api/v1/ideas/{id}/integrations/{integration_id}` | Estado de la operación. |
+| `POST …/integrations/{integration_id}/publish` | Integra la candidata (`candidate_sha`, `expected_revision`, `Idempotency-Key`). |
+| `POST …/integrations/{integration_id}/cancel` | Cancela y borra la candidata. |
+| `POST …/integrations/{integration_id}/respond` | Respuesta de una persona al resolutor. |
+| `GET /api/v1/ideas/{id}/merge-reports` | Informes de la idea. |
+| `GET /api/v1/merge-reports/{id}` | Un informe; `?format=md` lo descarga en Markdown. |
+
+En la web, el panel de integración (preparar, integrar, cancelar, responder al resolutor), los informes de mergeado, el conmutador de urgencia, el editor de `gates` en los flujos v4 y el estado de la limpieza están en el detalle de la idea y de la tarea.
+
+Los tests de extremo a extremo con repositorios git reales (`internal/runner/idea_e2e_test.go`) recorren una idea desde sus unidades hasta la copia local limpia, con fallos inyectados: destino movido, destino con cambios locales, candidata obsoleta, cancelación, conflicto con el resolutor y urgencia. Diseño y decisiones: [doc/handoffs/ramas_idea_integracion_explicita.md](doc/handoffs/ramas_idea_integracion_explicita.md).
+
+
 ## Circuito implementación → tests → corrección
+
+El diagrama describe el ciclo **heredado** (`legacy_integrate`), con integración automática. En el ciclo `idea_branch_v1` el paso `[integrate]` no existe: la tarea termina con `finalize_idea` y la integración es una operación aparte.
 
 ```text
 POST /api/v1/tasks
@@ -106,6 +189,8 @@ Aceptar un rediseño (`continue` o `restart`) cierra el run de implementación (
 
 - `continue`: la misma tarea conserva las unidades completadas y sus commits, y sustituye las restantes (las del plan cuyo id no es de una unidad hecha) desde la unidad afectada, en sesión nueva, sobre el último commit verde. El runner devuelve el worktree a ese commit (`reset_to`; lo abandonado queda en `refs/forge/abandoned/<tarea>/`). `replans` anota cada cambio, con avisos si el plan modifica o quita unidades hechas. Se abre un run nuevo. Requiere unidades: sin ellas, solo `restart`.
 - `restart`: se crea una tarea nueva sobre la rama base y la anterior queda `SUPERSEDED` (`superseded_by`).
+
+Con una rama por idea: `continue` conserva los squashes ya publicados en `forge/<slug>` (con aviso si la configuración de sus checks cambió) y descarta las ramas de unidad sin publicar; `restart` abre una **nueva generación** de la rama de idea (la anterior pasa a `superseded` y solo se conserva si no está integrada, al archivar).
 
 ### Demo
 

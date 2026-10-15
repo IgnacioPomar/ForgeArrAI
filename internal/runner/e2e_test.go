@@ -56,9 +56,11 @@ func TestSum(t *testing.T) {
 }
 
 type env struct {
-	url  string
-	repo string
-	hub  *runner.Hub
+	url   string
+	repo  string
+	hub   *runner.Hub
+	tasks *circuit.Circuit // the same circuit the HTTP API serves, for what only the planning drives
+	queue *work.Queue
 }
 
 func start(t *testing.T) env {
@@ -120,7 +122,7 @@ func startWith(t *testing.T, opts startOpts) env {
 		cancel()
 		<-done
 	})
-	return env{url: ts.URL, repo: demoRepo(t), hub: w.Hub()}
+	return env{url: ts.URL, repo: demoRepo(t), hub: w.Hub(), tasks: tasks, queue: queue}
 }
 
 func createTask(t *testing.T, e env, req contracts.CreateTaskRequest) contracts.TaskView {
