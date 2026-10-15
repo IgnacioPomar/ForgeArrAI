@@ -207,6 +207,8 @@ export interface IdeaView extends IdeaSummary {
   notes: Note[]
   runs: RunSummary[]
   reviews: Review[]
+  // How the cleanup of the local copy stands, once the idea was archived.
+  cleanup?: CleanupState
 }
 
 export interface PromptView {
@@ -312,6 +314,17 @@ export interface TaskView {
   last_commit?: string
   integration?: IntegrateOutput
   integration_state?: TaskIntegration
+  // legacy_integrate when absent (tasks that predate the branch per idea).
+  lifecycle?: Lifecycle
+  idea_branch_id?: string
+  idea_base_sha?: string
+  idea_tip_sha?: string
+  // Latest integration of the idea into its target branch (idea_branch_v1).
+  idea_integration?: TaskIdeaIntegration
+  // Urgent skip of the publish_unit checks, with who switched it and when.
+  urgent_skip_publish_checks?: boolean
+  urgent_skip_by?: string
+  urgent_skip_at?: string
   // Evidence of the quality checks per commit, their history and the events that invalidated them.
   checks_version?: string
   policy?: string
@@ -439,6 +452,7 @@ export interface TaskUnit {
   // its single commit on the branch of the idea once it is.
   unit_branch?: string
   squash_commit?: string
+  merge_report_id?: string
 }
 
 // One step (work item) of a task with its latest attempt.
@@ -742,4 +756,182 @@ export interface RenderPromptResponse {
   text: string
   sha256: string
   missing: string[]
+}
+
+export type Lifecycle = 'legacy_integrate' | 'idea_branch_v1'
+
+// Mirrors pkg/contracts/runner.go IntegrationConflict.
+export interface IntegrationConflict {
+  path: string
+  kind: string
+  code: string
+}
+
+export interface ConflictResolution {
+  path: string
+  decision?: string
+  justification: string
+}
+
+export interface ResolutionAttempt {
+  n: number
+  work_item_id: string
+  model?: string
+  prompt_ref?: string
+  started_at: string
+  ended_at?: string
+  outcome?: string
+  reason?: string
+  candidate?: string
+}
+
+export interface IntegrationResolution {
+  role: string
+  model?: string
+  prompt_ref?: string
+  max_attempts: number
+  attempts?: ResolutionAttempt[]
+  pause?: { reason: string; message: string; questions?: string[]; created_at: string }
+  resolved?: boolean
+  review_approved?: boolean
+  changed_paths?: string[]
+  outside_paths?: string[]
+  resolutions?: ConflictResolution[]
+  summary?: string
+}
+
+export type IntegrationStatus =
+  | 'preparing' | 'resolving' | 'ready' | 'publishing' | 'integrated' | 'no_changes' | 'stale' | 'cancelled' | 'failed'
+
+// Mirrors pkg/contracts/tasks.go TaskIdeaIntegration.
+export interface TaskIdeaIntegration {
+  operation_id: string
+  title?: string
+  status: IntegrationStatus
+  checkpoint?: string
+  target: string
+  idea_tip: string
+  target_tip?: string
+  merge_base?: string
+  fast_forward?: boolean
+  candidate_ref?: string
+  candidate?: string
+  result?: string
+  conflicts?: IntegrationConflict[]
+  reason?: string
+  diagnostics?: string
+  preparations: number
+  publications?: number
+  cleaned?: string[]
+  warnings?: string[]
+  merge_report_id?: string
+  report_final?: boolean
+  resolution?: IntegrationResolution
+}
+
+// Mirrors pkg/contracts/idea_branches.go IntegrationOperation.
+export interface IntegrationOperation {
+  id: string
+  idea_id: string
+  idea_branch_id: string
+  strategy: string
+  target: string
+  idea_tip: string
+  target_tip: string
+  candidate_ref?: string
+  candidate_sha?: string
+  result_sha?: string
+  status: IntegrationStatus
+  checkpoint?: string
+  revision: number
+  reason?: string
+  merge_report_id?: string
+  created_at: string
+  updated_at: string
+  completed_at?: string
+}
+
+export interface IntegrationResponse {
+  decision: 'retry' | 'approve'
+  note?: string
+  answers?: string[]
+}
+
+export interface CleanupState {
+  idea_id: string
+  state: 'pending' | 'done' | 'failed'
+  error?: string
+  operation_id?: string
+  runner_id?: string
+  merge_report_id?: string
+  updated_at: string
+}
+
+export type CheckMode = 'executed' | 'reused' | 'skipped_urgent' | 'pending'
+
+export interface MergeReportCheck {
+  id: string
+  type: string
+  scope: string
+  status: string
+  mode: CheckMode
+  commit?: string
+  tree?: string
+  config_hash?: string
+  source_commit?: string
+  detail?: string
+}
+
+export interface MergeReportSHAs {
+  idea_base?: string
+  idea_tip_before?: string
+  idea_tip_after?: string
+  source_tip?: string
+  private_ref?: string
+  target_tip_before?: string
+  target_tip_after?: string
+  merge_base?: string
+  candidate?: string
+  candidate_tree?: string
+  commit?: string
+}
+
+export type MergeOperation = 'publish_unit' | 'repair' | 'integration' | 'cleanup'
+
+export interface MergeReportContent {
+  version: string
+  operation: MergeOperation
+  operation_id: string
+  outcome: string
+  phase?: string
+  reason?: string
+  attempts?: number
+  idea_branch?: string
+  target?: string
+  target_modified: boolean
+  local_only: boolean
+  unit?: { id: string; title: string; branch?: string }
+  shas: MergeReportSHAs
+  checks?: MergeReportCheck[]
+  urgency?: { enabled: boolean; by?: string; at?: string }
+  conflicts?: IntegrationConflict[]
+  cleaned?: string[]
+  kept?: string[]
+  warnings?: string[]
+}
+
+export interface MergeReport {
+  id: string
+  idea_id: string
+  task_id?: string
+  operation: MergeOperation
+  operation_id: string
+  status: 'provisional' | 'final'
+  outcome?: string
+  report_id?: string
+  content: MergeReportContent
+  content_md: string
+  narrative?: string
+  created_at: string
+  finalized_at?: string
 }

@@ -38,6 +38,7 @@ import {
   type ToolDef,
 } from '../flows/graph'
 import StepPanel from '../flows/StepPanel.vue'
+import GatesPanel from '../flows/GatesPanel.vue'
 import ToolsPanel from '../flows/ToolsPanel.vue'
 import { KIND_ICONS, KIND_LABELS } from '../flows/view'
 import { dateTime } from '../format'
@@ -58,7 +59,7 @@ const prompts = ref<PromptTemplateView[]>([])
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
-const tab = ref<'graph' | 'tools' | 'json' | 'diff'>('graph')
+const tab = ref<'graph' | 'tools' | 'gates' | 'json' | 'diff'>('graph')
 
 const selectedVersion = ref(0)
 const version = computed<FlowVersionView | undefined>(() => detail.value?.versions.find((v) => v.version === selectedVersion.value))
@@ -74,6 +75,8 @@ const editable = ref(false) // false for definitions the graph cannot edit (v1)
 const rawDefinition = ref<unknown>(null)
 const baseline = ref('')
 const canvasKey = ref(0)
+// Types of the checks the flow declares: the types a gate may select.
+const checkTypes = computed(() => [...new Set(Object.values(meta.value.checks ?? {}).map((c) => c.type))].sort())
 
 const selected = ref<string | null>(null)
 const selectedEdge = ref<GraphEdge | null>(null)
@@ -371,6 +374,7 @@ const diffAfter = computed(() => stableJSON(defOf(diffTo.value) ?? {}))
       <button v-if="editable" :class="{ active: tab === 'tools' }" @click="tab = 'tools'">
         Herramientas ({{ Object.keys(tools).length }})<span v-if="toolIssues.length" class="err"> ⚠</span>
       </button>
+      <button v-if="editable && meta.schema_version === SCHEMA_VERSION" :class="{ active: tab === 'gates' }" @click="tab = 'gates'">Puntos de control</button>
       <button :class="{ active: tab === 'json' }" @click="tab = 'json'">JSON</button>
       <button :class="{ active: tab === 'diff' }" @click="tab = 'diff'">Diff</button>
     </div>
@@ -448,6 +452,14 @@ const diffAfter = computed(() => stableJSON(defOf(diffTo.value) ?? {}))
       @add="addTool"
       @remove="removeTool"
       @rename="onRenameTool"
+    />
+
+    <GatesPanel
+      v-if="tab === 'gates' && editable"
+      :gates="meta.gates"
+      :available="checkTypes"
+      :readonly="readonly"
+      @update="(g) => (meta = { ...meta, gates: g })"
     />
 
     <pre v-if="tab === 'json'" class="json">{{ jsonText }}</pre>

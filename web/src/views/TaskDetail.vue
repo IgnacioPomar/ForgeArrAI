@@ -5,8 +5,9 @@ import StatusBadge from '../components/StatusBadge.vue'
 import TaskChecks from '../components/TaskChecks.vue'
 import TaskPausePanel from '../components/TaskPausePanel.vue'
 import TaskSteps from '../components/TaskSteps.vue'
+import UrgentSwitch from '../components/UrgentSwitch.vue'
 import Transcript from '../components/Transcript.vue'
-import { dateTime, duration, integrationText, money, shortSha } from '../format'
+import { dateTime, duration, integrationStatusLabel, integrationText, lifecycleLabel, money, shortSha } from '../format'
 import type { RunListItem, TaskView } from '../types'
 
 const props = defineProps<{ id: string }>()
@@ -85,7 +86,10 @@ async function transcriptDone() {
     </p>
     <div class="row spread">
       <h1>Tarea <span class="mono">{{ task.id }}</span></h1>
-      <StatusBadge :status="task.status" />
+      <span>
+        <span v-if="task.lifecycle !== 'idea_branch_v1'" class="badge" title="Esta tarea integra sola, sin rama por idea">{{ lifecycleLabel.legacy_integrate }}</span>
+        <StatusBadge :status="task.status" />
+      </span>
     </div>
     <div v-if="error" class="alert bad" style="margin: 8px 0">{{ error }}</div>
     <div v-if="task.blocked_reason" class="alert bad" style="margin: 8px 0">{{ task.blocked_reason }}</div>
@@ -101,12 +105,18 @@ async function transcriptDone() {
         </dd>
         <dt>Rama</dt><dd class="mono">{{ task.branch }} · base {{ task.base_ref }}</dd>
         <dt>Commits</dt><dd class="mono">último {{ shortSha(task.last_commit) }}<template v-if="task.green_commit"> · con evidencia vigente {{ shortSha(task.green_commit) }}</template></dd>
+        <template v-if="task.lifecycle === 'idea_branch_v1'">
+          <dt>Rama de la idea</dt><dd class="mono">{{ task.branch }} · base {{ shortSha(task.idea_base_sha) }} · punta {{ shortSha(task.idea_tip_sha) }}</dd>
+          <template v-if="task.idea_integration"><dt>Integración</dt><dd>{{ integrationStatusLabel[task.idea_integration.status] ?? task.idea_integration.status }} en {{ task.idea_integration.target }}</dd></template>
+        </template>
         <template v-if="task.integration"><dt>Integración</dt><dd class="mono">{{ integrationText(task.integration, task.base_ref) }}</dd></template>
         <dt>Ronda</dt><dd>{{ task.round }} de {{ task.max_corrections }} correcciones</dd>
         <dt>Modelo</dt><dd class="mono">{{ task.model || 'predeterminado' }}</dd>
         <dt>Creada · actualizada</dt><dd>{{ dateTime(task.created_at) }} · {{ dateTime(task.updated_at) }}</dd>
       </dl>
     </div>
+
+    <UrgentSwitch :task="task" style="margin-bottom: 12px" @changed="(t) => { task = t; load() }" />
 
     <h2>Pasos</h2>
     <TaskSteps :task="task" />

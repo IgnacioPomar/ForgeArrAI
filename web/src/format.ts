@@ -139,3 +139,68 @@ export const integrationPhaseLabel: Record<string, string> = {
   advancing: 'avanzando la base',
   done: 'integrada',
 }
+
+export const integrationStatusLabel: Record<string, string> = {
+  preparing: 'preparando el candidato',
+  resolving: 'resolviendo conflictos',
+  ready: 'candidato comprobado',
+  publishing: 'publicando en el destino',
+  integrated: 'integrada',
+  no_changes: 'sin cambios que integrar',
+  stale: 'obsoleta: regenera el candidato',
+  cancelled: 'cancelada',
+  failed: 'fallida',
+}
+
+export const mergeOperationLabel: Record<string, string> = {
+  publish_unit: 'Publicación de unidad',
+  repair: 'Reparación',
+  integration: 'Integración',
+  cleanup: 'Limpieza',
+}
+
+export const mergeOutcomeLabel: Record<string, string> = {
+  in_progress: 'en curso',
+  paused: 'en pausa',
+  published: 'publicada',
+  integrated: 'integrada',
+  no_changes: 'sin cambios',
+  cancelled: 'cancelada',
+  superseded: 'sustituida',
+  stale: 'obsoleta',
+  failed: 'fallida',
+  cleaned: 'limpia',
+}
+
+// How a check of a gate was settled; only executed and reused can be green.
+export const checkModeLabel: Record<string, string> = {
+  executed: 'ejecutada',
+  reused: 'reutilizada (árbol idéntico)',
+  skipped_urgent: 'omitida por urgencia',
+  pending: 'pendiente',
+}
+
+export const cleanupLabel: Record<string, string> = {
+  pending: 'pendiente',
+  done: 'hecha',
+  failed: 'fallida',
+}
+
+export const lifecycleLabel: Record<string, string> = {
+  legacy_integrate: 'Integración heredada',
+  idea_branch_v1: 'Rama por idea',
+}
+
+export const gateLabel: Record<string, string> = {
+  publish_unit: 'Al publicar una unidad',
+  finalize_idea: 'Al finalizar la idea',
+  integration: 'Al integrar en el destino',
+}
+
+export const checkTypeLabel: Record<string, string> = {
+  unit: 'unitarias',
+  system: 'sistema',
+  mutation: 'mutación',
+  review: 'revisión adversaria',
+  architecture: 'arquitectura',
+}

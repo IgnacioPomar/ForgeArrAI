@@ -24,8 +24,9 @@ const groups = computed(() => {
       const s = steps.get(ex.step_id)
       steps.set(ex.step_id, { id: ex.step_id, attempts: (s?.attempts ?? 0) + 1, last: ex })
     }
+    const unit = props.task.units?.find((u) => u.id === key)
     const title = key ? (props.task.units?.find((u) => u.id === key)?.title ?? key) : 'Etapa final'
-    return { key, title, steps: [...steps.values()] }
+    return { key, title, unit, steps: [...steps.values()] }
   })
 })
 
@@ -46,7 +47,12 @@ function stepClass(s: TaskExecution): string {
 <template>
   <p v-if="!groups.length" class="muted">Ningún paso todavía.</p>
   <div v-for="g in groups" :key="g.key" class="card stack" style="padding: 0; margin-bottom: 12px">
-    <div class="steps-head"><strong>{{ g.title }}</strong></div>
+    <div class="steps-head">
+      <strong>{{ g.title }}</strong>
+      <span v-if="g.unit?.unit_branch" class="small muted mono"> · rama {{ g.unit.unit_branch }}</span>
+      <span v-if="g.unit?.squash_commit" class="small muted mono"> · squash {{ shortSha(g.unit.squash_commit) }}</span>
+      <span v-if="g.unit?.merge_report_id" class="small muted mono"> · informe {{ g.unit.merge_report_id }}</span>
+    </div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Paso</th><th>Estado</th><th>Resultado</th><th>Intentos</th><th>Commit</th><th class="hide-sm">Fin</th></tr></thead>

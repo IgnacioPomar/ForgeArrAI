@@ -5,6 +5,9 @@ import { api, spacesApi } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import FlowSelect from '../components/FlowSelect.vue'
 import IdeaTab from '../components/IdeaTab.vue'
+import IntegrationPanel from '../components/IntegrationPanel.vue'
+import MergeReports from '../components/MergeReports.vue'
+import UrgentSwitch from '../components/UrgentSwitch.vue'
 import PlanTab from '../components/PlanTab.vue'
 import QuestionsTab from '../components/QuestionsTab.vue'
 import ReportSection from '../components/ReportSection.vue'
@@ -13,7 +16,7 @@ import TaskPausePanel from '../components/TaskPausePanel.vue'
 import RunsTab from '../components/RunsTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import { money, modelLabel, shortSha, since } from '../format'
+import { cleanupLabel, lifecycleLabel, money, modelLabel, shortSha, since } from '../format'
 import { useSession } from '../stores/session'
 import type { IdeaView, RoundMode, SpaceRef, TaskView } from '../types'
 
@@ -33,6 +36,7 @@ const roundModel = ref('')
 const roundMode = ref<RoundMode | ''>('')
 const reviewModel = ref('')
 const execModel = ref('')
+const execUrgent = ref(false)
 const task = ref<TaskView | null>(null)
 const showSettings = ref(false)
 const settings = ref({ title: '', model: '', review_model: '', round_mode: 'resume' as RoundMode, max_rounds: 5 })
@@ -119,7 +123,7 @@ const approve = () => {
   if (confirm(`¿Aprobar la versión ${latest.value!.version} del plan? Después no se pueden lanzar más rondas.`)) act(() => api.approve(props.id, latest.value!.version))
 }
 const execute = () => {
-  if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value))
+  if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value, execUrgent.value))
 }
 const toggleArchived = () => act(() => (idea.value!.archived ? api.unarchiveIdea(props.id) : api.archiveIdea(props.id)))
 const review = () => act(async () => {
@@ -256,6 +260,10 @@ const saveSettings = () => act(async () => {
         <select v-model="execModel" :disabled="!executable" title="Modelo del agente implementador">
           <option v-for="m in cfg.plan_models" :key="m" :value="m" :disabled="!cfg.implement_models_available.includes(m)">{{ modelLabel(m) }}{{ cfg.implement_models_available.includes(m) ? '' : ' (sin runner)' }}</option>
         </select>
+        <label v-if="executable" class="row small" style="gap: 4px; margin-left: 8px">
+          <input v-model="execUrgent" type="checkbox" :disabled="!executable" />
+          Urgente: omitir pruebas al publicar unidades
+        </label>
       </div>
       <div v-if="task" class="row small" style="margin-top: 8px">
         <StatusBadge :status="task.status" />
@@ -263,7 +271,9 @@ const saveSettings = () => act(async () => {
         <span class="mono">{{ task.branch }}</span>
         <span v-if="task.last_commit" class="mono">{{ shortSha(task.last_commit) }}</span>
         <span v-if="task.model">{{ task.model }}</span>
+        <span v-if="task.lifecycle !== 'idea_branch_v1'" class="badge" title="Esta tarea integra sola, sin rama por idea">{{ lifecycleLabel.legacy_integrate }}</span>
       </div>
+      <UrgentSwitch v-if="task" :task="task" style="margin-top: 8px" @changed="(t) => { task = t; load() }" />
       <TaskPausePanel v-if="task" :task="task" @changed="(t) => { task = t; load() }" />
       <div v-if="task?.blocked_reason" class="small" style="margin-top: 4px">{{ task.blocked_reason }}</div>
       <div v-if="idea.last_run_id" class="small" style="margin-top: 4px">
@@ -271,6 +281,11 @@ const saveSettings = () => act(async () => {
       </div>
       <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
     </div>
+    <IntegrationPanel v-if="task" :idea="idea" :task="task" @changed="load" />
+    <div v-if="idea.archived && idea.cleanup" class="small muted" style="margin-top: 8px">
+      Limpieza de la copia local: {{ cleanupLabel[idea.cleanup.state] ?? idea.cleanup.state }}<template v-if="idea.cleanup.error"> — {{ idea.cleanup.error }}</template>
+    </div>
+    <MergeReports v-if="task?.lifecycle === 'idea_branch_v1'" :idea="idea" :reload-key="`${idea.status}:${idea.updated_at}:${idea.cleanup?.state ?? ''}`" />
     <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
 
     <nav class="tabs" style="margin-top: 20px">

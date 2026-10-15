@@ -8,6 +8,9 @@ import type {
   IdeaPage,
   IdeaSummary,
   IdeaView,
+  IntegrationOperation,
+  IntegrationResponse,
+  MergeReport,
   ImplementationReport,
   PlanningConfig,
   ProjectRunners,
@@ -149,7 +152,34 @@ export const api = {
     request<IdeaView>('POST', `/api/v1/ideas/${id}/answers`, { round, answers, notes, start_next_round: startNextRound }, idem(key)),
   forceReady: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/force-ready`, { plan_version }),
   approve: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/approve`, { plan_version }),
-  execute: (id: string, model: string) => request<TaskView>('POST', `/api/v1/ideas/${id}/execute`, { model }),
+  execute: (id: string, model: string, urgentSkipPublishChecks = false) =>
+    request<TaskView>('POST', `/api/v1/ideas/${id}/execute`, { model, urgent_skip_publish_checks: urgentSkipPublishChecks || undefined }),
+  // Switches the checks of the publish_unit gate off (urgency) or on again.
+  setUrgentSkip: (taskId: string, on: boolean, reason = '') =>
+    request<TaskView>('PATCH', `/api/v1/tasks/${taskId}`, { urgent_skip_publish_checks: on, reason: reason || undefined }),
+  prepareIntegration: (ideaId: string, key: string) =>
+    request<IntegrationOperation>('POST', `/api/v1/ideas/${ideaId}/integration/prepare`, undefined, idem(key)),
+  integration: (ideaId: string, opId: string) => request<IntegrationOperation>('GET', `/api/v1/ideas/${ideaId}/integrations/${opId}`),
+  publishIntegration: (ideaId: string, op: IntegrationOperation, key: string) =>
+    request<IntegrationOperation>(
+      'POST',
+      `/api/v1/ideas/${ideaId}/integrations/${op.id}/publish`,
+      { candidate_sha: op.candidate_sha, expected_revision: op.revision },
+      idem(key),
+    ),
+  cancelIntegration: (ideaId: string, opId: string) =>
+    request<IntegrationOperation>('POST', `/api/v1/ideas/${ideaId}/integrations/${opId}/cancel`),
+  respondIntegration: (ideaId: string, opId: string, resp: IntegrationResponse) =>
+    request<IntegrationOperation>('POST', `/api/v1/ideas/${ideaId}/integrations/${opId}/respond`, resp),
+  mergeReports: (ideaId: string) => request<MergeReport[]>('GET', `/api/v1/ideas/${ideaId}/merge-reports`),
+  // The Markdown of a merge report (the download needs the bearer token, so it is fetched, not linked).
+  mergeReportMd: async (id: string): Promise<string> => {
+    const token = getToken()
+    const res = await fetch(`/api/v1/merge-reports/${id}?format=md`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    if (res.status === 401) onUnauthorized()
+    if (!res.ok) throw new ApiError(res.status, 'http_' + res.status, res.statusText)
+    return res.text()
+  },
   task: (id: string) => request<TaskView>('GET', `/api/v1/tasks/${id}`),
   respondTask: (id: string, resp: TaskHumanResponse) => request<TaskView>('POST', `/api/v1/tasks/${id}/respond`, resp),
   startReview: (id: string, key: string, plan_version: number, model?: string) =>

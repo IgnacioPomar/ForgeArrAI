@@ -62,7 +62,11 @@ const done = computed(() => units.value.filter((u) => u.status === 'done').lengt
                 </td>
                 <td class="small mono">{{ u.model || task?.model || 'predeterminado' }}</td>
                 <td class="small">{{ u.effort || 'por defecto' }}</td>
-                <td class="small mono">{{ u.commit ? shortSha(u.commit) : '—' }}</td>
+                <td class="small mono">
+                  {{ u.squash_commit ? shortSha(u.squash_commit) : u.commit ? shortSha(u.commit) : '—' }}
+                  <div v-if="u.squash_commit" class="muted">squash en la idea</div>
+                  <div v-else-if="u.unit_branch" class="muted">{{ u.unit_branch }}</div>
+                </td>
                 <td class="hide-sm">{{ money(unitCost[u.id]) }}</td>
               </tr>
             </tbody>
