@@ -87,6 +87,7 @@ const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', '
 // The plan loop is closed once the plan is approved, also while and after it
 // is implemented.
 const approved = computed(() => ['APPROVED', 'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'READY_TO_INTEGRATE', 'INTEGRATING', 'INTEGRATED', 'IMPLEMENTATION_FAILED'].includes(idea.value?.status ?? ''))
+const canResume = computed(() => task.value?.status === 'BLOCKED_FAILURE' && task.value?.executions?.at(-1)?.kind === 'agent')
 const implFailed = computed(() => idea.value?.status === 'IMPLEMENTATION_FAILED')
 // An approved plan runs once; a failed implementation may be launched again.
 const executable = computed(() => implFailed.value || (idea.value?.status === 'APPROVED' && !taskRunning.value && (!task.value || task.value.status.startsWith('BLOCKED'))))
@@ -121,6 +122,11 @@ const startRound = () => act(async () => {
 const forceReady = () => act(() => api.forceReady(props.id, latest.value!.version))
 const approve = () => {
   if (confirm(`¿Aprobar la versión ${latest.value!.version} del plan? Después no se pueden lanzar más rondas.`)) act(() => api.approve(props.id, latest.value!.version))
+}
+const resume = () => {
+  const failed = task.value?.executions?.at(-1)
+  if (!failed || acting.value) return
+  act(() => api.execute(props.id, '', false, failed.work_item_id))
 }
 const execute = () => {
   if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value, execUrgent.value))
@@ -256,7 +262,11 @@ const saveSettings = () => act(async () => {
     <div v-else class="alert ok" style="margin-top: 12px">
       <div>Plan v{{ idea.approved_plan_version }} aprobado {{ since(idea.approved_at) }}.</div>
       <div class="row action" style="margin-top: 8px">
-        <button class="primary" :disabled="!canExecute || acting" @click="execute">{{ implFailed ? 'Relanzar implementación' : 'Ejecutar ahora' }}</button>
+        <template v-if="implFailed && canResume">
+          <button class="primary" :disabled="acting" @click="resume">Reanudar desde la unidad fallida</button>
+          <p>Conserva la misma tarea, rama, commits, unidades terminadas, configuración y cambios parciales. El fallo anterior permanece en el historial. Si se agotó un límite temporal del proveedor, espera a su restablecimiento antes de reanudar; no hay reintentos automáticos.</p>
+        </template>
+        <button class="primary" :disabled="!canExecute || acting" @click="execute">{{ implFailed ? 'Relanzar desde cero' : 'Ejecutar ahora' }}</button>
         <select v-model="execModel" :disabled="!executable" title="Modelo del agente implementador">
           <option v-for="m in cfg.plan_models" :key="m" :value="m" :disabled="!cfg.implement_models_available.includes(m)">{{ modelLabel(m) }}{{ cfg.implement_models_available.includes(m) ? '' : ' (sin runner)' }}</option>
         </select>

@@ -1,0 +1,119 @@
+package runner
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"dor/pkg/contracts"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Validation must preserve all three kinds of partial work before invoking
+// any CLI. An absent CLI makes accidental invocation observable.
+func TestRecoveryPreservesPartialWorkOnIncompatibleBranch(t *testing.T) {
+	r := newRunnerRepo(t)
+	ctx := context.Background()
+	ws := r.ws("T-recovery")
+	dir, err := ensureWorktree(ctx, r.workdir, r.clone, "T-recovery", ws)
+	require.NoError(t, err)
+	base := mustGit(t, dir, "rev-parse", "HEAD")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("staged\n"), 0644))
+	mustGit(t, dir, "add", "a.txt")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("unstaged\n"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "new.txt"), []byte("untracked\n"), 0644))
+	before := mustGit(t, dir, "status", "--porcelain")
+	mustGit(t, dir, "checkout", "-b", "unexpected")
+	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: "/missing-cli"}}
+	_, err = w.runAgent(ctx, &contracts.RunnerAction{TaskID: "T-recovery", Workspace: ws, InputGitCommit: base, Agent: &contracts.AgentSpec{Recovery: true, Resume: true}}, nil)
+	require.ErrorContains(t, err, "another branch")
+	assert.Equal(t, before, mustGit(t, dir, "status", "--porcelain"))
+	assert.Equal(t, base, mustGit(t, dir, "rev-parse", "HEAD"))
+	assert.Equal(t, "staged", mustGit(t, dir, "show", ":a.txt"))
+	raw, e := os.ReadFile(filepath.Join(dir, "a.txt"))
+	require.NoError(t, e)
+	assert.Equal(t, "unstaged\n", string(raw))
+	raw, e = os.ReadFile(filepath.Join(dir, "new.txt"))
+	require.NoError(t, e)
+	assert.Equal(t, "untracked\n", string(raw))
+}
+func TestRecoveryRequiresOriginalWorktree(t *testing.T) {
+	w := &Worker{cfg: Config{Workdir: t.TempDir()}}
+	_, err := w.runAgent(context.Background(), &contracts.RunnerAction{TaskID: "missing", Agent: &contracts.AgentSpec{Recovery: true}}, nil)
+	require.ErrorContains(t, err, "original worktree")
+}
+func TestUsageLimitIsNotMissingSession(t *testing.T) {
+	msg := "You've hit your session limit · resets 11:40am (UTC)"
+	assert.True(t, temporaryUsageLimit(msg))
+	assert.False(t, missingAgentSession(msg))
+	assert.True(t, missingAgentSession("No conversation found with session ID: abc"))
+	assert.False(t, missingAgentSession("network error"))
+}
+
+func TestRecoveryUsesPartialWorkAndFallsBackOnlyForMissingSession(t *testing.T) {
+	for _, mode := range []string{"resume", "missing", "limit"} {
+		t.Run(mode, func(t *testing.T) {
+			r := newRunnerRepo(t)
+			ctx := context.Background()
+			ws := r.ws("T-recovery")
+			dir, err := ensureWorktree(ctx, r.workdir, r.clone, "T-recovery", ws)
+			require.NoError(t, err)
+			base := mustGit(t, dir, "rev-parse", "HEAD")
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "partial.txt"), []byte("keep staged"), 0644))
+			mustGit(t, dir, "add", "partial.txt")
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "partial.txt"), []byte("keep unstaged"), 0644))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "new.txt"), []byte("keep untracked"), 0644))
+			t.Setenv("RECOVERY_TEST_MODE", mode)
+			calls := filepath.Join(t.TempDir(), "calls")
+			t.Setenv("RECOVERY_TEST_CALLS", calls)
+			cli := filepath.Join(t.TempDir(), "fake-agent")
+			require.NoError(t, os.WriteFile(cli, []byte(`#!/bin/sh
+printf '%s\n' "$*" >> "$RECOVERY_TEST_CALLS"
+case "$*" in
+  *--resume*)
+    if [ "$RECOVERY_TEST_MODE" = missing ]; then
+      echo 'No conversation found with session ID: old' >&2
+      exit 1
+    fi
+    if [ "$RECOVERY_TEST_MODE" = limit ]; then
+      echo "You've hit your session limit · resets 11:40am (UTC)" >&2
+      exit 1
+    fi
+    ;;
+esac
+[ "$(git show :partial.txt)" = 'keep staged' ] || exit 2
+[ "$(cat partial.txt)" = 'keep unstaged' ] || exit 3
+[ "$(cat new.txt)" = 'keep untracked' ] || exit 4
+git add partial.txt new.txt
+git commit -qm 'finish preserved work'
+printf '{"summary":"recovered","commit":"%s"}' "$(git rev-parse HEAD)" > "$FORGE_HANDOFF_PATH"
+printf '{"type":"result","subtype":"success","session_id":"recovered","total_cost_usd":0.25,"num_turns":1}\n'
+`), 0755))
+			w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: cli}, hub: NewHub()}
+			sink := &eventSink{}
+			out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", TaskID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base, Agent: &contracts.AgentSpec{Spec: "finish current unit", SessionID: "old", Recovery: true, Resume: true}}, sink)
+			log, e := os.ReadFile(calls)
+			require.NoError(t, e)
+			if mode == "limit" {
+				require.ErrorContains(t, err, "provider_usage_limit")
+				assert.NotContains(t, string(log), "--session-id")
+				assert.Equal(t, base, mustGit(t, dir, "rev-parse", "HEAD"))
+				assert.Equal(t, "keep staged", mustGit(t, dir, "show", ":partial.txt"))
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, contracts.OutcomeDelivered, out.Outcome)
+			assert.Equal(t, "keep unstaged", mustGit(t, dir, "show", "HEAD:partial.txt"))
+			assert.Equal(t, "keep untracked", mustGit(t, dir, "show", "HEAD:new.txt"))
+			assert.Contains(t, string(log), "RECOVERY of failed execution")
+			assert.Contains(t, string(log), "partial.txt")
+			if mode == "missing" {
+				assert.Contains(t, string(log), "--session-id")
+			} else {
+				assert.NotContains(t, string(log), "--session-id")
+			}
+		})
+	}
+}

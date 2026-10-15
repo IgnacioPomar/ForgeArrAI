@@ -357,6 +357,9 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 		return err
 	}
 	now := c.clock()
+	if t.view.OwnerRunner == "" {
+		t.view.OwnerRunner = sub.RunnerID
+	}
 	ex.errorKind = sub.ErrorKind
 	ex.message = message
 	t.view.UpdatedAt = now

@@ -79,6 +79,13 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if err != nil {
 			return err
 		}
+		if req.ResumeFailedItem != "" {
+			if req.Model != "" {
+				return conflictf("recovery preserves the pinned model; do not supply a new model")
+			}
+			task, err = s.resumeImplementation(ctx, q, idea, req.ResumeFailedItem)
+			return err
+		}
 		if idea.ApprovedPlanVersion == nil || (idea.Status != contracts.IdeaApproved && idea.Status != contracts.IdeaImplementationFailed) {
 			switch idea.Status {
 			case contracts.IdeaImplementing:

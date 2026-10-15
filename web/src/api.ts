@@ -152,8 +152,8 @@ export const api = {
     request<IdeaView>('POST', `/api/v1/ideas/${id}/answers`, { round, answers, notes, start_next_round: startNextRound }, idem(key)),
   forceReady: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/force-ready`, { plan_version }),
   approve: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/approve`, { plan_version }),
-  execute: (id: string, model: string, urgentSkipPublishChecks = false) =>
-    request<TaskView>('POST', `/api/v1/ideas/${id}/execute`, { model, urgent_skip_publish_checks: urgentSkipPublishChecks || undefined }),
+  execute: (id: string, model: string, urgentSkipPublishChecks = false, resumeFailedItem?: string) =>
+    request<TaskView>('POST', `/api/v1/ideas/${id}/execute`, { model, urgent_skip_publish_checks: urgentSkipPublishChecks || undefined, resume_failed_item: resumeFailedItem }),
   // Switches the checks of the publish_unit gate off (urgency) or on again.
   setUrgentSkip: (taskId: string, on: boolean, reason = '') =>
     request<TaskView>('PATCH', `/api/v1/tasks/${taskId}`, { urgent_skip_publish_checks: on, reason: reason || undefined }),

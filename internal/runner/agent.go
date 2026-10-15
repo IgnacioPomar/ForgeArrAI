@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -110,6 +111,16 @@ var findingSeverities = []string{"blocker", "should", "nit"}
 // detect a delivery.
 func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.AgentOutput, error) {
 	spec := action.Agent
+	if spec.Recovery {
+		// A missing checkout must never silently become a fresh implementation.
+		dir := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, "worktree")
+		if ws := action.Workspace; ws != nil && ws.IdeaBranch && ws.Unit != nil {
+			dir = filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, "units", strconv.Itoa(ws.Unit.Index), "worktree")
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+			return contracts.AgentOutput{}, &deliveryError{"workspace", "recovery requires the original worktree; restore it on the owner runner"}
+		}
+	}
 	tw, err := prepareTaskWorkspace(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
 	if err != nil {
 		return contracts.AgentOutput{}, workspaceError(err)
@@ -124,7 +135,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		a.Workspace = &ws
 		action = &a
 	}
-	if spec.ResetTo != "" && !spec.Resume && action.Attempt == 1 {
+	if !spec.Recovery && spec.ResetTo != "" && !spec.Resume && action.Attempt == 1 {
 		// A unit replanned after a redesign starts over on the last
 		// green commit.
 		if err := resetWorktree(ctx, dir, action.TaskID, spec.ResetTo); err != nil {
@@ -136,8 +147,21 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	if err != nil {
 		return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
 	}
-	if spec.Resume && spec.TestedCommit != "" && !sameCommit(before, spec.TestedCommit) {
+	if !spec.Recovery && spec.Resume && spec.TestedCommit != "" && !sameCommit(before, spec.TestedCommit) {
 		return contracts.AgentOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the tested commit %s", before, spec.TestedCommit)}
+	}
+	if spec.Recovery {
+		branch, branchErr := git(ctx, dir, "symbolic-ref", "--short", "HEAD")
+		if branchErr != nil || branch != tw.branch {
+			return contracts.AgentOutput{}, &deliveryError{"workspace", "recovery worktree is on another branch; changes preserved"}
+		}
+		base := action.InputGitCommit
+		if spec.UnitBase != "" {
+			base = spec.UnitBase
+		}
+		if _, err := git(ctx, dir, "merge-base", "--is-ancestor", base, "HEAD"); err != nil {
+			return contracts.AgentOutput{}, &deliveryError{"workspace", "recovery HEAD diverged from the saved progress; changes preserved"}
+		}
 	}
 	// A unit starts where the previous one ended green (or, for the first
 	// one, at HEAD before the agent runs); its commits are squashed on it.
@@ -148,13 +172,16 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	// Only the step that starts the unit runs on its base; later steps of the
 	// flow (a style agent, an adversary) run on the latest commit.
 	startsUnit := action.InputGitCommit == "" || action.InputGitCommit == spec.UnitBase
-	if spec.Unit != nil && !spec.Resume && action.Attempt == 1 && spec.UnitBase != "" && startsUnit && !sameCommit(before, spec.UnitBase) {
+	if !spec.Recovery && spec.Unit != nil && !spec.Resume && action.Attempt == 1 && spec.UnitBase != "" && startsUnit && !sameCommit(before, spec.UnitBase) {
 		return contracts.AgentOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the base of the unit %s", before, spec.UnitBase)}
 	}
 
 	name := fmt.Sprintf("handoff-r%d-a%d.json", action.Round, action.Attempt)
 	if spec.Unit != nil {
 		name = fmt.Sprintf("handoff-u%d-r%d-a%d.json", spec.Unit.Index, action.Round, action.Attempt)
+	}
+	if spec.Recovery {
+		name = action.ID + "-" + name
 	}
 	handoffPath := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, name)
 	_ = os.Remove(handoffPath)
@@ -169,6 +196,15 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		prompt = replyPrompt(action, handoffPath)
 	case spec.Resume:
 		prompt = fixPrompt(action, handoffPath)
+	}
+	if spec.Recovery {
+		status, statusErr := dirtyFiles(ctx, dir)
+		if statusErr != nil {
+			return contracts.AgentOutput{}, workspaceError(statusErr)
+		}
+		prompt = implementPrompt(action, handoffPath) + "\n\nOriginal pinned step prompt:\n" + prompt +
+			"\n\nRECOVERY of failed execution. Continue ONLY the current step/unit. Completed units and their tests remain valid. Inspect staged, unstaged and untracked work and partial commits before editing. Preserve that work; do not reset, clean, discard or redo completed units. Finish and validate the partial implementation.\nCurrent HEAD: " + before + "\nWorktree status:\n" + status
+		runnerEvent(sink, map[string]any{"msg": "Recuperación: se conserva el trabajo parcial en " + before, "recovery": true, "head": before, "worktree_status": status, "session_id": spec.SessionID})
 	}
 	// A retried first attempt continues the session it already created.
 	resume := spec.Resume || action.Attempt > 1
@@ -195,6 +231,12 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 
 	runnerEvent(sink, map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "session_id": spec.SessionID, "resume": resume, "model": spec.Model, "effort": spec.Effort, "unit": unitLabel(spec.Unit), "dir": dir, "base_commit": before})
 	stream, err := w.runClaude(ctx, dir, spec.SessionID, spec.Model, spec.Effort, resume, prompt, handoffPath, logFile, sink)
+	// Only a positively identified missing provider session permits a fresh one.
+	// Usage limits and arbitrary failures never trigger an automatic invocation.
+	if spec.Recovery && err != nil && missingAgentSession(err.Error()) && ctx.Err() == nil {
+		runnerEvent(sink, map[string]any{"msg": "Sesión original inexistente: se abre otra con el contexto de recuperación completo", "recovery_session_fallback": true, "reason": err.Error()})
+		stream, err = w.runClaude(ctx, dir, newSessionID(), spec.Model, spec.Effort, false, prompt, handoffPath, logFile, sink)
+	}
 	sessionID := stream.sessionID
 	if tw.guard != nil {
 		// Whatever the agent did, it must not have touched other refs.
@@ -206,6 +248,9 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	if err != nil {
 		if ctx.Err() != nil {
 			return contracts.AgentOutput{}, ctx.Err()
+		}
+		if temporaryUsageLimit(err.Error()) {
+			return contracts.AgentOutput{}, &deliveryError{"provider_usage_limit", "Límite temporal del proveedor. Espera al restablecimiento indicado y reanuda manualmente; el avance se conserva. " + err.Error()}
 		}
 		return contracts.AgentOutput{}, &deliveryError{"agent_failed", err.Error()}
 	}

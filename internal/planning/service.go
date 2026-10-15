@@ -816,7 +816,7 @@ func (s *Service) AppendEvents(ctx context.Context, workItemID string, attempt i
 		r, err := q.GetRunByWorkItem(ctx, workItemID)
 		if store.IsNoRows(err) {
 			if taskID := s.taskOf(workItemID); taskID != "" {
-				r, err = q.GetRunByTask(ctx, taskID)
+				r, err = s.runForTaskItem(ctx, q, taskID, workItemID)
 			}
 		}
 		if store.IsNoRows(err) {

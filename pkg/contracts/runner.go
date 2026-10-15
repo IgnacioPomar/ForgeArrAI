@@ -685,6 +685,8 @@ type ToolSpec struct {
 // AgentSpec describes an agent intervention. A correction resumes SessionID
 // with the previous handoff, the tested commit and the diagnostic.
 type AgentSpec struct {
+	// Recovery preserves the original worktree, including partial commits and edits.
+	Recovery        bool            `json:"recovery,omitempty"`
 	AgentType       string          `json:"agent_type"`
 	Model           string          `json:"model,omitempty"`
 	Spec            string          `json:"spec"`

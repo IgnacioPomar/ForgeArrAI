@@ -109,11 +109,19 @@ func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, id
 	if err != nil {
 		return db.Run{}, err
 	}
-	input, err := json.Marshal(map[string]any{
+	inputDoc := map[string]any{
 		"task_id": task.ID, "branch": task.Branch, "base_ref": task.BaseRef, "repo_path": task.RepoPath,
 		"repo_url": task.RepoURL, "model": task.Model, "plan_version": idea.ApprovedPlanVersion,
 		"models": taskModels(task), "units": len(task.Units), "warnings": nonNil(warnings), "flow": flowInput(flow),
-	})
+	}
+	last := task.Executions[len(task.Executions)-1]
+	if strings.HasPrefix(last.FeedbackFrom, "recovery:") {
+		inputDoc["resume_failed_item"] = strings.TrimPrefix(last.FeedbackFrom, "recovery:")
+		if task.Flow != nil {
+			inputDoc["flow"] = map[string]any{"flow_id": task.Flow.FlowID, "name": task.Flow.Name, "version": task.Flow.Version}
+		}
+	}
+	input, err := json.Marshal(inputDoc)
 	if err != nil {
 		return db.Run{}, err
 	}
@@ -173,6 +181,9 @@ func (s *Service) syncTask(ctx context.Context, taskID string) error {
 		if item, err := s.queue.Get(ctx, ex.WorkItemID); err == nil && item.Status == work.ItemFailed && item.CancelRequested {
 			kind = "cancelled"
 		}
+	}
+	if outcome != contracts.ReportFailed {
+		kind = ""
 	}
 	return s.finishImplementation(ctx, view, outcome, kind, view.BlockedReason)
 }
@@ -263,7 +274,15 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 		if err != nil {
 			return err
 		}
-		cost, turns := agentMetrics(view)
+		metricsView := view
+		// A recovery run accounts only for interventions from its first item.
+		for i, ex := range view.Executions {
+			if ex.WorkItemID == r.WorkItemID {
+				metricsView.Executions = view.Executions[i:]
+				break
+			}
+		}
+		cost, turns := agentMetrics(metricsView)
 		var dur *int64
 		if r.StartedAt != nil {
 			d := now.Sub(*r.StartedAt).Milliseconds()
