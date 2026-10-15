@@ -453,7 +453,10 @@ func remoteRef(ctx context.Context, repo, ref string) string {
 
 // resetWorktree takes the task worktree back to commit before a unit
 // replanned after a redesign starts over: the commits past it stay under
-// refs/forge/abandoned/<task>/<head>, uncommitted changes are dropped.
+// refs/forge/abandoned/<task>/<head>, uncommitted changes are dropped. With a
+// branch per idea it is the worktree of the unit, on its own branch, that
+// goes back to the published tip of the idea; the branch of the idea is
+// never touched.
 func resetWorktree(ctx context.Context, dir, taskID, commit string) error {
 	head, err := headCommit(ctx, dir)
 	if err != nil {

@@ -34,9 +34,16 @@ func (t *task) completedUnits() int {
 // keptUnits is the number of leading units a continued redesign keeps: the
 // completed ones, up to the last whose evidence is current on its commit.
 // That is every completed one, as a unit only closes with it, unless the
-// configuration of its checks changed since.
+// configuration of its checks changed since. With a branch per idea every
+// completed unit is kept: its squash is published in the branch of the idea,
+// where it stays, so the replanned units cannot start before it. The units
+// whose evidence is not current are named in the warnings of the replan, and
+// the finalize_idea gate checks the idea as a whole.
 func (t *task) keptUnits() int {
 	kept := t.completedUnits()
+	if t.ideaBranches() {
+		return kept
+	}
 	for kept > 0 && !t.unitVerified(kept-1) {
 		kept--
 	}
@@ -163,6 +170,13 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts
 		from = t.view.Units[kept].ID
 	}
 	rest, warnings := t.remainingUnits(kept, units)
+	if t.ideaBranches() {
+		for i := range t.view.Units[:kept] {
+			if !t.unitVerified(i) {
+				warnings = append(warnings, fmt.Sprintf("unit %d (%s) is published in the branch of the idea and the configuration of its checks changed since: it stays, and the finalize_idea gate checks the idea again", i+1, t.view.Units[i].ID))
+			}
+		}
+	}
 
 	now := c.clock()
 	t.view.UpdatedAt = now

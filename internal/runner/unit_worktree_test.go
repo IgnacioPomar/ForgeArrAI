@@ -195,3 +195,46 @@ func TestGuardRefsRestoresATargetNotCheckedOut(t *testing.T) {
 	assert.Contains(t, err.Error(), "refs/heads/main moved")
 	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "main"))
 }
+
+// A unit replanned after a redesign that keeps its id works on the branch it
+// had: the server does not know it as new (nothing is reported), and the
+// reset to the published tip of the idea takes the branch back, keeping what
+// it held under refs/forge/abandoned/<task>/ and leaving the squashes of the
+// idea alone.
+func TestReplannedUnitWithTheSameIdTakesItsBranchBackToTheTip(t *testing.T) {
+	r := newRunnerRepo(t)
+	ctx := context.Background()
+	main := mustGit(t, r.clone, "rev-parse", "main")
+	first, err := prepareTaskWorkspace(ctx, r.workdir, "", "T-1", r.unitWS(1, "sub"))
+	require.NoError(t, err)
+	// The unit was published: the idea holds its squash, the branch is gone.
+	squash := commitFile(t, first.dir, "sub.txt", "sub\n")
+	mustGit(t, r.clone, "update-ref", "refs/heads/forge/idea", squash)
+	mustGit(t, first.dir, "checkout", "-q", "--detach")
+	mustGit(t, r.clone, "worktree", "remove", "--force", first.dir)
+	mustGit(t, r.clone, "branch", "-D", first.branch)
+
+	ws := r.unitWS(2, "cli")
+	ws.IdeaBaseSHA, ws.Unit.Base = main, squash
+	old, err := prepareTaskWorkspace(ctx, r.workdir, "", "T-1", ws)
+	require.NoError(t, err)
+	wip := commitFile(t, old.dir, "cli.txt", "wip\n")
+	require.NoError(t, os.WriteFile(filepath.Join(old.dir, "draft.txt"), []byte("draft\n"), 0o644))
+
+	// The redesign replans "cli": the server asks for no branch (it clears
+	// the one it knew) and the runner finds its own.
+	tw, err := prepareTaskWorkspace(ctx, r.workdir, "", "T-1", ws)
+	require.NoError(t, err)
+	assert.Equal(t, old.branch, tw.branch, "the branch of the unit is taken again")
+	require.NotNil(t, tw.unitBranch, "reported again, as the server may have discarded it")
+	assert.Equal(t, squash, tw.unitBranch.BaseSHA)
+
+	require.NoError(t, resetWorktree(ctx, tw.dir, "T-1", squash))
+	assert.Equal(t, squash, mustGit(t, tw.dir, "rev-parse", "HEAD"))
+	assert.Equal(t, squash, mustGit(t, r.clone, "rev-parse", "refs/heads/"+tw.branch))
+	assert.Equal(t, squash, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea"), "the squashes of the idea are not touched")
+	assert.Equal(t, wip, mustGit(t, r.clone, "rev-parse", "refs/forge/abandoned/T-1/"+wip), "the abandoned work stays reachable")
+	assert.NoFileExists(t, filepath.Join(tw.dir, "cli.txt"))
+	assert.NoFileExists(t, filepath.Join(tw.dir, "draft.txt"))
+	require.NoError(t, tw.guard.check())
+}

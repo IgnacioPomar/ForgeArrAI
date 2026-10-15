@@ -101,6 +101,11 @@ func (s *Service) RecordUnitBranch(ctx context.Context, ideaBranchID, taskID, un
 		if b.UnitID != unitID || b.BaseSha != created.BaseSHA || b.IdeaBranchID != ideaBranchID {
 			return fmt.Errorf("the unit branch %s was recorded for unit %s at %s, not for unit %s at %s", b.Name, b.UnitID, b.BaseSha, unitID, created.BaseSHA)
 		}
+		if b.Status == contracts.UnitBranchDiscarded {
+			// A unit replanned after a redesign that kept its id works on
+			// its branch again, taken back to the published tip.
+			return s.q().SetUnitBranchStatus(ctx, db.SetUnitBranchStatusParams{ID: b.ID, Status: contracts.UnitBranchActive, UpdatedAt: s.now()})
+		}
 		return nil
 	}
 	return s.q().InsertUnitBranch(ctx, db.InsertUnitBranchParams{

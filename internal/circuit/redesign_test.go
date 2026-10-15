@@ -294,3 +294,62 @@ func TestRedesignContinueOfAnIdeaStartsFromThePublishedTip(t *testing.T) {
 	assert.Equal(t, "s1", action.Agent.UnitBase)
 	assert.Equal(t, "s1", action.Agent.ResetTo)
 }
+
+// With a branch per idea a completed unit is published in the branch of the
+// idea and stays there: a continued redesign keeps it even when the
+// configuration of its checks changed since, and says so, instead of
+// starting the units over a tip that already holds it.
+func TestRedesignContinueOfAnIdeaKeepsEveryPublishedUnit(t *testing.T) {
+	ctx := context.Background()
+	c, q := setup(t)
+	store := circuit.NewMemStore()
+	require.NoError(t, c.Restore(ctx, store))
+	req := replanTask()
+	req.Integrate = false
+	req.Lifecycle, req.IdeaBranchID, req.Branch = contracts.LifecycleIdeaBranchV1, "IB-1", "forge/the_idea"
+	task, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
+		out := delivered("c1", a.Agent.SessionID)
+		out.UnitBase = "b4se"
+		out.IdeaBranch = &contracts.IdeaBranchCreated{Name: "forge/the_idea", Target: "main", BaseSHA: "b4se"}
+		out.UnitBranch = &contracts.UnitBranchCreated{Name: "agent_1", BaseSHA: "b4se"}
+		return out
+	})
+	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passedTree("c1", "t1") })
+	step(t, c, q, "review", reviewed("c1"))
+	step(t, c, q, circuit.StepPublish, func(contracts.RunnerAction) any {
+		return contracts.PublishUnitOutput{Outcome: contracts.OutcomePrepared, Candidate: "s1", CandidateTree: "t1", IdeaTip: "b4se"}
+	})
+	step(t, c, q, circuit.StepPublish, func(contracts.RunnerAction) any {
+		return contracts.PublishUnitOutput{Outcome: contracts.OutcomePublished, Candidate: "s1", CandidateTree: "t1", IdeaTip: "s1"}
+	})
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return redesigns("c2wip", a.Agent.SessionID) })
+	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	require.NoError(t, err)
+	rewriteView(t, store, task.ID, func(v *contracts.TaskView) {
+		for i := range v.Checks {
+			if v.Checks[i].Unit == "sub" {
+				v.Checks[i].ConfigHash = "an older configuration"
+			}
+		}
+	})
+	restarted := circuit.New(q, func() time.Time { return t0 })
+	require.NoError(t, restarted.Restore(ctx, store))
+
+	view, err := restarted.Replan(ctx, task.ID, "the new plan", []contracts.TaskUnit{
+		{ID: "sub", Title: "Add Sub", Spec: "scope sub"},
+		{ID: "cli", Title: "Add the CLI", Spec: "scope cli"},
+	})
+	require.NoError(t, err)
+	require.Len(t, view.Replans, 1)
+	assert.Equal(t, 1, view.Replans[0].Kept, "the squash stays in the branch of the idea")
+	assert.Equal(t, "s1", view.Replans[0].BaseCommit)
+	require.Len(t, view.Replans[0].Warnings, 1)
+	assert.Contains(t, view.Replans[0].Warnings[0], "unit 1 (sub) is published in the branch of the idea")
+	assert.Equal(t, contracts.UnitDone, view.Units[0].Status)
+	assert.Equal(t, "s1", view.Units[0].SquashCommit)
+	assert.Equal(t, 1, view.CurrentUnit)
+	assert.Equal(t, "cli", view.Units[1].ID)
+	assert.Equal(t, "s1", view.Units[1].BaseCommit)
+}

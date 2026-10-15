@@ -132,6 +132,9 @@ func redesignNote(view contracts.TaskView, resp contracts.TaskHumanResponse) str
 		b.WriteString("The user accepted it and the implementation continues from that unit: keep the units already implemented and replan the rest.")
 	} else {
 		b.WriteString("The user accepted it and the implementation restarts from the base branch with the new plan.")
+		if view.Lifecycle == contracts.LifecycleIdeaBranchV1 {
+			b.WriteString(" The branch of the idea starts over too: the squashes already published stay on the earlier branch, which is not reused.")
+		}
 	}
 	if resp.Note != "" {
 		b.WriteString("\nNote of the user: " + resp.Note)
@@ -139,16 +142,43 @@ func redesignNote(view contracts.TaskView, resp contracts.TaskHumanResponse) str
 	return b.String()
 }
 
-// completedOf lists the units a task finished, in order.
+// completedOf lists the units a task finished, in order. With a branch per
+// idea the commit of a unit is its squash in the branch of the idea, not its
+// private tip; a unit that changed nothing has none.
 func completedOf(view contracts.TaskView) []completedUnit {
 	var out []completedUnit
 	for _, u := range view.Units {
 		if u.Status != contracts.UnitDone {
 			break
 		}
-		out = append(out, completedUnit{ID: u.ID, Title: u.Title, Commit: u.Commit})
+		commit := u.Commit
+		if view.Lifecycle == contracts.LifecycleIdeaBranchV1 {
+			commit = u.SquashCommit
+		}
+		out = append(out, completedUnit{ID: u.ID, Title: u.Title, Commit: commit})
 	}
 	return out
+}
+
+// discardUnitBranches records as discarded the branches of the units of a
+// task that were not published when its redesign was accepted: their work is
+// replaced. The branches stay in the repository, with what they hold, until
+// the idea is archived.
+func (s *Service) discardUnitBranches(ctx context.Context, q *db.Queries, taskID string) error {
+	rows, err := q.ListTaskUnitBranches(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	for _, b := range rows {
+		if b.Status != contracts.UnitBranchActive {
+			continue
+		}
+		if err := q.SetUnitBranchStatus(ctx, db.SetUnitBranchStatusParams{ID: b.ID, Status: contracts.UnitBranchDiscarded, UpdatedAt: now}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // redesignUnits are the completed units of the task of the idea when it
@@ -187,12 +217,17 @@ func (s *Service) applyRedesign(ctx context.Context, q *db.Queries, idea db.Idea
 	}
 	model := orDefault(idea.ExecutionModel, idea.Model)
 	if view.RedesignMode == contracts.DecisionRestart {
+		// The new task opens the next generation of the branch of the idea
+		// from the target; the earlier generation is superseded and keeps
+		// its branch, with the squashes it published.
 		task, err := s.launch(ctx, q, idea, model, view.UrgentSkipPublishChecks)
 		if err != nil {
 			return err
 		}
-		_, err = s.tasks.Supersede(ctx, view.ID, task.ID)
-		return taskErr(err)
+		if _, err = s.tasks.Supersede(ctx, view.ID, task.ID); err != nil {
+			return taskErr(err)
+		}
+		return s.discardUnitBranches(ctx, q, view.ID)
 	}
 	units, models, warnings := s.taskUnits(planUnits(plan.Units), model)
 	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, models); err != nil {
@@ -201,6 +236,11 @@ func (s *Service) applyRedesign(ctx context.Context, q *db.Queries, idea db.Idea
 	task, err := s.tasks.Replan(ctx, view.ID, plan.PlanMd, units)
 	if err != nil {
 		return taskErr(err)
+	}
+	// The units published stay in the branch of the idea; the one that was
+	// in progress is replaced and starts over on a branch of its own.
+	if err := s.discardUnitBranches(ctx, q, view.ID); err != nil {
+		return err
 	}
 	if n := len(task.Replans); n > 0 {
 		warnings = append(warnings, task.Replans[n-1].Warnings...)
