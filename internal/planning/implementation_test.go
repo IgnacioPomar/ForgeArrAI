@@ -33,6 +33,7 @@ func setupImpl(t *testing.T) *implEnv {
 	tasks.SetIdeaBranchRecorder(e.svc.RecordIdeaBranch)
 	tasks.SetUnitBranchRecorder(e.svc.RecordUnitBranch)
 	tasks.SetPublications(e.svc)
+	tasks.SetIntegrations(e.svc)
 	e.svc.RunnerSeen(e.ctx, "runner-1", implementCaps, nil)
 	return &implEnv{env: e, tasks: tasks}
 }

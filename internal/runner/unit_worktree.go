@@ -26,16 +26,24 @@ type taskWorkspace struct {
 	unitBranch *contracts.UnitBranchCreated
 	// guard is set in the worktree of a unit: see guardRefs.
 	guard *refGuard
+	// integration is set in the worktree where the checks of the
+	// integration gate run on the candidate of an idea.
+	integration bool
 }
 
 // unit reports whether the action runs in the worktree of a unit, on a
 // branch of its own whose commits are not squashed (or in the worktree of
 // its candidate, while it is published).
-func (tw *taskWorkspace) unit() bool { return tw.guard != nil }
+func (tw *taskWorkspace) unit() bool { return tw.guard != nil && !tw.integration }
 
 // prepareTaskWorkspace returns the workspace of an agent or tool action: the
-// worktree of the unit with a branch per idea, the task worktree otherwise.
+// worktree of the unit with a branch per idea, the worktree of the candidate
+// of an integration for the checks of its gate, the task worktree
+// otherwise.
 func prepareTaskWorkspace(ctx context.Context, workdir, repoRoot, taskID string, ws *contracts.Workspace) (*taskWorkspace, error) {
+	if ws != nil && ws.Integration != nil {
+		return ensureIntegrationCheckWorktree(ctx, workdir, repoRoot, taskID, ws)
+	}
 	if ws != nil && ws.IdeaBranch && ws.Unit != nil && ws.Unit.Candidate != "" {
 		return ensureCandidateWorktree(ctx, workdir, repoRoot, taskID, ws)
 	}
@@ -105,23 +113,8 @@ func ensureCandidateWorktree(ctx context.Context, workdir, repoRoot, taskID stri
 		return nil, fmt.Errorf("the candidate %s of unit %s is not in %s", ws.Unit.Candidate, ws.Unit.ID, repo)
 	}
 	dir := filepath.Join(workdir, "tasks", taskID, "units", strconv.Itoa(ws.Unit.Index), "publish")
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-		if same, err := sameRepo(ctx, dir, repo); err != nil || !same {
-			return nil, fmt.Errorf("candidate worktree %s does not belong to %s: remove it by hand", dir, repo)
-		}
-		if head, _ := headCommit(ctx, dir); head != candidate {
-			if err := retireWorktree(ctx, repo, dir, taskID); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-			return nil, err
-		}
-		if _, err := git(ctx, repo, "worktree", "add", "--detach", dir, candidate); err != nil {
-			return nil, err
-		}
+	if err := ensureDetachedWorktree(ctx, repo, dir, candidate, taskID); err != nil {
+		return nil, err
 	}
 	branches := []string{ws.Branch}
 	if ws.Unit.Branch != "" {
@@ -135,6 +128,69 @@ func ensureCandidateWorktree(ctx context.Context, workdir, repoRoot, taskID stri
 		return nil, err
 	}
 	return tw, nil
+}
+
+// ensureIntegrationCheckWorktree returns the worktree where the checks of
+// the integration gate of an idea run on its candidate ws.Integration:
+// <workdir>/tasks/<task>/integrations/<op>/check, detached at the candidate,
+// which must still be the tip of the candidate branch. Neither the candidate
+// branch, nor the branch of the idea, nor the target may move.
+func ensureIntegrationCheckWorktree(ctx context.Context, workdir, repoRoot, taskID string, ws *contracts.Workspace) (*taskWorkspace, error) {
+	in := ws.Integration
+	if ref := gitname.IntegrationRef(in.OperationID); ref == "" || ref != "refs/heads/"+in.CandidateBranch {
+		return nil, &deliveryError{"unsupported_action", fmt.Sprintf("the candidate branch %q is not the one of the integration %q", in.CandidateBranch, in.OperationID)}
+	}
+	repo, err := taskRepo(ctx, repoRoot, ws)
+	if err != nil {
+		return nil, err
+	}
+	candidate, err := git(ctx, repo, "rev-parse", "--verify", in.Candidate+"^{commit}")
+	if err != nil {
+		return nil, fmt.Errorf("the candidate %s of the integration %s is not in %s", in.Candidate, in.OperationID, repo)
+	}
+	if tip, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+in.CandidateBranch); err != nil || tip != candidate {
+		return nil, fmt.Errorf("the candidate branch %s is at %q, not at the candidate %s", in.CandidateBranch, tip, short(candidate))
+	}
+	dir := filepath.Join(integrationDir(workdir, taskID, in.OperationID), "check")
+	if err := ensureDetachedWorktree(ctx, repo, dir, candidate, taskID); err != nil {
+		return nil, err
+	}
+	branches := []string{ws.Branch, in.CandidateBranch}
+	if target := targetBranch(ctx, repo, ws.BaseRef); target != "" && target != ws.Branch {
+		branches = append(branches, target)
+	}
+	tw := &taskWorkspace{dir: dir, integration: true}
+	if tw.guard, err = guardRefs(ctx, repo, dir, "", taskID, branches...); err != nil {
+		return nil, err
+	}
+	return tw, nil
+}
+
+// ensureDetachedWorktree puts in dir a worktree of repo detached at commit,
+// where checks run on a commit no branch checked out holds. One left at
+// another commit by an earlier preparation is replaced (what it held is
+// kept under refs/forge/abandoned/<task>/); one of another repository is an
+// error and is left as it is.
+func ensureDetachedWorktree(ctx context.Context, repo, dir, commit, taskID string) error {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		if same, err := sameRepo(ctx, dir, repo); err != nil || !same {
+			return fmt.Errorf("candidate worktree %s does not belong to %s: remove it by hand", dir, repo)
+		}
+		if head, _ := headCommit(ctx, dir); head != commit {
+			if err := retireWorktree(ctx, repo, dir, taskID); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			return err
+		}
+		if _, err := git(ctx, repo, "worktree", "add", "--detach", dir, commit); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ensureIdeaRef returns the branch of the idea the runner created for the
@@ -264,15 +320,16 @@ func ensureUnitBranch(ctx context.Context, repo, dir, taskID, idea string, u *co
 	return name, &contracts.UnitBranchCreated{Name: name, BaseSHA: tip}, nil
 }
 
-// retireWorktree removes the worktree dir of a unit that no longer runs.
-// Its branch is kept as it is, and what it held uncommitted is first saved
+// retireWorktree removes the worktree dir of a unit that no longer runs, or
+// a worktree of checks left at another candidate. Its branch, if any, is
+// kept as it is, and what it held uncommitted is first saved
 // under refs/forge/abandoned/<task>/ (see discardAltered).
 func retireWorktree(ctx context.Context, repo, dir, taskID string) error {
 	if head, err := headCommit(ctx, dir); err == nil {
 		discardAltered(dir, taskID, head)
 	}
 	if _, err := git(ctx, repo, "worktree", "remove", "--force", dir); err != nil {
-		return fmt.Errorf("retire the worktree %s of a replanned unit: %w", dir, err)
+		return fmt.Errorf("retire the worktree %s: %w", dir, err)
 	}
 	return nil
 }

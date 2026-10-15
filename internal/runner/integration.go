@@ -1,0 +1,528 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"dor/internal/gitname"
+	"dor/pkg/contracts"
+)
+
+// runIntegrationPrepare prepares the candidate of the integration of an
+// idea into its target branch, without AI and without pushing (see
+// IntegrationPrepareSpec): the candidate branch forge/integrations/<op> is
+// created at the tip of the target and, in its own worktree, receives the
+// merge --no-ff of the idea, always a merge commit of two parents. Neither
+// the target nor the idea move. An idea already contained in the target, or
+// whose merge leaves the tree of the target as it was, has nothing to
+// integrate; a merge that stops on conflicts is left in the worktree, with
+// the conflicts in its index, for whoever resolves them; any other problem
+// is an operational error with the diagnostic of git, and what the attempt
+// created is removed. Only an action that cannot be run as it was asked (an
+// invalid spec, a repository it cannot read, a worktree that is not the
+// candidate's) is a failure.
+func (w *Worker) runIntegrationPrepare(ctx context.Context, action *contracts.RunnerAction, log *slog.Logger) (contracts.IntegrationPrepareOutput, error) {
+	spec, ws := action.IntegrationPrepare, action.Workspace
+	if err := checkIntegrationSpec(spec, ws); err != nil {
+		return contracts.IntegrationPrepareOutput{}, err
+	}
+	repo, err := taskRepo(ctx, w.cfg.RepoRoot, ws)
+	if err != nil {
+		return contracts.IntegrationPrepareOutput{}, workspaceError(err)
+	}
+	if repo, err = mainWorktree(ctx, repo); err != nil {
+		return contracts.IntegrationPrepareOutput{}, workspaceError(err)
+	}
+	dir := integrationDir(w.cfg.Workdir, action.TaskID, spec.OperationID)
+	m := candidateMerge{repo: repo, spec: spec, taskID: action.TaskID,
+		dir: filepath.Join(dir, "candidate"), checkDir: filepath.Join(dir, "check")}
+	out, err := m.prepare(ctx)
+	if err != nil {
+		return out, workspaceError(err)
+	}
+	for _, warning := range out.Warnings {
+		log.Warn("the preparation of the integration left something behind", "operation", spec.OperationID, "warning", warning)
+	}
+	w.hub.Line(PanelTools, integrationPrepareLine(spec, out))
+	return out, nil
+}
+
+// checkIntegrationSpec rejects an integration_prepare action that lacks what
+// it needs. The candidate branch is the one of the operation, and the title
+// the first and only line of the merge commit.
+func checkIntegrationSpec(spec *contracts.IntegrationPrepareSpec, ws *contracts.Workspace) error {
+	unsupported := func(format string, args ...any) error {
+		return &deliveryError{"unsupported_action", fmt.Sprintf(format, args...)}
+	}
+	switch {
+	case spec == nil:
+		return unsupported("integration_prepare without its spec")
+	case ws == nil:
+		return unsupported("integration_prepare without a workspace")
+	case spec.OperationID == "" || spec.IdeaTip == "":
+		return unsupported("integration_prepare without operation or idea tip")
+	case gitname.IntegrationRef(spec.OperationID) == "" || spec.CandidateRef != gitname.IntegrationRef(spec.OperationID):
+		return unsupported("the candidate ref %q is not the one of the operation %q", spec.CandidateRef, spec.OperationID)
+	case !gitname.Valid(spec.IdeaBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
+		return unsupported("integration_prepare with an invalid idea branch %q or target %q", spec.IdeaBranch, spec.Target)
+	case strings.TrimSpace(spec.Title) == "" || strings.ContainsAny(spec.Title, "\r\n"):
+		return unsupported("the title of the integration must be one line that is not empty: %q", spec.Title)
+	}
+	return nil
+}
+
+// integrationDir is where the worktrees of the integration operation op of a
+// task live: candidate, on the candidate branch, and check, detached at the
+// candidate for the checks of its gate.
+func integrationDir(workdir, taskID, op string) string {
+	return filepath.Join(workdir, "tasks", taskID, "integrations", op)
+}
+
+// candidateMerge is one integration_prepare action on repo: the worktree of
+// the candidate branch, and the one where the checks of its gate run.
+type candidateMerge struct {
+	repo, taskID  string
+	spec          *contracts.IntegrationPrepareSpec
+	dir, checkDir string
+}
+
+// branch is the candidate branch, without refs/heads/.
+func (m candidateMerge) branch() string {
+	return strings.TrimPrefix(m.spec.CandidateRef, "refs/heads/")
+}
+
+// prepare creates the candidate and leaves the target and the idea where
+// they are. Repeated for the same operation, it reuses the candidate while
+// it is the merge of the same tips, and reports again the conflicts of a
+// merge left in the middle.
+func (m candidateMerge) prepare(ctx context.Context) (contracts.IntegrationPrepareOutput, error) {
+	out := contracts.IntegrationPrepareOutput{CandidateRef: m.spec.CandidateRef}
+	idea, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+m.spec.IdeaBranch)
+	if err != nil {
+		return m.fail(ctx, out, fmt.Sprintf("la rama de la idea %s no está en %s", m.spec.IdeaBranch, m.repo), ""), nil
+	}
+	out.IdeaTip = idea
+	if !sameCommit(idea, m.spec.IdeaTip) {
+		out.Outcome = contracts.OutcomeIdeaMoved
+		out.Reason = fmt.Sprintf("la rama de la idea %s está en %s, no en su punta lista para integrar %s: no se toca", m.spec.IdeaBranch, short(idea), short(m.spec.IdeaTip))
+		return out, nil
+	}
+	target, why, err := m.target(ctx)
+	if err != nil {
+		return out, err
+	}
+	if why != "" {
+		return m.fail(ctx, out, why, ""), nil
+	}
+	if out.TargetTip, err = git(ctx, m.repo, "rev-parse", "--verify", target); err != nil {
+		return out, err
+	}
+	if out.IdeaTree, err = treeOf(ctx, m.repo, idea); err != nil {
+		return out, err
+	}
+	if out.TargetTree, err = treeOf(ctx, m.repo, out.TargetTip); err != nil {
+		return out, err
+	}
+	if ancestorOf(ctx, m.repo, idea, out.TargetTip) {
+		out.Outcome = contracts.OutcomeNoChanges
+		out.Reason = fmt.Sprintf("la idea en %s ya está contenida en %s (%s): no hay nada que integrar", short(idea), m.spec.Target, short(out.TargetTip))
+		m.discard(ctx, &out)
+		return out, nil
+	}
+	out.MergeBase, _ = git(ctx, m.repo, "merge-base", out.TargetTip, idea)
+	out.FastForward = ancestorOf(ctx, m.repo, out.TargetTip, idea)
+
+	if candidate, ok := m.existing(ctx, out.TargetTip, idea); ok {
+		return m.prepared(ctx, out, candidate)
+	}
+	conflicts, err := m.candidateAt(ctx, out.TargetTip, idea)
+	if err != nil {
+		return out, err
+	}
+	if len(conflicts) > 0 {
+		// A merge an earlier attempt left in conflict: reported again,
+		// untouched.
+		return m.conflicted(out, conflicts, ""), nil
+	}
+	return m.merge(ctx, out, idea)
+}
+
+// target resolves the local target branch, created from the remote one the
+// idea may have started from when it does not exist yet. why says why the
+// target cannot be integrated into.
+func (m candidateMerge) target(ctx context.Context) (ref, why string, err error) {
+	local := "refs/heads/" + m.spec.Target
+	if _, err := git(ctx, m.repo, "check-ref-format", local); err != nil {
+		return "", fmt.Sprintf("el destino %q no es un nombre de rama", m.spec.Target), nil
+	}
+	if _, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", local); err == nil {
+		return local, "", nil
+	}
+	if sha, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+m.spec.Target); err == nil {
+		// The empty old value only creates the branch if it is absent.
+		if _, err := git(ctx, m.repo, "update-ref", local, sha, ""); err != nil {
+			return "", "", err
+		}
+		return local, "", nil
+	}
+	return "", fmt.Sprintf("el destino %s no es una rama de %s", m.spec.Target, m.repo), nil
+}
+
+// existing returns the candidate an earlier attempt of the operation
+// prepared for the same tips: the candidate branch at a merge commit whose
+// parents are exactly the target tip and the idea tip, with its worktree, if
+// it has one, clean at it.
+func (m candidateMerge) existing(ctx context.Context, targetTip, idea string) (string, bool) {
+	cur, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", m.spec.CandidateRef)
+	if err != nil {
+		return "", false
+	}
+	parents, err := git(ctx, m.repo, "rev-list", "--parents", "-n", "1", cur)
+	if err != nil || parents != strings.Join([]string{cur, targetTip, idea}, " ") {
+		return "", false
+	}
+	if _, err := os.Stat(filepath.Join(m.dir, ".git")); err == nil {
+		head, herr := headCommit(ctx, m.dir)
+		dirty, derr := dirtyFiles(ctx, m.dir)
+		if herr != nil || derr != nil || head != cur || dirty != "" {
+			return "", false
+		}
+	}
+	return cur, true
+}
+
+// candidateAt puts the candidate branch at the target tip, checked out clean
+// in the worktree of the candidate: created atomically the first time,
+// taken back to the tip when an earlier attempt left it elsewhere (what its
+// worktree held is kept under refs/forge/abandoned/<task>/ first). A merge
+// of the same tips left in conflict by an earlier attempt is not touched:
+// its conflicts are returned.
+func (m candidateMerge) candidateAt(ctx context.Context, targetTip, idea string) ([]contracts.IntegrationConflict, error) {
+	ref, branch := m.spec.CandidateRef, m.branch()
+	cur, _ := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", ref)
+	if _, err := os.Stat(filepath.Join(m.dir, ".git")); err == nil {
+		if same, err := sameRepo(ctx, m.dir, m.repo); err != nil || !same {
+			return nil, fmt.Errorf("the candidate worktree %s does not belong to %s: remove it by hand", m.dir, m.repo)
+		}
+		if head, _ := git(ctx, m.dir, "symbolic-ref", "--short", "-q", "HEAD"); head != branch {
+			return nil, fmt.Errorf("the candidate worktree %s is on %q, not on the candidate branch %s: put it back or remove it by hand", m.dir, head, branch)
+		}
+		if merging, _ := git(ctx, m.dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging != "" {
+			if merging == idea && cur == targetTip {
+				if conflicts, err := unmergedPaths(ctx, m.dir); err == nil && len(conflicts) > 0 {
+					return conflicts, nil
+				}
+			}
+			_, _ = git(ctx, m.dir, "merge", "--abort")
+		}
+		if head, _ := headCommit(ctx, m.dir); head != targetTip || dirtyOrUnknown(ctx, m.dir) {
+			discardAltered(m.dir, m.taskID, targetTip)
+			if head, err := headCommit(ctx, m.dir); err != nil || head != targetTip || dirtyOrUnknown(ctx, m.dir) {
+				return nil, fmt.Errorf("the candidate worktree %s could not be taken back to %s", m.dir, short(targetTip))
+			}
+		}
+	} else {
+		switch cur {
+		case "":
+			if _, err := git(ctx, m.repo, "update-ref", ref, targetTip, ""); err != nil {
+				return nil, err
+			}
+		case targetTip:
+		default:
+			// A candidate of other tips: the branch belongs to the
+			// operation, it is moved with compare-and-swap.
+			if _, err := git(ctx, m.repo, "update-ref", ref, targetTip, cur); err != nil {
+				return nil, err
+			}
+		}
+		if err := os.MkdirAll(filepath.Dir(m.dir), 0o755); err != nil {
+			return nil, err
+		}
+		// A worktree of the branch whose directory is gone still holds it.
+		_, _ = git(ctx, m.repo, "worktree", "prune")
+		if _, err := git(ctx, m.repo, "worktree", "add", "--quiet", m.dir, branch); err != nil {
+			return nil, err
+		}
+	}
+	return nil, setBranchConfig(ctx, m.repo, branch, map[string]string{forgeTaskKey: m.taskID, forgeOperationKey: m.spec.OperationID})
+}
+
+// merge runs the merge --no-ff of the idea on the candidate branch, at the
+// target tip, without committing, and tells its outcome (without hooks,
+// rerere or signing: the platform makes the commit, the gate checks it): a merge in
+// conflict is left as it is, a merge that git refuses for another reason
+// is an operational error, and a merge that changes nothing is no change.
+// Otherwise the merge commit is the candidate.
+func (m candidateMerge) merge(ctx context.Context, out contracts.IntegrationPrepareOutput, idea string) (contracts.IntegrationPrepareOutput, error) {
+	said, err := gitCombined(ctx, m.dir, "-c", "rerere.enabled=false", "-c", "merge.conflictStyle=diff3", "-c", "core.hooksPath=/dev/null",
+		"merge", "--no-ff", "--no-commit", "--no-edit", idea)
+	if err != nil {
+		if conflicts, cerr := unmergedPaths(ctx, m.dir); cerr == nil && len(conflicts) > 0 {
+			return m.conflicted(out, conflicts, conflictLines(said)), nil
+		}
+		return m.fail(ctx, out, fmt.Sprintf("git no pudo fusionar %s en %s", m.spec.IdeaBranch, m.spec.Target), tail(said, 4096)), nil
+	}
+	if merging, _ := git(ctx, m.dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging != idea {
+		return m.fail(ctx, out, fmt.Sprintf("git no dejó en curso el merge de %s en %s", short(idea), m.spec.Target), tail(said, 4096)), nil
+	}
+	tree, err := git(ctx, m.dir, "write-tree")
+	if err != nil {
+		return m.fail(ctx, out, "no se pudo escribir el árbol del merge", err.Error()), nil
+	}
+	if tree == out.TargetTree {
+		_, _ = git(ctx, m.dir, "merge", "--abort")
+		out.Outcome = contracts.OutcomeNoChanges
+		out.Reason = fmt.Sprintf("el merge de la idea en %s deja su árbol como estaba (%s): no hay nada que integrar", m.spec.Target, short(tree))
+		m.discard(ctx, &out)
+		return out, nil
+	}
+	if _, err := gitInput(ctx, m.dir, nil, m.message(out), "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null",
+		"commit", "--quiet", "--no-verify", "--cleanup=verbatim", "-F", "-"); err != nil {
+		return m.fail(ctx, out, "no se pudo crear el commit de merge de la candidata", err.Error()), nil
+	}
+	candidate, err := headCommit(ctx, m.dir)
+	if err != nil {
+		return out, err
+	}
+	if got, err := treeOf(ctx, m.dir, candidate); err != nil || got != tree {
+		return out, fmt.Errorf("the merge commit %s does not have the merged tree %s", short(candidate), short(tree))
+	}
+	return m.prepared(ctx, out, candidate)
+}
+
+// prepared reports candidate, which must be a merge of exactly the target
+// tip (first parent) and the idea tip (second) on the candidate branch. The
+// worktree where the merge was made is no longer needed and is removed:
+// the candidate branch is then checked out nowhere, so the guard of the
+// checks of its gate can put it back if one of them moved it.
+func (m candidateMerge) prepared(ctx context.Context, out contracts.IntegrationPrepareOutput, candidate string) (contracts.IntegrationPrepareOutput, error) {
+	parents, err := git(ctx, m.repo, "rev-list", "--parents", "-n", "1", candidate)
+	if err != nil {
+		return out, err
+	}
+	if parents != strings.Join([]string{candidate, out.TargetTip, out.IdeaTip}, " ") {
+		return out, fmt.Errorf("the candidate %s is not the merge of %s and %s: its parents are %q", short(candidate), short(out.TargetTip), short(out.IdeaTip), parents)
+	}
+	if tip, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", m.spec.CandidateRef); err != nil || tip != candidate {
+		return out, fmt.Errorf("the candidate branch %s is not at the candidate %s", m.branch(), short(candidate))
+	}
+	if out.CandidateTree, err = treeOf(ctx, m.repo, candidate); err != nil {
+		return out, err
+	}
+	removed, warning := removeOwnWorktree(ctx, m.repo, m.dir, m.taskID)
+	if removed {
+		out.Cleaned = append(out.Cleaned, m.dir)
+		_, _ = git(ctx, m.repo, "worktree", "prune")
+	}
+	if warning != "" {
+		out.Warnings = append(out.Warnings, warning)
+	}
+	out.Outcome, out.Candidate = contracts.OutcomePrepared, candidate
+	return out, nil
+}
+
+// conflicted reports a merge that stopped on conflicts, left in the
+// worktree of the candidate.
+func (m candidateMerge) conflicted(out contracts.IntegrationPrepareOutput, conflicts []contracts.IntegrationConflict, said string) contracts.IntegrationPrepareOutput {
+	out.Outcome, out.Conflicts, out.Worktree, out.Diagnostics = contracts.OutcomeConflicts, conflicts, m.dir, said
+	paths := make([]string, 0, len(conflicts))
+	for _, c := range conflicts {
+		paths = append(paths, c.Path+" ("+c.Kind+")")
+	}
+	out.Reason = fmt.Sprintf("el merge de %s en %s se detuvo con %d conflictos: %s", m.spec.IdeaBranch, m.spec.Target, len(conflicts), strings.Join(paths, ", "))
+	return out
+}
+
+// fail reports an operational error: the candidate branch and its
+// worktrees, as far as the attempt created them, are removed.
+func (m candidateMerge) fail(ctx context.Context, out contracts.IntegrationPrepareOutput, reason, diagnostics string) contracts.IntegrationPrepareOutput {
+	out.Outcome, out.Reason, out.Diagnostics = contracts.OutcomeOperationalError, reason, diagnostics
+	m.discard(ctx, &out)
+	return out
+}
+
+// message is the message of the merge commit: the title as it is, one line,
+// and the trailers that tie it to the idea, the operation and the tips it
+// merges.
+func (m candidateMerge) message(out contracts.IntegrationPrepareOutput) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(m.spec.Title) + "\n\n")
+	for _, t := range [][2]string{
+		{"Forge-Idea", m.spec.IdeaID}, {"Forge-Operation", m.spec.OperationID}, {"Forge-Idea-Branch", m.spec.IdeaBranch},
+		{"Forge-Idea-Tip", out.IdeaTip}, {"Forge-Target", m.spec.Target}, {"Forge-Target-Tip", out.TargetTip},
+	} {
+		if t[1] != "" {
+			fmt.Fprintf(&b, "%s: %s\n", t[0], t[1])
+		}
+	}
+	return b.String()
+}
+
+// discard removes the worktrees of the operation and its candidate branch,
+// which only the operation uses. What a worktree held uncommitted is listed
+// in a warning and kept under refs/forge/abandoned/<task>/ first; what is
+// not the operation's to remove is left.
+func (m candidateMerge) discard(ctx context.Context, out *contracts.IntegrationPrepareOutput) {
+	for _, dir := range []string{m.checkDir, m.dir} {
+		removed, warning := removeOwnWorktree(ctx, m.repo, dir, m.taskID)
+		if removed {
+			out.Cleaned = append(out.Cleaned, dir)
+		}
+		if warning != "" {
+			out.Warnings = append(out.Warnings, warning)
+		}
+	}
+	_ = os.Remove(filepath.Dir(m.dir)) // only once it is empty
+	if cur, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", m.spec.CandidateRef); err == nil {
+		if _, err := git(ctx, m.repo, "update-ref", "-d", m.spec.CandidateRef, cur); err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("la rama candidata %s no se borró: %v", m.branch(), err))
+		} else {
+			out.Cleaned = append(out.Cleaned, m.spec.CandidateRef)
+		}
+	}
+	_, _ = git(ctx, m.repo, "config", "--remove-section", "branch."+m.branch())
+	_, _ = git(ctx, m.repo, "worktree", "prune")
+}
+
+// removeOwnWorktree removes the worktree dir of repo, if there is one and it
+// belongs to the repository. Its uncommitted changes are listed in the
+// warning and kept under refs/forge/abandoned/<task>/ before.
+func removeOwnWorktree(ctx context.Context, repo, dir, taskID string) (removed bool, warning string) {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		return false, ""
+	}
+	if same, err := sameRepo(ctx, dir, repo); err != nil || !same {
+		return false, fmt.Sprintf("%s no pertenece a %s: se deja como está", dir, repo)
+	}
+	if dirty, err := dirtyFiles(ctx, dir); err == nil && dirty != "" {
+		warning = fmt.Sprintf("%s tenía cambios sin confirmar, guardados en refs/forge/abandoned/%s/:\n%s", dir, taskID, dirty)
+		if head, err := headCommit(ctx, dir); err == nil {
+			if saved, err := saveAltered(ctx, dir, head); err == nil {
+				_, _ = git(ctx, dir, "update-ref", "refs/forge/abandoned/"+taskID+"/"+saved, saved)
+			}
+		}
+	}
+	if _, err := git(ctx, repo, "worktree", "remove", "--force", dir); err != nil {
+		return false, strings.TrimSpace(warning + "\n" + fmt.Sprintf("%s no se pudo quitar: %v", dir, err))
+	}
+	return true, warning
+}
+
+// unmergedPaths lists the conflicts left in the index of the worktree dir,
+// by path, with their kind.
+func unmergedPaths(ctx context.Context, dir string) ([]contracts.IntegrationConflict, error) {
+	status, err := git(ctx, dir, "status", "--porcelain=v2", "-z", "--untracked-files=no")
+	if err != nil {
+		return nil, err
+	}
+	var out []contracts.IntegrationConflict
+	tokens := strings.Split(status, "\x00")
+	for i := 0; i < len(tokens); i++ {
+		switch tok := tokens[i]; {
+		case strings.HasPrefix(tok, "2 "):
+			i++ // the original path of a rename or copy follows
+		case strings.HasPrefix(tok, "u "):
+			// u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
+			f := strings.SplitN(tok, " ", 11)
+			if len(f) != 11 {
+				continue
+			}
+			out = append(out, contracts.IntegrationConflict{Path: f[10], Code: f[1], Kind: conflictKind(ctx, dir, f[1], f[8], f[9])})
+		}
+	}
+	return out, nil
+}
+
+// conflictKind classifies an unmerged path by its XY code and, for one both
+// sides changed or added, by whether its versions are binary.
+func conflictKind(ctx context.Context, dir, code, ours, theirs string) string {
+	switch code {
+	case "UU", "AA":
+		if binaryBlob(ctx, dir, ours) || binaryBlob(ctx, dir, theirs) {
+			return contracts.ConflictBinary
+		}
+		if code == "AA" {
+			return contracts.ConflictAddAdd
+		}
+		return contracts.ConflictContent
+	case "UD", "DU":
+		return contracts.ConflictModifyDelete
+	}
+	return contracts.ConflictRename // AU, UA, DD
+}
+
+// binaryBlob tells a binary blob the way git does: a NUL byte in its first
+// 8000 bytes.
+func binaryBlob(ctx context.Context, dir, sha string) bool {
+	if strings.Trim(sha, "0") == "" {
+		return false
+	}
+	content, err := git(ctx, dir, "cat-file", "blob", sha)
+	if err != nil {
+		return false
+	}
+	return strings.IndexByte(content[:min(len(content), 8000)], 0) >= 0
+}
+
+// conflictLines keeps the lines of the output of a merge that tell a
+// conflict.
+func conflictLines(said string) string {
+	var keep []string
+	for _, line := range strings.Split(said, "\n") {
+		if strings.HasPrefix(line, "CONFLICT") || strings.HasPrefix(line, "warning:") {
+			keep = append(keep, line)
+		}
+	}
+	return strings.Join(keep, "\n")
+}
+
+// ancestorOf reports whether a is an ancestor of (or is) b.
+func ancestorOf(ctx context.Context, repo, a, b string) bool {
+	_, err := git(ctx, repo, "merge-base", "--is-ancestor", a, b)
+	return err == nil
+}
+
+// dirtyOrUnknown reports a worktree with uncommitted changes, or whose state
+// cannot be read.
+func dirtyOrUnknown(ctx context.Context, dir string) bool {
+	dirty, err := dirtyFiles(ctx, dir)
+	return err != nil || dirty != ""
+}
+
+// gitCombined runs a git command in dir and returns what it wrote to stdout
+// and stderr, trimmed, whether it failed or not.
+func gitCombined(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	var b bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &b, &b
+	err := cmd.Run()
+	if err != nil {
+		err = fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return strings.TrimSpace(b.String()), err
+}
+
+// integrationPrepareLine is the panel line of an integration_prepare action.
+func integrationPrepareLine(spec *contracts.IntegrationPrepareSpec, out contracts.IntegrationPrepareOutput) string {
+	switch out.Outcome {
+	case contracts.OutcomePrepared:
+		return fmt.Sprintf("✔ candidata %s: merge %s de %s en %s (%s), pendiente de comprobar; %s no se mueve (sin push)",
+			short(out.Candidate), strings.TrimPrefix(spec.CandidateRef, "refs/heads/"), spec.IdeaBranch, spec.Target, short(out.TargetTip), spec.Target)
+	case contracts.OutcomeNoChanges:
+		return "✔ integración sin cambios: " + out.Reason
+	case contracts.OutcomeConflicts:
+		return "✖ integración en conflicto: " + out.Reason
+	}
+	return "✖ integración no preparada: " + out.Reason
+}
+
+// forgeOperationKey, under branch.<name>., marks the candidate branch with
+// the integration operation it belongs to.
+const forgeOperationKey = "forge-operation"

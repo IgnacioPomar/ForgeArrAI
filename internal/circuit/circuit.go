@@ -68,8 +68,11 @@ type execution struct {
 	checkAttempt int
 	scope        string
 	// gate is the gate whose candidate a check execution runs on in a worktree
-	// apart, when it is not the one of the scope (finalize_idea).
+	// apart, when it is not the one of the scope (finalize_idea, integration).
 	gate string
+	// operation is the integration operation of the idea an execution
+	// belongs to (its preparation, or a check of its gate).
+	operation string
 	// phase is the phase of an integrate execution; empty for the one-shot
 	// integration queued before checked integration.
 	phase     string
@@ -112,6 +115,9 @@ type Circuit struct {
 	// publications serializes and records the publications of units (nil:
 	// they are only kept in the task).
 	publications Publications
+	// integrations records the integration operations of ideas (nil: they
+	// are only kept in the task).
+	integrations Integrations
 }
 
 func New(queue *work.Queue, clock func() time.Time) *Circuit {
@@ -268,6 +274,9 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		ex.message = "the flow of the task is not available: result recorded, no transition"
 		return nil
 	}
+	if ex.operation != "" {
+		return c.integrationResult(ctx, t, ex, output)
+	}
 	stepID := ex.stepID
 	if stepID == legacyFixStep {
 		stepID = StepImplement
@@ -349,6 +358,15 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 	ex.errorKind = sub.ErrorKind
 	ex.message = message
 	t.view.UpdatedAt = now
+	if ex.operation != "" {
+		// The integration of the idea fails; the task, which ended, is
+		// left as it is.
+		if item.Status == work.ItemFailed {
+			ex.endedAt = &now
+			c.integrationItemFailed(ctx, t, ex, fmt.Sprintf("%s failed: %s", ex.stepID, sub.ErrorKind), message)
+		}
+		return nil
+	}
 	if item.Status == work.ItemFailed {
 		ex.endedAt = &now
 		t.view.Status = contracts.TaskBlockedFailure
@@ -500,7 +518,7 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 		capability = implementCapability(action.Agent.Model)
 	case kind == contracts.KindIntegrate:
 		capability = work.Capabilities(contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked)
-	case kind == contracts.KindPublishUnit:
+	case kind == contracts.KindPublishUnit, kind == contracts.KindIntegrationPrepare:
 		capability = work.Capabilities(contracts.CapabilityIdeaBranches)
 	}
 	round := t.view.Round
@@ -526,6 +544,10 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	action.Round = round
 	action.MaxCorrections = t.view.MaxCorrections
 	action.Workspace = c.workspace(t)
+	if extra.operation != "" {
+		// The integration of the idea works on its own candidate.
+		action.Workspace = t.integrationWorkspace(kind != contracts.KindIntegrationPrepare)
+	}
 	payload, err := json.Marshal(action)
 	if err != nil {
 		return err
@@ -556,7 +578,11 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	if producer {
 		// Only the result of this run becomes the evidence of the check.
 		ex.scope, ex.checkAttempt = check.Scope, t.flowStep(step).Runs
-		if scope := t.scope(); scope == workflow.ScopeIntegration || scope == workflow.ScopePublish || extra.gate != "" {
+		scope := t.scope()
+		if extra.gate != "" {
+			scope = workflow.GateScope(extra.gate)
+		}
+		if scope == workflow.ScopeIntegration || scope == workflow.ScopePublish || extra.gate != "" {
 			// The check runs again on the candidate of the integration,
 			// of the publication of the unit or of the finalization of the idea.
 			ex.scope, ex.checkAttempt = scope, t.scopeRuns(step, scope)+1
@@ -598,7 +624,15 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 			ev.Status = strings.ToLower(string(item.Status))
 			ev.RunnerID = item.RunnerID
 			ev.Attempt = item.AttemptCount
-			if item.Status == work.ItemFailed && ex.errorKind == "" && isActive(view.Status) {
+			if ex.operation != "" {
+				// The integration of the idea fails; the task, which
+				// ended, is left as it is.
+				if item.Status == work.ItemFailed && ex.errorKind == "" && t.awaitsIntegration(ex) {
+					ev.ErrorKind = "lease_expired"
+					c.integrationItemFailed(ctx, t, ex, ex.stepID+" failed: lease expired with no attempts left", "")
+					_ = c.save(ctx, t)
+				}
+			} else if item.Status == work.ItemFailed && ex.errorKind == "" && isActive(view.Status) {
 				ev.ErrorKind = "lease_expired"
 				view.Status = contracts.TaskBlockedFailure
 				view.BlockedReason = ex.stepID + " failed: lease expired with no attempts left"
@@ -633,6 +667,11 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 	if f := t.view.Finalization; f != nil {
 		fin := *f
 		view.Finalization = &fin
+	}
+	if in := t.view.IdeaIntegration; in != nil {
+		integration := *in
+		integration.Conflicts = slices.Clone(in.Conflicts)
+		view.IdeaIntegration = &integration
 	}
 	if t.view.Pause != nil {
 		p := *t.view.Pause

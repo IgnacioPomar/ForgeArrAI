@@ -277,6 +277,13 @@ func (c *Circuit) recordResult(ctx context.Context, t *task, step workflow.Step,
 // recordCheck stores the result of the run ex of check, in the scope it was
 // launched in, and returns the verdict of the evidence engine.
 func (c *Circuit) recordCheck(t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported, tree string) workflow.Verdict {
+	return c.recordCheckOn(t, step, ex, check, passed, diagnostics, reported, tree, t.head())
+}
+
+// recordCheckOn is recordCheck with head, the commit the evidence of the
+// check must be on to be accepted: the candidate of the integration of the
+// idea, which is not the head of the task.
+func (c *Circuit) recordCheckOn(t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported, tree, head string) workflow.Verdict {
 	commit := ex.targetCommit
 	if reported != "" && t.req.Spec != "" {
 		commit = reported
@@ -289,7 +296,7 @@ func (c *Circuit) recordCheck(t *task, step workflow.Step, ex *execution, check 
 		scope = check.Scope // launched before executions recorded it
 	}
 	l, verdict := workflow.Record(t.ledger(), workflow.Result{CheckID: check.ID, Scope: scope, Unit: ex.unit, StepID: step.ID,
-		WorkItemID: ex.itemID, Attempt: ex.checkAttempt, Commit: commit, Tree: tree, Passed: passed, Diagnostics: diagnostics, At: c.clock()}, t.head())
+		WorkItemID: ex.itemID, Attempt: ex.checkAttempt, Commit: commit, Tree: tree, Passed: passed, Diagnostics: diagnostics, At: c.clock()}, head)
 	t.setLedger(l)
 	switch verdict {
 	case workflow.VerdictDuplicate:

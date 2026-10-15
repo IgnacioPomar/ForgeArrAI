@@ -359,3 +359,50 @@ func TestReviewIsNotReusedByTree(t *testing.T) {
 	_, ok := l.FindByTree("review", "tree-1", hashes["review"])
 	assert.False(t, ok)
 }
+
+// On the candidate of an integration a review is kept when the candidate
+// holds exactly the change that was reviewed (the tree of the idea, no
+// conflict resolved) and the review held wherever it ran: the review of
+// every unit passed. Otherwise it is left to run on the candidate.
+func TestIntegrationKeepsTheReviewsOfTheSameChange(t *testing.T) {
+	def := v4Def()
+	hashes := workflow.Hashes(def, gatePrompts)
+	demand := workflow.GateRequirements(def, workflow.GateIntegration, "low", []string{"low", "low"}, false)
+	require.Equal(t, []string{"unit-tests", "review"}, ids(demand.Checks))
+	l := passOn(t, workflow.Ledger{}, def, "review", "u1", "tip-1", "tree-1", hashes)
+	l = passOn(t, l, def, "review", "u2", "tip-2", "tree-2", hashes)
+	merge := workflow.Candidate{Commit: "merge", Tree: "idea-tree"}
+	l, run := workflow.ApplyGate(l, demand, merge, hashes, at)
+	assert.Equal(t, []string{"unit-tests", "review"}, ids(run))
+
+	kept := workflow.KeepGateReviews(l, demand, merge, "idea-tip", true, hashes, at)
+	e, ok := workflow.FindEvidence(kept.Checks, "review", workflow.ScopeIntegration, "")
+	require.True(t, ok)
+	assert.Equal(t, contracts.CheckPassed, e.Status)
+	assert.Equal(t, "merge", e.Commit)
+	assert.True(t, workflow.Current(e, "merge", hashes["review"]))
+	assert.Contains(t, e.Diagnostics, "idea-tip")
+	assert.Equal(t, contracts.TaskEvent{At: at, Kind: contracts.EventGate, StepID: "review", CheckID: "review",
+		Reason: contracts.ReasonTreeIdentical, OldCommit: "idea-tip", NewCommit: "merge"}, kept.Events[len(kept.Events)-1])
+	assert.Equal(t, []string{"unit-tests"}, ids(workflow.GatePending(kept, demand, merge, hashes)), "only the tests are left to run")
+	assert.Equal(t, kept, workflow.KeepGateReviews(kept, demand, merge, "idea-tip", true, hashes, at), "applying it twice changes nothing")
+
+	t.Run("another change", func(t *testing.T) {
+		assert.Equal(t, l, workflow.KeepGateReviews(l, demand, merge, "idea-tip", false, hashes, at))
+	})
+	t.Run("a review that failed somewhere", func(t *testing.T) {
+		c := checkView(t, def, "review")
+		failed := workflow.Start(l, c, "u3", workflow.Run{WorkItemID: "w3", Attempt: 1, Commit: "tip-3"}, hashes["review"], at)
+		failed, _ = workflow.Record(failed, workflow.Result{CheckID: "review", Scope: c.Scope, Unit: "u3", WorkItemID: "w3", Attempt: 1,
+			Commit: "tip-3", Passed: false, At: at}, "tip-3")
+		assert.Equal(t, failed, workflow.KeepGateReviews(failed, demand, merge, "idea-tip", true, hashes, at))
+	})
+	t.Run("another configuration", func(t *testing.T) {
+		changed := map[string]string{"unit-tests": hashes["unit-tests"], "review": "other"}
+		assert.Equal(t, l, workflow.KeepGateReviews(l, demand, merge, "idea-tip", true, changed, at))
+	})
+	t.Run("never reviewed", func(t *testing.T) {
+		none, _ := workflow.ApplyGate(workflow.Ledger{}, demand, merge, hashes, at)
+		assert.Equal(t, none, workflow.KeepGateReviews(none, demand, merge, "idea-tip", true, hashes, at))
+	})
+}

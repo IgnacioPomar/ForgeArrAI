@@ -1,6 +1,11 @@
 package workflow
 
-import "slices"
+import (
+	"slices"
+	"time"
+
+	"dor/pkg/contracts"
+)
 
 // Gates of the idea branch lifecycle (schema v4): the checkpoints where the
 // checks of a flow run again on a candidate commit.
@@ -156,4 +161,76 @@ func inStepOrder(def Definition, set map[string]CheckView) []CheckView {
 		}
 	}
 	return out
+}
+
+// KeepGateReviews settles the reviews d demands of the candidate c that have
+// no current evidence on it, when the candidate holds exactly the change
+// that was reviewed (same: its tree is the one of reviewed, the tip of the
+// idea, and no conflict was resolved on it). A review is kept when it held
+// wherever it was produced outside the scope of the gate, under the current
+// configuration (hashes): every such evidence of it passed, and there is at
+// least one. It becomes passed on the candidate, with an attempt and a gate
+// event (ReasonTreeIdentical, from reviewed). Otherwise, or when the change
+// is not the same, it is left as it is, to run on the candidate. Applying
+// it twice changes nothing.
+func KeepGateReviews(l Ledger, d GateDemand, c Candidate, reviewed string, same bool, hashes map[string]string, at time.Time) Ledger {
+	if !same {
+		return l
+	}
+	l = l.clone()
+	for _, r := range d.Checks {
+		hash := hashes[r.ID]
+		if r.Type != CheckReview || hash == "" {
+			continue
+		}
+		unit := scopeUnit(r.Scope, c.Unit)
+		i := findEvidence(l.Checks, r.ID, r.Scope, unit)
+		if i >= 0 && Current(l.Checks[i], c.Commit, hash) {
+			continue
+		}
+		if !reviewHeld(l.Checks, r.ID, r.Scope, hash) {
+			continue
+		}
+		e := contracts.CheckEvidence{CheckID: r.ID, Type: r.Type, Scope: r.Scope, Unit: unit, Required: true, Status: contracts.CheckPassed,
+			Commit: c.Commit, TreeSHA: c.Tree, ConfigHash: hash, UpdatedAt: at,
+			Diagnostics: "kept: the candidate has the tree of the reviewed idea " + reviewed + " and no conflict was resolved on it"}
+		for j := range l.Attempts {
+			if a := &l.Attempts[j]; sameKey(a.CheckEvidence, e) && !a.Superseded {
+				a.Superseded, a.StaleReason = true, contracts.ReasonSuperseded
+			}
+		}
+		l.Attempts = append(l.Attempts, contracts.CheckAttempt{CheckEvidence: e})
+		l.Events = append(l.Events, contracts.TaskEvent{At: at, Kind: contracts.EventGate, Unit: unit, StepID: r.StepID, CheckID: r.ID,
+			Reason: contracts.ReasonTreeIdentical, OldCommit: reviewed, NewCommit: c.Commit})
+		if i >= 0 {
+			l.Checks[i] = e
+		} else {
+			l.Checks = append(l.Checks, e)
+		}
+	}
+	return l
+}
+
+// reviewHeld reports whether the review checkID passed everywhere it was
+// produced outside scope: every evidence of it with a result (or stale)
+// passed under hash, and there is at least one.
+func reviewHeld(evidence []contracts.CheckEvidence, checkID, scope, hash string) bool {
+	held := false
+	for _, e := range evidence {
+		if e.CheckID != checkID || e.Scope == scope {
+			continue
+		}
+		switch e.Status {
+		case contracts.CheckPending, contracts.CheckNotRequired, contracts.CheckSkipped:
+			continue
+		case contracts.CheckPassed:
+			if e.ConfigHash != hash {
+				return false
+			}
+			held = true
+		default: // running, failed or stale: not a review that holds
+			return false
+		}
+	}
+	return held
 }

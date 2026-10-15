@@ -108,6 +108,7 @@ func main() {
 		tasks.SetIdeaBranchRecorder(plans.RecordIdeaBranch)
 		tasks.SetUnitBranchRecorder(plans.RecordUnitBranch)
 		tasks.SetPublications(plans)
+		tasks.SetIntegrations(plans)
 	}
 	deps.Tasks = tasks
 	if st, err := os.Stat(filepath.Join(*webDir, "index.html")); err == nil && !st.IsDir() {

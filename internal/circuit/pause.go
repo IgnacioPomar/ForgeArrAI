@@ -11,7 +11,9 @@ import (
 	"dor/pkg/contracts"
 )
 
-// ErrConflict is a response to a task that is not waiting for a person.
+// ErrConflict is a response to a request the task is not in a state to
+// accept: a response to a task that is not waiting for a person, an
+// integration of an idea that is not ready or has another one in flight.
 var ErrConflict = errors.New("circuit: conflict")
 
 // feedbackFromHuman marks the agent execution that resumes a session with the

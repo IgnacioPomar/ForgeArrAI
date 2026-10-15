@@ -183,6 +183,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			s.State = "integrando en " + action.Integrate.TargetBranch
 		} else if action.PublishUnit != nil {
 			s.State = "publicando la unidad en " + action.PublishUnit.IdeaBranch
+		} else if action.IntegrationPrepare != nil {
+			s.State = "preparando la integración de " + action.IntegrationPrepare.IdeaBranch + " en " + action.IntegrationPrepare.Target
 		} else {
 			s.State = "ejecutando herramienta"
 			s.ToolState = "ejecutando"
@@ -269,6 +271,17 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "publicación de la unidad fallida"
 			} else {
 				s.State = "unidad: " + out.Outcome
+			}
+		})
+	case action.Kind == contracts.KindIntegrationPrepare && action.IntegrationPrepare != nil:
+		var out contracts.IntegrationPrepareOutput
+		out, err = w.runIntegrationPrepare(execCtx, action, log)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "preparación de la integración fallida"
+			} else {
+				s.State = "integración: " + out.Outcome
 			}
 		})
 	default:

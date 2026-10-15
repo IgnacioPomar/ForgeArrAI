@@ -30,6 +30,9 @@ type Tasks interface {
 	// Supersede closes it for the task by.
 	Replan(ctx context.Context, id, spec string, units []contracts.TaskUnit) (contracts.TaskView, error)
 	Supersede(ctx context.Context, id, by string) (contracts.TaskView, error)
+	// PrepareIntegration starts the integration operation of the idea of
+	// a task that ended with the idea ready to integrate.
+	PrepareIntegration(ctx context.Context, id string, req circuit.IntegrationRequest) (contracts.TaskView, error)
 }
 
 // SetTasks enables Execute. Call it before serving.

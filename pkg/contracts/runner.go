@@ -39,6 +39,8 @@ type RunnerAction struct {
 	Integrate *IntegrateSpec `json:"integrate,omitempty"`
 	// PublishUnit is set on KindPublishUnit actions.
 	PublishUnit *PublishUnitSpec `json:"publish_unit,omitempty"`
+	// IntegrationPrepare is set on KindIntegrationPrepare actions.
+	IntegrationPrepare *IntegrationPrepareSpec `json:"integration_prepare,omitempty"`
 
 	// IdeaID is set by the planning phase; its actions carry Plan or Review.
 	IdeaID string      `json:"idea_id,omitempty"`
@@ -71,6 +73,9 @@ type Workspace struct {
 	// Unit is the unit the action works on in LifecycleIdeaBranchV1: it runs
 	// in a worktree of its own, on the branch of the unit, not on Branch.
 	Unit *WorkspaceUnit `json:"unit,omitempty"`
+	// Integration is set on the checks of the integration gate of an idea:
+	// they run on its candidate, not on Branch nor on a unit.
+	Integration *WorkspaceIntegration `json:"integration,omitempty"`
 	// ContextRepos are further repositories of the notebook (docs, specs)
 	// that the agent may read.
 	ContextRepos []ContextRepo `json:"context_repos,omitempty"`
@@ -91,6 +96,19 @@ type WorkspaceUnit struct {
 	// in a detached worktree of it, <workdir>/tasks/<task>/units/<n>/publish,
 	// not on the branch of the unit.
 	Candidate string `json:"candidate,omitempty"`
+}
+
+// WorkspaceIntegration is the candidate of the integration operation
+// OperationID of an idea (IntegrationPrepareOutput.Candidate), on the branch
+// CandidateBranch (forge/integrations/<op>). The checks of the integration
+// gate run in a detached worktree of Candidate,
+// <workdir>/tasks/<task>/integrations/<op>/check, so that the candidate
+// branch, the branch of the idea (Workspace.Branch) and the target
+// (Workspace.BaseRef) never move.
+type WorkspaceIntegration struct {
+	OperationID     string `json:"operation_id"`
+	CandidateBranch string `json:"candidate_branch"`
+	Candidate       string `json:"candidate"`
 }
 
 // ContextRepo is a repository passed to the agent as additional context.
@@ -203,6 +221,98 @@ type PublishUnitOutput struct {
 	Reason        string   `json:"reason,omitempty"`
 	Cleaned       []string `json:"cleaned,omitempty"`
 	Warnings      []string `json:"warnings,omitempty"`
+}
+
+// IntegrationPrepareSpec asks the runner holding the branch of an idea to
+// prepare the integration operation OperationID: the candidate branch
+// CandidateRef (refs/heads/forge/integrations/<op>) is created at the tip of
+// the local branch Target and, in a worktree of its own
+// (<workdir>/tasks/<task>/integrations/<op>/candidate), it receives the
+// merge --no-ff of IdeaBranch at IdeaTip: always a merge commit, first
+// parent the target, second the idea, titled Title, with the trailers
+// Forge-Idea, Forge-Operation, Forge-Idea-Branch, Forge-Idea-Tip,
+// Forge-Target and Forge-Target-Tip. The worktree is removed once the merge
+// commit exists; a merge in conflict stays in it. Neither the target nor the
+// idea move, and nothing is pushed. Repeating it for the same operation
+// reuses the candidate while it is the merge of the same tips.
+type IntegrationPrepareSpec struct {
+	OperationID  string `json:"operation_id"`
+	IdeaID       string `json:"idea_id,omitempty"`
+	IdeaBranch   string `json:"idea_branch"`
+	IdeaTip      string `json:"idea_tip"`
+	Target       string `json:"target"`
+	CandidateRef string `json:"candidate_ref"`
+	Title        string `json:"title"`
+}
+
+// Outcomes of an integration_prepare action besides OutcomePrepared (the
+// candidate is the merge commit, to be checked), OutcomeNoChanges (the idea
+// adds nothing to the target: it is already contained in it, or the merge
+// leaves the tree of the target as it was; there is no candidate) and
+// OutcomeIdeaMoved (the branch of the idea is not at the expected tip;
+// nothing was touched).
+const (
+	// OutcomeConflicts: the merge stopped on conflicts. The candidate
+	// worktree is left in the middle of the merge, with the conflicts
+	// (IntegrationPrepareOutput.Conflicts) in its index, for whoever
+	// resolves them; nothing is committed.
+	OutcomeConflicts = "conflicts"
+	// OutcomeOperationalError: the candidate could not be prepared for a
+	// reason that is not a conflict (a target that is not a branch, a merge
+	// git refused, a repository it could not write); the diagnostic says
+	// why. What the attempt created is removed.
+	OutcomeOperationalError = "operational_error"
+)
+
+// Kinds of a conflict of the merge of an idea (IntegrationConflict.Kind),
+// from the unmerged entries of the index.
+const (
+	ConflictContent      = "content"       // both sides changed the same lines of a text file (UU)
+	ConflictBinary       = "binary"        // both sides changed, or added, a binary file (UU, AA)
+	ConflictAddAdd       = "add_add"       // both sides added the path with different contents (AA)
+	ConflictModifyDelete = "modify_delete" // one side changed what the other deleted (UD, DU)
+	ConflictRename       = "rename"        // renames that clash with another rename or a deletion (AU, UA, DD)
+)
+
+// IntegrationConflict is one path the merge of an idea could not resolve.
+// Code is the XY of git status for an unmerged path (UU, AA, UD, DU, AU, UA,
+// DD): the first letter is the target ("ours"), the second the idea
+// ("theirs").
+type IntegrationConflict struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+	Code string `json:"code"`
+}
+
+// IntegrationPrepareOutput is the result of an integration_prepare action.
+// TargetTip is the tip of the target the candidate starts from, IdeaTip the
+// one of the idea (the one found when it moved) and MergeBase their merge
+// base. Candidate is the merge commit (prepared) and CandidateTree its tree;
+// FastForward says that the target had not moved since the idea started, so
+// a fast-forward was possible: the merge commit is made all the same, and
+// its tree is IdeaTree. Worktree is the worktree of the candidate where a
+// merge in conflict is left; the one of a prepared candidate is removed once
+// its merge commit exists, so that the candidate branch is checked out
+// nowhere. Reason explains every outcome but prepared and
+// Diagnostics carries what git said. Cleaned lists what an outcome without
+// candidate removed and Warnings what was left and why.
+type IntegrationPrepareOutput struct {
+	Outcome       string                `json:"outcome"`
+	CandidateRef  string                `json:"candidate_ref,omitempty"`
+	Candidate     string                `json:"candidate,omitempty"`
+	CandidateTree string                `json:"candidate_tree,omitempty"`
+	IdeaTip       string                `json:"idea_tip,omitempty"`
+	IdeaTree      string                `json:"idea_tree,omitempty"`
+	TargetTip     string                `json:"target_tip,omitempty"`
+	TargetTree    string                `json:"target_tree,omitempty"`
+	MergeBase     string                `json:"merge_base,omitempty"`
+	FastForward   bool                  `json:"fast_forward,omitempty"`
+	Worktree      string                `json:"worktree,omitempty"`
+	Conflicts     []IntegrationConflict `json:"conflicts,omitempty"`
+	Reason        string                `json:"reason,omitempty"`
+	Diagnostics   string                `json:"diagnostics,omitempty"`
+	Cleaned       []string              `json:"cleaned,omitempty"`
+	Warnings      []string              `json:"warnings,omitempty"`
 }
 
 // Phases of a checked integration. Prepare rebases the single commit of the

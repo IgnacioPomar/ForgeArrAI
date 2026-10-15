@@ -74,6 +74,7 @@ type executionDoc struct {
 	CheckScope   string          `json:"check_scope,omitempty"`
 	Phase        string          `json:"integrate_phase,omitempty"`
 	Gate         string          `json:"gate,omitempty"`
+	Operation    string          `json:"operation,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
 	EndedAt      *time.Time      `json:"ended_at,omitempty"`
 }
@@ -159,13 +160,13 @@ func sortRecords(recs []Record) {
 func (e *execution) doc() executionDoc {
 	return executionDoc{ItemID: e.itemID, StepID: e.stepID, Unit: e.unit, Kind: e.kind, Round: e.round, TargetCommit: e.targetCommit,
 		Output: e.output, Outcome: e.outcome, ErrorKind: e.errorKind, Message: e.message, FeedbackFrom: e.feedbackFrom, PromptRef: e.promptRef, PromptSha256: e.promptSha256,
-		CheckAttempt: e.checkAttempt, CheckScope: e.scope, Phase: e.phase, Gate: e.gate, CreatedAt: e.createdAt, EndedAt: e.endedAt}
+		CheckAttempt: e.checkAttempt, CheckScope: e.scope, Phase: e.phase, Gate: e.gate, Operation: e.operation, CreatedAt: e.createdAt, EndedAt: e.endedAt}
 }
 
 func (d executionDoc) execution() *execution {
 	return &execution{itemID: d.ItemID, stepID: d.StepID, unit: d.Unit, kind: d.Kind, round: d.Round, targetCommit: d.TargetCommit,
 		output: d.Output, outcome: d.Outcome, errorKind: d.ErrorKind, message: d.Message, feedbackFrom: d.FeedbackFrom, promptRef: d.PromptRef, promptSha256: d.PromptSha256,
-		checkAttempt: d.CheckAttempt, scope: d.CheckScope, phase: d.Phase, gate: d.Gate, createdAt: d.CreatedAt, endedAt: d.EndedAt}
+		checkAttempt: d.CheckAttempt, scope: d.CheckScope, phase: d.Phase, gate: d.Gate, operation: d.Operation, createdAt: d.CreatedAt, endedAt: d.EndedAt}
 }
 
 // restoreFlow rebuilds the flow of a restored task from its request: a v2

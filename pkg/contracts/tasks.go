@@ -260,6 +260,10 @@ type TaskView struct {
 	// Finalization is the finalize_idea gate on the tip of the idea, while
 	// it runs and once it ended.
 	Finalization *TaskFinalization `json:"finalization,omitempty"`
+	// IdeaIntegration is the latest integration operation of the idea into
+	// its target branch, once the idea is finalized. It runs apart from the
+	// development of the task, whose status it never changes.
+	IdeaIntegration *TaskIdeaIntegration `json:"idea_integration,omitempty"`
 	// UrgentSkipPublishChecks switches off the checks of the publish_unit
 	// gate when a unit is published; UrgentSkipBy and UrgentSkipAt record
 	// who did it and when. It never affects the checks of the unit cycle,
@@ -430,6 +434,42 @@ type TaskFinalization struct {
 	Runs   int    `json:"runs"`
 }
 
+// TaskIdeaIntegration is the integration operation OperationID of the idea
+// of a task with a branch per idea (LifecycleIdeaBranchV1) into Target.
+// Prepare creates the candidate CandidateRef (forge/integrations/<op>) at
+// TargetTip, the tip of Target, with the merge --no-ff of the idea at
+// IdeaTip; its merge commit Candidate, of tree CandidateTree, is checked by
+// the integration gate (evidence of the same tree and configuration is
+// reused, a review is kept while the candidate has the tree of the idea and
+// no conflict was resolved). Status and Checkpoint are those of the
+// operation (IntegrationOperation): preparing while the runner prepares
+// (checkpoint empty) and while the gate checks the candidate
+// (candidate_created); ready once the gate holds (checked); resolving when
+// the merge stopped on Conflicts, which wait to be resolved; no_changes when
+// the idea adds nothing to the target; stale when the idea moved; failed
+// when the candidate could not be prepared or a check failed. Reason says
+// why it stopped and Diagnostics what git or the check said; Title is the
+// title of the merge commit. Nothing moves in Target meanwhile.
+type TaskIdeaIntegration struct {
+	OperationID   string                `json:"operation_id"`
+	Title         string                `json:"title,omitempty"`
+	Status        string                `json:"status"`
+	Checkpoint    string                `json:"checkpoint,omitempty"`
+	Target        string                `json:"target"`
+	IdeaTip       string                `json:"idea_tip"`
+	IdeaTree      string                `json:"idea_tree,omitempty"`
+	TargetTip     string                `json:"target_tip,omitempty"`
+	MergeBase     string                `json:"merge_base,omitempty"`
+	FastForward   bool                  `json:"fast_forward,omitempty"`
+	CandidateRef  string                `json:"candidate_ref,omitempty"`
+	Candidate     string                `json:"candidate,omitempty"`
+	CandidateTree string                `json:"candidate_tree,omitempty"`
+	Conflicts     []IntegrationConflict `json:"conflicts,omitempty"`
+	Reason        string                `json:"reason,omitempty"`
+	Diagnostics   string                `json:"diagnostics,omitempty"`
+	Preparations  int                   `json:"preparations"`
+}
+
 // Phases of the publication of a unit (UnitPublication.Phase).
 const (
 	PublicationPreparing = "preparing" // the runner squashes the unit, without moving the idea
@@ -581,6 +621,17 @@ const (
 	// branch of the idea, or left it as it was (EventPublication).
 	ReasonPublished = "published"
 	ReasonNoChanges = "no_changes"
+	// Reasons of the events of the integration of an idea
+	// (EventIntegration, TaskIdeaIntegration): the candidate was created
+	// (OldCommit the target tip, NewCommit the merge), the merge stopped on
+	// conflicts, the gate holds on the candidate, the idea moved before it
+	// was prepared, or it could not be prepared or checked (ReasonNoChanges
+	// when it adds nothing to the target).
+	ReasonCandidateCreated = "candidate_created"
+	ReasonConflicts        = "conflicts"
+	ReasonCandidateChecked = "candidate_checked"
+	ReasonIdeaMoved        = "idea_moved"
+	ReasonIntegrationFail  = "integration_failed"
 )
 
 // Phases of a checked integration (TaskIntegration.Phase).
