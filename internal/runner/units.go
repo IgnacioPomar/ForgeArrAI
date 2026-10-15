@@ -139,3 +139,32 @@ func writeUnitPrompt(b *strings.Builder, spec *contracts.AgentSpec, ownBranch bo
 		b.WriteString("Deliver it as one commit (the platform squashes several commits of the unit into one); never merge.\n\n")
 	}
 }
+
+// claudeFeatures reads the enforcement capabilities from `claude --help`:
+// the cost cap and the tool ban need their flag; the effort also goes
+// through --settings, so it only needs one of the two.
+func claudeFeatures(help string) []string {
+	var out []string
+	if strings.Contains(help, "--max-budget-usd") {
+		out = append(out, contracts.CapabilityBudgetCap)
+	}
+	if strings.Contains(help, "--disallowedTools") || strings.Contains(help, "--disallowed-tools") {
+		out = append(out, contracts.CapabilityDisallowTools)
+	}
+	if strings.Contains(help, "--effort") || strings.Contains(help, "--settings") {
+		out = append(out, contracts.CapabilityEffort)
+	}
+	return out
+}
+
+// ProbeClaudeFeatures runs `claude --help` and returns the enforcement
+// capabilities the installed CLI offers; nil when it cannot be read.
+func ProbeClaudeFeatures(ctx context.Context, bin string) []string {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "--help").CombinedOutput()
+	if err != nil {
+		return nil
+	}
+	return claudeFeatures(string(out))
+}

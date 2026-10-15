@@ -94,6 +94,7 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityImplement)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityImplement, cfg.Agents, "claude")...)
+			cfg.Capabilities = append(cfg.Capabilities, featureCapabilities(cfg.Agents, "claude")...)
 		}
 		if cfg.CodexBin != "" {
 			if _, err := exec.LookPath(cfg.CodexBin); err == nil {
@@ -512,4 +513,16 @@ func actionLabel(a *contracts.RunnerAction) string {
 	default:
 		return a.ID
 	}
+}
+
+// featureCapabilities returns the enforcement capabilities the agent cli
+// verified. Codex has no equivalent controls and is never asked.
+func featureCapabilities(agents []contracts.AgentInfo, cli string) []string {
+	var out []string
+	for _, a := range agents {
+		if a.CLI == cli {
+			out = append(out, a.Features...)
+		}
+	}
+	return out
 }

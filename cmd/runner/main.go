@@ -256,7 +256,14 @@ func detectAgents(ctx context.Context, log *slog.Logger, specs map[string]agentS
 		if version == "" {
 			log.Warn("cli version unknown", "name", name, "path", spec.bin)
 		}
-		agents = append(agents, contracts.AgentInfo{CLI: name, Version: version, Models: spec.models})
+		info := contracts.AgentInfo{CLI: name, Version: version, Models: spec.models}
+		if name == "claude" {
+			info.Features = runner.ProbeClaudeFeatures(ctx, spec.bin)
+			if len(info.Features) < 3 {
+				log.Warn("claude lacks enforcement capabilities; units that need them will not be assigned to this runner", "features", info.Features)
+			}
+		}
+		agents = append(agents, info)
 		if name == "claude" && len(spec.models) == 0 {
 			log.Warn("claude has no models: it cannot claim planner rounds (set --claude-models)")
 		}

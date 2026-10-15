@@ -366,15 +366,25 @@ func (t *task) sharesUnitSession(step workflow.Step) bool {
 	return t.stage() == workflow.StageUnit && step.SessionOrDefault() == workflow.SessionUnit
 }
 
+// unitIndexFor is the unit whose model and selection govern an agent step:
+// the current one; for a unit step run again on an integration candidate (no
+// current unit), the last one. ok is false for steps of no unit.
+func (t *task) unitIndexFor(step workflow.Step) (int, bool) {
+	if t.unit() != nil {
+		return t.view.CurrentUnit, true
+	}
+	if _, stage, _ := t.flow.def.Step(step.ID); stage != workflow.StageUnit || len(t.view.Units) == 0 {
+		return 0, false
+	}
+	return len(t.view.Units) - 1, true
+}
+
 // modelFor resolves the model of an agent step for the current unit. A unit
 // step run again on an integration candidate runs as in the last unit.
 func (t *task) modelFor(step workflow.Step) string {
-	i := t.view.CurrentUnit
-	if t.unit() == nil {
-		if _, stage, _ := t.flow.def.Step(step.ID); stage != workflow.StageUnit || len(t.view.Units) == 0 {
-			return step.ModelFor(t.req.Model, "")
-		}
-		i = len(t.view.Units) - 1
+	i, ok := t.unitIndexFor(step)
+	if !ok {
+		return step.ModelFor(t.req.Model, "")
 	}
 	m := t.view.Units[i].Model
 	if m == "" {

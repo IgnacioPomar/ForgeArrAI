@@ -203,3 +203,92 @@ func TestNoUnitsUnchanged(t *testing.T) {
 	assert.Empty(t, action.Agent.Effort)
 	assert.Equal(t, "opus", action.Agent.Model)
 }
+
+// A unit whose pinned selection needs enforcement is only claimed by a
+// runner that announces those capabilities; legacy units need none.
+func TestUnitSelectionRequiresEnforcementCapabilities(t *testing.T) {
+	c, q := setup(t)
+	ctx := context.Background()
+	req := unitTask(3)
+	req.Units = []contracts.TaskUnit{
+		{ID: "sub", Title: "Add Sub", Spec: "scope sub", Model: "haiku", Effort: "low", Selection: &contracts.SelectionSnapshot{
+			UnitSelection: contracts.UnitSelection{Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 1}},
+			BudgetEnforce: true,
+		}},
+		{ID: "cli", Title: "Add the CLI", Spec: "scope cli", Model: "haiku"},
+	}
+	req.Model = "haiku"
+	_, err := c.Create(ctx, req)
+	require.NoError(t, err)
+
+	plain := caps("haiku")
+	_, err = q.ClaimFor(ctx, "old", plain)
+	assert.ErrorIs(t, err, work.ErrNoWork, "a runner without the capabilities is not assigned")
+
+	enforcing := append(caps("haiku"), contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort)
+	_, action := claimFor(t, q, "r1", enforcing)
+	assert.Equal(t, "haiku", action.Agent.Model)
+}
+
+func enforcedSelection() *contracts.SelectionSnapshot {
+	return &contracts.SelectionSnapshot{
+		UnitSelection: contracts.UnitSelection{Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 1}},
+		BudgetEnforce: true,
+	}
+}
+
+// An announced-but-incomplete set is rejected: every required capability counts.
+func TestIncompleteEnforcementCapabilitiesAreRejected(t *testing.T) {
+	c, q := setup(t)
+	ctx := context.Background()
+	req := unitTask(3)
+	req.Model = "haiku"
+	req.Units = []contracts.TaskUnit{{ID: "sub", Title: "Add Sub", Spec: "s", Model: "haiku", Selection: enforcedSelection()}}
+	_, err := c.Create(ctx, req)
+	require.NoError(t, err)
+
+	partial := append(caps("haiku"), contracts.CapabilityBudgetCap, contracts.CapabilityEffort)
+	_, err = q.ClaimFor(ctx, "r1", partial)
+	assert.ErrorIs(t, err, work.ErrNoWork, "disallow_tools is missing")
+}
+
+// Units without a selection (legacy) are claimable by any runner.
+func TestLegacyUnitsNeedNoEnforcementCapabilities(t *testing.T) {
+	c, q := setup(t)
+	ctx := context.Background()
+	req := unitTask(3)
+	req.Model = "haiku"
+	req.Units = []contracts.TaskUnit{
+		{ID: "a", Title: "A", Spec: "a", Model: "haiku"},
+		{ID: "b", Title: "B", Spec: "b", Model: "haiku", Selection: &contracts.SelectionSnapshot{Legacy: true, BudgetEnforce: true}},
+	}
+	_, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	_, action := claimFor(t, q, "r1", caps("haiku"))
+	assert.Equal(t, "haiku", action.Agent.Model)
+}
+
+// After the first item only the capabilities of the current unit count: the
+// runner that owns the worktree runs a legacy unit 2 even if unit 1 needed
+// enforcement.
+func TestLaterItemsOnlyNeedTheCurrentUnitCapabilities(t *testing.T) {
+	c, q := setup(t)
+	ctx := context.Background()
+	req := unitTask(3)
+	req.Model = "haiku"
+	req.Units = []contracts.TaskUnit{
+		{ID: "a", Title: "A", Spec: "a", Model: "haiku", Selection: enforcedSelection()},
+		{ID: "b", Title: "B", Spec: "b", Model: "haiku"},
+	}
+	task, err := c.Create(ctx, req)
+	require.NoError(t, err)
+
+	enforcing := append(caps("haiku"), contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort)
+	lease, action := claimFor(t, q, "r1", enforcing)
+	complete(t, c, q, lease, delivered("c1", action.Agent.SessionID))
+	lease, _ = claimFor(t, q, "r1", caps("haiku"))
+	complete(t, c, q, lease, tested(contracts.OutcomeTestsPassed, "c1"))
+
+	lease, _ = claimFor(t, q, "r1", caps("haiku"))
+	assert.Equal(t, task.ID+"-u2-implement-r0", lease.WorkItemID)
+}

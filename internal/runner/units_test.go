@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"dor/pkg/client"
 	"dor/pkg/contracts"
 )
 
@@ -113,4 +117,58 @@ func TestIntegrateUnits(t *testing.T) {
 	assert.Equal(t, contracts.IntegrateModeCommit, out.Mode)
 	assert.Empty(t, out.Reason)
 	assert.Equal(t, head, mustGit(t, r.clone, "rev-parse", "main"))
+}
+
+func TestClaudeFeatures(t *testing.T) {
+	assert.Equal(t, []string{contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort},
+		claudeFeatures("--max-budget-usd <amount>\n--disallowedTools <tools>\n--effort <level>"))
+	assert.Equal(t, []string{contracts.CapabilityEffort}, claudeFeatures("--settings <file>"))
+	assert.Empty(t, claudeFeatures("usage: claude"))
+}
+
+func TestFeatureCapabilitiesOnlyForClaude(t *testing.T) {
+	agents := []contracts.AgentInfo{
+		{CLI: "claude", Features: []string{contracts.CapabilityBudgetCap}},
+		{CLI: "codex", Features: []string{contracts.CapabilityEffort}},
+	}
+	assert.Equal(t, []string{contracts.CapabilityBudgetCap}, featureCapabilities(agents, "claude"))
+}
+
+func TestNewWorkerAnnouncesEnforcementForClaudeOnly(t *testing.T) {
+	bin, err := exec.LookPath("sh")
+	require.NoError(t, err)
+	agents := []contracts.AgentInfo{
+		{CLI: "claude", Models: []string{"claude-haiku-5-5"}, Features: []string{contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort}},
+		{CLI: "codex", Models: []string{"gpt-x"}, Features: []string{contracts.CapabilityBudgetCap}},
+	}
+	api, err := client.NewRunner("http://x", nil)
+	require.NoError(t, err)
+	w := NewWorker(Config{ClaudeBin: bin, Agents: agents}, api, slog.Default())
+	for _, c := range []string{contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort} {
+		assert.Contains(t, w.Capabilities(), c)
+	}
+	assert.Equal(t, 1, countOf(w.Capabilities(), contracts.CapabilityBudgetCap), "codex features are never announced")
+
+	// A CLI that probed nothing announces nothing.
+	w = NewWorker(Config{ClaudeBin: bin, Agents: []contracts.AgentInfo{{CLI: "claude"}}}, api, slog.Default())
+	assert.NotContains(t, w.Capabilities(), contracts.CapabilityBudgetCap)
+}
+
+func countOf(list []string, s string) int {
+	n := 0
+	for _, x := range list {
+		if x == s {
+			n++
+		}
+	}
+	return n
+}
+
+func TestProbeClaudeFeaturesWithFakeCLI(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "claude")
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\necho '--max-budget-usd --disallowedTools --effort'\n"), 0o755))
+	assert.Equal(t, []string{contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort},
+		ProbeClaudeFeatures(context.Background(), bin))
+	assert.Empty(t, ProbeClaudeFeatures(context.Background(), filepath.Join(dir, "missing")))
 }

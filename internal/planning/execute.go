@@ -159,7 +159,7 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model
 			return contracts.TaskView{}, err
 		}
 	}
-	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, models); err != nil {
+	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, models, requiredCapabilities(units)); err != nil {
 		return contracts.TaskView{}, err
 	}
 	// The code is the repo_path of the idea or the primary source

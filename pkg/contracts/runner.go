@@ -892,6 +892,10 @@ type AgentInfo struct {
 	CLI     string   `json:"cli"`
 	Version string   `json:"version,omitempty"`
 	Models  []string `json:"models,omitempty"`
+	// Features are the enforcement capabilities the runner verified on the
+	// CLI (CapabilityBudgetCap, CapabilityDisallowTools, CapabilityEffort).
+	// A CLI that announces none cannot enforce a selection policy.
+	Features []string `json:"features,omitempty"`
 }
 
 // AgentUnit is the unit of development an agent implements: Index (1-based)

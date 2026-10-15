@@ -518,9 +518,9 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 		// The first agent item picks the runner that will own the
 		// worktree, where every later unit runs: it must run every model
 		// of the task.
-		capability = implementCapability(t.models()...)
+		capability = work.Capabilities(implementCapability(t.models()...), t.enforcementCapabilities(step, true))
 	case kind == "agent":
-		capability = implementCapability(action.Agent.Model)
+		capability = work.Capabilities(implementCapability(action.Agent.Model), t.enforcementCapabilities(step, false))
 	case kind == contracts.KindIntegrate:
 		capability = work.Capabilities(contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked)
 	case kind == contracts.KindPublishUnit, kind == contracts.KindIntegrationPrepare, kind == contracts.KindIntegrationPublish,
@@ -886,6 +886,43 @@ func implementCapability(models ...string) string {
 		}
 	}
 	return work.Capabilities(caps...)
+}
+
+// enforcementCapabilities are the capabilities a runner must announce to run
+// the selections pinned in the units. They bind only the agent steps of the
+// unit stage that take the model of the unit selection (model: unit): steps
+// with a model fixed by the flow, the final stage and agents outside the
+// units are not governed by the selection. The first agent item needs those
+// of every unit (the runner owns the worktree of all); the others, those of
+// the unit the step runs as (see unitIndexFor). Legacy units require none.
+func (t *task) enforcementCapabilities(stepID string, first bool) string {
+	var caps []string
+	if first {
+		for _, s := range t.flow.def.Unit {
+			if s.Kind == workflow.KindAgent {
+				for i := range t.req.Units {
+					caps = append(caps, t.selectionCapabilities(s, i)...)
+				}
+			}
+		}
+		return work.Capabilities(caps...)
+	}
+	if s, stage, ok := t.flow.def.Step(stepID); ok && stage == workflow.StageUnit && s.Kind == workflow.KindAgent {
+		if i, ok := t.unitIndexFor(s); ok {
+			caps = t.selectionCapabilities(s, i)
+		}
+	}
+	return work.Capabilities(caps...)
+}
+
+// selectionCapabilities are the capabilities the selection of unit i
+// requires when the step takes its model from it.
+func (t *task) selectionCapabilities(s workflow.Step, i int) []string {
+	const marker = "\x00unit"
+	if i >= len(t.req.Units) || s.ModelFor(marker, t.req.Units[i].Complexity) != marker {
+		return nil
+	}
+	return contracts.RequiredCapabilities(t.req.Units[i].Selection)
 }
 
 // unitPrefix names the current unit in a blocked reason ("" without units).

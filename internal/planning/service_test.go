@@ -773,3 +773,23 @@ func TestNotes(t *testing.T) {
 	assert.Contains(t, action.Plan.Prompt, "without new input")
 	assert.Contains(t, action.Plan.StatelessPrompt, "Use Cobra")
 }
+
+func TestRunnableAllRequiresEnforcementCapabilities(t *testing.T) {
+	e := setup(t)
+	models := []string{"claude-haiku-5-5"}
+	required := []string{contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort}
+
+	// No requirement: nothing to check.
+	require.NoError(t, e.svc.CheckRunnableAll(e.ctx, contracts.CapabilityImplement, models, nil))
+
+	// A runner without the capabilities (Codex-like or an old CLI) is not enough.
+	e.svc.RunnerSeen(e.ctx, "runner-1", append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, testCaps...), nil)
+	err := e.svc.CheckRunnableAll(e.ctx, contracts.CapabilityImplement, models, required)
+	require.ErrorIs(t, err, planning.ErrConflict)
+	assert.Contains(t, err.Error(), "budget_cap")
+
+	// One that announces them all is.
+	caps := append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, required...)
+	e.svc.RunnerSeen(e.ctx, "runner-1", append(caps, testCaps...), nil)
+	require.NoError(t, e.svc.CheckRunnableAll(e.ctx, contracts.CapabilityImplement, models, required))
+}

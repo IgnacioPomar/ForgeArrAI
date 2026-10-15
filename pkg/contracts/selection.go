@@ -261,3 +261,30 @@ type SelectionPolicyValidationError struct {
 	RequestID string   `json:"request_id"`
 	Problems  []string `json:"problems"`
 }
+
+// Enforcement capabilities a runner announces when its agent CLI can impose
+// the corresponding control of a selection snapshot.
+const (
+	CapabilityBudgetCap     = "budget_cap"
+	CapabilityDisallowTools = "disallow_tools"
+	CapabilityEffort        = "effort"
+)
+
+// RequiredCapabilities lists the enforcement capabilities a runner needs to
+// run a unit with this snapshot. A nil snapshot (legacy unit) requires none.
+func RequiredCapabilities(sel *SelectionSnapshot) []string {
+	if sel == nil || sel.Legacy {
+		return nil
+	}
+	var out []string
+	if sel.BudgetEnforce && sel.Budget.MaxCostUSD > 0 {
+		out = append(out, CapabilityBudgetCap)
+	}
+	if !sel.Delegation.AllowSubagents {
+		out = append(out, CapabilityDisallowTools)
+	}
+	if sel.Effort != "" {
+		out = append(out, CapabilityEffort)
+	}
+	return out
+}
