@@ -173,3 +173,51 @@ SELECT * FROM task_urgent_skips WHERE task_id = @task_id ORDER BY id;
 -- then that commit.
 UPDATE idea_branches SET name = @name, target = @target, base_sha = @base_sha, tip_sha = @base_sha, updated_at = @updated_at
 WHERE id = @id AND base_sha = '';
+
+-- name: RequestIdeaCleanup :exec
+-- The idea was archived: its cleanup is pending, to be queued. A cleanup
+-- already pending (queued or not) stays as it is.
+INSERT INTO idea_cleanups (idea_id, state, error, operation_id, runner_id, updated_at)
+VALUES (@idea_id, 'pending', '', '', '', @updated_at)
+ON CONFLICT (idea_id) DO UPDATE SET state = 'pending', error = '', operation_id = '', runner_id = '', updated_at = EXCLUDED.updated_at
+WHERE idea_cleanups.state <> 'pending';
+
+-- name: GetIdeaCleanupForUpdate :one
+SELECT * FROM idea_cleanups WHERE idea_id = @idea_id FOR UPDATE;
+
+-- name: GetIdeaCleanupByOperation :one
+SELECT * FROM idea_cleanups WHERE operation_id = @operation_id;
+
+-- name: ListPendingIdeaCleanups :many
+SELECT * FROM idea_cleanups WHERE state = 'pending' ORDER BY updated_at, idea_id;
+
+-- name: WaitIdeaCleanup :exec
+-- A pending cleanup that cannot be queued yet says why.
+UPDATE idea_cleanups SET error = @error, updated_at = @updated_at
+WHERE idea_id = @idea_id AND state = 'pending' AND operation_id = '' AND error <> @error;
+
+-- name: StartIdeaCleanup :execrows
+-- The pending cleanup is queued as the work item operation_id.
+UPDATE idea_cleanups SET operation_id = @operation_id, runner_id = @runner_id, attempts = attempts + 1, error = '', updated_at = @updated_at
+WHERE idea_id = @idea_id AND state = 'pending' AND operation_id = '';
+
+-- name: FinishIdeaCleanup :execrows
+-- The cleanup operation_id ended (operation_id '' for one never queued).
+UPDATE idea_cleanups SET state = @state, error = @error, updated_at = @updated_at
+WHERE idea_id = @idea_id AND state = 'pending' AND operation_id = @operation_id;
+
+-- name: ListIdeaTaskIDs :many
+-- Tasks of an idea, oldest first: those of its implementation runs and of
+-- its branches.
+SELECT task_id FROM (
+    SELECT r.task_id, r.created_at FROM runs r WHERE r.idea_id = @idea_id AND r.kind = 'implementation' AND r.task_id <> ''
+    UNION ALL
+    SELECT b.task_id, b.created_at FROM idea_branches b WHERE b.idea_id = @idea_id AND b.task_id <> ''
+) t
+GROUP BY task_id ORDER BY min(created_at), task_id;
+
+-- name: LatestPlanRunner :one
+-- The runner of the latest planning run of an idea that one took: its
+-- planning checkout lives there.
+SELECT runner_id FROM runs WHERE idea_id = @idea_id AND kind IN ('plan', 'review') AND runner_id <> ''
+ORDER BY created_at DESC, id DESC LIMIT 1;

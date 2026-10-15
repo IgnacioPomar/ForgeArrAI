@@ -45,6 +45,8 @@ type RunnerAction struct {
 	IntegrationPublish *IntegrationPublishSpec `json:"integration_publish,omitempty"`
 	// IntegrationCancel is set on KindIntegrationCancel actions.
 	IntegrationCancel *IntegrationCancelSpec `json:"integration_cancel,omitempty"`
+	// CleanupIdea is set on KindCleanupIdea actions.
+	CleanupIdea *CleanupIdeaSpec `json:"cleanup_idea,omitempty"`
 
 	// IdeaID is set by the planning phase; its actions carry Plan or Review.
 	IdeaID string      `json:"idea_id,omitempty"`
@@ -403,6 +405,70 @@ type IntegrationCancelOutput struct {
 	Outcome  string   `json:"outcome"`
 	Cleaned  []string `json:"cleaned,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
+}
+
+// CleanupIdeaSpec asks the runner that holds the repository of an archived
+// idea to remove from its local copy what the idea no longer needs. Every
+// name comes from what the platform recorded of the idea; the runner also
+// checks that what it removes is the idea's and leaves anything else:
+//
+//   - the worktrees of Tasks (under <workdir>/tasks/<task>/: task, units,
+//     candidates, checks) and the planning checkout of the idea
+//     (<workdir>/ideas/<idea>/), listing first what they held uncommitted;
+//   - the candidate branches of the integration operations (Candidates),
+//     when what they hold is the operation's (see IntegrationCancelSpec);
+//   - the agent_ branches of the units (UnitBranches, and those the runner
+//     created for Tasks);
+//   - refs/forge/ideas/<idea>/ and refs/forge/abandoned/<task>/;
+//   - the branches of the idea and of its legacy tasks (Branches), only when
+//     they are contained in their target: otherwise they are kept, the only
+//     thing an idea archived without integrating keeps.
+//
+// The targets are never touched. Repeating it finds nothing left to remove.
+type CleanupIdeaSpec struct {
+	OperationID  string             `json:"operation_id"`
+	IdeaID       string             `json:"idea_id"`
+	Tasks        []string           `json:"tasks,omitempty"`
+	Branches     []CleanupBranch    `json:"branches,omitempty"`
+	UnitBranches []string           `json:"unit_branches,omitempty"`
+	Candidates   []CleanupCandidate `json:"candidates,omitempty"`
+}
+
+// CleanupBranch is a branch of an idea (forge/<slug>, of any generation) or
+// of a legacy task, with the branch it is integrated into.
+type CleanupBranch struct {
+	Name   string `json:"name"`
+	Target string `json:"target"`
+}
+
+// CleanupCandidate is the candidate branch Ref of the integration operation
+// OperationID, with the candidate the platform knows (if any) and the
+// branches whose commits are never lost by removing it.
+type CleanupCandidate struct {
+	OperationID string `json:"operation_id"`
+	Ref         string `json:"ref"`
+	Candidate   string `json:"candidate,omitempty"`
+	IdeaBranch  string `json:"idea_branch,omitempty"`
+	Target      string `json:"target,omitempty"`
+}
+
+// OutcomeCleaned is the outcome of a cleanup_idea action: it went through
+// everything it was asked to remove.
+const OutcomeCleaned = "cleaned"
+
+// CleanupIdeaOutput is the result of a cleanup_idea action. Cleaned lists
+// what was removed (with the commit a branch or ref was at), Kept what was
+// deliberately left (the branch of an idea not integrated) and Warnings what
+// it found and did not touch, or what a worktree held uncommitted before it
+// was removed. Errors are removals that failed: the cleanup did not finish.
+// RemovedBranches are the names of the branches removed.
+type CleanupIdeaOutput struct {
+	Outcome         string   `json:"outcome"`
+	Cleaned         []string `json:"cleaned,omitempty"`
+	Kept            []string `json:"kept,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
+	Errors          []string `json:"errors,omitempty"`
+	RemovedBranches []string `json:"removed_branches,omitempty"`
 }
 
 // Phases of a checked integration. Prepare rebases the single commit of the

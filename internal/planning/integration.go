@@ -196,8 +196,8 @@ func (s *Service) RecordIntegration(ctx context.Context, r circuit.IntegrationRe
 // integrationEnded moves an integrating idea once none of its operations is
 // in flight, after op ended in status: integrated, and archived, when the
 // candidate reached the target (at result) or the target already held the
-// idea, with its branch recorded as integrated; ready to integrate again
-// otherwise.
+// idea, with its branch recorded as integrated and its cleanup pending;
+// ready to integrate again otherwise.
 func (s *Service) integrationEnded(ctx context.Context, q *db.Queries, op db.IntegrationOperation, status, result, why string, now time.Time) error {
 	idea, err := lockIdea(ctx, q, op.IdeaID)
 	if err != nil {
@@ -222,6 +222,10 @@ func (s *Service) integrationEnded(ctx context.Context, q *db.Queries, op db.Int
 			return err
 		}
 		if err := q.SetIdeaBranchStatus(ctx, db.SetIdeaBranchStatusParams{ID: op.IdeaBranchID, Status: contracts.IdeaBranchIntegrated, UpdatedAt: now}); err != nil {
+			return err
+		}
+		// Integrated and archived: its local copy is no longer needed.
+		if err := requestCleanup(ctx, q, op.IdeaID, now); err != nil {
 			return err
 		}
 	default:

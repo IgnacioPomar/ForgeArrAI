@@ -43,6 +43,9 @@ func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output 
 	if taskID := s.taskOf(workItemID); taskID != "" {
 		return s.syncTask(ctx, taskID)
 	}
+	if handled, err := s.cleanupResult(ctx, workItemID, output); handled {
+		return err
+	}
 	var invalidErr error
 	err := s.tx(ctx, func(q *db.Queries) error {
 		r, err := q.GetRunByWorkItemForUpdate(ctx, workItemID)
@@ -192,6 +195,9 @@ func (s *Service) FailureRecorded(ctx context.Context, sub work.FailureSubmissio
 	if taskID := s.taskOf(sub.WorkItemID); taskID != "" {
 		return s.syncTask(ctx, taskID)
 	}
+	if handled, err := s.cleanupFailed(ctx, sub.WorkItemID, sub.ErrorKind, message); handled {
+		return err
+	}
 	item, err := s.queue.Get(ctx, sub.WorkItemID)
 	if errors.Is(err, work.ErrNotFound) {
 		return nil
@@ -265,14 +271,15 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 // because its lease expired with no attempts left. Implementation runs also
 // fail when their runner stops sending heartbeats. The integration
 // operations of ideas are brought back in step with their tasks
-// (reconcileIntegrations).
+// (reconcileIntegrations), and the cleanups of archived ideas move on
+// (reconcileCleanups).
 func (s *Service) Reconcile(ctx context.Context) error {
 	q := s.q()
 	runs, err := q.ListActiveRuns(ctx)
 	if err != nil {
 		return err
 	}
-	errs := []error{s.reconcileIntegrations(ctx)}
+	errs := []error{s.reconcileIntegrations(ctx), s.reconcileCleanups(ctx)}
 	for _, r := range runs {
 		if r.Kind == contracts.KindImplementation {
 			errs = append(errs, s.reconcileImplementation(ctx, r))

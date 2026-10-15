@@ -203,3 +203,49 @@ func TestHoldingAnIdeaDoesNotBlockItsReferences(t *testing.T) {
 	_, err = db.New(other).GetIdeaForUpdate(held, "I-1")
 	assert.Error(t, err, "another holder waits")
 }
+
+// The cleanup of an idea is requested once while it is pending, queued once,
+// and ends only as the cleanup that was queued; a new request after it ended
+// starts over.
+func TestIdeaCleanupLifecycle(t *testing.T) {
+	ctx, pool, _ := openIdeaBranchesSchema(t)
+	q := db.New(pool)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	require.NoError(t, q.RequestIdeaCleanup(ctx, db.RequestIdeaCleanupParams{IdeaID: "I-1", UpdatedAt: now}))
+	require.NoError(t, q.WaitIdeaCleanup(ctx, db.WaitIdeaCleanupParams{IdeaID: "I-1", Error: "waiting", UpdatedAt: now}))
+	c, err := q.GetIdeaCleanup(ctx, "I-1")
+	require.NoError(t, err)
+	assert.Equal(t, "pending", c.State)
+	assert.Equal(t, "waiting", c.Error)
+
+	rows, err := q.StartIdeaCleanup(ctx, db.StartIdeaCleanupParams{IdeaID: "I-1", OperationID: "CL-I-1-1", RunnerID: "r1", UpdatedAt: now})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, rows)
+	rows, err = q.StartIdeaCleanup(ctx, db.StartIdeaCleanupParams{IdeaID: "I-1", OperationID: "CL-I-1-2", RunnerID: "r1", UpdatedAt: now})
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, rows, "queued once")
+	require.NoError(t, q.RequestIdeaCleanup(ctx, db.RequestIdeaCleanupParams{IdeaID: "I-1", UpdatedAt: now}))
+	c, err = q.GetIdeaCleanupByOperation(ctx, "CL-I-1-1")
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), c.Attempts)
+	assert.Empty(t, c.Error)
+	pending, err := q.ListPendingIdeaCleanups(ctx)
+	require.NoError(t, err)
+	assert.Len(t, pending, 1)
+
+	rows, err = q.FinishIdeaCleanup(ctx, db.FinishIdeaCleanupParams{IdeaID: "I-1", OperationID: "CL-I-1-0", State: "done", UpdatedAt: now})
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, rows, "only the cleanup queued ends it")
+	rows, err = q.FinishIdeaCleanup(ctx, db.FinishIdeaCleanupParams{IdeaID: "I-1", OperationID: "CL-I-1-1", State: "failed", Error: "boom", UpdatedAt: now})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, rows)
+
+	require.NoError(t, q.RequestIdeaCleanup(ctx, db.RequestIdeaCleanupParams{IdeaID: "I-1", UpdatedAt: now}))
+	c, err = q.GetIdeaCleanup(ctx, "I-1")
+	require.NoError(t, err)
+	assert.Equal(t, "pending", c.State)
+	assert.Empty(t, c.OperationID, "requested again, it is queued anew")
+	assert.Empty(t, c.Error)
+	assert.Equal(t, int32(1), c.Attempts)
+}

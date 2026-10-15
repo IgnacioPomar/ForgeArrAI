@@ -212,6 +212,7 @@ var outcomeLabels = map[string]string{
 	contracts.MergeOutcomeSuperseded: "sustituida por un rediseño",
 	contracts.MergeOutcomeStale:      "obsoleta: la candidata no se publicó",
 	contracts.MergeOutcomeFailed:     "fallida",
+	contracts.MergeOutcomeCleaned:    "copia local limpiada",
 }
 
 var conflictLabels = map[string]string{
@@ -331,13 +332,16 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 		}
 	}
 
-	if len(c.Cleaned) > 0 || len(c.Warnings) > 0 {
+	if len(c.Cleaned) > 0 || len(c.Kept) > 0 || len(c.Warnings) > 0 {
 		b.WriteString("\n## Copia local\n\n")
 		if len(c.Cleaned) == 0 {
 			b.WriteString("No se ha eliminado nada.\n")
 		}
 		for _, item := range c.Cleaned {
 			fmt.Fprintf(&b, "- Eliminado: %s\n", codeSpan(singleLine(item)))
+		}
+		for _, item := range c.Kept {
+			fmt.Fprintf(&b, "- Conservado: %s\n", codeSpan(singleLine(item)))
 		}
 		for _, w := range c.Warnings {
 			fmt.Fprintf(&b, "\n**Aviso:**\n\n%s\n", blockQuote(w))

@@ -659,6 +659,9 @@ func (s *Service) ideaView(ctx context.Context, q *db.Queries, id string) (contr
 		view.Runs = append(view.Runs, s.runSummary(ctx, r))
 	}
 	view.Reviews = reviewViews(runs, reviews, findings)
+	if view.Cleanup, err = cleanupState(ctx, q, id); err != nil {
+		return contracts.IdeaView{}, err
+	}
 	return view, nil
 }
 

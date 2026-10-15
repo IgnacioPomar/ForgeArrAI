@@ -169,6 +169,9 @@ type IdeaView struct {
 	// ExecutionTaskID is the development task implementing the approved plan.
 	ExecutionTaskID string `json:"execution_task_id,omitempty"`
 	ExecutionModel  string `json:"execution_model,omitempty"`
+	// Cleanup is how the cleanup of the local copy of the idea stands,
+	// once it was archived.
+	Cleanup *CleanupState `json:"cleanup,omitempty"`
 
 	Versions  []IdeaVersionView `json:"versions"`
 	Plans     []PlanVersionView `json:"plans"`

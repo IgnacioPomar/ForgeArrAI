@@ -189,6 +189,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			s.State = "publicando la integración de " + action.IntegrationPublish.IdeaBranch + " en " + action.IntegrationPublish.Target
 		} else if action.IntegrationCancel != nil {
 			s.State = "cancelando la integración " + action.IntegrationCancel.OperationID
+		} else if action.CleanupIdea != nil {
+			s.State = "limpiando la copia local de la idea " + action.CleanupIdea.IdeaID
 		} else {
 			s.State = "ejecutando herramienta"
 			s.ToolState = "ejecutando"
@@ -297,6 +299,17 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "publicación de la integración fallida"
 			} else {
 				s.State = "integración publicada: " + out.Outcome
+			}
+		})
+	case action.Kind == contracts.KindCleanupIdea && action.CleanupIdea != nil:
+		var out contracts.CleanupIdeaOutput
+		out, err = w.runCleanupIdea(execCtx, action, log)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "limpieza de la idea fallida"
+			} else {
+				s.State = "idea limpiada"
 			}
 		})
 	case action.Kind == contracts.KindIntegrationCancel && action.IntegrationCancel != nil:

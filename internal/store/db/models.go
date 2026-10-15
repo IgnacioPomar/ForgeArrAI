@@ -253,10 +253,13 @@ type IdeaBranch struct {
 }
 
 type IdeaCleanup struct {
-	IdeaID    string
-	State     string
-	Error     string
-	UpdatedAt time.Time
+	IdeaID      string
+	State       string
+	Error       string
+	UpdatedAt   time.Time
+	OperationID string
+	RunnerID    string
+	Attempts    int32
 }
 
 type IdeaNote struct {

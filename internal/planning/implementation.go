@@ -157,6 +157,9 @@ func (s *Service) syncTask(ctx context.Context, taskID string) error {
 	if err != nil {
 		return err
 	}
+	// The idea may have been archived by this step (delivered or integrated),
+	// or wait for it to stop to be cleaned.
+	defer s.kickCleanup(ctx, view.IdeaID)
 	outcome := taskOutcome(view.Status)
 	if outcome == "" {
 		return s.followPause(ctx, view)
@@ -303,7 +306,14 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 			return nil
 		}
 		p.LastRunID = r.ID
-		return q.UpdateIdea(ctx, p)
+		if err := q.UpdateIdea(ctx, p); err != nil {
+			return err
+		}
+		if p.ArchivedAt != nil && idea.ArchivedAt == nil {
+			// Delivered and archived: its local copy is no longer needed.
+			return requestCleanup(ctx, q, idea.ID, now)
+		}
+		return nil
 	})
 }
 
@@ -483,25 +493,56 @@ func (s *Service) cancelImplementation(ctx context.Context, r db.Run) error {
 }
 
 // ArchiveIdea hides the idea from the default list (archived) or brings it
-// back. The status does not change.
+// back. The status does not change. Archiving it cleans its local copy (see
+// startCleanup); archiving again an archived idea whose cleanup failed, or
+// that never had one, repeats it. Bringing it back recreates nothing, and
+// cancels a cleanup no runner took yet.
 func (s *Service) ArchiveIdea(ctx context.Context, id string, archived bool) (contracts.IdeaView, error) {
+	var clean, cancel bool
 	err := s.tx(ctx, func(q *db.Queries) error {
 		idea, err := lockIdea(ctx, q, id)
 		if err != nil {
 			return err
 		}
+		now := s.now()
 		if (idea.ArchivedAt != nil) == archived {
-			return nil
+			if !archived {
+				return nil
+			}
+			c, err := q.GetIdeaCleanup(ctx, id)
+			if err == nil && c.State != contracts.CleanupFailed {
+				return nil
+			}
+			if err != nil && !store.IsNoRows(err) {
+				return err
+			}
+			clean = true
+			return requestCleanup(ctx, q, id, now)
 		}
 		var at *time.Time
 		if archived {
-			now := s.now()
 			at = &now
 		}
-		return q.SetIdeaArchived(ctx, db.SetIdeaArchivedParams{ID: id, ArchivedAt: at})
+		if err := q.SetIdeaArchived(ctx, db.SetIdeaArchivedParams{ID: id, ArchivedAt: at}); err != nil {
+			return err
+		}
+		if !archived {
+			cancel = true
+			return nil
+		}
+		clean = true
+		return requestCleanup(ctx, q, id, now)
 	})
 	if err != nil {
 		return contracts.IdeaView{}, err
+	}
+	switch {
+	case clean:
+		s.kickCleanup(ctx, id)
+	case cancel:
+		if err := s.cancelCleanup(ctx, id); err != nil {
+			s.log.Warn("the cleanup of an unarchived idea could not be cancelled", "idea_id", id, "error", err)
+		}
 	}
 	return s.GetIdea(ctx, id)
 }

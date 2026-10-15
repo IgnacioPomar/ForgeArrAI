@@ -182,6 +182,7 @@ const (
 	MergeOutcomeSuperseded = "superseded" // a redesign replaced the work
 	MergeOutcomeStale      = "stale"      // a tip moved: the candidate was not published
 	MergeOutcomeFailed     = "failed"
+	MergeOutcomeCleaned    = "cleaned" // the cleanup of the local copy went through
 )
 
 // How a check of the gate of an operation was settled
@@ -222,7 +223,10 @@ type MergeReportContent struct {
 	// Cleaned lists what the operation removed from the local copy
 	// (worktrees, branches) and Warnings what it left and why, such as the
 	// uncommitted changes of a worktree, kept under a hidden ref first.
+	// Kept is what a cleanup deliberately left, such as the branch of an
+	// idea archived without integrating.
 	Cleaned  []string `json:"cleaned,omitempty"`
+	Kept     []string `json:"kept,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
 }
 
@@ -292,10 +296,16 @@ const (
 )
 
 // CleanupState is how the cleanup of an archived idea stands. It is
-// idempotent: repeating it changes nothing once it is done.
+// idempotent: repeating it changes nothing once it is done. OperationID is
+// the latest cleanup queued (also the id of its work item), on RunnerID;
+// while it is pending without one, Error says what it waits for.
+// MergeReportID is the report of that cleanup.
 type CleanupState struct {
-	IdeaID    string    `json:"idea_id"`
-	State     string    `json:"state"`
-	Error     string    `json:"error,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	IdeaID        string    `json:"idea_id"`
+	State         string    `json:"state"`
+	Error         string    `json:"error,omitempty"`
+	OperationID   string    `json:"operation_id,omitempty"`
+	RunnerID      string    `json:"runner_id,omitempty"`
+	MergeReportID string    `json:"merge_report_id,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }

@@ -123,6 +123,34 @@ func (q *Queries) FinalizeMergeReport(ctx context.Context, arg FinalizeMergeRepo
 	return result.RowsAffected(), nil
 }
 
+const finishIdeaCleanup = `-- name: FinishIdeaCleanup :execrows
+UPDATE idea_cleanups SET state = $1, error = $2, updated_at = $3
+WHERE idea_id = $4 AND state = 'pending' AND operation_id = $5
+`
+
+type FinishIdeaCleanupParams struct {
+	State       string
+	Error       string
+	UpdatedAt   time.Time
+	IdeaID      string
+	OperationID string
+}
+
+// The cleanup operation_id ended (operation_id ” for one never queued).
+func (q *Queries) FinishIdeaCleanup(ctx context.Context, arg FinishIdeaCleanupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishIdeaCleanup,
+		arg.State,
+		arg.Error,
+		arg.UpdatedAt,
+		arg.IdeaID,
+		arg.OperationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getCurrentIdeaBranch = `-- name: GetCurrentIdeaBranch :one
 SELECT id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status, lease_owner, lease_expires_at, created_at, updated_at FROM idea_branches WHERE idea_id = $1 ORDER BY generation DESC LIMIT 1
 `
@@ -200,7 +228,7 @@ func (q *Queries) GetIdeaBranchForUpdate(ctx context.Context, id string) (IdeaBr
 }
 
 const getIdeaCleanup = `-- name: GetIdeaCleanup :one
-SELECT idea_id, state, error, updated_at FROM idea_cleanups WHERE idea_id = $1
+SELECT idea_id, state, error, updated_at, operation_id, runner_id, attempts FROM idea_cleanups WHERE idea_id = $1
 `
 
 func (q *Queries) GetIdeaCleanup(ctx context.Context, ideaID string) (IdeaCleanup, error) {
@@ -211,6 +239,47 @@ func (q *Queries) GetIdeaCleanup(ctx context.Context, ideaID string) (IdeaCleanu
 		&i.State,
 		&i.Error,
 		&i.UpdatedAt,
+		&i.OperationID,
+		&i.RunnerID,
+		&i.Attempts,
+	)
+	return i, err
+}
+
+const getIdeaCleanupByOperation = `-- name: GetIdeaCleanupByOperation :one
+SELECT idea_id, state, error, updated_at, operation_id, runner_id, attempts FROM idea_cleanups WHERE operation_id = $1
+`
+
+func (q *Queries) GetIdeaCleanupByOperation(ctx context.Context, operationID string) (IdeaCleanup, error) {
+	row := q.db.QueryRow(ctx, getIdeaCleanupByOperation, operationID)
+	var i IdeaCleanup
+	err := row.Scan(
+		&i.IdeaID,
+		&i.State,
+		&i.Error,
+		&i.UpdatedAt,
+		&i.OperationID,
+		&i.RunnerID,
+		&i.Attempts,
+	)
+	return i, err
+}
+
+const getIdeaCleanupForUpdate = `-- name: GetIdeaCleanupForUpdate :one
+SELECT idea_id, state, error, updated_at, operation_id, runner_id, attempts FROM idea_cleanups WHERE idea_id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetIdeaCleanupForUpdate(ctx context.Context, ideaID string) (IdeaCleanup, error) {
+	row := q.db.QueryRow(ctx, getIdeaCleanupForUpdate, ideaID)
+	var i IdeaCleanup
+	err := row.Scan(
+		&i.IdeaID,
+		&i.State,
+		&i.Error,
+		&i.UpdatedAt,
+		&i.OperationID,
+		&i.RunnerID,
+		&i.Attempts,
 	)
 	return i, err
 }
@@ -609,6 +678,20 @@ func (q *Queries) InsertUnitBranch(ctx context.Context, arg InsertUnitBranchPara
 	return err
 }
 
+const latestPlanRunner = `-- name: LatestPlanRunner :one
+SELECT runner_id FROM runs WHERE idea_id = $1 AND kind IN ('plan', 'review') AND runner_id <> ''
+ORDER BY created_at DESC, id DESC LIMIT 1
+`
+
+// The runner of the latest planning run of an idea that one took: its
+// planning checkout lives there.
+func (q *Queries) LatestPlanRunner(ctx context.Context, ideaID string) (string, error) {
+	row := q.db.QueryRow(ctx, latestPlanRunner, ideaID)
+	var runner_id string
+	err := row.Scan(&runner_id)
+	return runner_id, err
+}
+
 const listIdeaBranches = `-- name: ListIdeaBranches :many
 SELECT id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status, lease_owner, lease_expires_at, created_at, updated_at FROM idea_branches WHERE idea_id = $1 ORDER BY generation
 `
@@ -641,6 +724,37 @@ func (q *Queries) ListIdeaBranches(ctx context.Context, ideaID string) ([]IdeaBr
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIdeaTaskIDs = `-- name: ListIdeaTaskIDs :many
+SELECT task_id FROM (
+    SELECT r.task_id, r.created_at FROM runs r WHERE r.idea_id = $1 AND r.kind = 'implementation' AND r.task_id <> ''
+    UNION ALL
+    SELECT b.task_id, b.created_at FROM idea_branches b WHERE b.idea_id = $1 AND b.task_id <> ''
+) t
+GROUP BY task_id ORDER BY min(created_at), task_id
+`
+
+// Tasks of an idea, oldest first: those of its implementation runs and of
+// its branches.
+func (q *Queries) ListIdeaTaskIDs(ctx context.Context, ideaID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listIdeaTaskIDs, ideaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var task_id string
+		if err := rows.Scan(&task_id); err != nil {
+			return nil, err
+		}
+		items = append(items, task_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -769,6 +883,38 @@ func (q *Queries) ListMergeReports(ctx context.Context, ideaID string) ([]MergeR
 			&i.Narrative,
 			&i.CreatedAt,
 			&i.FinalizedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingIdeaCleanups = `-- name: ListPendingIdeaCleanups :many
+SELECT idea_id, state, error, updated_at, operation_id, runner_id, attempts FROM idea_cleanups WHERE state = 'pending' ORDER BY updated_at, idea_id
+`
+
+func (q *Queries) ListPendingIdeaCleanups(ctx context.Context) ([]IdeaCleanup, error) {
+	rows, err := q.db.Query(ctx, listPendingIdeaCleanups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdeaCleanup
+	for rows.Next() {
+		var i IdeaCleanup
+		if err := rows.Scan(
+			&i.IdeaID,
+			&i.State,
+			&i.Error,
+			&i.UpdatedAt,
+			&i.OperationID,
+			&i.RunnerID,
+			&i.Attempts,
 		); err != nil {
 			return nil, err
 		}
@@ -962,6 +1108,25 @@ func (q *Queries) ReleaseIdeaBranchLease(ctx context.Context, arg ReleaseIdeaBra
 	return err
 }
 
+const requestIdeaCleanup = `-- name: RequestIdeaCleanup :exec
+INSERT INTO idea_cleanups (idea_id, state, error, operation_id, runner_id, updated_at)
+VALUES ($1, 'pending', '', '', '', $2)
+ON CONFLICT (idea_id) DO UPDATE SET state = 'pending', error = '', operation_id = '', runner_id = '', updated_at = EXCLUDED.updated_at
+WHERE idea_cleanups.state <> 'pending'
+`
+
+type RequestIdeaCleanupParams struct {
+	IdeaID    string
+	UpdatedAt time.Time
+}
+
+// The idea was archived: its cleanup is pending, to be queued. A cleanup
+// already pending (queued or not) stays as it is.
+func (q *Queries) RequestIdeaCleanup(ctx context.Context, arg RequestIdeaCleanupParams) error {
+	_, err := q.db.Exec(ctx, requestIdeaCleanup, arg.IdeaID, arg.UpdatedAt)
+	return err
+}
+
 const setIdeaBranchStatus = `-- name: SetIdeaBranchStatus :exec
 UPDATE idea_branches SET status = $1, updated_at = $2 WHERE id = $3
 `
@@ -1022,6 +1187,32 @@ type SetUnitBranchTipParams struct {
 func (q *Queries) SetUnitBranchTip(ctx context.Context, arg SetUnitBranchTipParams) error {
 	_, err := q.db.Exec(ctx, setUnitBranchTip, arg.TipSha, arg.UpdatedAt, arg.ID)
 	return err
+}
+
+const startIdeaCleanup = `-- name: StartIdeaCleanup :execrows
+UPDATE idea_cleanups SET operation_id = $1, runner_id = $2, attempts = attempts + 1, error = '', updated_at = $3
+WHERE idea_id = $4 AND state = 'pending' AND operation_id = ''
+`
+
+type StartIdeaCleanupParams struct {
+	OperationID string
+	RunnerID    string
+	UpdatedAt   time.Time
+	IdeaID      string
+}
+
+// The pending cleanup is queued as the work item operation_id.
+func (q *Queries) StartIdeaCleanup(ctx context.Context, arg StartIdeaCleanupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, startIdeaCleanup,
+		arg.OperationID,
+		arg.RunnerID,
+		arg.UpdatedAt,
+		arg.IdeaID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const startIntegrationPublish = `-- name: StartIntegrationPublish :execrows
@@ -1161,5 +1352,22 @@ func (q *Queries) UpsertIdeaCleanup(ctx context.Context, arg UpsertIdeaCleanupPa
 		arg.Error,
 		arg.UpdatedAt,
 	)
+	return err
+}
+
+const waitIdeaCleanup = `-- name: WaitIdeaCleanup :exec
+UPDATE idea_cleanups SET error = $1, updated_at = $2
+WHERE idea_id = $3 AND state = 'pending' AND operation_id = '' AND error <> $1
+`
+
+type WaitIdeaCleanupParams struct {
+	Error     string
+	UpdatedAt time.Time
+	IdeaID    string
+}
+
+// A pending cleanup that cannot be queued yet says why.
+func (q *Queries) WaitIdeaCleanup(ctx context.Context, arg WaitIdeaCleanupParams) error {
+	_, err := q.db.Exec(ctx, waitIdeaCleanup, arg.Error, arg.UpdatedAt, arg.IdeaID)
 	return err
 }
