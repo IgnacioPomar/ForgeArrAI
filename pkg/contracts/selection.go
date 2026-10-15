@@ -1,0 +1,212 @@
+package contracts
+
+import "encoding/json"
+
+// Factors scored by the planner for every unit, each 0..2.
+const (
+	FactorUncertainty  = "uncertainty"
+	FactorCoupling     = "coupling"
+	FactorCoordination = "coordination"
+	FactorVerification = "verification"
+)
+
+// ScoreFactors in their canonical order.
+var ScoreFactors = []string{FactorUncertainty, FactorCoupling, FactorCoordination, FactorVerification}
+
+// MaxScorePerFactor is the highest points of one factor; the total goes
+// from 0 to len(ScoreFactors)*MaxScorePerFactor.
+const MaxScorePerFactor = 2
+
+// UnitRiskLevels of an assessment. Risk only adds safeguards; it never
+// changes the model or the effort.
+var UnitRiskLevels = []string{"R0", "R1", "R2", "R3"}
+
+// Statuses of a unit selection.
+const (
+	SelectionReady             = "ready"
+	SelectionUnscored          = "unscored"
+	SelectionInvalid           = "invalid"
+	SelectionExceptionPending  = "exception_pending"
+	SelectionExceptionRejected = "exception_rejected"
+	SelectionLegacy            = "legacy"
+)
+
+// Legacy behaviours of a policy for plans without scores.
+const (
+	LegacyRequireScoring = "require_scoring"
+	LegacyRunAsPlanned   = "run_as_planned"
+)
+
+// UnitBudget limits a unit; zero means no limit of that kind.
+type UnitBudget struct {
+	MaxCostUSD float64 `json:"max_cost_usd"`
+	MaxMinutes int     `json:"max_minutes"`
+}
+
+// PolicyBand maps an inclusive range of total points to a model, an effort
+// and a budget.
+type PolicyBand struct {
+	Min    int        `json:"min"`
+	Max    int        `json:"max"`
+	Model  string     `json:"model"`
+	Effort string     `json:"effort"`
+	Budget UnitBudget `json:"budget"`
+	Warn   string     `json:"warn,omitempty"`
+}
+
+// PolicyExceptions lists what a unit may request beyond the bands.
+type PolicyExceptions struct {
+	Models          []string `json:"models"`
+	Efforts         []string `json:"efforts"`
+	RequireApproval bool     `json:"require_approval"`
+}
+
+// RiskRule holds the safeguards of one risk level.
+type RiskRule struct {
+	RequiredChecks []string `json:"required_checks"`
+}
+
+// PolicyDelegation rules the subagents of an implementation agent.
+type PolicyDelegation struct {
+	AllowSubagents        bool     `json:"allow_subagents"`
+	AllowedSubagentModels []string `json:"allowed_subagent_models"`
+	SharedBudget          bool     `json:"shared_budget"`
+}
+
+// PolicyBudget configures the enforcement of the budgets.
+type PolicyBudget struct {
+	Enforce    bool      `json:"enforce"`
+	Thresholds []float64 `json:"thresholds"`
+}
+
+// SelectionPolicy is the content of one version of the selection policy.
+type SelectionPolicy struct {
+	Bands      []PolicyBand        `json:"bands"`
+	Exceptions PolicyExceptions    `json:"exceptions"`
+	Risk       map[string]RiskRule `json:"risk,omitempty"`
+	Delegation PolicyDelegation    `json:"delegation"`
+	Budget     PolicyBudget        `json:"budget"`
+	Legacy     string              `json:"legacy"`
+}
+
+// FactorScore is the points of a factor and the reason. Nil points means
+// the planner did not score it.
+type FactorScore struct {
+	Points *int   `json:"points"`
+	Reason string `json:"reason"`
+}
+
+// UnitScores are the four factors of a unit.
+type UnitScores struct {
+	Uncertainty  FactorScore `json:"uncertainty"`
+	Coupling     FactorScore `json:"coupling"`
+	Coordination FactorScore `json:"coordination"`
+	Verification FactorScore `json:"verification"`
+}
+
+// Factor returns the score of a factor by name.
+func (s UnitScores) Factor(name string) (FactorScore, bool) {
+	switch name {
+	case FactorUncertainty:
+		return s.Uncertainty, true
+	case FactorCoupling:
+		return s.Coupling, true
+	case FactorCoordination:
+		return s.Coordination, true
+	case FactorVerification:
+		return s.Verification, true
+	}
+	return FactorScore{}, false
+}
+
+// UnitRisk is the risk evaluation of a unit, kept apart from the scores.
+type UnitRisk struct {
+	Level         string `json:"level"`
+	Reason        string `json:"reason"`
+	Environment   string `json:"environment,omitempty"`
+	Permissions   string `json:"permissions,omitempty"`
+	DataClass     string `json:"data_class,omitempty"`
+	Reversibility string `json:"reversibility,omitempty"`
+	ImpactScope   string `json:"impact_scope,omitempty"`
+}
+
+// ExceptionRequest asks for a model or effort outside the bands.
+type ExceptionRequest struct {
+	Model               string  `json:"model"`
+	Effort              string  `json:"effort"`
+	Problem             string  `json:"problem"`
+	WhyHighInsufficient string  `json:"why_high_insufficient"`
+	ExpectedResult      string  `json:"expected_result"`
+	ExtraBudgetUSD      float64 `json:"extra_budget_usd,omitempty"`
+}
+
+// UnitAssessment is what the planner delivers per unit. It carries no
+// model or effort: the server computes them.
+type UnitAssessment struct {
+	Outcome            string            `json:"outcome"`
+	AcceptanceCriteria []string          `json:"acceptance_criteria"`
+	InScope            []string          `json:"in_scope"`
+	OutOfScope         []string          `json:"out_of_scope"`
+	EntryPoints        []string          `json:"entry_points"`
+	FixedDecisions     []string          `json:"fixed_decisions"`
+	OpenQuestions      []string          `json:"open_questions"`
+	Scores             UnitScores        `json:"scores"`
+	Risk               UnitRisk          `json:"risk"`
+	ExceptionRequest   *ExceptionRequest `json:"exception_request"`
+}
+
+// ScoreEdit audits a change of a score by a person.
+type ScoreEdit struct {
+	Factor string `json:"factor"`
+	Points int    `json:"points"`
+	Reason string `json:"reason"`
+	Author string `json:"author"`
+}
+
+// ExceptionDecision is the decision of a person on an exception request.
+type ExceptionDecision struct {
+	Approved bool   `json:"approved"`
+	Approver string `json:"approver"`
+	Reason   string `json:"reason"`
+}
+
+// SelectionException is the request of an exception and its decision.
+type SelectionException struct {
+	Request  ExceptionRequest   `json:"request"`
+	Decision *ExceptionDecision `json:"decision,omitempty"`
+}
+
+// UnitSelection is the selection computed by the server for a unit.
+type UnitSelection struct {
+	PolicyVersion  int                 `json:"policy_version"`
+	Scores         UnitScores          `json:"scores"`
+	Edits          []ScoreEdit         `json:"edits,omitempty"`
+	Total          int                 `json:"total"`
+	Band           *PolicyBand         `json:"band,omitempty"`
+	Model          string              `json:"model,omitempty"`
+	Effort         string              `json:"effort,omitempty"`
+	Budget         UnitBudget          `json:"budget"`
+	Delegation     PolicyDelegation    `json:"delegation"`
+	Risk           UnitRisk            `json:"risk"`
+	RequiredChecks []string            `json:"required_checks,omitempty"`
+	Exception      *SelectionException `json:"exception,omitempty"`
+	Status         string              `json:"status"`
+	// Problems explain an invalid or unscored status.
+	Problems []string `json:"problems,omitempty"`
+}
+
+// SelectionSnapshot is the effective selection pinned in a TaskUnit when
+// the task is created; later policy versions do not change it.
+type SelectionSnapshot struct {
+	UnitSelection
+	BudgetEnforce bool      `json:"budget_enforce"`
+	Thresholds    []float64 `json:"thresholds,omitempty"`
+	Complexity    string    `json:"complexity,omitempty"`
+	Legacy        bool      `json:"legacy,omitempty"`
+	// StepOverrides records that a flow step with a fixed model overrides
+	// the selection.
+	StepOverrides bool `json:"step_overrides,omitempty"`
+	// ProposedIgnored keeps a model/effort proposed by the LLM, which the
+	// server ignores.
+	ProposedIgnored json.RawMessage `json:"proposed_ignored,omitempty"`
+}

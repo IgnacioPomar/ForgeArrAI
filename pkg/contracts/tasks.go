@@ -376,6 +376,9 @@ type TaskUnit struct {
 	// Complexity (low|medium|high) drives "complexity:" conditions and
 	// model_by_complexity.
 	Complexity string `json:"complexity,omitempty"`
+	// Selection is the effective selection pinned when the task is created;
+	// nil on units that predate the selection policy (legacy).
+	Selection *SelectionSnapshot `json:"selection,omitempty"`
 }
 
 // Unit statuses.
