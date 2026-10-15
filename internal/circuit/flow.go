@@ -419,13 +419,19 @@ func (c *Circuit) advance(ctx context.Context, t *task) error {
 
 // unitDone ends the current unit and starts the next one from its commit,
 // or enters the final stage after the last one (a task without units runs
-// the unit stage once).
+// the unit stage once). With a branch per idea the next unit starts from the
+// published tip of the idea instead, on a branch of its own: the commits of
+// the unit are private to its branch.
 func (t *task) unitDone() {
 	u := t.unit()
 	if u != nil {
 		u.Status = contracts.UnitDone
 		if t.view.CurrentUnit+1 < len(t.view.Units) {
 			base := u.Commit
+			if tip := t.ideaTip(); t.ideaBranches() && tip != "" {
+				base = tip
+				t.view.LastCommit = tip
+			}
 			t.view.Round = 0
 			t.view.CurrentUnit++
 			next := t.unit()
@@ -490,6 +496,9 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 // advance.
 func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, ex *execution, runnerID string, out contracts.AgentOutput) error {
 	if err := c.ideaBranchCreated(ctx, t, out.IdeaBranch); err != nil {
+		return err
+	}
+	if err := c.unitBranchCreated(ctx, t, out.UnitBranch); err != nil {
 		return err
 	}
 	st := t.flowStep(step.ID)
@@ -568,6 +577,12 @@ func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, ex
 // it produces, if any, and the commit of a tool that modifies the tree. A
 // step whose result is rejected does not advance.
 func (c *Circuit) toolDone(ctx context.Context, t *task, step workflow.Step, ex *execution, out contracts.ToolOutput) error {
+	if err := c.ideaBranchCreated(ctx, t, out.IdeaBranch); err != nil {
+		return err
+	}
+	if err := c.unitBranchCreated(ctx, t, out.UnitBranch); err != nil {
+		return err
+	}
 	st := t.flowStep(step.ID)
 	head := t.head()
 	passed := out.Outcome == contracts.OutcomeTestsPassed
@@ -795,6 +810,46 @@ func (c *Circuit) ideaBranchCreated(ctx context.Context, t *task, created *contr
 			return fmt.Errorf("record the idea branch %s: %w", created.Name, err)
 		}
 	}
-	t.view.Branch, t.view.IdeaBaseSHA = created.Name, created.BaseSHA
+	t.view.Branch, t.view.IdeaBaseSHA, t.view.IdeaTipSHA = created.Name, created.BaseSHA, created.BaseSHA
 	return nil
+}
+
+// unitBranchCreated applies the report of the branch of the current unit the
+// runner created: the server records it and the unit goes on on it. It does
+// nothing once the branch is recorded or for a task of another lifecycle; a
+// unit reported on another branch than the one it works on is an error.
+func (c *Circuit) unitBranchCreated(ctx context.Context, t *task, created *contracts.UnitBranchCreated) error {
+	u := t.unit()
+	if created == nil || !t.ideaBranches() || u == nil || u.UnitBranch == created.Name {
+		return nil
+	}
+	switch {
+	case u.UnitBranch != "":
+		return fmt.Errorf("the runner reported the branch %s for unit %s, which works on %s", created.Name, u.ID, u.UnitBranch)
+	case created.Name == "" || created.BaseSHA == "":
+		return fmt.Errorf("the runner reported a unit branch without name or base commit")
+	}
+	if c.unitBranch != nil {
+		if err := c.unitBranch(ctx, t.view.IdeaBranchID, t.view.ID, u.ID, *created); err != nil {
+			return fmt.Errorf("record the branch %s of unit %s: %w", created.Name, u.ID, err)
+		}
+	}
+	u.UnitBranch = created.Name
+	return nil
+}
+
+// ideaBranches reports whether the task runs with a branch per idea and per
+// unit (contracts.LifecycleIdeaBranchV1).
+func (t *task) ideaBranches() bool {
+	return t.view.Lifecycle == contracts.LifecycleIdeaBranchV1
+}
+
+// ideaTip is the published tip of the branch of the idea, "" until the
+// runner has created it. A task recorded before the tip was kept apart
+// starts from the base.
+func (t *task) ideaTip() string {
+	if t.view.IdeaTipSHA != "" {
+		return t.view.IdeaTipSHA
+	}
+	return t.view.IdeaBaseSHA
 }

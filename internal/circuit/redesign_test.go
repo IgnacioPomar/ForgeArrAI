@@ -245,3 +245,45 @@ func TestRedesignContinueLimitsStopAndRestore(t *testing.T) {
 	assert.Equal(t, "unit 2/3 (Add the CLI): stopped by a person while waiting for the new plan: not worth it", got.BlockedReason)
 	assert.Equal(t, contracts.UnitFailed, got.Units[1].Status)
 }
+
+// With a branch per idea the replanned units start from the published tip
+// of the idea, on a branch of their own, not from the commits of the units
+// kept.
+func TestRedesignContinueOfAnIdeaStartsFromThePublishedTip(t *testing.T) {
+	c, q := setup(t)
+	ctx := context.Background()
+	req := replanTask()
+	req.Integrate = false
+	req.Lifecycle, req.IdeaBranchID, req.Branch = contracts.LifecycleIdeaBranchV1, "IB-1", "forge/the_idea"
+	task, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
+		out := delivered("c1", a.Agent.SessionID)
+		out.UnitBase = "b4se"
+		out.IdeaBranch = &contracts.IdeaBranchCreated{Name: "forge/the_idea", Target: "main", BaseSHA: "b4se"}
+		out.UnitBranch = &contracts.UnitBranchCreated{Name: "agent_1", BaseSHA: "b4se"}
+		return out
+	})
+	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("c1") })
+	step(t, c, q, "review", reviewed("c1"))
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
+		out := redesigns("c2wip", a.Agent.SessionID)
+		out.UnitBranch = &contracts.UnitBranchCreated{Name: "agent_2", BaseSHA: "b4se"}
+		return out
+	})
+	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	require.NoError(t, err)
+	view, err := c.Replan(ctx, task.ID, "the new plan", []contracts.TaskUnit{
+		{ID: "sub", Title: "Add Sub", Spec: "scope  sub"},
+		{ID: "queue", Title: "Add a queue", Spec: "scope queue"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "b4se", view.Units[1].BaseCommit)
+	assert.Empty(t, view.Units[1].UnitBranch, "the new unit gets a branch of its own")
+	assert.Equal(t, "agent_1", view.Units[0].UnitBranch)
+
+	_, action := claimFor(t, q, "r1", caps("opus"))
+	assert.Equal(t, &contracts.WorkspaceUnit{Index: 2, ID: "queue", Base: "b4se"}, action.Workspace.Unit)
+	assert.Equal(t, "b4se", action.Agent.UnitBase)
+	assert.Equal(t, "b4se", action.Agent.ResetTo)
+}

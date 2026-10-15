@@ -103,6 +103,9 @@ type Circuit struct {
 	// ideaBranch records the branch of an idea the runner created for a task.
 	// It is called under mu.
 	ideaBranch func(ctx context.Context, ideaBranchID string, created contracts.IdeaBranchCreated) error
+	// unitBranch records the branch of a unit the runner created for a task.
+	// It is called under mu.
+	unitBranch func(ctx context.Context, ideaBranchID, taskID, unitID string, created contracts.UnitBranchCreated) error
 }
 
 func New(queue *work.Queue, clock func() time.Time) *Circuit {
@@ -354,9 +357,20 @@ func (c *Circuit) lookup(workItemID string) (*task, *execution) {
 	return nil, nil
 }
 
+// workspace locates the code of the next action of t. With a branch per
+// idea, a unit runs on a branch and in a worktree of its own, which start at
+// the published tip of the idea.
 func (c *Circuit) workspace(t *task) *contracts.Workspace {
-	return &contracts.Workspace{RepoPath: t.view.RepoPath, RepoURL: t.view.RepoURL, Branch: t.view.Branch, BaseRef: t.view.BaseRef, ContextRepos: t.req.ContextRepos,
-		IdeaBranch: t.view.Lifecycle == contracts.LifecycleIdeaBranchV1, IdeaBaseSHA: t.view.IdeaBaseSHA}
+	ws := &contracts.Workspace{RepoPath: t.view.RepoPath, RepoURL: t.view.RepoURL, Branch: t.view.Branch, BaseRef: t.view.BaseRef, ContextRepos: t.req.ContextRepos,
+		IdeaBranch: t.ideaBranches(), IdeaBaseSHA: t.view.IdeaBaseSHA}
+	if u := t.unit(); u != nil && t.ideaBranches() {
+		base := u.BaseCommit
+		if base == "" {
+			base = t.ideaTip()
+		}
+		ws.Unit = &contracts.WorkspaceUnit{Index: t.view.CurrentUnit + 1, ID: u.ID, Base: base, Branch: u.UnitBranch}
+	}
+	return ws
 }
 
 // enqueueAgent queues an agent step. With fb it resumes the session of the
@@ -379,7 +393,7 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 	if u := t.unit(); u != nil {
 		// Each unit runs with its own model and effort in a session of its
 		// own, from the second one on on top of the commit of the previous
-		// unit.
+		// unit (of the published tip of the idea, with a branch per idea).
 		spec.Effort = u.Effort
 		spec.Unit = &contracts.AgentUnit{ID: u.ID, Title: u.Title, Index: t.view.CurrentUnit + 1, Total: len(t.view.Units), Spec: t.req.Units[t.view.CurrentUnit].Spec}
 		spec.UnitBase = u.BaseCommit
@@ -417,7 +431,9 @@ func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step) 
 		commit = t.view.LastCommit
 	}
 	tool.TargetCommit = commit
-	if u := t.unit(); u != nil && tool.Commit {
+	// What the tool commits is squashed into the commit of the unit, except
+	// with a branch per idea, whose units are published as one commit.
+	if u := t.unit(); u != nil && tool.Commit && !t.ideaBranches() {
 		tool.UnitBase = u.BaseCommit
 	}
 	input := commit
@@ -644,6 +660,16 @@ func (c *Circuit) SetIdeaBranchRecorder(fn func(ctx context.Context, ideaBranchI
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ideaBranch = fn
+}
+
+// SetUnitBranchRecorder sets what is called when the runner reports the
+// branch of a unit it created (effective name and the published tip of the
+// idea it started from). If it fails the report is not applied and the
+// runner repeats it.
+func (c *Circuit) SetUnitBranchRecorder(fn func(ctx context.Context, ideaBranchID, taskID, unitID string, created contracts.UnitBranchCreated) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.unitBranch = fn
 }
 
 // validateLifecycle checks the fields that depend on the lifecycle of a

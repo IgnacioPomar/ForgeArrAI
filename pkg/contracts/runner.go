@@ -66,9 +66,24 @@ type Workspace struct {
 	// created: Branch then exists and is only reused.
 	IdeaBranch  bool   `json:"idea_branch,omitempty"`
 	IdeaBaseSHA string `json:"idea_base_sha,omitempty"`
+	// Unit is the unit the action works on in LifecycleIdeaBranchV1: it runs
+	// in a worktree of its own, on the branch of the unit, not on Branch.
+	Unit *WorkspaceUnit `json:"unit,omitempty"`
 	// ContextRepos are further repositories of the notebook (docs, specs)
 	// that the agent may read.
 	ContextRepos []ContextRepo `json:"context_repos,omitempty"`
+}
+
+// WorkspaceUnit is the unit of a task with a branch per idea. Its branch
+// (agent_<yyyymmddThhmmss>) is created by the runner from Base, the
+// published tip of the branch of the idea (its current tip when empty),
+// atomically and with a numeric suffix if the name is taken. Branch is set
+// once the runner reported the branch created: it is then only reused.
+type WorkspaceUnit struct {
+	Index  int    `json:"index"` // 1-based
+	ID     string `json:"id"`
+	Base   string `json:"base,omitempty"`
+	Branch string `json:"branch,omitempty"`
 }
 
 // ContextRepo is a repository passed to the agent as additional context.
@@ -198,7 +213,8 @@ type ToolSpec struct {
 	Commit bool `json:"commit,omitempty"`
 	// UnitBase is the commit the current unit started from, when the tool
 	// runs in the unit stage: what the tool commits is squashed into the
-	// commit of the unit, which stays one commit.
+	// commit of the unit, which stays one commit. Unused with a branch per
+	// idea, whose units keep their commits until they are published.
 	UnitBase string `json:"unit_base,omitempty"`
 }
 
@@ -220,7 +236,9 @@ type AgentSpec struct {
 	// Unit is the unit of development to implement, when the task has
 	// units. UnitBase is the commit where the unit started: the runner
 	// squashes the commits of the unit into one on top of it (empty: HEAD
-	// before the agent runs). PreviousUnits summarise the units already done.
+	// before the agent runs). With a branch per idea (Workspace.Unit) they
+	// are not squashed: the unit is published as one commit. PreviousUnits
+	// summarise the units already done.
 	Unit          *AgentUnit    `json:"unit,omitempty"`
 	UnitBase      string        `json:"unit_base,omitempty"`
 	PreviousUnits []UnitSummary `json:"previous_units,omitempty"`
@@ -262,7 +280,8 @@ const (
 type ToolOutput struct {
 	Outcome string `json:"outcome"`
 	// Classification refines the outcome: test, build or ambiguous for
-	// tests_failed; timeout, cancelled, start_failed or workspace for
+	// tests_failed; timeout, cancelled, start_failed, workspace or
+	// refs_moved (the tool touched refs the unit must not) for
 	// execution_error.
 	Classification string `json:"classification,omitempty"`
 	ExitCode       int    `json:"exit_code"`
@@ -285,6 +304,10 @@ type ToolOutput struct {
 	// trusted.
 	TreeChanged bool `json:"tree_changed,omitempty"`
 	Discarded   bool `json:"discarded,omitempty"`
+	// IdeaBranch and UnitBranch report the branches the runner created for
+	// the task when the tool was the first to need them (see AgentOutput).
+	IdeaBranch *IdeaBranchCreated `json:"idea_branch,omitempty"`
+	UnitBranch *UnitBranchCreated `json:"unit_branch,omitempty"`
 }
 
 // AgentOutput is the result published when an agent delivers.
@@ -305,6 +328,9 @@ type AgentOutput struct {
 	// IdeaBranch reports the branch of the idea the runner created, until
 	// the server has recorded it (Workspace.IdeaBaseSHA).
 	IdeaBranch *IdeaBranchCreated `json:"idea_branch,omitempty"`
+	// UnitBranch reports the branch of the unit the runner created, until
+	// the server has recorded it (WorkspaceUnit.Branch).
+	UnitBranch *UnitBranchCreated `json:"unit_branch,omitempty"`
 	// NeedsHuman is set with OutcomeNeedsHuman. Commit is then the HEAD
 	// where the agent stopped, which may have no new commit.
 	NeedsHuman *NeedsHuman `json:"needs_human,omitempty"`
@@ -316,6 +342,13 @@ type AgentOutput struct {
 type IdeaBranchCreated struct {
 	Name    string `json:"name"`
 	Target  string `json:"target"`
+	BaseSHA string `json:"base_sha"`
+}
+
+// UnitBranchCreated is the branch of a unit as the runner created it: the
+// effective Name and BaseSHA, the published tip of the idea it started from.
+type UnitBranchCreated struct {
+	Name    string `json:"name"`
 	BaseSHA string `json:"base_sha"`
 }
 

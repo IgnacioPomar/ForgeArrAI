@@ -62,7 +62,9 @@ func effortArgs(help, effort string) []string {
 // squashUnit leaves exactly one commit of the unit on top of base: several
 // commits are squashed into one with the message of the first. A merge or
 // a HEAD that does not descend from base is an invalid delivery. It returns
-// the resulting HEAD.
+// the resulting HEAD. The branch of a unit with a branch per idea is never
+// squashed here: its commits stay private and the unit is published as one
+// commit.
 func squashUnit(ctx context.Context, dir, base string) (string, error) {
 	invalid := func(format string, args ...any) error {
 		return &deliveryError{"agent_delivery_invalid", fmt.Sprintf(format, args...)}
@@ -98,8 +100,11 @@ func squashUnit(ctx context.Context, dir, base string) (string, error) {
 }
 
 // writeUnitPrompt is the specification part of the prompt of a unit: the
-// whole plan once, the current unit and the units already done.
-func writeUnitPrompt(b *strings.Builder, spec *contracts.AgentSpec) {
+// whole plan once, the current unit and the units already done. ownBranch is
+// a unit on a branch of its own, published as one commit on the branch of
+// the idea; otherwise the commits of the unit are squashed on the branch of
+// the task.
+func writeUnitPrompt(b *strings.Builder, spec *contracts.AgentSpec, ownBranch bool) {
 	u := spec.Unit
 	b.WriteString("## Full plan (for context)\n\n")
 	b.WriteString(spec.Spec)
@@ -110,7 +115,11 @@ func writeUnitPrompt(b *strings.Builder, spec *contracts.AgentSpec) {
 		b.WriteString("\n\n")
 	}
 	if len(spec.PreviousUnits) > 0 {
-		b.WriteString("## Units already done\n\nThey are already committed on this branch; build on them.\n\n")
+		if ownBranch {
+			b.WriteString("## Units already done\n\nThey are already published on the branch of the idea, where the branch of this unit starts; build on them.\n\n")
+		} else {
+			b.WriteString("## Units already done\n\nThey are already committed on this branch; build on them.\n\n")
+		}
 		for i, p := range spec.PreviousUnits {
 			fmt.Fprintf(b, "%d. %s", i+1, p.Title)
 			if p.Commit != "" {
@@ -124,5 +133,9 @@ func writeUnitPrompt(b *strings.Builder, spec *contracts.AgentSpec) {
 		b.WriteString("\n")
 	}
 	b.WriteString("Implement ONLY this unit: do not start later units of the plan. Leave the tree building and the tests green. ")
-	b.WriteString("Deliver it as one commit (the platform squashes several commits of the unit into one); never merge.\n\n")
+	if ownBranch {
+		b.WriteString("Commit on the branch of the unit as often as you need: the platform publishes the unit as one commit on the branch of the idea; never merge.\n\n")
+	} else {
+		b.WriteString("Deliver it as one commit (the platform squashes several commits of the unit into one); never merge.\n\n")
+	}
 }

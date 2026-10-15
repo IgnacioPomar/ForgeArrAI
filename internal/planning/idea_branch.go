@@ -82,3 +82,28 @@ func (s *Service) IdeaBranchTaken(name string) bool {
 	taken, err := s.q().IdeaBranchNameTaken(context.Background(), name)
 	return err == nil && taken
 }
+
+// RecordUnitBranch stores the branch of a unit the runner reported when it
+// created it: the effective name and the published tip of the idea it
+// started from. It is recorded once; repeating it is harmless, and a branch
+// already recorded for another unit or base is refused. The circuit calls
+// it.
+func (s *Service) RecordUnitBranch(ctx context.Context, ideaBranchID, taskID, unitID string, created contracts.UnitBranchCreated) error {
+	rows, err := s.q().ListTaskUnitBranches(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	for _, b := range rows {
+		if b.Name != created.Name {
+			continue
+		}
+		if b.UnitID != unitID || b.BaseSha != created.BaseSHA || b.IdeaBranchID != ideaBranchID {
+			return fmt.Errorf("the unit branch %s was recorded for unit %s at %s, not for unit %s at %s", b.Name, b.UnitID, b.BaseSha, unitID, created.BaseSHA)
+		}
+		return nil
+	}
+	return s.q().InsertUnitBranch(ctx, db.InsertUnitBranchParams{
+		ID: newID("UB"), IdeaBranchID: ideaBranchID, TaskID: taskID, UnitID: unitID, Name: created.Name,
+		BaseSha: created.BaseSHA, TipSha: created.BaseSHA, Status: contracts.UnitBranchActive, CreatedAt: s.now(),
+	})
+}

@@ -3,7 +3,10 @@ package runner_test
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,10 +17,111 @@ import (
 	"dor/pkg/contracts"
 )
 
-// A task with two units and different models: each unit runs with its model
-// and effort, the first one is corrected and squashed, and the branch ends
+// A task with a branch per idea and two units: each unit works on a branch
+// agent_<timestamp> of its own, in a worktree of its own, created from the
+// published tip of the idea. Its commits, corrections included, are not
+// squashed; the commits of the first unit are not in the second; and
+// neither the branch of the idea nor the target moves.
+func TestUnitsOfAnIdeaEndToEnd(t *testing.T) {
+	argsLog := filepath.Join(t.TempDir(), "args.log")
+	promptLog := filepath.Join(t.TempDir(), "prompts.log")
+	t.Setenv("FAKE_CLAUDE_ARGS_LOG", argsLog)
+	t.Setenv("FAKE_CLAUDE_PROMPT_LOG", promptLog)
+	root := t.TempDir()
+	clone := filepath.Join(root, "clone")
+	var workdir string
+	e := startWith(t, startOpts{config: func(c *runner.Config) { c.RepoRoot, workdir = clone, c.Workdir }})
+	origin := filepath.Join(root, "origin.git")
+	gitOut(t, root, "clone", "-q", "--bare", e.repo, origin)
+	gitOut(t, root, "clone", "-q", origin, clone)
+	before := gitOut(t, clone, "rev-parse", "main")
+
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoURL: "file://" + origin, BaseRef: "main", Spec: "# Plan\n\nSum and Unit2.", TestCommand: goTest(),
+		Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(1),
+		Lifecycle: contracts.LifecycleIdeaBranchV1, IdeaBranchID: "IB-1", Branch: "forge/the_idea",
+		Units: []contracts.TaskUnit{
+			{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."},
+			{ID: "unit2", Title: "Add Unit2", Spec: "Add Unit2."},
+		},
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskDelivered, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError, contracts.TaskWaitingHuman)
+	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	assert.Nil(t, view.Integration)
+	assert.Equal(t, "forge/the_idea", view.Branch)
+	assert.Equal(t, before, view.IdeaBaseSHA)
+	assert.Equal(t, before, view.IdeaTipSHA, "nothing is published yet")
+
+	require.Len(t, view.Units, 2)
+	agent := regexp.MustCompile(`^agent_\d{8}T\d{6}(_\d+)?$`)
+	for i, u := range view.Units {
+		assert.Equal(t, contracts.UnitDone, u.Status, u.ID)
+		assert.Equal(t, 1, u.Round, "each unit was corrected once")
+		assert.Regexp(t, agent, u.UnitBranch)
+		assert.Equal(t, before, u.BaseCommit, "every unit starts from the published tip of the idea")
+		assert.Equal(t, u.Commit, gitOut(t, clone, "rev-parse", "refs/heads/"+u.UnitBranch))
+		assert.Equal(t, before, gitOut(t, clone, "merge-base", "main", u.UnitBranch))
+		dir := filepath.Join(workdir, "tasks", task.ID, "units", strconv.Itoa(i+1), "worktree")
+		assert.Equal(t, u.UnitBranch, gitOut(t, dir, "symbolic-ref", "--short", "HEAD"), "the unit has a worktree of its own")
+	}
+	assert.NotEqual(t, view.Units[0].UnitBranch, view.Units[1].UnitBranch)
+	assert.NoDirExists(t, filepath.Join(workdir, "tasks", task.ID, "worktree"), "the branch of the idea is not checked out")
+
+	first, second := view.Units[0].UnitBranch, view.Units[1].UnitBranch
+	assert.Equal(t, []string{"fixed Sum after failing tests", "first implementation of Sum"},
+		strings.Split(gitOut(t, clone, "log", "--format=%s", "main.."+first), "\n"), "the correction is not squashed")
+	assert.Equal(t, []string{"fixed Sum after failing tests", "unit 2: return 2", "unit 2: add Unit2"},
+		strings.Split(gitOut(t, clone, "log", "--format=%s", "main.."+second), "\n"))
+	assert.Error(t, exec.Command("git", "-C", clone, "merge-base", "--is-ancestor", view.Units[0].Commit, second).Run(),
+		"the commits of a unit are private to its branch")
+
+	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "forge/the_idea"), "the branch of the idea only moves when a unit is published")
+	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "main"), "main is not touched")
+	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "origin/main"), "nothing is pushed")
+
+	raw, err := os.ReadFile(argsLog)
+	require.NoError(t, err)
+	assert.Len(t, strings.Split(strings.TrimSpace(string(raw)), "\n"), 4, "implement + fix of each unit")
+	raw, err = os.ReadFile(promptLog)
+	require.NoError(t, err)
+	prompts := strings.Split(strings.TrimSpace(string(raw)), "\n=====\n")
+	require.Len(t, prompts, 4)
+	assert.Contains(t, prompts[0], "on branch "+first+".")
+	assert.Contains(t, prompts[0], "publishes the unit as one commit on the branch of the idea")
+	assert.Contains(t, prompts[0], "## Branches")
+	assert.Contains(t, prompts[1], "## Branches", "the correction is told too")
+	assert.Contains(t, prompts[2], "on branch "+second+".")
+	assert.Contains(t, prompts[2], "already published on the branch of the idea")
+}
+
+// An agent that moves the branch of the idea makes an invalid delivery: the
+// branch is put back where it was and the moved tip is kept aside.
+func TestUnitOfAnIdeaThatMovesTheIdeaBranchIsRejected(t *testing.T) {
+	t.Setenv("FAKE_CLAUDE_MOVE_REF", "refs/heads/forge/the_idea")
+	e, clone, url := startInClone(t)
+	before := gitOut(t, clone, "rev-parse", "main")
+	task := createTask(t, e, contracts.CreateTaskRequest{
+		RepoURL: url, BaseRef: "main", Spec: "Implement Sum.", Branch: "forge/the_idea",
+		Lifecycle: contracts.LifecycleIdeaBranchV1, IdeaBranchID: "IB-1",
+		Units: []contracts.TaskUnit{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
+	})
+	view := waitFor(t, e, task.ID, contracts.TaskBlockedFailure, contracts.TaskDelivered, contracts.TaskTestsGreen)
+	require.Equal(t, contracts.TaskBlockedFailure, view.Status)
+	assert.Contains(t, view.BlockedReason, "agent_delivery_invalid")
+	require.NotEmpty(t, view.Executions)
+	assert.Contains(t, view.Executions[0].Message, "refs/heads/forge/the_idea moved")
+
+	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "forge/the_idea"), "restored")
+	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "main"))
+	kept := gitOut(t, clone, "for-each-ref", "--format=%(refname)", "refs/forge/abandoned/"+task.ID+"/")
+	assert.NotEmpty(t, kept, "the tip the agent moved it to is kept")
+}
+
+// The legacy variant: a task with two units and different models, without a
+// branch per idea. Each unit runs with its model and effort on the branch of
+// the task, the first one is corrected and squashed, and the branch ends
 // with one commit per unit, left for a manual integration.
-func TestUnitsEndToEnd(t *testing.T) {
+func TestLegacyUnitsEndToEnd(t *testing.T) {
 	argsLog := filepath.Join(t.TempDir(), "args.log")
 	t.Setenv("FAKE_CLAUDE_ARGS_LOG", argsLog)
 	root := t.TempDir()

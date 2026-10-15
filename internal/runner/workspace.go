@@ -92,7 +92,7 @@ func ensureTaskWorktree(ctx context.Context, workdir, repoRoot, taskID string, w
 		base = remoteRef(ctx, repo, base)
 	}
 	if ws.IdeaBranch && ws.IdeaBaseSHA == "" {
-		created, err := createIdeaBranch(ctx, repo, dir, ws.Branch, base, target)
+		created, err := createIdeaBranch(ctx, repo, dir, taskID, ws.Branch, base, target)
 		return dir, created, err
 	}
 	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+ws.Branch); err == nil {
@@ -109,7 +109,24 @@ func ensureTaskWorktree(ctx context.Context, workdir, repoRoot, taskID string, w
 // record (effective name, target, base commit) is kept in the configuration
 // of the branch, which git removes with it, so that the report can be
 // repeated until the server has it.
-func createIdeaBranch(ctx context.Context, repo, dir, branch, base, target string) (*contracts.IdeaBranchCreated, error) {
+func createIdeaBranch(ctx context.Context, repo, dir, taskID, branch, base, target string) (*contracts.IdeaBranchCreated, error) {
+	created, err := createIdeaRef(ctx, repo, taskID, branch, base, target)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := git(ctx, repo, "worktree", "add", dir, created.Name); err != nil {
+		// Nothing else uses the branch yet: do not leave it behind.
+		dropBranch(ctx, repo, created.Name, created.BaseSHA)
+		return nil, err
+	}
+	return created, nil
+}
+
+// createIdeaRef is createIdeaBranch without a worktree: the branch of an
+// idea whose units work on branches of their own is never checked out. The
+// branch is also marked with the task, so that a runner that lost the
+// report finds it again (findIdeaBranch).
+func createIdeaRef(ctx context.Context, repo, taskID, branch, base, target string) (*contracts.IdeaBranchCreated, error) {
 	sha, err := git(ctx, repo, "rev-parse", "--verify", base+"^{commit}")
 	if err != nil {
 		return nil, fmt.Errorf("the base %s of the idea branch does not resolve to a commit: %w", base, err)
@@ -123,23 +140,41 @@ func createIdeaBranch(ctx context.Context, repo, dir, branch, base, target strin
 	if err != nil {
 		return nil, err
 	}
-	if _, err := git(ctx, repo, "worktree", "add", dir, name); err != nil {
-		// Nothing else uses the branch yet: do not leave it behind.
-		_, _ = git(ctx, repo, "update-ref", "-d", "refs/heads/"+name, sha)
+	if err := setBranchConfig(ctx, repo, name, map[string]string{ideaBaseKey: sha, ideaTargetKey: target, forgeTaskKey: taskID}); err != nil {
+		dropBranch(ctx, repo, name, sha)
 		return nil, err
-	}
-	for key, value := range map[string]string{ideaBaseKey: sha, ideaTargetKey: target} {
-		if _, err := git(ctx, dir, "config", "branch."+name+"."+key, value); err != nil {
-			return nil, err
-		}
 	}
 	return &contracts.IdeaBranchCreated{Name: name, Target: target, BaseSHA: sha}, nil
 }
 
-// Keys, under branch.<name>., where createIdeaBranch keeps what it reports.
+// setBranchConfig sets keys under branch.<name>. in the configuration of
+// repo.
+func setBranchConfig(ctx context.Context, repo, name string, keys map[string]string) error {
+	for key, value := range keys {
+		if _, err := git(ctx, repo, "config", "branch."+name+"."+key, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropBranch removes a branch the runner just created and nothing uses yet,
+// only while it is still at sha, with its configuration.
+func dropBranch(ctx context.Context, repo, name, sha string) {
+	if _, err := git(ctx, repo, "update-ref", "-d", "refs/heads/"+name, sha); err == nil {
+		_, _ = git(ctx, repo, "config", "--remove-section", "branch."+name)
+	}
+}
+
+// Keys, under branch.<name>., where the runner keeps what it reports of the
+// branches it creates: the commit and target an idea branch started from,
+// the commit a unit branch started from (forge-base too), the task and the
+// unit they belong to.
 const (
 	ideaBaseKey   = "forge-base"
 	ideaTargetKey = "forge-target"
+	forgeTaskKey  = "forge-task"
+	forgeUnitKey  = "forge-unit"
 )
 
 // recordedIdeaBranch reads back what createIdeaBranch kept for the branch
@@ -149,11 +184,17 @@ func recordedIdeaBranch(ctx context.Context, dir string) *contracts.IdeaBranchCr
 	if err != nil || name == "" {
 		return nil
 	}
-	sha, err := git(ctx, dir, "config", "--get", "branch."+name+"."+ideaBaseKey)
+	return recordedIdeaRef(ctx, dir, name)
+}
+
+// recordedIdeaRef reads back what createIdeaRef kept for the branch name of
+// repo; nil if it is not a branch of an idea.
+func recordedIdeaRef(ctx context.Context, repo, name string) *contracts.IdeaBranchCreated {
+	sha, err := git(ctx, repo, "config", "--get", "branch."+name+"."+ideaBaseKey)
 	if err != nil || sha == "" {
 		return nil
 	}
-	target, _ := git(ctx, dir, "config", "--get", "branch."+name+"."+ideaTargetKey)
+	target, _ := git(ctx, repo, "config", "--get", "branch."+name+"."+ideaTargetKey)
 	return &contracts.IdeaBranchCreated{Name: name, Target: target, BaseSHA: sha}
 }
 

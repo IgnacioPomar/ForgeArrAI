@@ -242,6 +242,9 @@ type TaskView struct {
 	// IdeaBaseSHA is the exact tip of the target branch the branch of the
 	// idea was created from; empty until the runner has created it.
 	IdeaBaseSHA string `json:"idea_base_sha,omitempty"`
+	// IdeaTipSHA is the published tip of the branch of the idea, where the
+	// branch of the next unit starts: IdeaBaseSHA until a unit is published.
+	IdeaTipSHA string `json:"idea_tip_sha,omitempty"`
 	// UrgentSkipPublishChecks switches off the checks of the publish_unit
 	// gate when a unit is published; UrgentSkipBy and UrgentSkipAt record
 	// who did it and when. It never affects the checks of the unit cycle,

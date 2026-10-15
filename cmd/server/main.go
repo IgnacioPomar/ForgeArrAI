@@ -106,6 +106,7 @@ func main() {
 		plans.SetFlows(flowSvc)
 		tasks.SetBranchTaken(plans.IdeaBranchTaken)
 		tasks.SetIdeaBranchRecorder(plans.RecordIdeaBranch)
+		tasks.SetUnitBranchRecorder(plans.RecordUnitBranch)
 	}
 	deps.Tasks = tasks
 	if st, err := os.Stat(filepath.Join(*webDir, "index.html")); err == nil && !st.IsDir() {

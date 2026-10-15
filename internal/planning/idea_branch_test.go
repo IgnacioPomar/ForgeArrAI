@@ -182,3 +182,75 @@ func TestAnIdeaWithoutCodeKeepsTheLegacyLifecycle(t *testing.T) {
 	assert.ErrorIs(t, err, planning.ErrInvalid)
 	assert.Empty(t, e.ideaBranches(other.ID))
 }
+
+// approvedUnitsIdea is an approved idea of spaceID whose plan has two units.
+func (e *implEnv) approvedUnitsIdea(spaceID string) contracts.IdeaView {
+	e.t.Helper()
+	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add Sub and a CLI.", SpaceID: spaceID, MaxRounds: 5})
+	require.NoError(e.t, err)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(e.t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	out := planOutput("s1", contracts.PlanReady)
+	out.Result.Units = []contracts.PlanUnit{planUnit("sub", "Add Sub"), planUnit("cli", "Add the CLI")}
+	e.publish(lease, out)
+	require.NoError(e.t, e.svc.Approve(e.ctx, idea.ID, 1))
+	return idea
+}
+
+// Each unit works on a branch of its own that the runner creates from the
+// published tip of the idea and reports; it is recorded in unit_branches
+// and the next unit is told to start from the published tip, not from the
+// commits of the previous unit.
+func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
+	e := setupImpl(t)
+	task := e.execute(e.approvedUnitsIdea(e.codeNotebook("api", "main")).ID)
+	require.Len(t, task.Units, 2)
+
+	lease := e.claimAgent()
+	var action contracts.RunnerAction
+	require.NoError(t, json.Unmarshal(lease.Payload, &action))
+	require.NotNil(t, action.Workspace.Unit)
+	assert.Equal(t, contracts.WorkspaceUnit{Index: 1, ID: "sub"}, *action.Workspace.Unit, "the branch of the idea does not exist yet")
+
+	const base, branch = "0123456789ab", "agent_20261015T080000"
+	h, err := json.Marshal(map[string]any{"summary": "Sub added", "commit": "abc123def456", "report_md": "## Resumen\n\nSub."})
+	require.NoError(t, err)
+	raw, err := json.Marshal(contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "sess", Handoff: h, UnitBase: base,
+		IdeaBranch: &contracts.IdeaBranchCreated{Name: task.Branch, Target: "main", BaseSHA: base},
+		UnitBranch: &contracts.UnitBranchCreated{Name: branch, BaseSHA: base}})
+	require.NoError(t, err)
+	_, err = e.queue.Complete(e.ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
+		InputGitCommit: lease.InputGitCommit, IdempotencyKey: "k", Output: raw})
+	require.NoError(t, err)
+	require.NoError(t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+
+	rows, err := db.New(e.pool).ListTaskUnitBranches(e.ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, task.IdeaBranchID, rows[0].IdeaBranchID)
+	assert.Equal(t, "sub", rows[0].UnitID)
+	assert.Equal(t, branch, rows[0].Name)
+	assert.Equal(t, base, rows[0].BaseSha)
+	assert.Equal(t, contracts.UnitBranchActive, rows[0].Status)
+
+	got, err := e.tasks.Get(e.ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, branch, got.Units[0].UnitBranch)
+	assert.Equal(t, base, got.IdeaTipSHA)
+
+	next := e.claimAgent()
+	require.NoError(t, json.Unmarshal(next.Payload, &action))
+	require.NotNil(t, action.Workspace.Unit)
+	assert.Equal(t, contracts.WorkspaceUnit{Index: 2, ID: "cli", Base: base}, *action.Workspace.Unit)
+	assert.Equal(t, base, action.Agent.UnitBase)
+
+	// Repeating the report is harmless; another unit on that branch is not.
+	created := contracts.UnitBranchCreated{Name: branch, BaseSHA: base}
+	require.NoError(t, e.svc.RecordUnitBranch(e.ctx, task.IdeaBranchID, task.ID, "sub", created))
+	assert.Error(t, e.svc.RecordUnitBranch(e.ctx, task.IdeaBranchID, task.ID, "cli", created))
+	rows, err = db.New(e.pool).ListTaskUnitBranches(e.ctx, task.ID)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+}

@@ -192,3 +192,80 @@ func TestLifecycleSurvivesARestart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, contracts.LifecycleLegacyIntegrate, old.Lifecycle)
 }
+
+// With a branch per idea each unit works on a branch of its own: the runner
+// is told the unit and the published tip it starts from, the branch it
+// reports is recorded once, a tool that commits does not squash into the
+// unit, and the next unit starts from the published tip of the idea, not
+// from the commits of the previous one.
+func TestUnitsOfAnIdeaWorkOnBranchesOfTheirOwn(t *testing.T) {
+	def := untestedFlow(`{"id": "fmt", "kind": "tool", "tool": "format", "after": ["implement"]}`, `"format": {"command": "gofmt -w .", "commit": true}`)
+	c, q := setup(t)
+	ctx := context.Background()
+	type record struct {
+		ideaBranch, task, unit string
+		created                contracts.UnitBranchCreated
+	}
+	var recorded []record
+	c.SetUnitBranchRecorder(func(_ context.Context, ideaBranch, task, unit string, created contracts.UnitBranchCreated) error {
+		recorded = append(recorded, record{ideaBranch, task, unit, created})
+		return nil
+	})
+	req := flowTask(def)
+	req.Integrate = false
+	req.Lifecycle, req.IdeaBranchID, req.Branch = contracts.LifecycleIdeaBranchV1, "IB-1", "forge/the_idea"
+	task, err := c.Create(ctx, req)
+	require.NoError(t, err)
+
+	first, second := contracts.UnitBranchCreated{Name: "agent_20261015T080000", BaseSHA: "b4se"}, contracts.UnitBranchCreated{Name: "agent_20261015T080000_2", BaseSHA: "b4se"}
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
+		assert.Equal(t, &contracts.WorkspaceUnit{Index: 1, ID: "sub"}, a.Workspace.Unit, "nothing is created yet")
+		out := deliveredFiles("c1", a.Agent.SessionID, "a.go")
+		out.UnitBase = "b4se"
+		out.IdeaBranch = &contracts.IdeaBranchCreated{Name: "forge/the_idea", Target: "main", BaseSHA: "b4se"}
+		out.UnitBranch = &first
+		return out
+	})
+	step(t, c, q, "fmt", func(a contracts.RunnerAction) any {
+		assert.Equal(t, &contracts.WorkspaceUnit{Index: 1, ID: "sub", Base: "b4se", Branch: first.Name}, a.Workspace.Unit)
+		assert.Empty(t, a.Tool.UnitBase, "the unit keeps its commits")
+		return passed("c1")
+	})
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
+		assert.Equal(t, &contracts.WorkspaceUnit{Index: 2, ID: "cli", Base: "b4se"}, a.Workspace.Unit)
+		assert.Equal(t, "b4se", a.Agent.UnitBase, "the published tip, not the commit of the first unit")
+		out := deliveredFiles("c2", a.Agent.SessionID, "b.go")
+		out.UnitBase = "b4se"
+		out.UnitBranch = &second
+		return out
+	})
+
+	// A report of another branch for a unit that has one is refused.
+	lease, action := claimFor(t, q, "r1", caps("opus"))
+	require.Equal(t, "fmt", action.StepID)
+	out := passed("c2")
+	out.UnitBranch = &contracts.UnitBranchCreated{Name: "agent_other", BaseSHA: "b4se"}
+	raw, err := json.Marshal(out)
+	require.NoError(t, err)
+	_, err = q.Complete(ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
+		InputGitCommit: lease.InputGitCommit, IdempotencyKey: "k", Output: raw})
+	require.NoError(t, err)
+	require.Error(t, c.ResultAccepted(ctx, lease.WorkItemID, raw))
+
+	got, err := c.Get(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, first.Name, got.Units[0].UnitBranch)
+	assert.Equal(t, second.Name, got.Units[1].UnitBranch)
+	assert.Equal(t, "b4se", got.Units[1].BaseCommit)
+	assert.Equal(t, "b4se", got.IdeaTipSHA)
+	assert.Equal(t, []record{{"IB-1", task.ID, "sub", first}, {"IB-1", task.ID, "cli", second}}, recorded)
+}
+
+// A legacy task with units works on the branch of the task as before.
+func TestLegacyUnitsHaveNoBranchOfTheirOwn(t *testing.T) {
+	c, q := setup(t)
+	_, err := c.Create(context.Background(), unitTask(3))
+	require.NoError(t, err)
+	_, action := claimFor(t, q, "r1", caps("haiku", "opus", "sonnet"))
+	assert.Nil(t, action.Workspace.Unit)
+}

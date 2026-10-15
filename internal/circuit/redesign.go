@@ -65,8 +65,12 @@ func (t *task) unitVerified(i int) bool {
 
 // replanBase is the commit the units after the first kept ones start from:
 // the commit of the last kept unit, the last one with current evidence, or
-// where the first unit started.
+// where the first unit started. With a branch per idea every unit starts
+// from the published tip of the idea.
 func (t *task) replanBase(kept int) string {
+	if t.ideaBranches() {
+		return t.ideaTip()
+	}
 	if kept > 0 {
 		return t.view.Units[kept-1].Commit
 	}

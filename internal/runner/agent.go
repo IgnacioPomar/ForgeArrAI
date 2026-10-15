@@ -110,9 +110,19 @@ var findingSeverities = []string{"blocker", "should", "nit"}
 // detect a delivery.
 func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.AgentOutput, error) {
 	spec := action.Agent
-	dir, ideaBranch, err := ensureTaskWorktree(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
+	tw, err := prepareTaskWorkspace(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
 	if err != nil {
 		return contracts.AgentOutput{}, workspaceError(err)
+	}
+	dir := tw.dir
+	if tw.unit() {
+		// The prompt names the branch of the unit, which the server may
+		// not know yet.
+		ws, u := *action.Workspace, *action.Workspace.Unit
+		u.Branch, ws.Unit = tw.branch, &u
+		a := *action
+		a.Workspace = &ws
+		action = &a
 	}
 	if spec.ResetTo != "" && !spec.Resume && action.Attempt == 1 {
 		// A unit replanned after a redesign starts over on the last
@@ -152,6 +162,9 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	switch {
 	case spec.Prompt != "":
 		prompt = withOutputRules(serverPrompt(spec.Prompt, handoffPath), spec, handoffPath)
+		if tw.unit() {
+			prompt += "\n\n" + unitBranchRules
+		}
 	case spec.Resume && spec.HumanReply != "":
 		prompt = replyPrompt(action, handoffPath)
 	case spec.Resume:
@@ -183,6 +196,13 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	runnerEvent(sink, map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "session_id": spec.SessionID, "resume": resume, "model": spec.Model, "effort": spec.Effort, "unit": unitLabel(spec.Unit), "dir": dir, "base_commit": before})
 	stream, err := w.runClaude(ctx, dir, spec.SessionID, spec.Model, spec.Effort, resume, prompt, handoffPath, logFile, sink)
 	sessionID := stream.sessionID
+	if tw.guard != nil {
+		// Whatever the agent did, it must not have touched other refs.
+		if gerr := tw.guard.check(); gerr != nil {
+			w.hub.Line(PanelAgent, "✖ "+gerr.Error())
+			return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", gerr.Error()}
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return contracts.AgentOutput{}, ctx.Err()
@@ -213,7 +233,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", err.Error()}
 		}
 		w.hub.Line(PanelAgent, "⏸ el agente necesita a una persona: "+needsHumanLine(ask))
-		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask, IdeaBranch: ideaBranch}
+		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask, IdeaBranch: tw.ideaBranch, UnitBranch: tw.unitBranch}
 		if spec.Unit != nil {
 			out.UnitBase = unitBase
 		}
@@ -247,8 +267,9 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		}
 	}
 	// One commit per unit: the commits of the unit are squashed into one on
-	// top of its base, and the handoff names the new commit.
-	if spec.Unit != nil && after != before {
+	// top of its base, and the handoff names the new commit. A unit on a
+	// branch of its own keeps its commits: it is published as one commit.
+	if spec.Unit != nil && after != before && !tw.unit() {
 		squashed, err := squashUnit(ctx, dir, unitBase)
 		if err != nil {
 			return contracts.AgentOutput{}, err
@@ -261,7 +282,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ entrega: commit %s — %s", short(after), h.Summary))
-	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings, IdeaBranch: ideaBranch}
+	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings, IdeaBranch: tw.ideaBranch, UnitBranch: tw.unitBranch}
 	if spec.Unit != nil {
 		out.UnitBase = unitBase
 	}
@@ -442,11 +463,15 @@ func serverPrompt(text, handoffPath string) string {
 
 func implementPrompt(action *contracts.RunnerAction, handoffPath string) string {
 	var b strings.Builder
+	branch, ownBranch := action.Workspace.Branch, action.Workspace.Unit != nil
+	if ownBranch {
+		branch = action.Workspace.Unit.Branch
+	}
 	b.WriteString("You are the implementer agent of the ForgeArrAI platform, working in a git worktree on branch ")
-	b.WriteString(action.Workspace.Branch)
+	b.WriteString(branch)
 	b.WriteString(".\n\n")
 	if u := action.Agent.Unit; u != nil {
-		writeUnitPrompt(&b, action.Agent)
+		writeUnitPrompt(&b, action.Agent, ownBranch)
 	} else {
 		b.WriteString("## Specification\n\n")
 		b.WriteString(action.Agent.Spec)
@@ -494,6 +519,9 @@ func replyPrompt(action *contracts.RunnerAction, handoffPath string) string {
 
 func deliveryRules(action *contracts.RunnerAction, handoffPath string) string {
 	rules := baseDeliveryRules(action, handoffPath) + "\n" + needsHumanRules(handoffPath)
+	if action.Workspace != nil && action.Workspace.Unit != nil {
+		rules += "\n" + unitBranchRules
+	}
 	if action.Agent.Output == outputFindings {
 		rules += "\n" + findingsRules
 	}
@@ -531,6 +559,13 @@ func writeContextRepos(b *strings.Builder, repos []contracts.ContextRepo) {
 	}
 	b.WriteString("\n")
 }
+
+// unitBranchRules tell an agent on the branch of a unit what the runner
+// checks after it (see refGuard).
+const unitBranchRules = `## Branches
+
+You work on the branch of this unit only. Do not create, move or delete any other branch (the branch of the idea and the target branch least of all), do not fetch or push, and do not change the remotes: the platform checks it after you, puts them back and rejects the delivery.
+`
 
 // outputFindings is AgentSpec.Output of an adversary.
 const outputFindings = "findings"

@@ -6,7 +6,7 @@
 #   first intervention: commits a broken Sum (a - b)
 #   resumed correction: commits the right Sum (a + b)
 #   unit k > 1 ("Current unit k/N" in the prompt): adds unitk.go in two
-#   commits, which the runner squashes into one
+#   commits (which the runner squashes into one on the branch of a task)
 # FAKE_CLAUDE_MODE=no-commit makes it end without delivering; =ask / =redesign
 # make it stop with a needs_human handoff (questions / redesign_request); so
 # does a first run whose prompt has FAKE_ASK (the reply resumes it normally).
@@ -17,6 +17,8 @@
 # FAKE_CLAUDE_ARGS_LOG, when set, receives one line per run with the
 # arguments other than the prompt.
 # FAKE_CLAUDE_NO_EFFORT=1 hides --effort from --help.
+# FAKE_CLAUDE_MOVE_REF=<ref> makes an implementation also point ref at the
+# commit it delivers, as an agent that touches branches it must not.
 set -euo pipefail
 
 if [[ "${1:-}" == "--help" ]]; then
@@ -121,5 +123,8 @@ else
   files='["sum.go"]'
 fi
 commit=$(git rev-parse HEAD)
+if [[ -n "${FAKE_CLAUDE_MOVE_REF:-}" ]]; then
+  git update-ref "$FAKE_CLAUDE_MOVE_REF" "$commit"
+fi
 printf '{"summary":"%s","commit":"%s","files_changed":%s,"notes":""}\n' "$summary" "$commit" "$files" > "$FORGE_HANDOFF_PATH"
 echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":2,\"total_cost_usd\":0.01,\"session_id\":\"$session\"}"

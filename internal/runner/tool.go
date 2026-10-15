@@ -37,7 +37,7 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 		return out
 	}
 
-	dir, err := ensureWorktree(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
+	tw, err := prepareTaskWorkspace(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
 	if err != nil {
 		var dErr *deliveryError
 		if errors.As(err, &dErr) {
@@ -45,6 +45,8 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 		}
 		return execErr("workspace", err.Error())
 	}
+	dir := tw.dir
+	out.IdeaBranch, out.UnitBranch = tw.ideaBranch, tw.unitBranch
 	// Verify that the workspace is exactly the delivered commit.
 	head, err := headCommit(ctx, dir)
 	if err != nil {
@@ -114,12 +116,22 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 	stdoutW.Flush()
 	stderrW.Flush()
 	out.EndedAt = time.Now()
+	var guardErr error
+	if tw.guard != nil {
+		// A tool runs whatever its command does: it must not have touched
+		// other refs either.
+		guardErr = tw.guard.check()
+	}
 
 	// A tool that commits leaves the tree as it found it unless it succeeds.
 	discard := func() {
 		if spec.Commit {
 			out.TreeChanged, out.Discarded = discardAltered(dir, action.TaskID, head)
 		}
+	}
+	if guardErr != nil {
+		discard()
+		return execErr("refs_moved", guardErr.Error())
 	}
 	switch {
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
@@ -147,7 +159,11 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 	out.Outcome, out.Classification, out.Diagnostic = ev.outcome, ev.classification, ev.diagnostic
 	if spec.Commit {
 		if out.Outcome == contracts.OutcomeTestsPassed {
-			commit, err := commitToolChanges(ctx, dir, action.StepID, spec.Command, spec.UnitBase)
+			unitBase := spec.UnitBase
+			if tw.unit() {
+				unitBase = "" // the unit keeps its commits: it is published as one
+			}
+			commit, err := commitToolChanges(ctx, dir, action.StepID, spec.Command, unitBase)
 			if err != nil {
 				discard()
 				return execErr("workspace", err.Error())
