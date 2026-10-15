@@ -364,3 +364,46 @@ func TestPublishedVersionsAreImmutableInTheDatabase(t *testing.T) {
 	_, err = pool.Exec(context.Background(), `UPDATE prompt_versions SET published_at = now() WHERE key = 'implementer'`)
 	require.Error(t, err)
 }
+
+// flowV4JSON is flowJSON for the idea branch lifecycle: the unit is
+// published into the idea branch and the idea finalized, never integrated.
+func flowV4JSON(prompt string) json.RawMessage {
+	def := strings.Replace(string(flowJSON(prompt)), `"schema_version":3`, `"schema_version":4`, 1)
+	return json.RawMessage(strings.Replace(def, `"final":[{"id":"integrate","kind":"integrate"}]`, `"final":[{"id":"finalize","kind":"finalize_idea"}]`, 1))
+}
+
+// A v4 flow validates, publishes and resolves as runnable; integrate is not
+// a v4 step.
+func TestSchemaV4PublishesAndRuns(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+
+	res, err := e.svc.ValidateDefinition(ctx, flowV4JSON("implementer@1"))
+	require.NoError(t, err)
+	assert.True(t, res.Valid, "%v", res.Issues)
+	assert.Equal(t, "development", res.Policy)
+	assert.True(t, res.HasTests)
+
+	withIntegrate := strings.Replace(string(flowJSON("implementer@1")), `"schema_version":3`, `"schema_version":4`, 1)
+	res, err = e.svc.ValidateDefinition(ctx, json.RawMessage(withIntegrate))
+	require.NoError(t, err)
+	assert.False(t, res.Valid)
+	assert.Equal(t, []contracts.FlowIssue{{StepID: "integrate", Code: "integrate_removed", Detail: res.Issues[0].Detail}}, res.Issues)
+
+	f, err := e.svc.CreateFlow(ctx, contracts.CreateFlowRequest{Name: "Por idea", Definition: flowV4JSON("implementer@1")})
+	require.NoError(t, err)
+	_, err = e.svc.PublishFlow(ctx, f.ID)
+	require.NoError(t, err)
+	idea := newIdea(t, e, space.PersonalID)
+	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, &f.ID))
+	r, err := e.svc.ResolveIdea(ctx, idea)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: f.ID, Name: "Por idea", Version: 1, Source: contracts.FlowSourceIdea, HasTests: true, Policy: "development", Runnable: true}, r)
+
+	d, err := e.svc.CreateFlow(ctx, contracts.CreateFlowRequest{Name: "Por idea con integrate", Definition: json.RawMessage(withIntegrate)})
+	require.NoError(t, err)
+	_, err = e.svc.PublishFlow(ctx, d.ID)
+	var invalid *flows.InvalidFlowError
+	require.ErrorAs(t, err, &invalid)
+	assert.Equal(t, "integrate_removed", invalid.Issues[0].Code)
+}

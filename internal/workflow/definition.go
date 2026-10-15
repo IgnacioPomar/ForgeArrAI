@@ -1,9 +1,12 @@
 // Package workflow parses, validates and evaluates the versioned workflows
-// stored in definition_json. Two schemas are understood: v1 (a phase_type and
-// a flat list of steps) and v2 (development flows with a "unit" stage that
+// stored in definition_json. Four schemas are understood: v1 (a phase_type
+// and a flat list of steps), v2 (development flows with a "unit" stage that
 // repeats per unit of development, a "final" stage that runs once, and the
-// tools they run). Evaluation is deterministic: it never runs code contained
-// in a definition, and "when" is a closed set of predicates.
+// tools they run), v3 (v2 plus a delivery policy and explicit checks) and v4
+// (v3 for the branch-per-idea lifecycle: each unit is published into the
+// idea branch and the idea is finalized; the flow never integrates).
+// Evaluation is deterministic: it never runs code contained in a definition,
+// and "when" is a closed set of predicates.
 package workflow
 
 import (
@@ -25,8 +28,14 @@ const (
 	// SchemaVersionFlow (v2) is interpreted only for tasks that already
 	// exist; its policy is derived as legacy.
 	SchemaVersionFlow = 2
-	// SchemaVersion (v3) adds the policy and the explicit checks.
-	SchemaVersion = 3
+	// SchemaVersionChecks (v3) adds the policy and the explicit checks. Its
+	// final stage may integrate automatically (KindIntegrate).
+	SchemaVersionChecks = 3
+	// SchemaVersion (v4) keeps the policy and the checks of v3 for the
+	// branch-per-idea lifecycle: it replaces integrate with publish_unit and
+	// finalize_idea, and the integration into the target branch is an
+	// explicit operation outside the flow.
+	SchemaVersion = 4
 )
 
 type Kind string
@@ -35,9 +44,24 @@ const (
 	KindAgent Kind = "agent"
 	KindHuman Kind = "human"
 	KindTool  Kind = "tool"
-	// KindIntegrate (v2, final stage only) integrates the delivered commits.
+	// KindIntegrate (v2 and v3, final stage only) integrates the delivered
+	// commits. Schema v4 rejects it.
 	KindIntegrate Kind = "integrate"
+	// KindPublishUnit (v4, unit stage only) publishes the approved unit into
+	// the idea branch as one squashed commit. Without it, the unit is
+	// published after the last step of its stage.
+	KindPublishUnit Kind = "publish_unit"
+	// KindFinalizeIdea (v4, final stage only) leaves the idea ready to
+	// integrate once the final evidence is current; it never touches the
+	// target branch. Without it, the idea is finalized after the last step
+	// of the final stage.
+	KindFinalizeIdea Kind = "finalize_idea"
 )
+
+// terminalKinds maps the stage of each step that closes it in a v4
+// definition: at most one per stage, nothing follows it, and it waits for
+// every producer of a required check of the stage.
+var terminalKinds = map[Kind]Stage{KindPublishUnit: StageUnit, KindFinalizeIdea: StageFinal}
 
 type PhaseType string
 
@@ -96,7 +120,7 @@ type Definition struct {
 	Final []Step             `json:"final,omitempty"`
 	Tools map[string]ToolDef `json:"tools,omitempty"`
 
-	// v3 only: the delivery profile and the quality checks.
+	// v3 and v4: the delivery profile and the quality checks.
 	Policy string              `json:"policy,omitempty"`
 	Checks map[string]CheckDef `json:"checks,omitempty"`
 }
@@ -133,7 +157,7 @@ type Step struct {
 	// agent (agent with Output findings).
 	OnFindings *OnFindings `json:"on_findings,omitempty"`
 
-	// v3 only.
+	// v3 and v4.
 
 	// Check is the id of the check this step produces.
 	Check string `json:"check,omitempty"`
@@ -220,6 +244,16 @@ const (
 	IssueFinalModifierUnchecked IssueCode = "final_modifier_unchecked"
 	// IssueSchemaNotPublishable is only reported by ValidatePublishable.
 	IssueSchemaNotPublishable IssueCode = "schema_not_publishable"
+
+	// v4.
+
+	// IssueIntegrateRemoved is an integrate step in a v4 definition: the
+	// integration into the target branch is explicit, not a step.
+	IssueIntegrateRemoved IssueCode = "integrate_removed"
+	// IssueTerminalNotLast is a publish_unit or finalize_idea step that does
+	// not run after every other step of its stage (and so after the
+	// producers of its checks).
+	IssueTerminalNotLast IssueCode = "terminal_not_last"
 )
 
 // Issue is one validation problem. StepID locates it in a step; Tool in an
@@ -306,4 +340,10 @@ func (d Definition) stages() []stageSteps {
 		return []stageSteps{{"", d.Steps}}
 	}
 	return []stageSteps{{StageUnit, d.Unit}, {StageFinal, d.Final}}
+}
+
+// declaresChecks reports whether the definition declares its policy and
+// checks (v3 and v4) instead of deriving them (v2).
+func (d Definition) declaresChecks() bool {
+	return d.SchemaVersion == SchemaVersionChecks || d.SchemaVersion == SchemaVersion
 }

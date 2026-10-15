@@ -105,7 +105,7 @@ func TestFlowsPromptsMigration(t *testing.T) {
 		assert.EqualValues(t, 2, latest.Version)
 		def, err := workflow.Parse(latest.DefinitionJson)
 		require.NoError(t, err)
-		assert.Equal(t, workflow.SchemaVersion, def.SchemaVersion)
+		assert.Equal(t, workflow.SchemaVersionChecks, def.SchemaVersion)
 		assert.Equal(t, workflow.PolicyDevelopment, def.PolicyOf())
 		require.NoError(t, workflow.ValidatePublishable(def))
 		old, err := q.GetFlowVersion(ctx, db.GetFlowVersionParams{FlowID: flow.ID, Version: 1})

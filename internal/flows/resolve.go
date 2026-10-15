@@ -67,14 +67,15 @@ func resolved(f db.Flow, v db.FlowVersion, source, spaceID string) contracts.Res
 	return r
 }
 
-// runnable reports whether new tasks can pin a version: only schema v3 runs.
+// runnable reports whether new tasks can pin a version: schema v3 (the
+// integrate lifecycle) and v4 (the idea branch lifecycle) run.
 func runnable(def json.RawMessage, name string, version int) (bool, string) {
 	d, err := workflow.Parse(def)
 	if err != nil {
 		return false, fmt.Sprintf("the flow %s@%d does not parse: %v", name, version, err)
 	}
-	if d.SchemaVersion != workflow.SchemaVersion {
-		return false, fmt.Sprintf("the flow %s@%d is v%d; publish a v3 version", name, version, d.SchemaVersion)
+	if d.SchemaVersion != workflow.SchemaVersionChecks && d.SchemaVersion != workflow.SchemaVersion {
+		return false, fmt.Sprintf("the flow %s@%d is v%d; publish a v%d version", name, version, d.SchemaVersion, workflow.SchemaVersion)
 	}
 	return true, ""
 }

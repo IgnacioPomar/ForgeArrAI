@@ -7,7 +7,7 @@ import { Controls } from '@vue-flow/controls'
 import { MarkerType, VueFlow, type Connection, type EdgeMouseEvent, type NodeDragEvent, type NodeMouseEvent } from '@vue-flow/core'
 import { MiniMap } from '@vue-flow/minimap'
 import { computed } from 'vue'
-import { edgesOf, isStepNode, laneNodes, STEP_KINDS, type EdgeKind, type GraphEdge, type GraphNode, type Point, type ToolDef } from './graph'
+import { ALL_STEP_KINDS, edgesOf, isStepNode, laneNodes, type EdgeKind, type GraphEdge, type GraphNode, type Point, type ToolDef } from './graph'
 import LaneNode from './LaneNode.vue'
 import StepNode from './StepNode.vue'
 import type { StepNodeView } from './view'
@@ -98,7 +98,7 @@ const isValidConnection = (c: Connection) => c.source !== c.target && !c.source.
       @edge-click="onEdgeClick"
       @pane-click="emit('select', null)"
     >
-      <template v-for="k in STEP_KINDS" :key="k" #[`node-${k}`]="p">
+      <template v-for="k in ALL_STEP_KINDS" :key="k" #[`node-${k}`]="p">
         <StepNode :id="p.id" :data="p.data" :selected="p.selected" />
       </template>
       <template #node-lane="p">

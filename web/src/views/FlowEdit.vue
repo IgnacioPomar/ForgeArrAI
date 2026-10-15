@@ -12,7 +12,7 @@ import {
   freePosition,
   graphToDefinition,
   isStepNode,
-  isV2,
+  isEditable,
   layoutOf,
   moveToStage,
   newStep,
@@ -21,11 +21,14 @@ import {
   renameTool,
   stableJSON,
   STAGES,
-  STEP_KINDS,
+  stepKindsFor,
+  CLOSING_KINDS,
+  SCHEMA_VERSION,
   LANE_LABELS,
   type EdgeKind,
   type FlowDefinition,
   type FlowLayout,
+  type FlowMeta,
   type GraphEdge,
   type GraphNode,
   type Point,
@@ -65,6 +68,8 @@ const readonly = computed(() => version.value?.status !== 'draft')
 // The editor state: the steps live in the nodes, the tools apart.
 const nodes = ref<GraphNode[]>([])
 const tools = ref<Record<string, ToolDef>>({})
+// What the graph does not draw: schema version, policy and checks.
+const meta = ref<FlowMeta>({ schema_version: SCHEMA_VERSION })
 const editable = ref(false) // false for definitions the graph cannot edit (v1)
 const rawDefinition = ref<unknown>(null)
 const baseline = ref('')
@@ -74,7 +79,7 @@ const selected = ref<string | null>(null)
 const selectedEdge = ref<GraphEdge | null>(null)
 const addStage = ref<Stage>('unit')
 
-const definition = computed<unknown>(() => (editable.value ? graphToDefinition(nodes.value, tools.value) : rawDefinition.value))
+const definition = computed<unknown>(() => (editable.value ? graphToDefinition(nodes.value, tools.value, meta.value) : rawDefinition.value))
 const layout = computed<FlowLayout | undefined>(() => (editable.value ? layoutOf(nodes.value) : undefined))
 const snapshot = () => JSON.stringify({ d: definition.value, l: layout.value })
 const dirty = computed(() => !readonly.value && editable.value && snapshot() !== baseline.value)
@@ -101,14 +106,16 @@ function selectVersion(n: number) {
   selectedEdge.value = null
   rawDefinition.value = v?.definition ?? null
   const def = v?.definition as FlowDefinition | undefined
-  editable.value = isV2(def)
+  editable.value = isEditable(def)
   if (def && editable.value) {
     const g = definitionToGraph(def, v?.layout as FlowLayout | undefined)
     nodes.value = g.nodes
     tools.value = g.tools
+    meta.value = g.meta
   } else {
     nodes.value = []
     tools.value = {}
+    meta.value = { schema_version: SCHEMA_VERSION }
     if (tab.value === 'graph' || tab.value === 'tools') tab.value = 'json'
   }
   baseline.value = snapshot()
@@ -200,7 +207,7 @@ function removeEdge() {
 }
 function addStep(kind: StepKind) {
   const step = newStep(nodes.value, kind, tools.value)
-  const stage: Stage = kind === 'integrate' ? 'final' : addStage.value
+  const stage: Stage = CLOSING_KINDS[kind] ?? addStage.value
   const data: StepNodeData = { stage, step }
   nodes.value.push({ id: step.id, type: kind, position: freePosition(nodes.value, stage), data })
   selected.value = step.id
@@ -225,7 +232,7 @@ function changeStage(stage: Stage) {
   if (selected.value) moveToStage(nodes.value, selected.value, stage)
 }
 function relayout() {
-  const pos = autoLayout(graphToDefinition(nodes.value, tools.value))
+  const pos = autoLayout(graphToDefinition(nodes.value, tools.value, meta.value))
   for (const n of nodes.value.filter(isStepNode)) n.position = { ...(pos[n.id] ?? n.position) }
   canvasKey.value++
 }
@@ -343,7 +350,8 @@ const diffAfter = computed(() => stableJSON(defOf(diffTo.value) ?? {}))
       </span>
       <span v-if="validation?.policy" class="badge" title="Perfil de entrega del flujo">perfil: {{ policyLabel[validation.policy] ?? validation.policy }}</span>
       <span v-if="validation?.policy === 'untested'" class="badge bad" title="Ninguna comprobación obligatoria: la entrega no se prueba">entrega sin pruebas</span>
-      <span v-if="schemaVersion !== 3" class="badge bad" title="Las tareas nuevas rechazan los flujos v1/v2 y no se pueden publicar">v2: no ejecutable, migrar a v3</span>
+      <span v-if="schemaVersion === 3" class="badge warn" title="Las tareas nuevas lo ejecutan con la integración automática heredada; duplícalo como v4 para trabajar con rama por idea">v3: integración heredada</span>
+      <span v-else-if="schemaVersion !== undefined && schemaVersion !== SCHEMA_VERSION" class="badge bad" title="Las tareas nuevas rechazan los flujos v1/v2 y no se pueden publicar">v{{ schemaVersion }}: no ejecutable, migrar a v4</span>
     </div>
     <div v-if="notice" class="alert ok small">{{ notice }}</div>
     <ul v-if="checkIssues.length" class="alert bad small issues">
@@ -362,8 +370,7 @@ const diffAfter = computed(() => stableJSON(defOf(diffTo.value) ?? {}))
       <button :class="{ active: tab === 'diff' }" @click="tab = 'diff'">Diff</button>
     </div>
     <div v-if="!editable" class="alert warn small">
-      Esta versión no usa <code>schema_version: 2</code> (por ejemplo, un v3 con comprobaciones): el editor gráfico no la edita. Duplícala y reescríbela o
-      consulta su JSON.
+      Esta versión usa <code>schema_version: 1</code>: el editor gráfico no la edita. Duplícala y reescríbela o consulta su JSON.
     </div>
 
     <div v-show="tab === 'graph' && editable" class="editor">
@@ -373,7 +380,7 @@ const diffAfter = computed(() => stableJSON(defOf(diffTo.value) ?? {}))
           <select v-model="addStage">
             <option v-for="s in STAGES" :key="s" :value="s">{{ LANE_LABELS[s] }}</option>
           </select>
-          <button v-for="k in STEP_KINDS" :key="k" class="small" @click="addStep(k)">{{ KIND_ICONS[k] }} {{ KIND_LABELS[k] }}</button>
+          <button v-for="k in stepKindsFor(meta.schema_version)" :key="k" class="small" @click="addStep(k)">{{ KIND_ICONS[k] }} {{ KIND_LABELS[k] }}</button>
           <button class="small link" @click="relayout">Reordenar</button>
         </div>
         <FlowCanvas
@@ -405,6 +412,7 @@ const diffAfter = computed(() => stableJSON(defOf(diffTo.value) ?? {}))
           :prompts="prompts"
           :models="models"
           :issues="issues.filter((i) => i.step_id === selectedNode?.id)"
+          :checks="meta.checks ? Object.keys(meta.checks).sort() : undefined"
           :readonly="readonly"
           @rename="rename"
           @stage="changeStage"

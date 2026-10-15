@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// Delivery profiles (schema v3). The set is closed and versioned in code: a
-// definition names one and the engine knows what it demands.
+// Delivery profiles (schema v3 and v4). The set is closed and versioned in
+// code: a definition names one and the engine knows what it demands.
 const (
 	PolicyDevelopment       = "development"
 	PolicyDevelopmentSystem = "development_system"
@@ -42,6 +42,10 @@ const (
 	// run again on the candidate of an integration that rebased the
 	// delivery (see IntegrationRequirements).
 	ScopeIntegration = "integration"
+	// ScopePublish is not declared either: it holds the evidence of the
+	// checks of the publish_unit gate, run on the squashed candidate of a
+	// unit before it is published into the idea branch (schema v4).
+	ScopePublish = "publish"
 )
 
 var (
@@ -136,8 +140,8 @@ type CheckView struct {
 	StepID string
 }
 
-// CheckDef is the declaration of a check in a v3 definition. Required is a
-// pointer so that its absence is an error and not a silent false.
+// CheckDef is the declaration of a check in a v3 or v4 definition. Required
+// is a pointer so that its absence is an error and not a silent false.
 type CheckDef struct {
 	Type         string    `json:"type"`
 	Scope        string    `json:"scope"`
@@ -145,14 +149,14 @@ type CheckDef struct {
 	RequiredWhen Predicate `json:"required_when,omitempty"`
 }
 
-// CheckViews returns the checks of the definition ordered by id. v3 returns
-// what is declared. v2 (existing tasks only) derives them: a tool without
+// CheckViews returns the checks of the definition ordered by id. v3 and v4
+// return what is declared. v2 (existing tasks only) derives them: a tool without
 // Commit that reads go-test results or has on_fail is a unit check, required
 // unless the step is optional. A tool that commits is never a check.
 func (d Definition) CheckViews() []CheckView {
 	var out []CheckView
-	switch d.SchemaVersion {
-	case SchemaVersion:
+	switch {
+	case d.declaresChecks():
 		producers := map[string]string{}
 		for _, g := range d.stages() {
 			for _, s := range g.steps {
@@ -165,7 +169,7 @@ func (d Definition) CheckViews() []CheckView {
 			out = append(out, CheckView{ID: id, Type: c.Type, Scope: c.Scope,
 				Required: c.Required != nil && *c.Required, RequiredWhen: c.RequiredWhen, StepID: producers[id]})
 		}
-	case SchemaVersionFlow:
+	case d.SchemaVersion == SchemaVersionFlow:
 		for _, g := range d.stages() {
 			for _, s := range g.steps {
 				if s.Kind != KindTool {
@@ -192,13 +196,13 @@ func (d Definition) checkView(id string) (CheckView, bool) {
 	return CheckView{}, false
 }
 
-// PolicyOf is the delivery profile: the declared one in v3, legacy for v2,
-// and empty for v1 (which has no delivery).
+// PolicyOf is the delivery profile: the declared one in v3 and v4, legacy
+// for v2, and empty for v1 (which has no delivery).
 func (d Definition) PolicyOf() string {
-	switch d.SchemaVersion {
-	case SchemaVersion:
+	switch {
+	case d.declaresChecks():
 		return d.Policy
-	case SchemaVersionFlow:
+	case d.SchemaVersion == SchemaVersionFlow:
 		return PolicyLegacy
 	}
 	return ""

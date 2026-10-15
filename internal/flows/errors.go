@@ -12,8 +12,9 @@ var (
 	ErrInvalid   = errors.New("flows: invalid request")
 	ErrConflict  = errors.New("flows: conflict")
 	ErrForbidden = errors.New("flows: forbidden")
-	// ErrNotRunnable: the resolved version is not schema v3, so new tasks cannot
-	// pin it. It is distinct from ErrInvalid so that callers can answer 422.
+	// ErrNotRunnable: the resolved version is not schema v3 or v4, so new
+	// tasks cannot pin it. It is distinct from ErrInvalid so that callers
+	// can answer 422.
 	ErrNotRunnable = errors.New("flows: not runnable")
 )
 

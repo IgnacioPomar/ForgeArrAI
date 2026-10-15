@@ -9,6 +9,7 @@ import {
   PLAIN_PREDICATES,
   SEVERITIES,
   STAGES,
+  CLOSING_KINDS,
   type FlowStep,
   type Stage,
 } from './graph'
@@ -26,6 +27,8 @@ const props = defineProps<{
   prompts: PromptTemplateView[]
   models: string[]
   issues: FlowIssue[]
+  // Ids of the checks the definition declares (v3 and v4), undefined in v2.
+  checks?: string[]
   readonly: boolean
 }>()
 const emit = defineEmits<{ change: []; rename: [id: string]; stage: [stage: Stage]; remove: [] }>()
@@ -42,6 +45,16 @@ function commitId() {
 }
 
 const changed = () => emit('change')
+// A closing step (integrate, publish_unit, finalize_idea) stays in its lane;
+// publish_unit and finalize_idea always run, so they take no condition.
+const closing = computed(() => !!CLOSING_KINDS[props.step.kind])
+const conditional = computed(() => !closing.value || props.step.kind === 'integrate')
+function setCheck(e: Event) {
+  const v = (e.target as HTMLSelectElement).value
+  if (v) props.step.check = v
+  else delete props.step.check
+  changed()
+}
 
 const whenSuggestions = [
   ...PLAIN_PREDICATES,
@@ -132,7 +145,7 @@ function setOutput(e: Event) {
     </label>
     <label class="field">
       <span>Carril</span>
-      <select :value="stage" @change="emit('stage', ($event.target as HTMLSelectElement).value as Stage)">
+      <select :value="stage" :disabled="closing" @change="emit('stage', ($event.target as HTMLSelectElement).value as Stage)">
         <option v-for="s in STAGES" :key="s" :value="s">{{ LANE_LABELS[s] }}</option>
       </select>
     </label>
@@ -210,14 +223,30 @@ function setOutput(e: Event) {
       </div>
     </template>
 
-    <label v-if="step.kind !== 'integrate'" class="field">
+    <label v-if="checks && !closing" class="field">
+      <span>Produce la comprobación</span>
+      <select :value="step.check ?? ''" @change="setCheck">
+        <option value="">(ninguna)</option>
+        <option v-for="c in checks" :key="c" :value="c">{{ c }}</option>
+      </select>
+    </label>
+    <p v-if="step.kind === 'publish_unit'" class="small muted">
+      Publica la unidad aprobada en la rama de la idea como un solo commit con el título de la unidad. Se ejecuta siempre,
+      después de todos los pasos de la unidad.
+    </p>
+    <p v-if="step.kind === 'finalize_idea'" class="small muted">
+      Deja la idea lista para integrar cuando las comprobaciones finales están vigentes. No toca la rama destino: la
+      integración se prepara y se publica aparte.
+    </p>
+
+    <label v-if="conditional" class="field">
       <span>Condición (when)</span>
       <input v-model="step.when" class="mono" list="flow-when-options" placeholder="siempre" @input="changed" />
       <datalist id="flow-when-options">
         <option v-for="w in whenSuggestions" :key="w" :value="w" />
       </datalist>
     </label>
-    <label v-if="step.kind !== 'integrate'" class="check">
+    <label v-if="!closing" class="check">
       <input v-model="step.optional" type="checkbox" @change="changed" /> Opcional (si falla no detiene el flujo)
     </label>
     <p v-if="step.after?.length" class="small muted">

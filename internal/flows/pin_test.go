@@ -30,7 +30,7 @@ func TestV2FlowIsNotRunnable(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, res.Runnable)
 	assert.Equal(t, "legacy", res.Policy)
-	assert.Equal(t, "the flow Antiguo@1 is v2; publish a v3 version", res.NotRunnableReason)
+	assert.Equal(t, "the flow Antiguo@1 is v2; publish a v4 version", res.NotRunnableReason)
 
 	_, err = e.svc.PinIdeaFlow(ctx, idea)
 	assert.ErrorIs(t, err, flows.ErrNotRunnable)

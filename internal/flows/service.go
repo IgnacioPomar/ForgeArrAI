@@ -372,7 +372,7 @@ func (s *Service) writeFlowDraft(ctx context.Context, id string, def, layout jso
 }
 
 // ValidateDefinition checks a definition without storing it: the strict
-// parse, the engine's validation for publishing (schema_version 3 and a
+// parse, the engine's validation for publishing (schema_version 3 or 4 and a
 // publishable profile) and that every prompt it references is a published
 // version. Problems are returned as issues, never as an error.
 func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (contracts.ValidateFlowResponse, error) {

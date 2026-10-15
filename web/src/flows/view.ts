@@ -12,5 +12,19 @@ export interface StepNodeView {
   readonly: boolean
 }
 
-export const KIND_ICONS: Record<StepKind, string> = { agent: '🤖', tool: '🔧', human: '🙋', integrate: '🔀' }
-export const KIND_LABELS: Record<StepKind, string> = { agent: 'agente', tool: 'herramienta', human: 'humano', integrate: 'integrar' }
+export const KIND_ICONS: Record<StepKind, string> = {
+  agent: '🤖',
+  tool: '🔧',
+  human: '🙋',
+  integrate: '🔀',
+  publish_unit: '📦',
+  finalize_idea: '🏁',
+}
+export const KIND_LABELS: Record<StepKind, string> = {
+  agent: 'agente',
+  tool: 'herramienta',
+  human: 'humano',
+  integrate: 'integrar',
+  publish_unit: 'publicar unidad',
+  finalize_idea: 'finalizar idea',
+}

@@ -60,7 +60,8 @@ func (fb *feedback) reply() string {
 // newFlowRun builds the flow of a request: the pinned flow, or the built-in
 // one (implement, TestCommand with corrections, integrate). A new task runs
 // a schema v3 flow that could be published; on restore, the v2 flows of the
-// tasks created before v3 run on with the derived legacy policy.
+// tasks created before v3 run on with the derived legacy policy. Schema v4
+// flows are rejected until the circuit runs the idea branch lifecycle.
 func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int, restore bool) (*flowRun, error) {
 	if req.Flow == nil {
 		return builtinFlow(req, maxCorrections), nil
@@ -74,13 +75,16 @@ func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int, restore boo
 	}
 	validate := workflow.ValidatePublishable
 	switch {
-	case restore && (def.SchemaVersion == workflow.SchemaVersion || def.SchemaVersion == workflow.SchemaVersionFlow):
+	case def.SchemaVersion == workflow.SchemaVersion:
+		return nil, invalid("schema_version %d flows run with the idea branch lifecycle, which this circuit does not run yet",
+			workflow.SchemaVersion)
+	case restore && (def.SchemaVersion == workflow.SchemaVersionChecks || def.SchemaVersion == workflow.SchemaVersionFlow):
 		validate = workflow.Validate
 	case def.SchemaVersion == workflow.SchemaVersionFlow:
 		return nil, invalid("it is a schema_version %d flow, which no longer runs new tasks: publish a schema_version %d version of it",
-			workflow.SchemaVersionFlow, workflow.SchemaVersion)
-	case def.SchemaVersion != workflow.SchemaVersion:
-		return nil, invalid("a task runs schema_version %d flows", workflow.SchemaVersion)
+			workflow.SchemaVersionFlow, workflow.SchemaVersionChecks)
+	case def.SchemaVersion != workflow.SchemaVersionChecks:
+		return nil, invalid("a task runs schema_version %d flows", workflow.SchemaVersionChecks)
 	}
 	if err := validate(def); err != nil {
 		return nil, invalid("%v", err)
@@ -147,7 +151,7 @@ func (f *flowRun) index(prompts map[string]string) {
 // TestCommand is its required unit check "tests" under the legacy policy;
 // without it the delivery is deliberately untested.
 func builtinFlow(req contracts.CreateTaskRequest, maxCorrections int) *flowRun {
-	def := workflow.Definition{SchemaVersion: workflow.SchemaVersion, Policy: workflow.PolicyUntested, Checks: map[string]workflow.CheckDef{}}
+	def := workflow.Definition{SchemaVersion: workflow.SchemaVersionChecks, Policy: workflow.PolicyUntested, Checks: map[string]workflow.CheckDef{}}
 	tests := workflow.Step{ID: StepTests, Kind: workflow.KindTool, Tool: StepTests, Check: StepTests}
 	if len(req.TestCommand) > 0 {
 		required := true

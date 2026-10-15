@@ -58,7 +58,7 @@ func TestExecuteRefusesAV2Flow(t *testing.T) {
 	require.NoError(t, flowSvc.SetIdeaFlow(e.ctx, idea.ID, &[]string{v2ID}[0]))
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrFlowNotRunnable)
-	assert.Contains(t, err.Error(), "Antiguo@1 is v2; publish a v3 version")
+	assert.Contains(t, err.Error(), "Antiguo@1 is v2; publish a v4 version")
 	assert.Equal(t, contracts.IdeaApproved, e.get(idea.ID).Status)
 }
 

@@ -381,6 +381,10 @@ func TestFlowIsValidatedWhenTheTaskIsCreated(t *testing.T) {
 			r.Flow.Definition = json.RawMessage(`{"schema_version": 1, "phase_type": "development", "steps": [{"id": "a", "kind": "human"}]}`)
 		},
 		"schema version 2": func(r *contracts.CreateTaskRequest) { r.Flow.Definition = json.RawMessage(testFlowV2) },
+		"schema version 4, until the circuit runs the idea branch lifecycle": func(r *contracts.CreateTaskRequest) {
+			r.Flow.Definition = json.RawMessage(`{"schema_version": 4, "policy": "untested", "checks": {},
+			  "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1"}], "final": [{"id": "finalize", "kind": "finalize_idea"}]}`)
+		},
 		"legacy policy, only derived": func(r *contracts.CreateTaskRequest) {
 			r.Flow.Definition = json.RawMessage(`{"schema_version": 3, "policy": "legacy", "checks": {},
 			  "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1"}]}`)

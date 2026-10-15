@@ -19,10 +19,10 @@ func Validate(def Definition) error {
 	switch def.SchemaVersion {
 	case SchemaVersionPhases:
 		v.phases()
-	case SchemaVersionFlow, SchemaVersion:
+	case SchemaVersionFlow, SchemaVersionChecks, SchemaVersion:
 		v.flow()
 	default:
-		v.add("", IssueUnsupportedSchema, fmt.Sprintf("schema_version %d is not supported (use 1, 2 or 3)", def.SchemaVersion))
+		v.add("", IssueUnsupportedSchema, fmt.Sprintf("schema_version %d is not supported (use 1, 2, 3 or 4)", def.SchemaVersion))
 	}
 	if len(v.issues) == 0 {
 		return nil
@@ -55,7 +55,7 @@ func (v *validator) phases() {
 		v.add("", IssueFieldNotInSchema, "unit, final and tools belong to schema_version 2")
 	}
 	if d.Policy != "" || len(d.Checks) > 0 {
-		v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3")
+		v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3 and 4")
 	}
 	if !slices.Contains(PhaseTypes, d.PhaseType) {
 		v.add("", IssueUnknownPhaseType, fmt.Sprintf("phase_type %q", d.PhaseType))
@@ -67,7 +67,7 @@ func (v *validator) phases() {
 	v.steps(d.Steps, "")
 }
 
-// flow validates a v2 definition.
+// flow validates a v2, v3 or v4 definition.
 func (v *validator) flow() {
 	d := v.def
 	if d.PhaseType != "" || len(d.Steps) > 0 {
@@ -82,7 +82,7 @@ func (v *validator) flow() {
 	v.tools()
 	v.steps(d.Unit, StageUnit)
 	v.steps(d.Final, StageFinal)
-	if d.SchemaVersion == SchemaVersion {
+	if d.declaresChecks() {
 		v.checkProducers()
 	}
 }
@@ -122,8 +122,15 @@ func (v *validator) steps(steps []Step, stage Stage) {
 		v.feedback(s, steps, byID)
 	}
 	v.cycles(steps)
-	if stage == StageFinal {
-		v.integrateLast(steps)
+	switch {
+	case v.def.SchemaVersion == SchemaVersion:
+		for kind, in := range terminalKinds {
+			if in == stage {
+				v.closesStage(steps, kind)
+			}
+		}
+	case stage == StageFinal:
+		v.closesStage(steps, KindIntegrate)
 	}
 }
 
@@ -156,10 +163,23 @@ func (v *validator) step(s Step, stage Stage) {
 		}
 	case KindHuman:
 	case KindIntegrate:
-		if !v2 {
-			v.add(s.ID, IssueUnknownKind, "integrate belongs to schema_version 2")
-		} else if stage != StageFinal {
+		switch {
+		case !v2:
+			v.add(s.ID, IssueUnknownKind, "integrate belongs to schema_version 2 and 3")
+		case v.def.SchemaVersion == SchemaVersion:
+			v.add(s.ID, IssueIntegrateRemoved, "schema_version 4 does not integrate in the flow: the integration into the target branch is an explicit operation; end the final stage with finalize_idea")
+		case stage != StageFinal:
 			v.add(s.ID, IssueMisplacedStep, "integrate only runs in the final stage")
+		}
+	case KindPublishUnit, KindFinalizeIdea:
+		switch {
+		case v.def.SchemaVersion != SchemaVersion:
+			v.add(s.ID, IssueUnknownKind, fmt.Sprintf("%s belongs to schema_version 4", s.Kind))
+		case stage != terminalKinds[s.Kind]:
+			v.add(s.ID, IssueMisplacedStep, fmt.Sprintf("%s only runs in the %s stage", s.Kind, terminalKinds[s.Kind]))
+		}
+		if s.When != "" {
+			v.add(s.ID, IssueFieldNotForKind, fmt.Sprintf("when does not apply to %s steps: they always run", s.Kind))
 		}
 	default:
 		v.add(s.ID, IssueUnknownKind, fmt.Sprintf("kind %q", s.Kind))
@@ -232,8 +252,8 @@ func (v *validator) fieldsForKind(s Step, v2 bool) {
 		{"on_fail", s.OnFail != nil, []Kind{KindTool}, false},
 		{"optional", s.Optional, []Kind{KindAgent, KindTool, KindHuman}, false},
 	}
-	if s.Check != "" && v.def.SchemaVersion != SchemaVersion {
-		v.add(s.ID, IssueFieldNotInSchema, "check belongs to schema_version 3")
+	if s.Check != "" && !v.def.declaresChecks() {
+		v.add(s.ID, IssueFieldNotInSchema, "check belongs to schema_version 3 and 4")
 	}
 	for _, f := range fields {
 		if !f.set {
@@ -370,28 +390,46 @@ func (v *validator) cycles(steps []Step) {
 	}
 }
 
-// integrateLast checks the final stage has at most one integrate step and
-// that nothing follows it.
-func (v *validator) integrateLast(steps []Step) {
-	var integrate string
+// closesStage checks that a stage has at most one step of a kind that closes
+// it (integrate, publish_unit, finalize_idea) and that nothing follows it. In
+// v4 the closing step must also run after every other step of its stage, so
+// no step works on a unit already published or an idea already finalized.
+func (v *validator) closesStage(steps []Step, kind Kind) {
+	var closing string
 	for _, s := range steps {
-		if s.Kind != KindIntegrate {
+		if s.Kind != kind {
 			continue
 		}
-		if integrate != "" {
-			v.add(s.ID, IssueMisplacedStep, fmt.Sprintf("only one integrate step is allowed (already %q)", integrate))
+		if closing != "" {
+			v.add(s.ID, IssueMisplacedStep, fmt.Sprintf("only one %s step is allowed (already %q)", kind, closing))
 			continue
 		}
-		integrate = s.ID
+		closing = s.ID
 	}
-	if integrate == "" {
+	if closing == "" {
 		return
 	}
 	for _, s := range steps {
-		if slices.Contains(s.After, integrate) {
-			v.add(s.ID, IssueMisplacedStep, fmt.Sprintf("%q integrates the work; nothing can follow it", integrate))
+		if slices.Contains(s.After, closing) {
+			v.add(s.ID, IssueMisplacedStep, fmt.Sprintf("%q closes the %s; nothing can follow it", closing, kindAction[kind]))
 		}
 	}
+	if kind == KindIntegrate {
+		return
+	}
+	before := ancestors(steps, closing)
+	for _, s := range steps {
+		if s.ID != closing && s.Kind != kind && !before[s.ID] && !slices.Contains(s.After, closing) {
+			v.add(closing, IssueTerminalNotLast, fmt.Sprintf("%q must run after %q: every step of the stage runs before %s", closing, s.ID, kind))
+		}
+	}
+}
+
+// kindAction names what each closing kind finishes, for the issues.
+var kindAction = map[Kind]string{
+	KindIntegrate:    "work by integrating it",
+	KindPublishUnit:  "unit by publishing it into the idea branch",
+	KindFinalizeIdea: "idea by finalizing it",
 }
 
 func (v *validator) tools() {
@@ -417,24 +455,24 @@ func (v *validator) tools() {
 	}
 }
 
-// policyAndChecks validates the v3 declarations and rejects them in v2. How
-// steps relate to checks is validated separately.
+// policyAndChecks validates the v3 and v4 declarations and rejects them in
+// v2. How steps relate to checks is validated separately.
 func (v *validator) policyAndChecks() {
 	d := v.def
-	if d.SchemaVersion != SchemaVersion {
+	if !d.declaresChecks() {
 		if d.Policy != "" || len(d.Checks) > 0 {
-			v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3")
+			v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3 and 4")
 		}
 		return
 	}
 	switch {
 	case d.Policy == "":
-		v.add("", IssueMissingPolicy, "schema_version 3 needs a policy")
+		v.add("", IssueMissingPolicy, fmt.Sprintf("schema_version %d needs a policy", d.SchemaVersion))
 	case !slices.Contains(Policies(), d.Policy):
 		v.add("", IssueUnknownPolicy, fmt.Sprintf("policy %q is not one of %v", d.Policy, Policies()))
 	}
 	if d.Checks == nil {
-		v.add("", IssueMissingChecks, "schema_version 3 needs checks (an empty object for none)")
+		v.add("", IssueMissingChecks, fmt.Sprintf("schema_version %d needs checks (an empty object for none)", d.SchemaVersion))
 	}
 	for _, id := range sortedKeys(d.Checks) {
 		c := d.Checks[id]
@@ -666,9 +704,10 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 // ValidatePublishable is Validate plus what publishing a development flow
-// demands: schema_version 3 and a profile that can be published (legacy is
-// only derived). v1 and v2 definitions stay interpretable for the tasks that
-// already pinned them, but they are never published again.
+// demands: schema_version 3 or 4 and a profile that can be published (legacy
+// is only derived). v1 and v2 definitions stay interpretable for the tasks
+// that already pinned them, but they are never published again. v3 is still
+// published because the tasks of the integrate lifecycle run it.
 func ValidatePublishable(def Definition) error {
 	var issues []Issue
 	var verr *ValidationError
@@ -678,7 +717,7 @@ func ValidatePublishable(def Definition) error {
 		return err
 	}
 	switch {
-	case def.SchemaVersion != SchemaVersion:
+	case !def.declaresChecks():
 		issues = append(issues, Issue{Code: IssueSchemaNotPublishable,
 			Detail: fmt.Sprintf("schema_version %d is no longer published; migrate the flow to schema_version %d", def.SchemaVersion, SchemaVersion)})
 	case def.Policy != "":

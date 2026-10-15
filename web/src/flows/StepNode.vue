@@ -20,6 +20,10 @@ const detail = computed(() => {
       return props.data.tool?.command || s.tool || 'sin herramienta'
     case 'human':
       return 'puerta humana'
+    case 'publish_unit':
+      return 'un commit en la rama de la idea'
+    case 'finalize_idea':
+      return 'lista para integrar'
     default:
       return 'integra los commits'
   }
@@ -67,7 +71,7 @@ const detail = computed(() => {
 .step.agent { --kind: var(--accent); }
 .step.tool { --kind: var(--ok); }
 .step.human { --kind: var(--warn); }
-.step.integrate { --kind: #8a4fd1; }
+.step.integrate, .step.publish_unit, .step.finalize_idea { --kind: #8a4fd1; }
 .step.optional { border-style: dashed; }
 .step.selected { box-shadow: 0 0 0 3px var(--accent-soft); }
 .step.invalid { background: var(--bad-soft); border-color: var(--bad); }

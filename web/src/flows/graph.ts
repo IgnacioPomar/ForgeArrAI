@@ -1,14 +1,32 @@
-// Pure conversion between a v2 flow definition (definition_json, mirrors
-// internal/workflow) and the graph the editor draws. It holds no state: the
-// steps live in the nodes, the edges are derived from "after" and from
-// on_fail / on_findings, and the node positions go to layout_json, never to
-// the definition. The server validates whatever this produces.
+// Pure conversion between a v2, v3 or v4 flow definition (definition_json,
+// mirrors internal/workflow) and the graph the editor draws. It holds no
+// state: the steps live in the nodes, the edges are derived from "after" and
+// from on_fail / on_findings, and the node positions go to layout_json, never
+// to the definition. The rest of the definition (schema version, policy and
+// checks) travels untouched beside the graph as its FlowMeta. The server
+// validates whatever this produces.
 
-export type StepKind = 'agent' | 'tool' | 'human' | 'integrate'
+export type StepKind = 'agent' | 'tool' | 'human' | 'integrate' | 'publish_unit' | 'finalize_idea'
 export type Stage = 'unit' | 'final'
 
+// SCHEMA_VERSION is the schema new flows are written in: v4, a branch per
+// idea where each unit is published into it and the idea is finalized; the
+// integration into the target branch is not a step.
+export const SCHEMA_VERSION = 4
+
 export const STAGES: Stage[] = ['unit', 'final']
-export const STEP_KINDS: StepKind[] = ['agent', 'tool', 'human', 'integrate']
+// STEP_KINDS are the kinds of a v4 flow; v2 and v3 flows use
+// LEGACY_STEP_KINDS, with integrate. The canvas draws ALL_STEP_KINDS.
+export const STEP_KINDS: StepKind[] = ['agent', 'tool', 'human', 'publish_unit', 'finalize_idea']
+export const LEGACY_STEP_KINDS: StepKind[] = ['agent', 'tool', 'human', 'integrate']
+export const ALL_STEP_KINDS: StepKind[] = ['agent', 'tool', 'human', 'integrate', 'publish_unit', 'finalize_idea']
+// CLOSING_KINDS close a stage: they always run, last, in the stage given.
+export const CLOSING_KINDS: Partial<Record<StepKind, Stage>> = { integrate: 'final', publish_unit: 'unit', finalize_idea: 'final' }
+
+// stepKindsFor is the palette of a schema version.
+export function stepKindsFor(schemaVersion: number | undefined): StepKind[] {
+  return schemaVersion === SCHEMA_VERSION ? STEP_KINDS : LEGACY_STEP_KINDS
+}
 export const SEVERITIES = ['blocker', 'should', 'nit']
 export const DEFAULT_SEVERITIES = ['blocker', 'should']
 export const COMPLEXITY_LEVELS = ['low', 'medium', 'high']
@@ -49,6 +67,8 @@ export interface FlowStep {
   optional?: boolean
   on_fail?: OnFail
   on_findings?: OnFindings
+  // v3 and v4: the id of the check the step produces.
+  check?: string
 }
 
 export interface ToolDef {
@@ -58,15 +78,29 @@ export interface ToolDef {
   commit?: boolean
 }
 
+export interface CheckDef {
+  type: string
+  scope: string
+  required: boolean
+  required_when?: string
+}
+
 export interface FlowDefinition {
   schema_version: number
   unit?: FlowStep[]
   final?: FlowStep[]
   tools?: Record<string, ToolDef>
+  // v3 and v4: the delivery profile and the quality checks.
+  policy?: string
+  checks?: Record<string, CheckDef>
   // v1 only; the graphical editor does not edit v1 definitions.
   phase_type?: string
   steps?: unknown[]
 }
+
+// FlowMeta is what the graph does not draw: the schema version, and the
+// policy and checks of v3 and v4.
+export type FlowMeta = Omit<FlowDefinition, 'unit' | 'final' | 'tools' | 'phase_type' | 'steps'>
 
 export interface Point {
   x: number
@@ -119,6 +153,7 @@ export interface FlowGraph {
   nodes: GraphNode[]
   edges: GraphEdge[]
   tools: Record<string, ToolDef>
+  meta: FlowMeta
 }
 
 // Geometry of the auto-layout and of the lanes.
@@ -129,8 +164,10 @@ const ROW = 96
 const LANE_PAD = 36
 const LANE_GAP = 60
 
-export function isV2(def: FlowDefinition | null | undefined): boolean {
-  return !!def && def.schema_version === 2
+// isEditable tells whether the graph edits a definition: v2, v3 and v4 (v1
+// has no stages).
+export function isEditable(def: FlowDefinition | null | undefined): boolean {
+  return !!def && [2, 3, SCHEMA_VERSION].includes(def.schema_version)
 }
 
 export function stageSteps(def: FlowDefinition, stage: Stage): FlowStep[] {
@@ -144,7 +181,8 @@ export function isStepNode(n: GraphNode): n is GraphNode & { data: StepNodeData 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T
 
 // definitionToGraph builds the nodes (one per step, positioned by layout or
-// by the auto-layout) and the edges of a v2 definition.
+// by the auto-layout) and the edges of a definition, and keeps the rest of it
+// as the meta.
 export function definitionToGraph(def: FlowDefinition, layout?: FlowLayout | null): FlowGraph {
   const auto = autoLayout(def)
   const nodes: GraphNode[] = []
@@ -159,14 +197,22 @@ export function definitionToGraph(def: FlowDefinition, layout?: FlowLayout | nul
       })
     }
   }
-  return { nodes, edges: edgesOf(nodes), tools: clone(def.tools ?? {}) }
+  return { nodes, edges: edgesOf(nodes), tools: clone(def.tools ?? {}), meta: metaOf(def) }
 }
 
-// graphToDefinition collects the steps of the nodes per stage. Each stage is
-// sorted so a step follows the steps it depends on, keeping the editor's
-// order otherwise (the circuit runs steps in declaration order).
-export function graphToDefinition(nodes: GraphNode[], tools: Record<string, ToolDef>): FlowDefinition {
-  const def: FlowDefinition = { schema_version: 2, unit: [], final: [] }
+// metaOf is the part of a definition the graph does not draw.
+export function metaOf(def: FlowDefinition): FlowMeta {
+  const meta: FlowMeta = { schema_version: def.schema_version }
+  if (def.policy !== undefined) meta.policy = def.policy
+  if (def.checks !== undefined) meta.checks = clone(def.checks)
+  return meta
+}
+
+// graphToDefinition collects the steps of the nodes per stage over the meta.
+// Each stage is sorted so a step follows the steps it depends on, keeping
+// the editor's order otherwise (the circuit runs steps in declaration order).
+export function graphToDefinition(nodes: GraphNode[], tools: Record<string, ToolDef>, meta: FlowMeta): FlowDefinition {
+  const def: FlowDefinition = { ...clone(meta), unit: [], final: [] }
   for (const stage of STAGES) {
     const steps = nodes.filter(isStepNode).filter((n) => n.data.stage === stage).map((n) => cleanStep(n.data.step))
     def[stage] = stableTopoSort(steps)
@@ -426,9 +472,12 @@ export function stableTopoSort(steps: FlowStep[]): FlowStep[] {
 // strict parser of the server gets only meaningful settings.
 export function cleanStep(s: FlowStep): FlowStep {
   const out: FlowStep = { id: s.id.trim(), kind: s.kind }
+  const closing = !!CLOSING_KINDS[s.kind]
   if (s.kind === 'tool' && s.tool) out.tool = s.tool
   if (s.after?.length) out.after = [...s.after]
-  if (s.when?.trim()) out.when = s.when.trim()
+  // integrate keeps its condition (v2 and v3 accept it); the v4 closing
+  // steps always run.
+  if (s.when?.trim() && (s.kind === 'integrate' || !closing)) out.when = s.when.trim()
   if (s.max_attempts) out.max_attempts = s.max_attempts
   if (s.kind === 'agent') {
     if (s.prompt?.trim()) out.prompt = s.prompt.trim()
@@ -443,7 +492,8 @@ export function cleanStep(s: FlowStep): FlowStep {
     }
   }
   if (s.kind === 'tool' && s.on_fail) out.on_fail = { feedback_to: s.on_fail.feedback_to, max_attempts: s.on_fail.max_attempts }
-  if (s.optional && s.kind !== 'integrate') out.optional = true
+  if (s.optional && !closing) out.optional = true
+  if (s.check?.trim()) out.check = s.check.trim()
   return out
 }
 
@@ -459,16 +509,40 @@ function stepNode(nodes: GraphNode[], id: string) {
   return nodes.filter(isStepNode).find((n) => n.id === id)
 }
 
-// SEED_DEFINITION starts a new flow: implement, unit tests with feedback to
-// the same session, and integration.
+// SEED_DEFINITION starts a new flow (v4, development profile): implement,
+// unit tests and an adversarial review with feedback to the same session,
+// publish the unit into the idea branch, and finalize the idea. Integrating
+// into the target branch is an explicit operation, not a step.
 export const SEED_DEFINITION: FlowDefinition = {
-  schema_version: 2,
+  schema_version: SCHEMA_VERSION,
+  policy: 'development',
+  checks: {
+    'unit-tests': { type: 'unit', scope: 'unit', required: true },
+    review: { type: 'review', scope: 'unit', required: true },
+  },
   unit: [
     { id: 'implement', kind: 'agent', prompt: 'implementer@1', session: 'unit' },
-    { id: 'unit_tests', kind: 'tool', tool: 'unit-tests', after: ['implement'], on_fail: { feedback_to: 'implement', max_attempts: 3 } },
+    {
+      id: 'unit_tests',
+      kind: 'tool',
+      tool: 'unit-tests',
+      after: ['implement'],
+      check: 'unit-tests',
+      on_fail: { feedback_to: 'implement', max_attempts: 3 },
+    },
+    {
+      id: 'review',
+      kind: 'agent',
+      prompt: 'adversary@1',
+      output: 'findings',
+      after: ['unit_tests'],
+      check: 'review',
+      on_findings: { feedback_to: 'implement', max_attempts: 3 },
+    },
+    { id: 'publish', kind: 'publish_unit', after: ['review'] },
   ],
-  final: [{ id: 'integrate', kind: 'integrate' }],
-  tools: { 'unit-tests': { command: 'go test -json ./...', evaluator: 'go-test-json' } },
+  final: [{ id: 'finalize', kind: 'finalize_idea' }],
+  tools: { 'unit-tests': { command: 'go test -json ./...', evaluator: 'go-test-json', timeout_seconds: 600 } },
 }
 
 // stableJSON pretty-prints with sorted object keys, for diffs and the JSON tab.
