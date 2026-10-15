@@ -1,0 +1,217 @@
+package planning_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"dor/internal/circuit"
+	"dor/internal/planning"
+	"dor/pkg/contracts"
+)
+
+// reportOf is the publication report of unit "sub" of the operation op, for
+// the task, with the check tests settled as mode.
+func reportOf(task contracts.TaskView, op, outcome, mode string, final bool) circuit.PublicationReport {
+	status := contracts.CheckPassed
+	if mode == contracts.CheckModeSkippedUrgent {
+		status = contracts.CheckSkipped
+	}
+	at := time.Date(2026, 10, 15, 8, 0, 0, 0, time.UTC)
+	c := contracts.MergeReportContent{
+		Operation: contracts.MergeOpPublishUnit, OperationID: op, Outcome: outcome, LocalOnly: true,
+		Unit:   &contracts.MergeReportUnit{ID: "sub", Title: "Add Sub", Branch: "agent_20261015T080000"},
+		SHAs:   contracts.MergeReportSHAs{IdeaTipBefore: "b4se", SourceTip: "c1", PrivateRef: "refs/forge/ideas/I/units/" + op, Candidate: "s1", CandidateTree: "t1"},
+		Checks: []contracts.MergeReportCheck{{ID: "tests", Type: "unit", Scope: "publish", Status: status, Mode: mode, Commit: "s1", Tree: "t1", ConfigHash: "h1"}},
+	}
+	if mode == contracts.CheckModeReused {
+		c.Checks[0].SourceCommit = "c1"
+	}
+	if mode == contracts.CheckModeSkippedUrgent {
+		c.Urgency = &contracts.MergeReportUrgency{Enabled: true, By: "api", At: &at}
+	}
+	if final {
+		c.SHAs.IdeaTipAfter, c.SHAs.Commit = "s1", "s1"
+	} else {
+		c.Phase = contracts.PublicationChecking
+	}
+	return circuit.PublicationReport{IdeaBranchID: task.IdeaBranchID, TaskID: task.ID, Final: final, Content: c}
+}
+
+func (e *implEnv) reports(ideaID string) []contracts.MergeReport {
+	e.t.Helper()
+	rows, err := e.svc.MergeReports(e.ctx, ideaID)
+	require.NoError(e.t, err)
+	return rows
+}
+
+func contentOf(t *testing.T, r contracts.MergeReport) contracts.MergeReportContent {
+	t.Helper()
+	var c contracts.MergeReportContent
+	require.NoError(t, json.Unmarshal(r.Content, &c))
+	return c
+}
+
+// The report of an operation is created provisional, completed with what only
+// the platform knows (the effective branch, its target and base), replaced
+// while it is provisional and made final and immutable at the end: a later
+// report, whatever it says, changes nothing.
+func TestMergeReportIsProvisionalUntilItEnds(t *testing.T) {
+	e := setupImpl(t)
+	idea := e.approvedIdea(e.codeNotebook("api", "production"))
+	task := e.execute(idea.ID)
+	require.NoError(t, e.svc.RecordIdeaBranch(e.ctx, task.IdeaBranchID, contracts.IdeaBranchCreated{Name: task.Branch + "_2", Target: "production", BaseSHA: "0123456789ab"}))
+	const op = "PU-0123456789abcdef"
+
+	id, err := e.svc.RecordMergeReport(e.ctx, reportOf(task, op, contracts.MergeOutcomeInProgress, contracts.CheckModeReused, false))
+	require.NoError(t, err)
+	assert.Equal(t, "MR-"+op, id)
+	rows := e.reports(idea.ID)
+	require.Len(t, rows, 1)
+	r := rows[0]
+	assert.Equal(t, contracts.MergeReportProvisional, r.Status)
+	assert.Nil(t, r.FinalizedAt)
+	assert.Equal(t, contracts.MergeOpPublishUnit, r.Operation)
+	assert.Equal(t, op, r.OperationID)
+	assert.Equal(t, task.ID, r.TaskID)
+	assert.Equal(t, contracts.MergeOutcomeInProgress, r.Outcome)
+	c := contentOf(t, r)
+	assert.Equal(t, contracts.MergeReportVersion, c.Version)
+	assert.Equal(t, idea.ID, c.IdeaID)
+	assert.Equal(t, task.Branch+"_2", c.IdeaBranch)
+	assert.Equal(t, "production", c.Target)
+	assert.Equal(t, "0123456789ab", c.SHAs.IdeaBase)
+	assert.False(t, c.TargetModified)
+	assert.Contains(t, r.ContentMD, "Informe provisional")
+
+	// Provisional: the same operation replaces it.
+	_, err = e.svc.RecordMergeReport(e.ctx, reportOf(task, op, contracts.MergeOutcomePaused, contracts.CheckModeExecuted, false))
+	require.NoError(t, err)
+	rows = e.reports(idea.ID)
+	require.Len(t, rows, 1)
+	assert.Equal(t, contracts.MergeOutcomePaused, rows[0].Outcome)
+	assert.Contains(t, rows[0].ContentMD, "ejecutada")
+
+	// Final: it ends and is immutable.
+	_, err = e.svc.RecordMergeReport(e.ctx, reportOf(task, op, contracts.MergeOutcomePublished, contracts.CheckModeReused, true))
+	require.NoError(t, err)
+	final := e.reports(idea.ID)[0]
+	assert.Equal(t, contracts.MergeReportFinal, final.Status)
+	require.NotNil(t, final.FinalizedAt)
+	assert.Equal(t, contracts.MergeOutcomePublished, final.Outcome)
+	assert.Equal(t, "s1", contentOf(t, final).SHAs.Commit)
+	assert.Contains(t, final.ContentMD, "Informe final e inmutable")
+	assert.Contains(t, final.ContentMD, "reutilizada por árbol idéntico (tree_identical)")
+
+	for _, late := range []bool{false, true} {
+		again, err := e.svc.RecordMergeReport(e.ctx, reportOf(task, op, contracts.MergeOutcomeCancelled, contracts.CheckModeSkippedUrgent, late))
+		require.NoError(t, err)
+		assert.Equal(t, id, again)
+		kept := e.reports(idea.ID)
+		require.Len(t, kept, 1)
+		assert.Equal(t, final, kept[0], "a final report does not change")
+	}
+
+	got, err := e.svc.MergeReport(e.ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, final, got)
+	_, err = e.svc.MergeReport(e.ctx, "MR-missing")
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+}
+
+// Reports are listed newest first, one per operation; a report of an
+// operation without idea or without name is refused.
+func TestMergeReportsAreListedPerOperation(t *testing.T) {
+	e := setupImpl(t)
+	idea := e.approvedIdea(e.codeNotebook("api", "main"))
+	task := e.execute(idea.ID)
+	for _, op := range []string{"PU-a", "PU-b"} {
+		_, err := e.svc.RecordMergeReport(e.ctx, reportOf(task, op, contracts.MergeOutcomePublished, contracts.CheckModeExecuted, true))
+		require.NoError(t, err)
+	}
+	rows := e.reports(idea.ID)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "PU-b", rows[0].OperationID)
+	assert.Equal(t, "PU-a", rows[1].OperationID)
+
+	bad := reportOf(task, "", contracts.MergeOutcomePublished, contracts.CheckModeExecuted, true)
+	_, err := e.svc.RecordMergeReport(e.ctx, bad)
+	assert.Error(t, err)
+	orphan := reportOf(task, "PU-c", contracts.MergeOutcomePublished, contracts.CheckModeExecuted, true)
+	orphan.IdeaBranchID = ""
+	_, err = e.svc.RecordMergeReport(e.ctx, orphan)
+	assert.Error(t, err, "no idea to attach it to")
+}
+
+// The narrative of an agent is kept apart and marked as such; it can be set
+// while the report is provisional, survives its updates and cannot be set
+// once it is final.
+func TestMergeReportNarrativeIsMarkedAndFrozenWithTheReport(t *testing.T) {
+	e := setupImpl(t)
+	idea := e.approvedIdea(e.codeNotebook("api", "main"))
+	task := e.execute(idea.ID)
+	const op = "PU-n"
+	id, err := e.svc.RecordMergeReport(e.ctx, reportOf(task, op, contracts.MergeOutcomeInProgress, contracts.CheckModeExecuted, false))
+	require.NoError(t, err)
+	require.NoError(t, e.svc.SetMergeReportNarrative(e.ctx, id, "# Not a heading\nIt went well."))
+	r, err := e.svc.MergeReport(e.ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "# Not a heading\nIt went well.", r.Narrative)
+	assert.Contains(t, r.ContentMD, "## Narrativa del agente (no verificada)")
+	assert.Contains(t, r.ContentMD, "> # Not a heading\n> It went well.", "quoted: it cannot open a section")
+
+	_, err = e.svc.RecordMergeReport(e.ctx, reportOf(task, op, contracts.MergeOutcomePublished, contracts.CheckModeExecuted, true))
+	require.NoError(t, err)
+	r, err = e.svc.MergeReport(e.ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "# Not a heading\nIt went well.", r.Narrative, "kept by the updates")
+	assert.Contains(t, r.ContentMD, "Narrativa del agente")
+
+	assert.ErrorIs(t, e.svc.SetMergeReportNarrative(e.ctx, id, "late"), planning.ErrConflict)
+	assert.ErrorIs(t, e.svc.SetMergeReportNarrative(e.ctx, "MR-missing", "x"), planning.ErrNotFound)
+}
+
+// The Markdown is a function of the content: it says what the operation did
+// and did not do, shows each check with how it was settled and never
+// presents a check skipped by urgency as green.
+func TestRenderMergeReport(t *testing.T) {
+	task := contracts.TaskView{IdeaBranchID: "IB-1", ID: "T-1"}
+	green := reportOf(task, "PU-1", contracts.MergeOutcomePublished, contracts.CheckModeReused, true).Content
+	green.IdeaBranch, green.Target = "forge/the_idea", "main"
+	md := planning.RenderMergeReport(green, contracts.MergeReportFinal, "")
+	assert.Equal(t, md, planning.RenderMergeReport(green, contracts.MergeReportFinal, ""), "deterministic")
+	for _, want := range []string{
+		"# Informe de mergeado: publicación de unidad «Add Sub»",
+		"- **Resultado:** publicada",
+		"- **Rama de la idea:** `forge/the_idea`",
+		"- **Destino:** `main` **no se ha modificado**.",
+		"operación local; no se ha hecho push ni despliegue",
+		"| Punta de la idea antes | `b4se` |",
+		"| Punta privada de la unidad | `c1` |",
+		"| Commit publicado | `s1` |",
+		"| tests | unit | aprobada | reutilizada por árbol idéntico (tree_identical) | `t1` | `h1` | `c1` |",
+	} {
+		assert.Contains(t, md, want)
+	}
+	assert.NotContains(t, md, "omitidas por urgencia")
+	assert.NotContains(t, md, "Narrativa")
+
+	urgent := reportOf(task, "PU-2", contracts.MergeOutcomePublished, contracts.CheckModeSkippedUrgent, true).Content
+	md = planning.RenderMergeReport(urgent, contracts.MergeReportFinal, "")
+	assert.Contains(t, md, "> **Pruebas omitidas por urgencia:** `tests`. Esta publicación no cuenta como verde.")
+	assert.Contains(t, md, "| tests | unit | omitida, no es un verde | omitida por urgencia (urgent_skip) |")
+	assert.Contains(t, md, "activado por api el 2026-10-15T08:00:00Z")
+	assert.NotContains(t, md, "aprobada")
+
+	none := contracts.MergeReportContent{Operation: contracts.MergeOpIntegration, OperationID: "IO-1", Outcome: contracts.MergeOutcomeNoChanges, TargetModified: true}
+	md = planning.RenderMergeReport(none, contracts.MergeReportProvisional, "")
+	assert.Contains(t, md, "# Informe de mergeado: integración")
+	assert.Contains(t, md, "**modificada** por esta operación")
+	assert.Contains(t, md, "Ninguna comprobación evaluada todavía")
+	assert.Contains(t, md, "Informe provisional")
+	assert.False(t, strings.Contains(md, "push"), "it does not claim to be local when it does not say so")
+}

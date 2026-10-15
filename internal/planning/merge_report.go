@@ -1,0 +1,364 @@
+package planning
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"dor/internal/circuit"
+	"dor/internal/store"
+	"dor/internal/store/db"
+	"dor/pkg/contracts"
+)
+
+// Merge reports: one per operation on the branches of an idea (the
+// publication of a unit, a repair, the integration, the cleanup), including
+// those that failed, were cancelled, went stale or changed nothing. The
+// report is provisional while the operation runs or waits for a person, and
+// final and immutable once it ended. Its content is deterministic (see
+// contracts.MergeReportContent): the platform builds it from its own state
+// and renders the same Markdown from it every time; what an agent says about
+// the operation is the narrative, kept apart and marked as such.
+
+// mergeReportID is the id of the report of an operation: the operation
+// names it, so recording it twice is the same report.
+func mergeReportID(operationID string) string { return "MR-" + operationID }
+
+// RecordMergeReport stores the merge report of a publication of a unit
+// (circuit.Publications) and returns its id. The first report of the
+// operation creates it; a provisional one replaces the provisional report,
+// and a final one makes it final. A report that is already final is
+// immutable: a later one, final or not, leaves it as it is and returns its
+// id.
+func (s *Service) RecordMergeReport(ctx context.Context, r circuit.PublicationReport) (string, error) {
+	var id string
+	err := s.tx(ctx, func(q *db.Queries) error {
+		var err error
+		id, err = s.recordMergeReport(ctx, q, mergeReportInput{
+			IdeaID: r.IdeaID, IdeaBranchID: r.IdeaBranchID, TaskID: r.TaskID, Final: r.Final, Content: r.Content,
+		})
+		return err
+	})
+	return id, err
+}
+
+// mergeReportInput is a report to store: its operation and outcome are those
+// of Content.
+type mergeReportInput struct {
+	IdeaID       string
+	IdeaBranchID string
+	TaskID       string
+	Final        bool
+	Content      contracts.MergeReportContent
+}
+
+// recordMergeReport creates the report of an operation or moves it forward.
+// The idea branch it names completes the content with its effective name,
+// its target and the commit it started from, which only the platform knows.
+func (s *Service) recordMergeReport(ctx context.Context, q *db.Queries, in mergeReportInput) (string, error) {
+	c := in.Content
+	if c.OperationID == "" || c.Operation == "" {
+		return "", fmt.Errorf("a merge report names its operation and the id of it")
+	}
+	if in.IdeaBranchID != "" {
+		b, err := q.GetIdeaBranch(ctx, in.IdeaBranchID)
+		switch {
+		case err == nil:
+			c.IdeaBranch, c.Target = b.Name, b.Target
+			if c.SHAs.IdeaBase == "" {
+				c.SHAs.IdeaBase = b.BaseSha
+			}
+			if in.IdeaID == "" {
+				in.IdeaID = b.IdeaID
+			}
+		case !store.IsNoRows(err):
+			return "", err
+		}
+	}
+	if in.IdeaID == "" {
+		return "", fmt.Errorf("the merge report of %s %s belongs to no idea", c.Operation, c.OperationID)
+	}
+	c.Version, c.IdeaID, c.TaskID = contracts.MergeReportVersion, in.IdeaID, in.TaskID
+
+	existing, err := q.GetMergeReportByOperation(ctx, db.GetMergeReportByOperationParams{Operation: c.Operation, OperationID: c.OperationID})
+	if err != nil && !store.IsNoRows(err) {
+		return "", err
+	}
+	exists := err == nil
+	if exists && existing.Status == contracts.MergeReportFinal {
+		return existing.ID, nil
+	}
+	status, now := contracts.MergeReportProvisional, s.now()
+	var finalized *time.Time
+	if in.Final {
+		status, finalized = contracts.MergeReportFinal, &now
+	}
+	body, err := json.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	narrative := existing.Narrative
+	md := RenderMergeReport(c, status, narrative)
+	if !exists {
+		id := mergeReportID(c.OperationID)
+		return id, q.InsertMergeReport(ctx, db.InsertMergeReportParams{
+			ID: id, IdeaID: in.IdeaID, TaskID: in.TaskID, Operation: c.Operation, OperationID: c.OperationID, Status: status,
+			Outcome: c.Outcome, Content: body, ContentMd: md, Narrative: narrative, CreatedAt: now, FinalizedAt: finalized,
+		})
+	}
+	// A report finalized by a concurrent operation between the read and the
+	// write updates no row and stays as it is.
+	if in.Final {
+		_, err = q.FinalizeMergeReport(ctx, db.FinalizeMergeReportParams{ID: existing.ID, Outcome: c.Outcome, Content: body, ContentMd: md,
+			Narrative: narrative, ReportID: existing.ReportID, FinalizedAt: finalized})
+	} else {
+		_, err = q.UpdateProvisionalMergeReport(ctx, db.UpdateProvisionalMergeReportParams{ID: existing.ID, Outcome: c.Outcome, Content: body,
+			ContentMd: md, Narrative: narrative})
+	}
+	if err != nil {
+		return "", err
+	}
+	return existing.ID, nil
+}
+
+// MergeReports returns the merge reports of an idea, newest first.
+func (s *Service) MergeReports(ctx context.Context, ideaID string) ([]contracts.MergeReport, error) {
+	rows, err := s.q().ListMergeReports(ctx, ideaID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]contracts.MergeReport, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, mergeReportView(r))
+	}
+	return out, nil
+}
+
+// MergeReport returns one merge report.
+func (s *Service) MergeReport(ctx context.Context, id string) (contracts.MergeReport, error) {
+	r, err := s.q().GetMergeReport(ctx, id)
+	if store.IsNoRows(err) {
+		return contracts.MergeReport{}, ErrNotFound
+	}
+	if err != nil {
+		return contracts.MergeReport{}, err
+	}
+	return mergeReportView(r), nil
+}
+
+// SetMergeReportNarrative sets the narrative of a report that is still
+// provisional: what an agent says about the operation, which the Markdown
+// shows apart and marked as not verified. A final report is immutable and
+// the call is refused.
+func (s *Service) SetMergeReportNarrative(ctx context.Context, id, narrative string) error {
+	return s.tx(ctx, func(q *db.Queries) error {
+		r, err := q.GetMergeReport(ctx, id)
+		if store.IsNoRows(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if r.Status != contracts.MergeReportProvisional {
+			return conflictf("merge report %s is final: it cannot be changed", id)
+		}
+		var c contracts.MergeReportContent
+		if err := json.Unmarshal(r.Content, &c); err != nil {
+			return err
+		}
+		_, err = q.UpdateProvisionalMergeReport(ctx, db.UpdateProvisionalMergeReportParams{ID: id, Outcome: r.Outcome, Content: r.Content,
+			ContentMd: RenderMergeReport(c, r.Status, narrative), Narrative: narrative})
+		return err
+	})
+}
+
+func mergeReportView(r db.MergeReport) contracts.MergeReport {
+	v := contracts.MergeReport{
+		ID: r.ID, IdeaID: r.IdeaID, TaskID: r.TaskID, Operation: r.Operation, OperationID: r.OperationID, Status: r.Status,
+		Outcome: r.Outcome, Content: r.Content, ContentMD: r.ContentMd, Narrative: r.Narrative, CreatedAt: r.CreatedAt, FinalizedAt: r.FinalizedAt,
+	}
+	if r.ReportID != nil {
+		v.ReportID = *r.ReportID
+	}
+	return v
+}
+
+var operationLabels = map[string]string{
+	contracts.MergeOpPublishUnit: "publicación de unidad",
+	contracts.MergeOpRepair:      "reparación",
+	contracts.MergeOpIntegration: "integración",
+	contracts.MergeOpCleanup:     "limpieza",
+}
+
+var outcomeLabels = map[string]string{
+	contracts.MergeOutcomeInProgress: "en curso",
+	contracts.MergeOutcomePaused:     "en pausa, a la espera de una persona",
+	contracts.MergeOutcomePublished:  "publicada",
+	contracts.MergeOutcomeNoChanges:  "sin cambios",
+	contracts.MergeOutcomeCancelled:  "cancelada",
+	contracts.MergeOutcomeSuperseded: "sustituida por un rediseño",
+}
+
+var checkModeLabels = map[string]string{
+	contracts.CheckModeExecuted:      "ejecutada",
+	contracts.CheckModeReused:        "reutilizada por árbol idéntico (tree_identical)",
+	contracts.CheckModeSkippedUrgent: "omitida por urgencia (urgent_skip)",
+	contracts.CheckModePending:       "pendiente",
+}
+
+var checkStatusLabels = map[string]string{
+	contracts.CheckPassed:  "aprobada",
+	contracts.CheckFailed:  "fallida",
+	contracts.CheckSkipped: "omitida, no es un verde",
+	contracts.CheckPending: "sin resultado",
+}
+
+// RenderMergeReport renders the Markdown of a merge report. It depends only
+// on its arguments: the same content, status and narrative give the same
+// text. The narrative, written by an agent and not verified by the
+// platform, is the last section and says so.
+func RenderMergeReport(c contracts.MergeReportContent, status, narrative string) string {
+	var b strings.Builder
+	title := labelOf(operationLabels, c.Operation)
+	if c.Unit != nil {
+		title += " «" + singleLine(c.Unit.Title) + "»"
+	}
+	fmt.Fprintf(&b, "# Informe de mergeado: %s\n\n", title)
+	if status == contracts.MergeReportFinal {
+		b.WriteString("_Informe final e inmutable._\n\n")
+	} else {
+		b.WriteString("_Informe provisional: la operación no ha terminado y el informe puede cambiar._\n\n")
+	}
+
+	b.WriteString("## Resumen\n\n")
+	fmt.Fprintf(&b, "- **Operación:** %s (`%s`)\n", labelOf(operationLabels, c.Operation), c.OperationID)
+	fmt.Fprintf(&b, "- **Resultado:** %s\n", labelOf(outcomeLabels, c.Outcome))
+	if c.Phase != "" {
+		fmt.Fprintf(&b, "- **Fase:** %s\n", c.Phase)
+	}
+	if c.IdeaBranch != "" {
+		fmt.Fprintf(&b, "- **Rama de la idea:** `%s`\n", c.IdeaBranch)
+	}
+	target := "la rama destino"
+	if c.Target != "" {
+		target = "`" + c.Target + "`"
+	}
+	if c.TargetModified {
+		fmt.Fprintf(&b, "- **Destino:** %s **modificada** por esta operación.\n", target)
+	} else {
+		fmt.Fprintf(&b, "- **Destino:** %s **no se ha modificado**.\n", target)
+	}
+	if c.LocalOnly {
+		b.WriteString("- **Alcance:** operación local; no se ha hecho push ni despliegue.\n")
+	}
+	if c.Attempts > 1 {
+		fmt.Fprintf(&b, "- **Intentos:** %d\n", c.Attempts)
+	}
+	if c.Reason != "" {
+		fmt.Fprintf(&b, "- **Motivo:**\n\n%s\n", blockQuote(c.Reason))
+	}
+	if skipped := skippedChecks(c.Checks); len(skipped) > 0 {
+		fmt.Fprintf(&b, "\n> **Pruebas omitidas por urgencia:** %s. Esta publicación no cuenta como verde.\n", strings.Join(skipped, ", "))
+	}
+
+	b.WriteString("\n## Commits\n\n")
+	b.WriteString("| Qué | SHA |\n|---|---|\n")
+	for _, row := range [][2]string{
+		{"Base de la idea", c.SHAs.IdeaBase},
+		{"Punta de la idea antes", c.SHAs.IdeaTipBefore},
+		{"Punta de la idea después", c.SHAs.IdeaTipAfter},
+		{"Punta privada de la unidad", c.SHAs.SourceTip},
+		{"Candidato", c.SHAs.Candidate},
+		{"Árbol del candidato", c.SHAs.CandidateTree},
+		{"Commit publicado", c.SHAs.Commit},
+	} {
+		if row[1] != "" {
+			fmt.Fprintf(&b, "| %s | `%s` |\n", row[0], row[1])
+		}
+	}
+	if c.SHAs.PrivateRef != "" {
+		fmt.Fprintf(&b, "\nLa punta privada se conserva en `%s` hasta que la idea se archive.\n", c.SHAs.PrivateRef)
+	}
+	if c.Unit != nil && c.Unit.Branch != "" {
+		fmt.Fprintf(&b, "\nRama de trabajo de la unidad `%s` (se elimina al publicar).\n", c.Unit.Branch)
+	}
+
+	b.WriteString("\n## Comprobaciones\n\n")
+	if len(c.Checks) == 0 {
+		b.WriteString("Ninguna comprobación evaluada todavía sobre el candidato.\n")
+	} else {
+		b.WriteString("| Comprobación | Tipo | Resultado | Cómo | Árbol | Configuración | Commit reutilizado |\n|---|---|---|---|---|---|---|\n")
+		for _, k := range c.Checks {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n", tableCell(k.ID), tableCell(k.Type), labelOf(checkStatusLabels, k.Status),
+				labelOf(checkModeLabels, k.Mode), codeSpan(k.Tree), codeSpan(k.ConfigHash), codeSpan(k.SourceCommit))
+		}
+	}
+
+	if u := c.Urgency; u != nil && u.Enabled {
+		b.WriteString("\n## Urgencia\n\n")
+		b.WriteString("Estaba activo «omitir pruebas al publicar unidades»")
+		if u.By != "" {
+			fmt.Fprintf(&b, ", activado por %s", u.By)
+		}
+		if u.At != nil {
+			fmt.Fprintf(&b, " el %s", u.At.UTC().Format(time.RFC3339))
+		}
+		b.WriteString(". Solo afecta a las pruebas de publicación de unidades.\n")
+	}
+
+	if strings.TrimSpace(narrative) != "" {
+		b.WriteString("\n## Narrativa del agente (no verificada)\n\n")
+		b.WriteString("_Lo que sigue lo ha escrito un agente; la plataforma no lo ha comprobado. Lo determinista está arriba._\n\n")
+		b.WriteString(blockQuote(narrative))
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// skippedChecks are the ids of the checks skipped by urgency.
+func skippedChecks(checks []contracts.MergeReportCheck) []string {
+	var out []string
+	for _, k := range checks {
+		if k.Mode == contracts.CheckModeSkippedUrgent {
+			out = append(out, "`"+k.ID+"`")
+		}
+	}
+	return out
+}
+
+func labelOf(labels map[string]string, key string) string {
+	if v, ok := labels[key]; ok {
+		return v
+	}
+	if key == "" {
+		return "—"
+	}
+	return key
+}
+
+// code renders a value in a table cell as code; "—" when empty.
+func codeSpan(v string) string {
+	if v == "" {
+		return "—"
+	}
+	return "`" + v + "`"
+}
+
+// cell makes text safe inside a table cell.
+func tableCell(v string) string {
+	return strings.ReplaceAll(singleLine(v), "|", `\|`)
+}
+
+func singleLine(v string) string { return strings.Join(strings.Fields(v), " ") }
+
+// quote renders free text as a block quote, so that nothing in it can open
+// a section of the report.
+func blockQuote(v string) string {
+	lines := strings.Split(strings.TrimSpace(v), "\n")
+	for i, l := range lines {
+		lines[i] = "> " + strings.TrimRight(l, " \t\r")
+	}
+	return strings.Join(lines, "\n")
+}

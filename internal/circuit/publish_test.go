@@ -41,6 +41,8 @@ type fakePublications struct {
 	failRecord         error
 	acquired, released []string
 	records            []circuit.PublishedUnit
+	reports            []circuit.PublicationReport
+	failReport         error
 }
 
 func (f *fakePublications) AcquireIdeaBranchLease(_ context.Context, ideaBranchID, owner string) (bool, error) {
@@ -54,6 +56,17 @@ func (f *fakePublications) AcquireIdeaBranchLease(_ context.Context, ideaBranchI
 func (f *fakePublications) ReleaseIdeaBranchLease(_ context.Context, ideaBranchID, owner string) error {
 	f.released = append(f.released, ideaBranchID+"/"+owner)
 	return nil
+}
+
+// RecordMergeReport keeps every report it is given, in order; failReport
+// fails the next final one.
+func (f *fakePublications) RecordMergeReport(_ context.Context, r circuit.PublicationReport) (string, error) {
+	if err := f.failReport; err != nil && r.Final {
+		f.failReport = nil
+		return "", err
+	}
+	f.reports = append(f.reports, r)
+	return "MR-" + r.OperationID, nil
 }
 
 func (f *fakePublications) RecordUnitPublication(_ context.Context, p circuit.PublishedUnit) error {

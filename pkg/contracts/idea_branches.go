@@ -154,6 +154,109 @@ type MergeReport struct {
 	FinalizedAt *time.Time      `json:"finalized_at,omitempty"`
 }
 
+// MergeReportVersion is the version of the content of a merge report.
+const MergeReportVersion = "merge-report/v1"
+
+// Outcomes of a merge report (MergeReport.Outcome and
+// MergeReportContent.Outcome). While the report is provisional the outcome
+// says where the operation stands: in_progress while it runs, paused when it
+// stopped and waits for a person (a retry resumes the same operation). A
+// final report has the outcome the operation ended with.
+const (
+	MergeOutcomeInProgress = "in_progress"
+	MergeOutcomePaused     = "paused"
+	MergeOutcomePublished  = "published" // a squash (or the merge) reached the branch
+	MergeOutcomeNoChanges  = "no_changes"
+	MergeOutcomeCancelled  = "cancelled"
+	MergeOutcomeSuperseded = "superseded" // a redesign replaced the work
+)
+
+// How a check of the gate of an operation was settled
+// (MergeReportCheck.Mode). Only executed and reused can be green; a check
+// skipped by urgency never is.
+const (
+	CheckModeExecuted      = "executed"       // the check ran on the candidate
+	CheckModeReused        = "reused"         // evidence of an identical tree and configuration (tree_identical)
+	CheckModeSkippedUrgent = "skipped_urgent" // switched off by urgency (urgent_skip)
+	CheckModePending       = "pending"        // no current evidence on the candidate
+)
+
+// MergeReportContent is the deterministic body of a merge report: it is
+// built from the state of the platform only, never from what an agent says.
+// TargetModified says whether the target branch of the idea changed (the
+// publication of a unit never does) and LocalOnly that the operation is
+// local: nothing was pushed or deployed.
+type MergeReportContent struct {
+	Version        string              `json:"version"`
+	Operation      string              `json:"operation"`
+	OperationID    string              `json:"operation_id"`
+	Outcome        string              `json:"outcome"`
+	Phase          string              `json:"phase,omitempty"`
+	Reason         string              `json:"reason,omitempty"`
+	Attempts       int                 `json:"attempts,omitempty"`
+	IdeaID         string              `json:"idea_id,omitempty"`
+	TaskID         string              `json:"task_id,omitempty"`
+	IdeaBranch     string              `json:"idea_branch,omitempty"`
+	Target         string              `json:"target,omitempty"`
+	TargetModified bool                `json:"target_modified"`
+	LocalOnly      bool                `json:"local_only"`
+	Unit           *MergeReportUnit    `json:"unit,omitempty"`
+	SHAs           MergeReportSHAs     `json:"shas"`
+	Checks         []MergeReportCheck  `json:"checks,omitempty"`
+	Urgency        *MergeReportUrgency `json:"urgency,omitempty"`
+}
+
+// MergeReportUnit is the unit a publication or repair is about.
+type MergeReportUnit struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Branch string `json:"branch,omitempty"` // agent_<timestamp>, removed once published
+}
+
+// MergeReportSHAs are the commits of the operation, including the private
+// tips that stay under hidden refs until the idea is archived and are not
+// ancestors of any branch. IdeaTipBefore is the tip of the branch of the
+// idea the operation started from and IdeaTipAfter the one it left (the same
+// when it changed nothing). Candidate is the squash prepared and Commit the
+// one that reached the branch.
+type MergeReportSHAs struct {
+	IdeaBase      string `json:"idea_base,omitempty"`
+	IdeaTipBefore string `json:"idea_tip_before,omitempty"`
+	IdeaTipAfter  string `json:"idea_tip_after,omitempty"`
+	SourceTip     string `json:"source_tip,omitempty"` // private tip of the unit
+	PrivateRef    string `json:"private_ref,omitempty"`
+	Candidate     string `json:"candidate,omitempty"`
+	CandidateTree string `json:"candidate_tree,omitempty"`
+	Commit        string `json:"commit,omitempty"`
+}
+
+// MergeReportCheck is how one check demanded by the gate of the operation
+// was settled on the candidate: Status is the evidence (CheckPassed,
+// CheckFailed, CheckSkipped, CheckPending...), Mode how it got there. Tree
+// and ConfigHash are those of the evidence, so a reuse can be verified;
+// SourceCommit is the commit whose evidence was reused.
+type MergeReportCheck struct {
+	ID           string `json:"id"`
+	Type         string `json:"type"`
+	Scope        string `json:"scope"`
+	Status       string `json:"status"`
+	Mode         string `json:"mode"`
+	Commit       string `json:"commit,omitempty"`
+	Tree         string `json:"tree,omitempty"`
+	ConfigHash   string `json:"config_hash,omitempty"`
+	SourceCommit string `json:"source_commit,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+}
+
+// MergeReportUrgency says that the urgent skip of the publish_unit checks is
+// on for the task, and who switched it on and when. A report with checks
+// skipped by urgency is never presented as green.
+type MergeReportUrgency struct {
+	Enabled bool       `json:"enabled"`
+	By      string     `json:"by,omitempty"`
+	At      *time.Time `json:"at,omitempty"`
+}
+
 // States of the cleanup of the local copy of an archived idea
 // (CleanupState.State).
 const (

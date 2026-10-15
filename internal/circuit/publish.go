@@ -71,6 +71,11 @@ type Publications interface {
 	// of the branch of the idea, with compare-and-swap, and the outcome of
 	// the branch of the unit. Recording it again is harmless.
 	RecordUnitPublication(ctx context.Context, p PublishedUnit) error
+	// RecordMergeReport stores the merge report of a publication and returns
+	// its id: it creates the provisional report of the operation, replaces
+	// it while it is provisional, or makes it final and immutable. A final
+	// report is not changed by a later one.
+	RecordMergeReport(ctx context.Context, r PublicationReport) (string, error)
 }
 
 // SetPublications sets where the publications of units are serialized and
@@ -193,6 +198,7 @@ func (c *Circuit) preparePublication(ctx context.Context, t *task, step workflow
 	p := t.publication()
 	p.Phase, p.Candidate, p.CandidateTree, p.UrgentSkip = contracts.PublicationPreparing, "", "", false
 	p.Preparations++
+	_ = c.reportPublication(ctx, t, contracts.MergeOutcomeInProgress, "", false)
 	return c.enqueuePublish(ctx, t, step, contracts.PublishPrepare)
 }
 
@@ -295,6 +301,7 @@ func (t *task) publishCandidate() workflow.Candidate {
 // order of the flow, one at a time, and advances the idea once none is
 // left.
 func (c *Circuit) checkPublication(ctx context.Context, t *task, publish workflow.Step) error {
+	_ = c.reportPublication(ctx, t, contracts.MergeOutcomeInProgress, "", false)
 	pending := workflow.GatePending(t.ledger(), t.publishDemand(), t.publishCandidate(), t.flow.hashes)
 	if len(pending) == 0 {
 		return c.advancePublication(ctx, t, publish)
@@ -314,6 +321,7 @@ func (c *Circuit) advancePublication(ctx context.Context, t *task, step workflow
 		return nil
 	}
 	t.publication().Phase = contracts.PublicationAdvancing
+	_ = c.reportPublication(ctx, t, contracts.MergeOutcomeInProgress, "", false)
 	return c.enqueuePublish(ctx, t, step, contracts.PublishAdvance)
 }
 
@@ -383,6 +391,11 @@ func (c *Circuit) published(ctx context.Context, t *task, step workflow.Step, ou
 			return nil
 		}
 	}
+	if err := c.reportPublication(ctx, t, mergeOutcome(out.Outcome), out.Reason, true); err != nil && c.publications != nil {
+		c.stopPublication(ctx, t, step, fmt.Sprintf("unit %s reached %s at %s, but the platform could not record its merge report", u.ID, t.view.Branch, shortSHA(tip)),
+			err.Error()+"\nA retry prepares the publication again: it finds the branch of the idea already there and reports it.")
+		return nil
+	}
 	c.releaseIdeaBranch(ctx, t)
 	p.Phase, p.Outcome, p.Reason = contracts.PublicationDone, out.Outcome, out.Reason
 	if out.Outcome == contracts.OutcomePublished {
@@ -403,6 +416,7 @@ func (c *Circuit) stopPublication(ctx context.Context, t *task, step workflow.St
 	if p := t.publication(); p != nil {
 		p.Reason = message
 	}
+	_ = c.reportPublication(ctx, t, contracts.MergeOutcomePaused, strings.TrimSpace(message+"\n"+diagnostics), false)
 	t.flowStep(step.ID).Status = string(workflow.StepFailed)
 	t.pause(contracts.TaskPause{Reason: contracts.PauseLimit, StepID: step.ID, Message: message + "; human intervention required",
 		Diagnostics: diagnostics})
@@ -412,4 +426,13 @@ func (c *Circuit) stopPublication(ctx context.Context, t *task, step workflow.St
 // phase of it, or a check of its gate.
 func publishing(ex *execution) bool {
 	return ex.kind == contracts.KindPublishUnit || ex.scope == workflow.ScopePublish
+}
+
+// mergeOutcome is the outcome of a merge report for the outcome of a
+// publication that ended.
+func mergeOutcome(outcome string) string {
+	if outcome == contracts.OutcomePublished {
+		return contracts.MergeOutcomePublished
+	}
+	return contracts.MergeOutcomeNoChanges
 }
