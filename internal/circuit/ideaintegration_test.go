@@ -283,9 +283,9 @@ func TestIntegrationReviews(t *testing.T) {
 }
 
 // An idea that adds nothing to the target ends the operation without a
-// candidate; a merge in conflict waits to be resolved, its conflicts kept;
-// an idea that moved makes the operation stale; and what is not a conflict
-// fails it with the diagnostic, no agent involved. The lease is given back
+// candidate (a merge in conflict goes to the conflict resolver: see
+// resolve_test.go); an idea that moved makes the operation stale; and what
+// is not a conflict fails it with the diagnostic, no agent involved. The lease is given back
 // in every case and the target did not move.
 func TestIntegrationWithoutCandidate(t *testing.T) {
 	cases := []struct {
@@ -297,10 +297,6 @@ func TestIntegrationWithoutCandidate(t *testing.T) {
 	}{
 		{"no changes", contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeNoChanges, IdeaTip: "s1", TargetTip: "s1",
 			Reason: "la idea ya está contenida en main"}, contracts.IntegrationOpNoChanges, contracts.CheckpointCompleted, contracts.ReasonNoChanges},
-		{"conflicts", contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: "refs/heads/forge/integrations/IO-1", IdeaTip: "s1",
-			TargetTip: "m4in", Worktree: "/w/candidate", Reason: "2 conflictos", Diagnostics: "CONFLICT (content): Merge conflict in a.go",
-			Conflicts: []contracts.IntegrationConflict{{Path: "a.go", Kind: contracts.ConflictContent, Code: "UU"}, {Path: "logo.png", Kind: contracts.ConflictBinary, Code: "UU"}}},
-			contracts.IntegrationOpResolving, "", contracts.ReasonConflicts},
 		{"idea moved", contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeIdeaMoved, IdeaTip: "zz", Reason: "la rama de la idea se movió"},
 			contracts.IntegrationOpStale, "", contracts.ReasonIdeaMoved},
 		{"operational error", contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeOperationalError, IdeaTip: "s1", TargetTip: "m4in",

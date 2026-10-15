@@ -189,6 +189,10 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			s.State = "publicando la integración de " + action.IntegrationPublish.IdeaBranch + " en " + action.IntegrationPublish.Target
 		} else if action.IntegrationCancel != nil {
 			s.State = "cancelando la integración " + action.IntegrationCancel.OperationID
+		} else if action.ResolveConflicts != nil {
+			s.SessionID = action.ResolveConflicts.SessionID
+			s.State = "resolviendo los conflictos de " + action.ResolveConflicts.IdeaBranch + " en " + action.ResolveConflicts.Target
+			s.AgentState = "trabajando"
 		} else if action.CleanupIdea != nil {
 			s.State = "limpiando la copia local de la idea " + action.CleanupIdea.IdeaID
 		} else {
@@ -323,6 +327,13 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "integración cancelada"
 			}
 		})
+	case action.Kind == contracts.KindResolveConflicts && action.ResolveConflicts != nil:
+		sink := newSink()
+		var out contracts.ResolveConflictsOutput
+		out, err = w.runResolveConflicts(execCtx, action, sink)
+		sink.Close()
+		output = out
+		w.agentDone(err, "resolución de conflictos: "+out.Outcome)
 	default:
 		err = &deliveryError{"unsupported_action", fmt.Sprintf("kind %q without a matching spec", action.Kind)}
 	}

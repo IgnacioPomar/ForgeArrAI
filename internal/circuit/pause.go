@@ -245,3 +245,89 @@ func rejectionText(r *contracts.RedesignRequest, note string) string {
 	}
 	return b.String()
 }
+
+// pauseResolution stops the resolution for a person, with why (and the
+// questions of the agent): nothing of it runs meanwhile, and the lease of
+// the branch of the idea is given back.
+func (c *Circuit) pauseResolution(ctx context.Context, t *task, reason, message string, questions []string) {
+	in := t.view.IdeaIntegration
+	in.Resolution.Pause = &contracts.IntegrationPause{Reason: reason, Message: message, Questions: questions, CreatedAt: c.clock()}
+	in.Status, in.Reason = contracts.IntegrationOpResolving, message
+	c.integrationEvent(t, contracts.ReasonResolutionPaused, in.TargetTip, in.Candidate)
+	c.releaseIntegrationLease(ctx, t, in.OperationID)
+	if err := c.recordIntegration(ctx, t); err != nil {
+		in.Reason = strings.TrimSpace(in.Reason + " (the platform could not record it: " + err.Error() + ")")
+	}
+	c.reportIntegration(ctx, t)
+}
+
+// RespondIntegration applies the decision of a person to the paused
+// resolution of the conflicts of the integration operation op of the idea of
+// the task id: retry runs the resolver again with a new budget, with the
+// note and answers as decisions it must follow (binary conflicts and
+// questions need one); approve accepts the committed resolution without the
+// adversarial review the flow cannot run, and the gate checks the rest. To
+// give up, the integration is cancelled. It fails with ErrConflict when the
+// resolution is not waiting for a person, and with ErrInvalid for a
+// decision that does not fit the pause.
+func (c *Circuit) RespondIntegration(ctx context.Context, id, op string, resp contracts.IntegrationResponse) (contracts.TaskView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[id]
+	if !ok {
+		return contracts.TaskView{}, ErrNotFound
+	}
+	in, err := t.currentIntegration(op)
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	r := in.Resolution
+	if in.Status != contracts.IntegrationOpResolving || r == nil || r.Pause == nil {
+		return contracts.TaskView{}, fmt.Errorf("%w: the integration %s is %s: its resolution is not waiting for a person", ErrConflict, op, in.Status)
+	}
+	resp.Decision, resp.Note, resp.By = strings.ToLower(strings.TrimSpace(resp.Decision)), strings.TrimSpace(resp.Note), strings.TrimSpace(resp.By)
+	var answers []string
+	for _, a := range resp.Answers {
+		if a = strings.TrimSpace(a); a != "" {
+			answers = append(answers, a)
+		}
+	}
+	resp.Answers = answers
+	pause := *r.Pause
+	switch resp.Decision {
+	case contracts.ResolutionRetry:
+		if (pause.Reason == contracts.ResolutionPauseBinary || pause.Reason == contracts.ResolutionPauseAmbiguous) && resp.Note == "" && len(resp.Answers) == 0 {
+			return contracts.TaskView{}, fmt.Errorf("%w: a retry of a resolution paused for %s needs a note or answers that say how to resolve it", ErrInvalid, pause.Reason)
+		}
+	case contracts.ResolutionApprove:
+		if pause.Reason != contracts.ResolutionPauseNoReview || !t.resolvedCandidate() {
+			return contracts.TaskView{}, fmt.Errorf("%w: only a committed resolution the flow cannot review is approved by a person", ErrInvalid)
+		}
+	default:
+		return contracts.TaskView{}, fmt.Errorf("%w: unknown decision %q (want %s or %s; cancel the integration to give up)", ErrInvalid, resp.Decision,
+			contracts.ResolutionRetry, contracts.ResolutionApprove)
+	}
+	now := c.clock()
+	r.Decisions = append(r.Decisions, contracts.IntegrationDecision{IntegrationResponse: resp, Reason: pause.Reason, At: now})
+	r.Pause, in.Reason = nil, ""
+	if resp.Decision == contracts.ResolutionApprove {
+		r.ReviewApproved = true
+		err = c.checkResolution(ctx, t)
+	} else {
+		r.Since = len(r.Attempts)
+		if t.resolvedCandidate() {
+			// The resolution waited for its review: the resolver redoes it.
+			c.resolutionRejected(ctx, t, "a person asked for the resolution again", "")
+		} else {
+			c.resolveNext(ctx, t, "")
+		}
+	}
+	t.view.UpdatedAt = now
+	if serr := c.save(ctx, t); err == nil {
+		err = serr
+	}
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	return c.viewLocked(ctx, t), nil
+}

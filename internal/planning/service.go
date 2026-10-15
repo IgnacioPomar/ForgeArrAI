@@ -64,6 +64,9 @@ type Config struct {
 	// heartbeat after its lease expired before its run fails.
 	HeartbeatGrace  time.Duration
 	DisallowedTools []string
+	// ConflictResolverModel is the model of the conflict resolver; empty
+	// takes the default of its role in the registry.
+	ConflictResolverModel string
 	// AuthRequired is only reported to the web UI.
 	AuthRequired bool
 }

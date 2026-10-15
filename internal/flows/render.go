@@ -31,6 +31,17 @@ var Variables = []contracts.PromptVariable{
 	{Name: "findings", Description: "findings of an adversary that must be fixed"},
 	{Name: "answers", Description: "answers of the human to the questions of the agent"},
 	{Name: "decision", Description: "decision of the human on a redesign request"},
+	// The conflict resolver (conflict-resolver@N).
+	{Name: "target", Description: "target branch the idea is integrated into"},
+	{Name: "target_tip", Description: "tip of the target the merge starts from (ours)"},
+	{Name: "idea_tip", Description: "tip of the idea being merged (theirs)"},
+	{Name: "merge_base", Description: "merge base of the idea and the target"},
+	{Name: "strategy", Description: "integration strategy (merge_no_ff)"},
+	{Name: "conflicts", Description: "the conflicted paths, with their kind"},
+	{Name: "merge_context", Description: "git status and base, ours and theirs of each conflict, filled by the runner"},
+	{Name: "attempt", Description: "number of the attempt of the resolver"},
+	{Name: "max_attempts", Description: "limit of attempts of the resolver"},
+	{Name: "human_decisions", Description: "what people decided about the conflicts"},
 }
 
 // TemplateVariables lists the distinct placeholders of a template, sorted.

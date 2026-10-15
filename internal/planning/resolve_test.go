@@ -1,0 +1,107 @@
+package planning_test
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"dor/internal/flows"
+	"dor/internal/planning"
+	"dor/internal/registry"
+	"dor/internal/work"
+	"dor/pkg/contracts"
+)
+
+// resolverCaps can run the conflict resolver with its default model.
+var resolverCaps = append([]string{contracts.CapabilityIdeaBranches, "implement:claude/" + registry.ConflictResolver.DefaultModel}, implementCaps...)
+
+// claimResolver leases the next attempt of the conflict resolver.
+func (e *implEnv) claimResolver() (*work.Lease, contracts.ResolveConflictsSpec) {
+	e.t.Helper()
+	lease, err := e.queue.ClaimFor(e.ctx, "runner-1", resolverCaps)
+	require.NoError(e.t, err)
+	require.Equal(e.t, contracts.KindResolveConflicts, lease.Kind)
+	var action contracts.RunnerAction
+	require.NoError(e.t, json.Unmarshal(lease.Payload, &action))
+	require.NotNil(e.t, action.ResolveConflicts)
+	return lease, *action.ResolveConflicts
+}
+
+// A merge in conflict goes to the conflict resolver, with the model of its
+// role in the registry fixed in the task; binary conflicts wait for a
+// person, whose decision the resolver follows. The operation stays
+// resolving, the idea integrating, and the merge report says why it waits.
+func TestTheConflictResolverOfAnIntegration(t *testing.T) {
+	e := setupImpl(t)
+	idea, _ := e.readyIdea()
+	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "")
+	require.NoError(t, err)
+	lease, spec := e.claimPrepare()
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, IdeaTip: "abc123def456",
+		TargetTip: "m0ved0000000", Reason: "2 conflictos", Conflicts: []contracts.IntegrationConflict{{Path: "a.go", Kind: contracts.ConflictContent, Code: "UU"},
+			{Path: "logo.png", Kind: contracts.ConflictBinary, Code: "UU"}}})
+
+	got, err := e.svc.IntegrationOperation(e.ctx, idea.ID, op.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.IntegrationOpResolving, got.Status)
+	assert.Contains(t, got.Reason, "binary conflicts (logo.png)")
+	assert.Equal(t, contracts.IdeaIntegrating, e.get(idea.ID).Status)
+	report, err := e.svc.MergeReport(e.ctx, "MR-"+op.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.MergeOutcomePaused, report.Outcome)
+	assert.Contains(t, report.ContentMD, "## Resolución de conflictos")
+	assert.Contains(t, report.ContentMD, "- **Modelo:** `"+registry.ConflictResolver.DefaultModel+"`")
+	assert.Contains(t, report.ContentMD, "- **En pausa:** conflictos binarios: una persona decide qué versión gana")
+	_, err = e.queue.ClaimFor(e.ctx, "runner-1", resolverCaps)
+	require.ErrorIs(t, err, work.ErrNoWork, "no agent decides a binary conflict on its own")
+
+	_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry})
+	assert.ErrorIs(t, err, planning.ErrInvalid, "it says which version wins")
+	_, err = e.svc.RespondIntegration(e.ctx, "I-other", op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "x"})
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+	got, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry,
+		Note: "keep the logo of master", By: "ana"})
+	require.NoError(t, err)
+	assert.Equal(t, contracts.IntegrationOpResolving, got.Status)
+
+	lease, resolve := e.claimResolver()
+	assert.Equal(t, registry.ConflictResolver.DefaultModel, resolve.Model, "the model of the role, fixed in the task")
+	assert.Equal(t, contracts.RoleConflictResolver, resolve.Role)
+	assert.Empty(t, resolve.Prompt, "without flows the runner builds its prompt")
+	assert.Equal(t, []string{"keep the logo of master"}, resolve.HumanDecisions)
+	assert.Equal(t, "m0ved0000000", resolve.TargetTip)
+	e.complete(lease, contracts.ResolveConflictsOutput{Outcome: contracts.OutcomeNeedsHuman, NeedsHuman: &contracts.NeedsHuman{Questions: []string{"Which timeout?"}}})
+	report, err = e.svc.MergeReport(e.ctx, "MR-"+op.ID)
+	require.NoError(t, err)
+	assert.Contains(t, report.ContentMD, "el agente considera ambigua la resolución y pregunta")
+	assert.Contains(t, report.ContentMD, "  - Which timeout?")
+	assert.Contains(t, report.ContentMD, "**Decisión de una persona** (retry, ana,")
+
+	_, err = e.svc.CancelIntegration(e.ctx, idea.ID, op.ID)
+	require.NoError(t, err)
+	_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "x"})
+	assert.ErrorIs(t, err, planning.ErrConflict, "a cancelled operation waits for nobody")
+	assert.Equal(t, contracts.IdeaReadyToIntegrate, e.get(idea.ID).Status)
+}
+
+// With flows, the resolver of a task with a branch per idea runs the seeded
+// prompt conflict-resolver@1, pinned when the task is created.
+func TestTheConflictResolverPromptIsPinned(t *testing.T) {
+	e := setupImpl(t)
+	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	p, err := flowSvc.PinPrompt(e.ctx, registry.ConflictResolver.Prompt)
+	require.NoError(t, err)
+	assert.Equal(t, "conflict-resolver@1", p.Ref)
+	assert.Equal(t, flows.Hash(p.Content), p.Sha256)
+	assert.Contains(t, p.Content, "{{merge_context}}")
+	assert.Contains(t, p.Content, "Do NOT commit")
+	assert.Empty(t, flows.UnknownVariables(p.Content), "the seeded prompt only uses known variables")
+	detail, err := flowSvc.GetPrompt(e.ctx, "conflict-resolver")
+	require.NoError(t, err)
+	assert.Equal(t, contracts.RoleConflictResolver, detail.Role)
+	_, err = flowSvc.PinPrompt(e.ctx, "conflict-resolver@9")
+	assert.ErrorIs(t, err, flows.ErrConflict)
+}

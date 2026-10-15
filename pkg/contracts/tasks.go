@@ -51,6 +51,11 @@ type CreateTaskRequest struct {
 	// IdeaBranchID is the id of the IdeaBranch the server reserved for the
 	// task; Branch is the name reserved in it (LifecycleIdeaBranchV1).
 	IdeaBranchID string `json:"idea_branch_id,omitempty"`
+	// ConflictResolver is the agent that resolves the conflicts of the
+	// integration of the idea (RoleConflictResolver), with the model and
+	// prompt fixed when the task is created. nil: the default of the
+	// circuit, with the built-in prompt of the runner.
+	ConflictResolver *AgentRole `json:"conflict_resolver,omitempty"`
 }
 
 // Lifecycles of a task. The lifecycle is fixed when the task is created and
@@ -445,7 +450,9 @@ type TaskFinalization struct {
 // operation (IntegrationOperation): preparing while the runner prepares
 // (checkpoint empty) and while the gate checks the candidate
 // (candidate_created); ready once the gate holds (checked); resolving when
-// the merge stopped on Conflicts, which wait to be resolved; publishing
+// the merge stopped on Conflicts, which the conflict resolver resolves
+// (Resolution: its resolution is then the candidate the gate checks);
+// publishing
 // while the target advances to the candidate (checked, then ref_advanced
 // once the runner reported the target at the candidate, Result);
 // integrated once the platform recorded it (completed); no_changes when the
@@ -484,6 +491,104 @@ type TaskIdeaIntegration struct {
 	Warnings      []string              `json:"warnings,omitempty"`
 	MergeReportID string                `json:"merge_report_id,omitempty"`
 	ReportFinal   bool                  `json:"report_final,omitempty"`
+	// Resolution is the resolution of the Conflicts by the conflict
+	// resolver, from its first attempt on.
+	Resolution *IntegrationResolution `json:"resolution,omitempty"`
+}
+
+// IntegrationResolution is the resolution of the conflicts of an integration
+// operation by the agent Role (RoleConflictResolver) with Model and the
+// prompt PromptRef (PromptSha256), fixed for every attempt. The attempts have
+// a budget: MaxAttempts attempts of at most TimeoutSeconds each,
+// BudgetSeconds in all, counted from the attempt Since (the first one after
+// the latest decision of a person, which renews it). Resolved says that the
+// candidate of the operation is a resolution the runner committed: its gate
+// checks it, always with an adversarial review (ReviewApproved when a person
+// accepted it instead, as the flow has no review to run). Pause is set while
+// it waits for a person: binary conflicts, a resolution the agent found
+// ambiguous, a budget exhausted or no review to run. Resolutions,
+// OutsideChanges and Summary are what the agent said of the latest
+// resolution (not verified); ChangedPaths and OutsidePaths are what the
+// runner found it changed from the automatic merge.
+type IntegrationResolution struct {
+	Role           string                `json:"role"`
+	Model          string                `json:"model,omitempty"`
+	PromptRef      string                `json:"prompt_ref,omitempty"`
+	PromptSha256   string                `json:"prompt_sha256,omitempty"`
+	MaxAttempts    int                   `json:"max_attempts"`
+	TimeoutSeconds int                   `json:"timeout_seconds"`
+	BudgetSeconds  int                   `json:"budget_seconds"`
+	Since          int                   `json:"since"`
+	Attempts       []ResolutionAttempt   `json:"attempts,omitempty"`
+	Decisions      []IntegrationDecision `json:"decisions,omitempty"`
+	Pause          *IntegrationPause     `json:"pause,omitempty"`
+	Resolved       bool                  `json:"resolved,omitempty"`
+	ReviewApproved bool                  `json:"review_approved,omitempty"`
+	ChangedPaths   []string              `json:"changed_paths,omitempty"`
+	OutsidePaths   []string              `json:"outside_paths,omitempty"`
+	Resolutions    []ConflictResolution  `json:"resolutions,omitempty"`
+	OutsideChanges []ConflictResolution  `json:"outside_changes,omitempty"`
+	Summary        string                `json:"summary,omitempty"`
+}
+
+// ResolutionAttempt is one run of the conflict resolver: its work item, the
+// model, prompt and session it ran with, when, how it ended (the outcome of
+// ResolveConflictsOutput, or failed when it could not run, or rejected when
+// the gate rejected its resolution) and why, and the candidate it committed.
+type ResolutionAttempt struct {
+	N            int        `json:"n"`
+	WorkItemID   string     `json:"work_item_id"`
+	Model        string     `json:"model,omitempty"`
+	PromptRef    string     `json:"prompt_ref,omitempty"`
+	PromptSha256 string     `json:"prompt_sha256,omitempty"`
+	SessionID    string     `json:"session_id,omitempty"`
+	StartedAt    time.Time  `json:"started_at"`
+	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	Outcome      string     `json:"outcome,omitempty"`
+	Reason       string     `json:"reason,omitempty"`
+	Candidate    string     `json:"candidate,omitempty"`
+}
+
+// Why a resolution waits for a person (IntegrationPause.Reason).
+const (
+	ResolutionPauseBinary    = "binary"             // binary conflicts: a person says which version wins
+	ResolutionPauseAmbiguous = "ambiguous"          // the agent asks (Questions)
+	ResolutionPauseBudget    = "budget_exhausted"   // no attempt or time left
+	ResolutionPauseNoReview  = "review_unavailable" // the flow has no review to check the resolution
+)
+
+// IntegrationPause is a resolution stopped for a person since CreatedAt.
+type IntegrationPause struct {
+	Reason    string    `json:"reason"`
+	Message   string    `json:"message"`
+	Questions []string  `json:"questions,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Decisions of a person on a paused resolution (IntegrationResponse): retry
+// runs the resolver again with a new budget, with the note and the answers
+// as decisions it must follow; approve accepts a committed resolution
+// without the adversarial review the flow cannot run
+// (ResolutionPauseNoReview). Giving up is cancelling the integration.
+const (
+	ResolutionRetry   = "retry"
+	ResolutionApprove = "approve"
+)
+
+// IntegrationResponse is the response of a person to a paused resolution.
+type IntegrationResponse struct {
+	Decision string   `json:"decision"`
+	Note     string   `json:"note,omitempty"`
+	Answers  []string `json:"answers,omitempty"`
+	By       string   `json:"by,omitempty"`
+}
+
+// IntegrationDecision is a response recorded on a resolution, to the pause
+// Reason, at At.
+type IntegrationDecision struct {
+	IntegrationResponse
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
 }
 
 // Phases of the publication of a unit (UnitPublication.Phase).
@@ -648,6 +753,14 @@ const (
 	ReasonCandidateChecked = "candidate_checked"
 	ReasonIdeaMoved        = "idea_moved"
 	ReasonIntegrationFail  = "integration_failed"
+	// Reasons of the events of the resolution of the conflicts: an attempt
+	// of the resolver started, it committed a resolution (NewCommit), the
+	// resolution was rejected (by the verification of the runner or by the
+	// gate) or it stopped for a person.
+	ReasonResolutionStarted  = "resolution_started"
+	ReasonConflictsResolved  = "conflicts_resolved"
+	ReasonResolutionRejected = "resolution_rejected"
+	ReasonResolutionPaused   = "resolution_paused"
 	// Reasons of the events of the publication of the candidate: the target
 	// reached it (OldCommit the tip the candidate was merged on, NewCommit
 	// the candidate); it did not advance and the candidate is ready to be

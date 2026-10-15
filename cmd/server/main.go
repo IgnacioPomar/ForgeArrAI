@@ -44,6 +44,7 @@ func main() {
 	apiToken := flag.String("api-token", os.Getenv("FORGE_API_TOKEN"), "bearer token required on /api/v1 (env FORGE_API_TOKEN)")
 	runnerToken := flag.String("runner-token", os.Getenv("FORGE_RUNNER_TOKEN"), "bearer token required on /runner/v1 (env FORGE_RUNNER_TOKEN)")
 	runnerHeartbeat := flag.Duration("runner-heartbeat-interval", registry.DefaultConfig().HeartbeatInterval, "how often runners report they are alive; three missed heartbeats make a runner offline")
+	resolverModel := flag.String("conflict-resolver-model", "", "model of the agent that resolves the conflicts of an integration (empty: "+registry.ConflictResolver.DefaultModel+", the default of its role)")
 	webDir := flag.String("web-dir", "web/dist", "built web UI to serve on /; ignored if missing")
 	flag.Parse()
 
@@ -84,6 +85,7 @@ func main() {
 		cfg.DefaultMaxRounds, cfg.DefaultRoundMode = *maxRounds, *roundMode
 		cfg.MaxBudgetUSD, cfg.PlanTimeout, cfg.ReviewTimeout = *budget, *planTimeout, *reviewTimeout
 		cfg.HeartbeatGrace = *heartbeatGrace
+		cfg.ConflictResolverModel = *resolverModel
 		cfg.AuthRequired = *apiToken != ""
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
@@ -94,6 +96,8 @@ func main() {
 	}
 	deps.Queue = queue
 	tasks := circuit.New(queue, time.Now)
+	// Tasks created before their conflict resolver was fixed in them.
+	tasks.SetConflictResolver(*registry.ConflictResolver.Pin(*resolverModel, nil))
 	if pool != nil {
 		if err := tasks.Restore(ctx, store.NewTaskStore(pool)); err != nil {
 			logger.Error("restore tasks", "error", err)

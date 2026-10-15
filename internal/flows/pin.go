@@ -71,6 +71,18 @@ func (s *Service) PinIdeaFlow(ctx context.Context, ideaID string) (contracts.Flo
 	return ref, err
 }
 
+// PinPrompt pins the published prompt version ref (key@version), such as
+// the prompt of an agent role of the platform (registry.ConflictResolver).
+func (s *Service) PinPrompt(ctx context.Context, ref string) (contracts.PinnedPrompt, error) {
+	var p contracts.PinnedPrompt
+	err := s.read(ctx, func(q *db.Queries) error {
+		var err error
+		p, err = pinPrompt(ctx, q, ref)
+		return err
+	})
+	return p, err
+}
+
 // pinPrompt loads a published prompt version.
 func pinPrompt(ctx context.Context, q *db.Queries, ref string) (contracts.PinnedPrompt, error) {
 	key, version, err := workflow.ParsePromptRef(ref)

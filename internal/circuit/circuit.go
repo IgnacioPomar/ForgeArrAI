@@ -118,6 +118,8 @@ type Circuit struct {
 	// integrations records the integration operations of ideas (nil: they
 	// are only kept in the task).
 	integrations Integrations
+	// resolver is the conflict resolver of the tasks created without one.
+	resolver *contracts.AgentRole
 }
 
 func New(queue *work.Queue, clock func() time.Time) *Circuit {
@@ -521,6 +523,10 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	case kind == contracts.KindPublishUnit, kind == contracts.KindIntegrationPrepare, kind == contracts.KindIntegrationPublish,
 		kind == contracts.KindIntegrationCancel:
 		capability = work.Capabilities(contracts.CapabilityIdeaBranches)
+	case kind == contracts.KindResolveConflicts:
+		// An agent in the worktree of the candidate, with the model of the
+		// resolver.
+		capability = work.Capabilities(contracts.CapabilityIdeaBranches, contracts.CapabilityImplement, implementCapability(action.ResolveConflicts.Model))
 	}
 	round := t.view.Round
 	itemID := fmt.Sprintf("%s-%s-r%d", t.view.ID, step, round)

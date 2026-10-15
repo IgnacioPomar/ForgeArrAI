@@ -220,6 +220,11 @@ type MergeReportContent struct {
 	Urgency        *MergeReportUrgency `json:"urgency,omitempty"`
 	// Conflicts are the paths the merge of an integration stopped on.
 	Conflicts []IntegrationConflict `json:"conflicts,omitempty"`
+	// Resolution is how the conflicts were resolved: the attempts of the
+	// resolver (model and prompt of each), the decisions of people and what
+	// the resolution changed. What the agent said of it (its resolutions
+	// and summary) is its account, not verified.
+	Resolution *IntegrationResolution `json:"resolution,omitempty"`
 	// Cleaned lists what the operation removed from the local copy
 	// (worktrees, branches) and Warnings what it left and why, such as the
 	// uncommitted changes of a worktree, kept under a hidden ref first.

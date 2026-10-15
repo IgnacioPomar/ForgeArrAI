@@ -223,6 +223,99 @@ var conflictLabels = map[string]string{
 	contracts.ConflictRename:       "renombrado",
 }
 
+var resolutionPauseLabels = map[string]string{
+	contracts.ResolutionPauseBinary:    "conflictos binarios: una persona decide qué versión gana",
+	contracts.ResolutionPauseAmbiguous: "el agente considera ambigua la resolución y pregunta",
+	contracts.ResolutionPauseBudget:    "presupuesto de intentos o de tiempo agotado",
+	contracts.ResolutionPauseNoReview:  "el flujo no tiene revisión con la que comprobar la resolución",
+}
+
+var resolutionOutcomeLabels = map[string]string{
+	contracts.OutcomeResolved:           "resuelto y confirmado por la plataforma",
+	contracts.OutcomeResolutionRejected: "rechazado",
+	contracts.OutcomeNeedsHuman:         "pregunta a una persona",
+	"failed":                            "no se pudo ejecutar",
+	"":                                  "en curso",
+}
+
+// renderResolution renders how the conflicts were resolved: first what the
+// platform recorded (the attempts with the model and prompt of each, the
+// decisions of people, the paths changed), then what the agent said, marked
+// as its account.
+func renderResolution(b *strings.Builder, r *contracts.IntegrationResolution) {
+	b.WriteString("\n## Resolución de conflictos\n\n")
+	fmt.Fprintf(b, "- **Rol:** `%s`\n", r.Role)
+	if r.Model != "" {
+		fmt.Fprintf(b, "- **Modelo:** `%s`\n", r.Model)
+	}
+	if r.PromptRef != "" {
+		fmt.Fprintf(b, "- **Prompt:** `%s` (`%s`)\n", r.PromptRef, r.PromptSha256)
+	} else {
+		b.WriteString("- **Prompt:** el integrado en el runner\n")
+	}
+	fmt.Fprintf(b, "- **Presupuesto:** %d intentos de hasta %ds; %ds en total\n", r.MaxAttempts, r.TimeoutSeconds, r.BudgetSeconds)
+	if p := r.Pause; p != nil {
+		fmt.Fprintf(b, "- **En pausa:** %s\n\n%s\n", labelOf(resolutionPauseLabels, p.Reason), blockQuote(p.Message))
+		for _, q := range p.Questions {
+			fmt.Fprintf(b, "  - %s\n", singleLine(q))
+		}
+	}
+	if r.Resolved {
+		review := "con revisión adversaria"
+		if r.ReviewApproved {
+			review = "aprobada por una persona sin revisión adversaria (el flujo no tiene revisión)"
+		}
+		fmt.Fprintf(b, "- **Candidata resuelta:** la comprueba el punto de control de integración, %s.\n", review)
+	}
+	if len(r.Attempts) > 0 {
+		b.WriteString("\n| Intento | Resultado | Modelo | Prompt | Sesión | Commit | Motivo |\n|---|---|---|---|---|---|---|\n")
+		for _, a := range r.Attempts {
+			fmt.Fprintf(b, "| %d | %s | %s | %s | %s | %s | %s |\n", a.N, labelOf(resolutionOutcomeLabels, a.Outcome), codeSpan(a.Model),
+				codeSpan(a.PromptRef), codeSpan(a.SessionID), codeSpan(a.Candidate), tableCell(singleLine(tail(a.Reason, 300))))
+		}
+	}
+	for _, d := range r.Decisions {
+		fmt.Fprintf(b, "\n**Decisión de una persona** (%s", d.Decision)
+		if d.By != "" {
+			fmt.Fprintf(b, ", %s", d.By)
+		}
+		fmt.Fprintf(b, ", %s, ante: %s)", d.At.UTC().Format(time.RFC3339), labelOf(resolutionPauseLabels, d.Reason))
+		if d.Note != "" || len(d.Answers) > 0 {
+			b.WriteString(":\n\n")
+			b.WriteString(blockQuote(strings.TrimSpace(d.Note + "\n" + strings.Join(d.Answers, "\n"))))
+		}
+		b.WriteString("\n")
+	}
+	if len(r.ChangedPaths) > 0 {
+		fmt.Fprintf(b, "\nRutas que la resolución cambió respecto al merge automático: %s.\n", codeList(r.ChangedPaths))
+		if len(r.OutsidePaths) > 0 {
+			fmt.Fprintf(b, "\n**Fuera de los conflictos:** %s.\n", codeList(r.OutsidePaths))
+		}
+	}
+	if len(r.Resolutions) > 0 || len(r.OutsideChanges) > 0 || r.Summary != "" {
+		b.WriteString("\n### Lo que dice el resolutor (narrativa del agente, no verificada)\n\n")
+		if r.Summary != "" {
+			b.WriteString(blockQuote(r.Summary))
+			b.WriteString("\n\n")
+		}
+		for _, x := range r.Resolutions {
+			fmt.Fprintf(b, "- %s (%s): %s\n", codeSpan(x.Path), x.Decision, singleLine(x.Justification))
+		}
+		for _, x := range r.OutsideChanges {
+			fmt.Fprintf(b, "- %s, fuera de los conflictos: %s\n", codeSpan(x.Path), singleLine(x.Justification))
+		}
+	}
+}
+
+// codeList renders paths as code, comma separated.
+func codeList(paths []string) string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = codeSpan(p)
+	}
+	return strings.Join(out, ", ")
+}
+
 var checkModeLabels = map[string]string{
 	contracts.CheckModeExecuted:      "ejecutada",
 	contracts.CheckModeReused:        "reutilizada por árbol idéntico (tree_identical)",
@@ -330,6 +423,9 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 		for _, k := range c.Conflicts {
 			fmt.Fprintf(&b, "| %s | %s | %s |\n", codeSpan(tableCell(k.Path)), labelOf(conflictLabels, k.Kind), codeSpan(k.Code))
 		}
+	}
+	if r := c.Resolution; r != nil {
+		renderResolution(&b, r)
 	}
 
 	if len(c.Cleaned) > 0 || len(c.Kept) > 0 || len(c.Warnings) > 0 {

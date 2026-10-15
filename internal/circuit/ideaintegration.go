@@ -33,8 +33,9 @@ import (
 //   - ready (checkpoint checked): the gate holds; the candidate waits to be
 //     published.
 //   - no_changes: the idea adds nothing to the target. resolving: the merge
-//     stopped on conflicts, left in the worktree of the candidate for whoever
-//     resolves them. stale: the idea moved. failed: the candidate could not
+//     stopped on conflicts, left in the worktree of the candidate for the
+//     conflict resolver (resolve.go), whose resolution is the candidate the
+//     gate checks. stale: the idea moved. failed: the candidate could not
 //     be prepared (an operational error, told apart from a conflict, with
 //     the diagnostic of git) or a check of the gate failed.
 //
@@ -268,6 +269,9 @@ func (t *task) awaitsIntegration(ex *execution) bool {
 		return in.Status == contracts.IntegrationOpPublishing && in.Checkpoint == contracts.CheckpointChecked && t.latestOf(ex.operation, ex.kind) == ex
 	case contracts.KindIntegrationCancel:
 		return in.Status == contracts.IntegrationOpCancelled && t.latestOf(ex.operation, ex.kind) == ex
+	case contracts.KindResolveConflicts:
+		return in.Status == contracts.IntegrationOpResolving && in.Resolution != nil && in.Resolution.Pause == nil &&
+			t.latestOf(ex.operation, ex.kind) == ex
 	}
 	return in.Status == contracts.IntegrationOpPreparing && in.Checkpoint == contracts.CheckpointCandidateCreated && t.latest(ex.stepID) == ex
 }
@@ -323,6 +327,17 @@ func (c *Circuit) integrationResult(ctx context.Context, t *task, ex *execution,
 		}
 		c.integrationDiscarded(ctx, t, out.Cleaned, out.Warnings)
 		return nil
+	case contracts.KindResolveConflicts:
+		var out contracts.ResolveConflictsOutput
+		if err := json.Unmarshal(output, &out); err != nil {
+			return err
+		}
+		ex.outcome = out.Outcome
+		if !t.awaitsIntegration(ex) {
+			ex.message = "the integration no longer awaits this resolution: result ignored"
+			return nil
+		}
+		return c.resolutionResult(ctx, t, ex, out)
 	}
 	step, ok := t.flow.step(ex.stepID)
 	if !ok {
@@ -366,6 +381,7 @@ func (c *Circuit) integrationPrepared(ctx context.Context, t *task, out contract
 	case contracts.OutcomeConflicts:
 		in.Conflicts = slices.Clone(out.Conflicts)
 		c.stopIntegration(ctx, t, contracts.IntegrationOpResolving, out.Reason, out.Diagnostics)
+		c.startResolution(ctx, t)
 	case contracts.OutcomeIdeaMoved:
 		c.stopIntegration(ctx, t, contracts.IntegrationOpStale, out.Reason, "")
 	case contracts.OutcomeOperationalError:
@@ -382,6 +398,10 @@ func (c *Circuit) integrationPrepared(ctx context.Context, t *task, out contract
 // condition is not demanded.
 func (t *task) integrationDemand() workflow.GateDemand {
 	d := workflow.GateRequirements(t.flow.def, workflow.GateIntegration, t.req.Risk, t.unitComplexities(), false)
+	if t.resolvedCandidate() && !t.view.IdeaIntegration.Resolution.ReviewApproved {
+		// An adversary reviews the conflicts an agent resolved.
+		d, _ = workflow.WithReviews(t.flow.def, d)
+	}
 	d.Checks = slices.DeleteFunc(d.Checks, func(r workflow.CheckView) bool {
 		st := t.flowStep(r.StepID)
 		return st != nil && st.Status == string(workflow.StepSkipped)
@@ -423,6 +443,9 @@ func (c *Circuit) checkIntegration(ctx context.Context, t *task) error {
 		spec := &contracts.AgentSpec{AgentType: agentType, Model: t.modelFor(step), Spec: t.req.Spec, SessionID: newUUID(),
 			TestCommand: t.flow.testCommand, Output: step.Output}
 		t.renderPrompt(step, spec, nil)
+		if t.resolvedCandidate() && spec.Prompt != "" {
+			spec.Prompt += resolutionReviewNote(in)
+		}
 		return c.enqueue(ctx, t, step.ID, "agent", in.Candidate, t.view.OwnerRunner, agentSchema, contracts.RunnerAction{Agent: spec},
 			execution{gate: workflow.GateIntegration, operation: in.OperationID, promptRef: spec.PromptRef, promptSha256: spec.PromptSha256})
 	}
@@ -499,6 +522,11 @@ func (c *Circuit) integrationChecked(ctx context.Context, t *task, step workflow
 	case changed != "":
 		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("%s changed the candidate %s of the integration", step.ID, shortSHA(in.Candidate)),
 			fmt.Sprintf("A check of the candidate must not change it: %s committed %s on it.", step.ID, changed))
+		return nil
+	case !passed && t.resolvedCandidate():
+		// The resolution of the conflicts does not hold: the resolver
+		// corrects it while its budget lasts.
+		c.resolutionRejected(ctx, t, fmt.Sprintf("check %s %s on the resolved candidate %s", check.ID, whyNotPassing, shortSHA(in.Candidate)), diag)
 		return nil
 	case !passed:
 		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("check %s %s on the candidate %s (merge of %s into %s at %s)",
@@ -578,6 +606,7 @@ func (c *Circuit) recordIntegration(ctx context.Context, t *task) error {
 // cloneIntegration copies an integration operation with its own slices.
 func cloneIntegration(in contracts.TaskIdeaIntegration) contracts.TaskIdeaIntegration {
 	in.Conflicts, in.Cleaned, in.Warnings = slices.Clone(in.Conflicts), slices.Clone(in.Cleaned), slices.Clone(in.Warnings)
+	in.Resolution = cloneResolution(in.Resolution)
 	return in
 }
 
@@ -626,6 +655,8 @@ func (c *Circuit) integrationItemFailed(ctx context.Context, t *task, ex *execut
 	case contracts.KindIntegrationPublish:
 		c.publishHeld(ctx, t, fmt.Sprintf("%s: nothing says whether %s moved; publishing again finds out, without publishing twice", reason,
 			t.view.IdeaIntegration.Target), message)
+	case contracts.KindResolveConflicts:
+		c.resolutionFailed(ctx, t, ex, reason, message)
 	case contracts.KindIntegrationCancel:
 		c.integrationDiscarded(ctx, t, nil, []string{strings.TrimSpace(fmt.Sprintf("the candidate branch and the worktrees of the operation could not be removed (%s): %s",
 			reason, message))})
@@ -911,6 +942,10 @@ func (t *task) integrationOutcome() (string, bool) {
 	case contracts.IntegrationOpReady:
 		if in.Reason != "" {
 			return contracts.MergeOutcomePaused, false // a publication that did not finish waits for a person
+		}
+	case contracts.IntegrationOpResolving:
+		if in.Resolution != nil && in.Resolution.Pause != nil {
+			return contracts.MergeOutcomePaused, false // the resolution of the conflicts waits for a person
 		}
 	}
 	return contracts.MergeOutcomeInProgress, false

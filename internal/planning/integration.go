@@ -365,6 +365,37 @@ func (s *Service) CancelIntegration(ctx context.Context, ideaID, id string) (con
 	return s.IntegrationOperation(ctx, ideaID, id)
 }
 
+// RespondIntegration applies the decision of a person to the resolution of
+// the conflicts of the integration operation id of an idea, paused for one
+// (see circuit.RespondIntegration): retry runs the conflict resolver again
+// with a new budget and the decision as its guide; approve accepts a
+// resolution the flow cannot review. To give up, the operation is
+// cancelled. An operation that is not resolving, or whose resolution does
+// not wait for a person, is a conflict.
+func (s *Service) RespondIntegration(ctx context.Context, ideaID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error) {
+	if s.tasks == nil {
+		return contracts.IntegrationOperation{}, conflictf("task execution is not enabled")
+	}
+	op, err := s.q().GetIntegrationOperation(ctx, id)
+	if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+		return contracts.IntegrationOperation{}, ErrNotFound
+	}
+	if err != nil {
+		return contracts.IntegrationOperation{}, err
+	}
+	if op.Status != contracts.IntegrationOpResolving {
+		return contracts.IntegrationOperation{}, conflictf("the integration %s is %s: only a resolution of its conflicts waits for a person", op.ID, op.Status)
+	}
+	branch, err := s.q().GetIdeaBranch(ctx, op.IdeaBranchID)
+	if err != nil {
+		return contracts.IntegrationOperation{}, err
+	}
+	if _, err := s.tasks.RespondIntegration(ctx, branch.TaskID, op.ID, resp); err != nil {
+		return contracts.IntegrationOperation{}, integrationTaskError(err, branch.TaskID)
+	}
+	return s.IntegrationOperation(ctx, ideaID, id)
+}
+
 // taskHolds reports whether the task taskID holds the integration operation
 // op (it is its current one).
 func (s *Service) taskHolds(ctx context.Context, taskID, op string) bool {

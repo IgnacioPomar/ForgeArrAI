@@ -120,7 +120,7 @@ func TestPromptsAPI(t *testing.T) {
 	h := flowsHandler(t)
 	rec := do(t, h, http.MethodGet, "/api/v1/prompts", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Len(t, decodeAs[[]contracts.PromptTemplateView](t, rec.Body.Bytes()), 3, "the seeded prompts")
+	assert.Len(t, decodeAs[[]contracts.PromptTemplateView](t, rec.Body.Bytes()), 4, "the seeded prompts, with the one of the conflict resolver")
 
 	body, _ := json.Marshal(contracts.CreatePromptRequest{Key: "style", Name: "Estilo", Role: "style", Content: "Style of {{unit.spec}} {{nope}}"})
 	rec = do(t, h, http.MethodPost, "/api/v1/prompts", string(body), nil)

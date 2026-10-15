@@ -140,10 +140,11 @@ func (t *task) integrationReport(outcome string, final bool) PublicationReport {
 		TargetModified: final && outcome == contracts.MergeOutcomeIntegrated,
 		SHAs: contracts.MergeReportSHAs{IdeaBase: t.view.IdeaBaseSHA, IdeaTipBefore: in.IdeaTip, TargetTipBefore: in.TargetTip, MergeBase: in.MergeBase,
 			Candidate: in.Candidate, CandidateTree: in.CandidateTree},
-		Checks:    t.integrationChecks(),
-		Conflicts: slices.Clone(in.Conflicts),
-		Cleaned:   slices.Clone(in.Cleaned),
-		Warnings:  slices.Clone(in.Warnings),
+		Checks:     t.integrationChecks(),
+		Conflicts:  slices.Clone(in.Conflicts),
+		Resolution: cloneResolution(in.Resolution),
+		Cleaned:    slices.Clone(in.Cleaned),
+		Warnings:   slices.Clone(in.Warnings),
 	}
 	if !final {
 		c.Phase = in.Status

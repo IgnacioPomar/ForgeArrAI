@@ -59,8 +59,11 @@ func newEventSink(api *client.Runner, runnerID string, action *contracts.RunnerA
 }
 
 // Add queues one line of a stream (claude, codex, runner, tool-stdout or
-// tool-stderr).
+// tool-stderr). A nil sink drops it.
 func (s *eventSink) Add(stream, line string) {
+	if s == nil {
+		return
+	}
 	if s.tee != nil {
 		s.tee(stream, line)
 	}

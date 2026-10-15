@@ -11,6 +11,7 @@ import (
 	"dor/internal/circuit"
 	"dor/internal/flows"
 	"dor/internal/gitname"
+	"dor/internal/registry"
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/internal/workflow"
@@ -37,6 +38,9 @@ type Tasks interface {
 	PrepareIntegration(ctx context.Context, id string, req circuit.IntegrationRequest) (contracts.TaskView, error)
 	PublishIntegration(ctx context.Context, id string, req circuit.IntegrationPublishRequest) (contracts.TaskView, error)
 	CancelIntegration(ctx context.Context, id, op string) (contracts.TaskView, error)
+	// RespondIntegration applies the decision of a person to the paused
+	// resolution of the conflicts of an integration operation.
+	RespondIntegration(ctx context.Context, id, op string, resp contracts.IntegrationResponse) (contracts.TaskView, error)
 	// ReconcileIntegrations applies what a restart left pending in the
 	// integration operations of ideas.
 	ReconcileIntegrations(ctx context.Context) error
@@ -48,6 +52,8 @@ func (s *Service) SetTasks(t Tasks) { s.tasks = t }
 // Flows pins the flow an idea runs. The flows service implements it.
 type Flows interface {
 	PinIdeaFlow(ctx context.Context, ideaID string) (contracts.FlowRef, error)
+	// PinPrompt pins a published prompt version (key@version).
+	PinPrompt(ctx context.Context, ref string) (contracts.PinnedPrompt, error)
 }
 
 // SetFlows makes Execute pin the flow of the idea (idea > notebook > global
@@ -175,21 +181,28 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model
 	if urgentSkip && lifecycle != contracts.LifecycleIdeaBranchV1 {
 		return contracts.TaskView{}, invalidf("urgent_skip_publish_checks only applies to an idea with code: units are not published without it")
 	}
+	var resolver *contracts.AgentRole
+	if lifecycle == contracts.LifecycleIdeaBranchV1 {
+		if resolver, err = s.conflictResolver(ctx); err != nil {
+			return contracts.TaskView{}, err
+		}
+	}
 	task, err := s.tasks.Create(ctx, contracts.CreateTaskRequest{
-		RepoPath:     src.RepoPath,
-		RepoURL:      src.RepoURL,
-		ContextRepos: src.Context,
-		BaseRef:      baseRef,
-		Spec:         plan.PlanMd,
-		Model:        model,
-		IdeaID:       ideaID,
-		Integrate:    lifecycle == contracts.LifecycleLegacyIntegrate && src.hasCode(),
-		Branch:       branch,
-		Units:        units,
-		Flow:         flow,
-		Risk:         risk,
-		Lifecycle:    lifecycle,
-		IdeaBranchID: ideaBranchID,
+		RepoPath:         src.RepoPath,
+		RepoURL:          src.RepoURL,
+		ContextRepos:     src.Context,
+		BaseRef:          baseRef,
+		Spec:             plan.PlanMd,
+		Model:            model,
+		IdeaID:           ideaID,
+		Integrate:        lifecycle == contracts.LifecycleLegacyIntegrate && src.hasCode(),
+		Branch:           branch,
+		Units:            units,
+		Flow:             flow,
+		Risk:             risk,
+		Lifecycle:        lifecycle,
+		IdeaBranchID:     ideaBranchID,
+		ConflictResolver: resolver,
 
 		UrgentSkipPublishChecks: urgentSkip,
 		UrgentSkipBy:            urgentSkipActor,
@@ -266,6 +279,22 @@ func unitSpec(u contracts.PlanUnit) string {
 		b.WriteString("\n")
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// conflictResolver fixes the conflict resolver of a task with a branch per
+// idea: its role in the registry, with the model the server sets (or the
+// default of the role) and its versioned prompt, pinned now so that every
+// attempt runs with them. Without flows the runner uses its built-in prompt.
+func (s *Service) conflictResolver(ctx context.Context) (*contracts.AgentRole, error) {
+	role := registry.ConflictResolver
+	if s.flows == nil {
+		return role.Pin(s.cfg.ConflictResolverModel, nil), nil
+	}
+	p, err := s.flows.PinPrompt(ctx, role.Prompt)
+	if err != nil {
+		return nil, conflictf("the prompt %s of the %s cannot be pinned: %v", role.Prompt, role.Name, err)
+	}
+	return role.Pin(s.cfg.ConflictResolverModel, &p), nil
 }
 
 // pinFlow pins the flow of the idea, nil when flows are not enabled.

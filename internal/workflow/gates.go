@@ -147,6 +147,31 @@ func GateRequirements(def Definition, gate, risk string, complexities []string, 
 		UrgentSkip: urgent && g.AllowUrgentSkip && gate == GatePublishUnit}
 }
 
+// WithReviews adds to d every review check of def that a step produces,
+// required or not, in the scope of the gate and in the order of the steps:
+// a candidate whose conflicts an agent resolved is always reviewed by an
+// adversary, whatever types the gate declares. ok is false when def has no
+// review to run.
+func WithReviews(def Definition, d GateDemand) (GateDemand, bool) {
+	set := map[string]CheckView{}
+	for _, c := range d.Checks {
+		set[c.ID] = c
+	}
+	ok := false
+	for _, c := range def.CheckViews() {
+		if c.Type != CheckReview || c.StepID == "" {
+			continue
+		}
+		ok = true
+		if _, in := set[c.ID]; !in {
+			c.Scope, c.Required = GateScope(d.Gate), true
+			set[c.ID] = c
+		}
+	}
+	d.Checks = inStepOrder(def, set)
+	return d, ok
+}
+
 // inStepOrder returns the checks of set in the order of the steps that
 // produce them.
 func inStepOrder(def Definition, set map[string]CheckView) []CheckView {

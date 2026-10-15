@@ -47,6 +47,8 @@ type RunnerAction struct {
 	IntegrationCancel *IntegrationCancelSpec `json:"integration_cancel,omitempty"`
 	// CleanupIdea is set on KindCleanupIdea actions.
 	CleanupIdea *CleanupIdeaSpec `json:"cleanup_idea,omitempty"`
+	// ResolveConflicts is set on KindResolveConflicts actions.
+	ResolveConflicts *ResolveConflictsSpec `json:"resolve_conflicts,omitempty"`
 
 	// IdeaID is set by the planning phase; its actions carry Plan or Review.
 	IdeaID string      `json:"idea_id,omitempty"`
@@ -405,6 +407,127 @@ type IntegrationCancelOutput struct {
 	Outcome  string   `json:"outcome"`
 	Cleaned  []string `json:"cleaned,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
+}
+
+// RoleConflictResolver is the agent role that resolves the conflicts of the
+// merge of an idea into its target (KindResolveConflicts). Its model and its
+// versioned prompt come from the registry of roles (internal/registry) and
+// are fixed in the task when it is created (CreateTaskRequest.ConflictResolver).
+const RoleConflictResolver = "conflict-resolver"
+
+// AgentRole is an agent of the platform that no step of the flow declares,
+// fixed in a task when it is created: Role, the Model it runs with ("" is the
+// default of the CLI) and its pinned Prompt (nil: the built-in prompt of the
+// runner).
+type AgentRole struct {
+	Role   string        `json:"role"`
+	Model  string        `json:"model,omitempty"`
+	Prompt *PinnedPrompt `json:"prompt,omitempty"`
+}
+
+// ResolveConflictsSpec asks the runner holding the branch of an idea to
+// resolve the conflicts the merge --no-ff (Strategy) of IdeaBranch at IdeaTip
+// into Target at TargetTip stopped on, in the worktree of the candidate
+// (<workdir>/tasks/<task>/integrations/<op>/candidate, on CandidateRef). An
+// agent with Role runs there with Model, its prompt rendered by the server
+// (Prompt, from PromptRef; empty: the built-in one), for at most
+// TimeoutSeconds: it edits the files and the index, and never commits nor
+// moves a ref. The runner then verifies its resolution (no unmerged path
+// left, nothing unstaged, no conflict marker, every conflicted path explained
+// and every other path it changed justified) and makes the merge commit
+// itself, titled Title, first parent TargetTip and second IdeaTip, on
+// CandidateRef. Attempt numbers the attempt among MaxAttempts.
+// PreviousCandidate is a resolution an earlier attempt committed that its
+// gate rejected: the merge starts again from its tree, so that the agent
+// corrects it (Diagnostics says why it was rejected, or why the previous
+// attempt was). HumanDecisions are what people decided about these
+// conflicts, in order.
+type ResolveConflictsSpec struct {
+	OperationID       string                `json:"operation_id"`
+	IdeaID            string                `json:"idea_id,omitempty"`
+	Strategy          string                `json:"strategy"`
+	IdeaBranch        string                `json:"idea_branch"`
+	IdeaTip           string                `json:"idea_tip"`
+	Target            string                `json:"target"`
+	TargetTip         string                `json:"target_tip"`
+	MergeBase         string                `json:"merge_base,omitempty"`
+	CandidateRef      string                `json:"candidate_ref"`
+	Title             string                `json:"title"`
+	Conflicts         []IntegrationConflict `json:"conflicts"`
+	PreviousCandidate string                `json:"previous_candidate,omitempty"`
+	Attempt           int                   `json:"attempt"`
+	MaxAttempts       int                   `json:"max_attempts"`
+	TimeoutSeconds    int                   `json:"timeout_seconds,omitempty"`
+	Role              string                `json:"role"`
+	Model             string                `json:"model,omitempty"`
+	SessionID         string                `json:"session_id"`
+	Prompt            string                `json:"prompt,omitempty"`
+	PromptRef         string                `json:"prompt_ref,omitempty"`
+	PromptSha256      string                `json:"prompt_sha256,omitempty"`
+	Spec              string                `json:"spec,omitempty"`
+	HumanDecisions    []string              `json:"human_decisions,omitempty"`
+	Diagnostics       string                `json:"diagnostics,omitempty"`
+}
+
+// Outcomes of a resolve_conflicts action besides OutcomeNeedsHuman (the
+// agent found the resolution ambiguous and asks a person: NeedsHuman; the
+// worktree is left as it is).
+const (
+	// OutcomeResolved: the resolution passed the verification of the
+	// runner and the merge commit (Candidate) is on the candidate branch.
+	OutcomeResolved = "resolved"
+	// OutcomeResolutionRejected: the attempt did not leave a resolution
+	// the runner can commit (Reason says why: conflicts left, unstaged
+	// changes, markers, unexplained changes, a ref it moved, the time
+	// limit, an agent that failed); the merge is left in the worktree for
+	// the next attempt.
+	OutcomeResolutionRejected = "rejected"
+)
+
+// ConflictResolution is how the agent resolved one path, in its words:
+// Decision (ours, theirs, both, rewrite, delete) and Justification. It also
+// justifies a change outside the conflicted paths.
+type ConflictResolution struct {
+	Path          string `json:"path"`
+	Decision      string `json:"decision,omitempty"`
+	Justification string `json:"justification"`
+}
+
+// ResolveConflictsOutput is the result of a resolve_conflicts action.
+// Candidate is the merge commit made on the resolution (resolved), of tree
+// CandidateTree, on TargetTip and IdeaTip. AutoMergeTree is the tree git
+// merged on its own (with the conflicts in it); ChangedPaths are the paths
+// the resolution changed from it, Conflicted the paths that were in conflict
+// and OutsidePaths those of ChangedPaths that were not. Resolutions and
+// OutsideChanges are what the agent said of them and Summary its account
+// (not verified). Model, PromptRef and SessionID are those the attempt ran
+// with. Reason explains every outcome but resolved, and Diagnostics carries
+// what was found.
+type ResolveConflictsOutput struct {
+	Outcome        string               `json:"outcome"`
+	Candidate      string               `json:"candidate,omitempty"`
+	CandidateTree  string               `json:"candidate_tree,omitempty"`
+	TargetTip      string               `json:"target_tip,omitempty"`
+	IdeaTip        string               `json:"idea_tip,omitempty"`
+	AutoMergeTree  string               `json:"auto_merge_tree,omitempty"`
+	Conflicted     []string             `json:"conflicted,omitempty"`
+	ChangedPaths   []string             `json:"changed_paths,omitempty"`
+	OutsidePaths   []string             `json:"outside_paths,omitempty"`
+	Resolutions    []ConflictResolution `json:"resolutions,omitempty"`
+	OutsideChanges []ConflictResolution `json:"outside_changes,omitempty"`
+	Summary        string               `json:"summary,omitempty"`
+	NeedsHuman     *NeedsHuman          `json:"needs_human,omitempty"`
+	Model          string               `json:"model,omitempty"`
+	PromptRef      string               `json:"prompt_ref,omitempty"`
+	SessionID      string               `json:"session_id,omitempty"`
+	Reason         string               `json:"reason,omitempty"`
+	Diagnostics    string               `json:"diagnostics,omitempty"`
+	Cleaned        []string             `json:"cleaned,omitempty"`
+	Warnings       []string             `json:"warnings,omitempty"`
+	LogsRef        string               `json:"logs_ref,omitempty"`
+	CostUSD        *float64             `json:"cost_usd,omitempty"`
+	DurationMS     *int64               `json:"duration_ms,omitempty"`
+	NumTurns       *int                 `json:"num_turns,omitempty"`
 }
 
 // CleanupIdeaSpec asks the runner that holds the repository of an archived
