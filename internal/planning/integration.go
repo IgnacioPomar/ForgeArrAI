@@ -548,3 +548,35 @@ func integrationOperationView(op db.IntegrationOperation) contracts.IntegrationO
 		PublishKey: op.PublishKey, MergeReportID: op.MergeReportID, CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt, CompletedAt: op.CompletedAt,
 	}
 }
+
+// UpdateTask switches the urgent skip of the publish_unit checks of a task
+// on or off for the units it publishes from then on. The switch is recorded
+// with who and why; it never affects the checks of the unit cycle,
+// finalize_idea or the integration.
+func (s *Service) UpdateTask(ctx context.Context, taskID string, req contracts.UpdateTaskRequest) (contracts.TaskView, error) {
+	if s.tasks == nil {
+		return contracts.TaskView{}, conflictf("task execution is not enabled")
+	}
+	if req.UrgentSkipPublishChecks == nil {
+		return contracts.TaskView{}, invalidf("urgent_skip_publish_checks is required")
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		reason = "by request"
+	}
+	view, err := s.tasks.SetUrgentSkip(ctx, taskID, *req.UrgentSkipPublishChecks, urgentSkipActor)
+	if err != nil {
+		switch {
+		case errors.Is(err, circuit.ErrNotFound):
+			return contracts.TaskView{}, ErrNotFound
+		case errors.Is(err, circuit.ErrInvalid):
+			return contracts.TaskView{}, invalidf("%v", err)
+		}
+		return contracts.TaskView{}, err
+	}
+	if err := s.q().InsertTaskUrgentSkip(ctx, db.InsertTaskUrgentSkipParams{TaskID: taskID, Enabled: *req.UrgentSkipPublishChecks,
+		Actor: urgentSkipActor, Reason: reason, CreatedAt: s.now()}); err != nil {
+		return contracts.TaskView{}, err
+	}
+	return view, nil
+}

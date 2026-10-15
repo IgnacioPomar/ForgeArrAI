@@ -331,3 +331,33 @@ func (c *Circuit) RespondIntegration(ctx context.Context, id, op string, resp co
 	}
 	return c.viewLocked(ctx, t), nil
 }
+
+// SetUrgentSkip switches the checks of the publish_unit gate off (or on
+// again) for the units the task publishes from now on; who and when are
+// recorded on the task. Units already published keep the evidence they have.
+// Only a task with a branch per idea has such a gate.
+func (c *Circuit) SetUrgentSkip(ctx context.Context, id string, enabled bool, by string) (contracts.TaskView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[id]
+	if !ok {
+		return contracts.TaskView{}, ErrNotFound
+	}
+	if contracts.EffectiveLifecycle(t.view.Lifecycle) != contracts.LifecycleIdeaBranchV1 {
+		return contracts.TaskView{}, fmt.Errorf("%w: urgent_skip_publish_checks requires the %s lifecycle", ErrInvalid, contracts.LifecycleIdeaBranchV1)
+	}
+	if t.view.UrgentSkipPublishChecks == enabled {
+		return c.viewLocked(ctx, t), nil
+	}
+	now := c.clock()
+	t.view.UrgentSkipPublishChecks, t.view.UpdatedAt = enabled, now
+	if enabled {
+		t.view.UrgentSkipBy, t.view.UrgentSkipAt = by, &now
+	} else {
+		t.view.UrgentSkipBy, t.view.UrgentSkipAt = "", nil
+	}
+	if err := c.save(ctx, t); err != nil {
+		return contracts.TaskView{}, err
+	}
+	return c.viewLocked(ctx, t), nil
+}

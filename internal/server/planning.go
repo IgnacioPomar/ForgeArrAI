@@ -53,6 +53,17 @@ type PlanningService interface {
 	// AcceptRedesign applies continue or restart to the redesign requested
 	// by a task: a new planner round, and the task waits for its plan.
 	AcceptRedesign(ctx context.Context, taskID string, resp contracts.TaskHumanResponse) (contracts.TaskView, error)
+	// UpdateTask switches the urgent skip of the publish_unit checks of a
+	// task on or off, recording who did it.
+	UpdateTask(ctx context.Context, taskID string, req contracts.UpdateTaskRequest) (contracts.TaskView, error)
+
+	PrepareIntegration(ctx context.Context, ideaID, idempotencyKey string) (contracts.IntegrationOperation, error)
+	IntegrationOperation(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error)
+	PublishIntegration(ctx context.Context, ideaID, id string, req contracts.PublishIntegrationRequest, idempotencyKey string) (contracts.IntegrationOperation, error)
+	CancelIntegration(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error)
+	RespondIntegration(ctx context.Context, ideaID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error)
+	MergeReports(ctx context.Context, ideaID string) ([]contracts.MergeReport, error)
+	MergeReport(ctx context.Context, id string) (contracts.MergeReport, error)
 }
 
 const CodeConflict = "conflict"
@@ -344,6 +355,83 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		reports, err := a.deps.Planning.ListReports(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, reports)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/integration/prepare", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		op, err := a.deps.Planning.PrepareIntegration(r.Context(), r.PathValue("id"), r.Header.Get("Idempotency-Key"))
+		if err == nil {
+			writeJSON(w, http.StatusAccepted, op)
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /api/v1/ideas/{id}/integrations/{integration_id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		op, err := a.deps.Planning.IntegrationOperation(r.Context(), r.PathValue("id"), r.PathValue("integration_id"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, op)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/publish", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.PublishIntegrationRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		op, err := a.deps.Planning.PublishIntegration(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), req, r.Header.Get("Idempotency-Key"))
+		if err == nil {
+			writeJSON(w, http.StatusAccepted, op)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		op, err := a.deps.Planning.CancelIntegration(r.Context(), r.PathValue("id"), r.PathValue("integration_id"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, op)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/respond", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var resp contracts.IntegrationResponse
+		if err := decode(r, &resp); err != nil {
+			return badRequest(err)
+		}
+		op, err := a.deps.Planning.RespondIntegration(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), resp)
+		if err == nil {
+			writeJSON(w, http.StatusOK, op)
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /api/v1/ideas/{id}/merge-reports", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		reports, err := a.deps.Planning.MergeReports(r.Context(), r.PathValue("id"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, reports)
+		}
+		return err
+	}))
+	// ?format=md downloads the deterministic Markdown of the report.
+	mux.HandleFunc("GET /api/v1/merge-reports/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		report, err := a.deps.Planning.MergeReport(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if r.URL.Query().Get("format") == "md" {
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			w.Header().Set("Content-Disposition", `attachment; filename="merge-report-`+report.ID+`.md"`)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(report.ContentMD))
+			return nil
+		}
+		writeJSON(w, http.StatusOK, report)
+		return nil
+	}))
+	mux.HandleFunc("PATCH /api/v1/tasks/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.UpdateTaskRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		view, err := a.deps.Planning.UpdateTask(r.Context(), r.PathValue("id"), req)
+		if err == nil {
+			writeJSON(w, http.StatusOK, view)
 		}
 		return err
 	}))

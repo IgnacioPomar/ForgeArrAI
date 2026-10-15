@@ -170,3 +170,31 @@ func TestAnswersWithNotesStartRound(t *testing.T) {
 	require.NotEmpty(t, view.Runs)
 	assert.Equal(t, contracts.RunQueued, view.Runs[len(view.Runs)-1].Status)
 }
+
+func TestIntegrationAndMergeReportAPI(t *testing.T) {
+	pool := storetest.New(t)
+	queue := work.New(store.NewWorkStore(pool), time.Now, time.Minute)
+	svc := planning.New(pool, queue, planning.Config{}, time.Now, nil)
+	h := server.NewHandler(server.Deps{Planning: svc, NewRequestID: func() string { return "req-1" }})
+
+	rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	idea := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+
+	rec = do(t, h, http.MethodGet, "/api/v1/ideas/"+idea.ID+"/merge-reports", "", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `[]`, rec.Body.String())
+
+	for _, path := range []string{"/api/v1/merge-reports/nope", "/api/v1/merge-reports/nope?format=md",
+		"/api/v1/ideas/" + idea.ID + "/integrations/nope"} {
+		rec = do(t, h, http.MethodGet, path, "", nil)
+		assert.Equal(t, http.StatusNotFound, rec.Code, path)
+	}
+
+	// Without task execution or a finished idea nothing is prepared.
+	rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+idea.ID+"/integration/prepare", "", nil)
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+
+	rec = do(t, h, http.MethodPatch, "/api/v1/tasks/T-1", `{"reason":"x"}`, nil)
+	assert.Equal(t, http.StatusConflict, rec.Code, "task execution is not enabled: "+rec.Body.String())
+}

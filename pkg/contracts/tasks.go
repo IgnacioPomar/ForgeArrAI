@@ -820,3 +820,11 @@ type TaskEvent struct {
 	OldCommit string    `json:"old_commit,omitempty"`
 	NewCommit string    `json:"new_commit,omitempty"`
 }
+
+// UpdateTaskRequest changes a running task: UrgentSkipPublishChecks switches
+// the checks of the publish_unit gate off or on again for the units it
+// publishes from then on (Reason is kept in the history of the switch).
+type UpdateTaskRequest struct {
+	UrgentSkipPublishChecks *bool  `json:"urgent_skip_publish_checks,omitempty"`
+	Reason                  string `json:"reason,omitempty"`
+}

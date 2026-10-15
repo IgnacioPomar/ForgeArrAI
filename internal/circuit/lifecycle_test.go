@@ -277,3 +277,30 @@ func TestLegacyUnitsHaveNoBranchOfTheirOwn(t *testing.T) {
 	_, action := claimFor(t, q, "r1", caps("haiku", "opus", "sonnet"))
 	assert.Nil(t, action.Workspace.Unit)
 }
+
+func TestSetUrgentSkipSwitchesThePublishChecks(t *testing.T) {
+	c, _ := setup(t)
+	ctx := context.Background()
+	task, err := c.Create(ctx, ideaTask())
+	require.NoError(t, err)
+
+	view, err := c.SetUrgentSkip(ctx, task.ID, true, "ana")
+	require.NoError(t, err)
+	assert.True(t, view.UrgentSkipPublishChecks)
+	assert.Equal(t, "ana", view.UrgentSkipBy)
+	require.NotNil(t, view.UrgentSkipAt)
+
+	view, err = c.SetUrgentSkip(ctx, task.ID, false, "ana")
+	require.NoError(t, err)
+	assert.False(t, view.UrgentSkipPublishChecks)
+	assert.Empty(t, view.UrgentSkipBy)
+	assert.Nil(t, view.UrgentSkipAt)
+
+	_, err = c.SetUrgentSkip(ctx, "T-nope", true, "ana")
+	assert.ErrorIs(t, err, circuit.ErrNotFound)
+
+	legacy, err := c.Create(ctx, devTask(3))
+	require.NoError(t, err)
+	_, err = c.SetUrgentSkip(ctx, legacy.ID, true, "ana")
+	assert.ErrorIs(t, err, circuit.ErrInvalid)
+}

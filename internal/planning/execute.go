@@ -41,6 +41,9 @@ type Tasks interface {
 	// RespondIntegration applies the decision of a person to the paused
 	// resolution of the conflicts of an integration operation.
 	RespondIntegration(ctx context.Context, id, op string, resp contracts.IntegrationResponse) (contracts.TaskView, error)
+	// SetUrgentSkip switches the checks of the publish_unit gate off or on
+	// for the units the task publishes from then on.
+	SetUrgentSkip(ctx context.Context, id string, enabled bool, by string) (contracts.TaskView, error)
 	// ReconcileIntegrations applies what a restart left pending in the
 	// integration operations of ideas.
 	ReconcileIntegrations(ctx context.Context) error
