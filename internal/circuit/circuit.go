@@ -97,6 +97,9 @@ type Circuit struct {
 	order  []string
 	byItem map[string]string // work item id -> task id
 	store  Store             // nil: tasks are kept in memory only
+	// branchTaken reports branch names held outside the tasks (the branches
+	// of the ideas). It is called under mu, so it must not block.
+	branchTaken func(name string) bool
 }
 
 func New(queue *work.Queue, clock func() time.Time) *Circuit {
@@ -612,16 +615,28 @@ func (c *Circuit) TaskOfItem(workItemID string) string {
 	return c.byItem[workItemID]
 }
 
+// SetBranchTaken sets the reporter of the branch names held outside the
+// tasks, consulted when a task asks for a name. fn must not block.
+func (c *Circuit) SetBranchTaken(fn func(name string) bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.branchTaken = fn
+}
+
 // uniqueBranchLocked returns name, or name_2, name_3… when another task
-// already works on it: a task executed again after a failure must not reuse
-// the branch of the previous one, which the runner would take as it is.
+// already works on it or the branch is held outside the tasks: a task
+// executed again after a failure must not reuse the branch of the previous
+// one, which the runner would take as it is.
 func (c *Circuit) uniqueBranchLocked(name string) string {
 	used := map[string]bool{}
 	for _, t := range c.tasks {
 		used[t.view.Branch] = true
 	}
+	taken := func(candidate string) bool {
+		return used[candidate] || (c.branchTaken != nil && c.branchTaken(candidate))
+	}
 	candidate := name
-	for n := 2; used[candidate]; n++ {
+	for n := 2; taken(candidate); n++ {
 		candidate = fmt.Sprintf("%s_%d", name, n)
 	}
 	return candidate

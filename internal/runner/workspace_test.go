@@ -230,3 +230,41 @@ func TestResetWorktreeKeepsTheAbandonedCommits(t *testing.T) {
 	require.NoError(t, resetWorktree(context.Background(), dir, "T-1", green))
 	assert.Equal(t, green, mustGit(t, dir, "rev-parse", "HEAD"))
 }
+
+// Two tasks asking for the same branch get distinct ones, and the branch
+// already there is never moved.
+func TestCreateRefAtomicTakesTheNextFreeName(t *testing.T) {
+	r := newRunnerRepo(t)
+	ctx := context.Background()
+	first := mustGit(t, r.clone, "rev-parse", "HEAD")
+	second := commitFile(t, r.clone, "b.txt", "two\n")
+
+	name, err := createRefAtomic(ctx, r.clone, "forge/idea", first)
+	require.NoError(t, err)
+	assert.Equal(t, "forge/idea", name)
+
+	name, err = createRefAtomic(ctx, r.clone, "forge/idea", second)
+	require.NoError(t, err)
+	assert.Equal(t, "forge/idea_2", name)
+
+	name, err = createRefAtomic(ctx, r.clone, "forge/idea", second)
+	require.NoError(t, err)
+	assert.Equal(t, "forge/idea_3", name)
+
+	assert.Equal(t, first, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea"))
+	assert.Equal(t, second, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea_2"))
+	assert.Equal(t, second, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea_3"))
+}
+
+// A failure that is not a name collision is returned and creates nothing.
+func TestCreateRefAtomicReturnsOtherFailures(t *testing.T) {
+	r := newRunnerRepo(t)
+	ctx := context.Background()
+	_, err := createRefAtomic(ctx, r.clone, "forge/idea", "0000000000000000000000000000000000000001")
+	require.Error(t, err)
+	_, err = git(ctx, r.clone, "rev-parse", "--verify", "--quiet", "refs/heads/forge/idea")
+	assert.Error(t, err)
+
+	_, err = createRefAtomic(ctx, r.clone, "forge/bad name", mustGit(t, r.clone, "rev-parse", "HEAD"))
+	assert.Error(t, err)
+}

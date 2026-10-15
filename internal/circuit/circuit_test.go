@@ -228,6 +228,23 @@ func TestCreateUsesTheRequestedBranch(t *testing.T) {
 	assert.ErrorIs(t, err, circuit.ErrInvalid)
 }
 
+func TestCreateAvoidsBranchesHeldOutsideTheTasks(t *testing.T) {
+	c, _ := setup(t)
+	ctx := context.Background()
+	held := map[string]bool{"forge/mejora_de_nombres_de_rama": true, "forge/mejora_de_nombres_de_rama_2": true}
+	c.SetBranchTaken(func(name string) bool { return held[name] })
+	req := devTask(3)
+	req.Branch = "forge/mejora_de_nombres_de_rama"
+	view, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "forge/mejora_de_nombres_de_rama_3", view.Branch)
+
+	c.SetBranchTaken(nil)
+	again, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "forge/mejora_de_nombres_de_rama", again.Branch)
+}
+
 func TestWithoutTestsDeliveryIsFinalAndSurvivesRestart(t *testing.T) {
 	ctx := context.Background()
 	c, q := setup(t)

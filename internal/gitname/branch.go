@@ -66,3 +66,59 @@ func Valid(name string) bool {
 	}
 	return true
 }
+
+// IdeaBranchName is the branch of an idea: "forge/" + the slug of its title
+// (or of the proposed branch), cut and dated like BranchName.
+func IdeaBranchName(title string, date time.Time) string {
+	return BranchName(title, date)
+}
+
+// AgentBranchName is the branch of a unit: "agent_" + the UTC instant it was
+// created at, as yyyymmddThhmmss. Two units created in the same second get
+// a numeric suffix from the caller.
+func AgentBranchName(at time.Time) string {
+	return "agent_" + at.UTC().Format("20060102T150405")
+}
+
+// IntegrationRef is the full ref of the candidate branch of an integration
+// operation: refs/heads/forge/integrations/<op>. It returns "" when op cannot
+// be a single component of a branch name.
+func IntegrationRef(op string) string {
+	if !component(op) || !Valid(IntegrationPrefix+op) {
+		return ""
+	}
+	return "refs/heads/" + IntegrationPrefix + op
+}
+
+// IntegrationPrefix is the prefix of the candidate branches of integrations.
+const IntegrationPrefix = Prefix + "integrations/"
+
+// HiddenPrefix is the namespace of the references the platform keeps out of
+// the branches, so that git gc and the branch lists do not show them.
+const HiddenPrefix = "refs/forge/"
+
+// IdeaUnitRef keeps the tip of a unit after its branch is removed:
+// refs/forge/ideas/<idea>/units/<op>. It returns "" when an id is not a
+// single component of a ref name.
+func IdeaUnitRef(idea, op string) string {
+	if !component(idea) || !component(op) {
+		return ""
+	}
+	return HiddenPrefix + "ideas/" + idea + "/units/" + op
+}
+
+// AbandonedRef keeps a head discarded from a task:
+// refs/forge/abandoned/<task>/<sha>. It returns "" when an id is not a
+// single component of a ref name.
+func AbandonedRef(task, sha string) string {
+	if !component(task) || !component(sha) {
+		return ""
+	}
+	return HiddenPrefix + "abandoned/" + task + "/" + sha
+}
+
+// component reports whether s can be one component of a ref name: non-empty,
+// without "/" and accepted by Valid.
+func component(s string) bool {
+	return s != "" && !strings.Contains(s, "/") && Valid(s)
+}

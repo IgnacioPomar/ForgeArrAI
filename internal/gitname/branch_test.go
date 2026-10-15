@@ -57,3 +57,38 @@ func TestValid(t *testing.T) {
 		assert.True(t, Valid(name), name)
 	}
 }
+
+func TestIdeaBranchNameIsTheBranchNameOfTheTitle(t *testing.T) {
+	assert.Equal(t, BranchName("Mejora de nombres de rama", day), IdeaBranchName("Mejora de nombres de rama", day))
+	assert.Equal(t, "forge/mejora_de_nombres_de_rama", IdeaBranchName("Mejora de nombres de rama", day))
+	assert.Equal(t, "", IdeaBranchName("¿¡!?", day))
+}
+
+func TestAgentBranchNameIsTheUTCInstant(t *testing.T) {
+	madrid := time.FixedZone("CEST", 2*60*60)
+	at := time.Date(2026, 10, 15, 9, 18, 30, 0, madrid)
+	assert.Equal(t, "agent_20261015T071830", AgentBranchName(at))
+	assert.Equal(t, "agent_20261015T071830", AgentBranchName(at.UTC()))
+	assert.True(t, Valid(AgentBranchName(at)))
+}
+
+func TestIntegrationRef(t *testing.T) {
+	assert.Equal(t, "refs/heads/forge/integrations/op_01", IntegrationRef("op_01"))
+	for _, bad := range []string{"", "a/b", "..", "x.lock", "a b", "-x"} {
+		assert.Empty(t, IntegrationRef(bad), bad)
+	}
+}
+
+func TestHiddenRefs(t *testing.T) {
+	assert.Equal(t, "refs/forge/ideas/I-1/units/U-2", IdeaUnitRef("I-1", "U-2"))
+	assert.Equal(t, "refs/forge/abandoned/T-1/0123abcd", AbandonedRef("T-1", "0123abcd"))
+	for _, bad := range []string{"", "a/b", ".x", "x.lock", "a b"} {
+		assert.Empty(t, IdeaUnitRef(bad, "U-2"), bad)
+		assert.Empty(t, IdeaUnitRef("I-1", bad), bad)
+		assert.Empty(t, AbandonedRef(bad, "0123abcd"), bad)
+		assert.Empty(t, AbandonedRef("T-1", bad), bad)
+	}
+	for _, ref := range []string{IdeaUnitRef("I-1", "U-2"), AbandonedRef("T-1", "0123abcd")} {
+		assert.True(t, strings.HasPrefix(ref, HiddenPrefix), ref)
+	}
+}

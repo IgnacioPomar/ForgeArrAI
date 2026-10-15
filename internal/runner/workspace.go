@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"dor/internal/gitname"
 	"dor/pkg/contracts"
 	"dor/pkg/gitremote"
 )
@@ -350,4 +351,34 @@ func resetWorktree(ctx context.Context, dir, taskID, commit string) error {
 	}
 	_, err = git(ctx, dir, "clean", "-fdq")
 	return err
+}
+
+// maxBranchAttempts bounds the suffixes createRefAtomic tries.
+const maxBranchAttempts = 100
+
+// createRefAtomic creates the branch name in repo at sha, or name_2,
+// name_3… when a branch of that name already exists, and returns the name
+// created. The creation is one update-ref whose old value is empty, which
+// git only accepts when the ref does not exist yet, so a branch is never
+// moved by accident. A failure that is not a name collision is returned.
+func createRefAtomic(ctx context.Context, repo, name, sha string) (string, error) {
+	if !gitname.Valid(name) {
+		return "", fmt.Errorf("invalid branch name %q", name)
+	}
+	for n := 1; n <= maxBranchAttempts; n++ {
+		candidate := name
+		if n > 1 {
+			candidate = fmt.Sprintf("%s_%d", name, n)
+		}
+		_, err := git(ctx, repo, "update-ref", "refs/heads/"+candidate, sha, "")
+		if err == nil {
+			return candidate, nil
+		}
+		// The name is free when it does not resolve: the failure is then
+		// something else (a bad sha, a locked repository) and not a collision.
+		if _, lookup := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+candidate); lookup != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("no free branch name for %s in %d attempts", name, maxBranchAttempts)
 }
