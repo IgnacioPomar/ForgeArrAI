@@ -334,79 +334,12 @@ func (in integration) baseRefs(ctx context.Context) (local, remote string, ok bo
 	return local, remote, true, nil
 }
 
-// blocked says why the base cannot move: it is checked out in a tree with
-// uncommitted changes. Untracked files do not block a fast-forward unless
-// it would overwrite them, and then merge refuses.
+// blocked says why the base cannot move: see branchBlocked.
 func (in integration) blocked(ctx context.Context) (string, error) {
-	tree, err := in.checkedOut(ctx, "refs/heads/"+in.base)
-	if err != nil || tree == "" {
-		return "", err
-	}
-	dirty, err := git(ctx, tree, "status", "--porcelain", "--untracked-files=no")
-	if err != nil {
-		return "", err
-	}
-	if dirty != "" {
-		return fmt.Sprintf("%s está desprotegida en %s con cambios sin confirmar", in.base, tree), nil
-	}
-	return "", nil
+	return branchBlocked(ctx, in.repo, in.base)
 }
 
-// advance moves the base from old to next by fast-forward: with merge
-// --ff-only in the worktree that has it checked out (only if that tree is
-// clean and its HEAD is old), or atomically with update-ref otherwise. why
-// says why it did not move; moved reports that the base was no longer old.
+// advance moves the base from old to next: see advanceBranch.
 func (in integration) advance(ctx context.Context, old, next string) (moved bool, why string, err error) {
-	local := "refs/heads/" + in.base
-	tree, err := in.checkedOut(ctx, local)
-	if err != nil {
-		return false, "", err
-	}
-	if tree != "" {
-		if why, err := in.blocked(ctx); err != nil || why != "" {
-			return false, why, err
-		}
-		if cur, err := headCommit(ctx, tree); err != nil {
-			return false, "", err
-		} else if cur != old {
-			return true, fmt.Sprintf("%s se movió durante la integración", in.base), nil
-		}
-		if _, err := git(ctx, tree, "merge", "--quiet", "--ff-only", next); err != nil {
-			return in.movedSince(ctx, local, old, fmt.Sprintf("no se pudo avanzar %s en %s: %v", in.base, tree, err))
-		}
-		return false, "", nil
-	}
-	if _, err := git(ctx, in.repo, "update-ref", local, next, old); err != nil {
-		return in.movedSince(ctx, local, old, fmt.Sprintf("no se pudo avanzar %s: %v", in.base, err))
-	}
-	return false, "", nil
-}
-
-func (in integration) movedSince(ctx context.Context, ref, old, why string) (bool, string, error) {
-	cur, err := git(ctx, in.repo, "rev-parse", "--verify", "--quiet", ref)
-	if err != nil {
-		return false, "", err
-	}
-	if cur != old {
-		return true, fmt.Sprintf("%s se movió durante la integración", in.base), nil
-	}
-	return false, why, nil
-}
-
-// checkedOut returns the worktree that has ref checked out, or "".
-func (in integration) checkedOut(ctx context.Context, ref string) (string, error) {
-	list, err := git(ctx, in.repo, "worktree", "list", "--porcelain")
-	if err != nil {
-		return "", err
-	}
-	var tree string
-	for _, line := range strings.Split(list, "\n") {
-		switch {
-		case strings.HasPrefix(line, "worktree "):
-			tree = strings.TrimPrefix(line, "worktree ")
-		case line == "branch "+ref:
-			return tree, nil
-		}
-	}
-	return "", nil
+	return advanceBranch(ctx, in.repo, in.base, old, next)
 }

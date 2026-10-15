@@ -37,6 +37,8 @@ type RunnerAction struct {
 	Agent          *AgentSpec `json:"agent,omitempty"`
 	// Integrate is set on KindIntegrate actions.
 	Integrate *IntegrateSpec `json:"integrate,omitempty"`
+	// PublishUnit is set on KindPublishUnit actions.
+	PublishUnit *PublishUnitSpec `json:"publish_unit,omitempty"`
 
 	// IdeaID is set by the planning phase; its actions carry Plan or Review.
 	IdeaID string      `json:"idea_id,omitempty"`
@@ -84,6 +86,11 @@ type WorkspaceUnit struct {
 	ID     string `json:"id"`
 	Base   string `json:"base,omitempty"`
 	Branch string `json:"branch,omitempty"`
+	// Candidate is set on the checks of the publish_unit gate: the squashed
+	// candidate of the unit (PublishUnitOutput.Candidate). The action runs
+	// in a detached worktree of it, <workdir>/tasks/<task>/units/<n>/publish,
+	// not on the branch of the unit.
+	Candidate string `json:"candidate,omitempty"`
 }
 
 // ContextRepo is a repository passed to the agent as additional context.
@@ -129,6 +136,74 @@ const (
 // CapabilityIdeaBranches is announced by runners that run the kinds above,
 // so an older runner never receives them.
 const CapabilityIdeaBranches = "idea-branches"
+
+// Phases of the publication of a unit (PublishUnitSpec.Phase). Prepare
+// creates the squashed candidate without moving the branch of the idea;
+// advance moves it from the expected tip to the candidate with
+// compare-and-swap and removes the branch and worktrees of the unit.
+const (
+	PublishPrepare = "prepare"
+	PublishAdvance = "advance"
+)
+
+// PublishUnitSpec asks the runner holding the branches of a task to publish
+// the approved branch of a unit, UnitBranch at SourceTip, into the branch of
+// the idea as one commit (a squash) whose only parent is ExpectedTip, the
+// published tip of the idea. The commit is titled Title, with the trailers
+// Forge-Idea, Forge-Unit, Forge-Operation, Forge-Source-Branch and
+// Forge-Source-Tip, and it is the same commit every time the same tip is
+// published. OperationID identifies the publication: it is derived from the
+// branch of the idea, the unit and SourceTip. PrivateRef keeps SourceTip
+// once the branch of the unit is removed.
+type PublishUnitSpec struct {
+	Phase       string `json:"phase"`
+	OperationID string `json:"operation_id"`
+	IdeaID      string `json:"idea_id,omitempty"`
+	UnitID      string `json:"unit_id"`
+	Title       string `json:"title"`
+	IdeaBranch  string `json:"idea_branch"`
+	ExpectedTip string `json:"expected_tip"`
+	UnitBranch  string `json:"unit_branch"`
+	SourceTip   string `json:"source_tip"`
+	PrivateRef  string `json:"private_ref"`
+	// Candidate is the commit prepare created (advance).
+	Candidate string `json:"candidate,omitempty"`
+}
+
+// Outcomes of a publish_unit action besides OutcomePrepared.
+const (
+	// OutcomePublished: the branch of the idea is at the candidate, and the
+	// branch and worktrees of the unit are gone.
+	OutcomePublished = "published"
+	// OutcomeNoChanges: the unit leaves the tree of the idea as it was;
+	// nothing is committed, and the branch and worktrees of the unit are
+	// gone.
+	OutcomeNoChanges = "no_changes"
+	// OutcomeIdeaMoved: the branch of the idea is not at the expected tip
+	// (nor at the candidate); nothing was touched.
+	OutcomeIdeaMoved = "idea_moved"
+	// OutcomeBlocked: the branch of the idea is checked out in a worktree
+	// with uncommitted changes and cannot advance; nothing was touched.
+	OutcomeBlocked = "blocked"
+)
+
+// PublishUnitOutput is the result of a publish_unit action. Candidate is the
+// squashed commit (prepared, published) and CandidateTree its tree, which is
+// SourceTree, the tree of the source tip; IdeaTip is the tip of the branch of
+// the idea after the action (the one found when it moved). Reason explains
+// no_changes, idea_moved and blocked. Cleaned lists what was removed (the
+// worktrees and the branch of the unit) and Warnings what was left and why.
+type PublishUnitOutput struct {
+	Outcome       string   `json:"outcome"`
+	Candidate     string   `json:"candidate,omitempty"`
+	CandidateTree string   `json:"candidate_tree,omitempty"`
+	SourceTree    string   `json:"source_tree,omitempty"`
+	IdeaTip       string   `json:"idea_tip,omitempty"`
+	PrivateRef    string   `json:"private_ref,omitempty"`
+	Reason        string   `json:"reason,omitempty"`
+	Cleaned       []string `json:"cleaned,omitempty"`
+	Warnings      []string `json:"warnings,omitempty"`
+}
 
 // Phases of a checked integration. Prepare rebases the single commit of the
 // task on the current tip of the base without moving it, so the candidate

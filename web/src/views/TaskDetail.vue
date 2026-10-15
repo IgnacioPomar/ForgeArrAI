@@ -20,7 +20,7 @@ const now = ref(Date.now())
 let timer: number | undefined
 let clock: number | undefined
 
-const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING', 'INTEGRATING'].includes(task.value.status))
+const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING', 'INTEGRATING', 'PUBLISHING'].includes(task.value.status))
 const runActive = computed(() => run.value?.status === 'queued' || run.value?.status === 'running')
 const active = computed(() => !loaded.value || taskRunning.value || runActive.value)
 

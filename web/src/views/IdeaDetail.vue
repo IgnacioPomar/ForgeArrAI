@@ -79,7 +79,7 @@ const nextRound = computed(() => (latest.value?.version ?? 0) + 1)
 const active = computed(() => idea.value?.active_run)
 const openQuestions = computed(() => idea.value?.questions.filter((q) => q.status === 'open').length ?? 0)
 const pendingFindings = computed(() => idea.value?.reviews.flatMap((r) => r.findings).filter((f) => f.triage === 'pending').length ?? 0)
-const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING'].includes(task.value.status))
+const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING', 'PUBLISHING'].includes(task.value.status))
 // The plan loop is closed once the plan is approved, also while and after it
 // is implemented.
 const approved = computed(() => ['APPROVED', 'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'IMPLEMENTATION_FAILED'].includes(idea.value?.status ?? ''))

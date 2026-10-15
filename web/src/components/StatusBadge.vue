@@ -9,7 +9,7 @@ const tone: Record<string, string> = {
   FAILED: 'bad', failed: 'bad', IMPLEMENTATION_FAILED: 'bad',
   DELIVERED: 'ok', TESTS_GREEN: 'ok',
   BLOCKED_CORRECTION_LIMIT: 'bad', BLOCKED_EXECUTION_ERROR: 'bad', BLOCKED_FAILURE: 'bad', BLOCKED_HUMAN_STEP: 'bad',
-  IMPLEMENTING: 'accent', TESTING: 'accent', CORRECTING: 'accent', INTEGRATING: 'accent',
+  IMPLEMENTING: 'accent', TESTING: 'accent', CORRECTING: 'accent', INTEGRATING: 'accent', PUBLISHING: 'accent',
   PLANNING: 'accent', running: 'accent', queued: 'accent',
 }
 const label = computed(() => (props.kind === 'run' ? runStatusLabel : ideaStatusLabel)[props.status] ?? props.status)

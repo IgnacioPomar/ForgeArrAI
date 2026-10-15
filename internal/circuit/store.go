@@ -182,6 +182,8 @@ func (c *Circuit) restoreFlow(t *task) {
 	t.flow = flow
 	if t.view.Flow == nil {
 		t.view.Flow = flow.legacyProgress(t)
+	} else {
+		flow.completeProgress(t.view.Flow)
 	}
 	c.restoreEvidence(t)
 }

@@ -247,8 +247,8 @@ func TestRedesignContinueLimitsStopAndRestore(t *testing.T) {
 }
 
 // With a branch per idea the replanned units start from the published tip
-// of the idea, on a branch of their own, not from the commits of the units
-// kept.
+// of the idea, where the units kept were published, on a branch of their
+// own, not from the commits of those units.
 func TestRedesignContinueOfAnIdeaStartsFromThePublishedTip(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
@@ -264,11 +264,17 @@ func TestRedesignContinueOfAnIdeaStartsFromThePublishedTip(t *testing.T) {
 		out.UnitBranch = &contracts.UnitBranchCreated{Name: "agent_1", BaseSHA: "b4se"}
 		return out
 	})
-	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("c1") })
+	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passedTree("c1", "t1") })
 	step(t, c, q, "review", reviewed("c1"))
+	step(t, c, q, circuit.StepPublish, func(contracts.RunnerAction) any {
+		return contracts.PublishUnitOutput{Outcome: contracts.OutcomePrepared, Candidate: "s1", CandidateTree: "t1", IdeaTip: "b4se"}
+	})
+	step(t, c, q, circuit.StepPublish, func(contracts.RunnerAction) any {
+		return contracts.PublishUnitOutput{Outcome: contracts.OutcomePublished, Candidate: "s1", CandidateTree: "t1", IdeaTip: "s1"}
+	})
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
 		out := redesigns("c2wip", a.Agent.SessionID)
-		out.UnitBranch = &contracts.UnitBranchCreated{Name: "agent_2", BaseSHA: "b4se"}
+		out.UnitBranch = &contracts.UnitBranchCreated{Name: "agent_2", BaseSHA: "s1"}
 		return out
 	})
 	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
@@ -278,12 +284,13 @@ func TestRedesignContinueOfAnIdeaStartsFromThePublishedTip(t *testing.T) {
 		{ID: "queue", Title: "Add a queue", Spec: "scope queue"},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "b4se", view.Units[1].BaseCommit)
+	assert.Equal(t, "s1", view.Units[1].BaseCommit, "where the kept unit was published")
 	assert.Empty(t, view.Units[1].UnitBranch, "the new unit gets a branch of its own")
 	assert.Equal(t, "agent_1", view.Units[0].UnitBranch)
+	assert.Equal(t, "s1", view.Units[0].SquashCommit)
 
 	_, action := claimFor(t, q, "r1", caps("opus"))
-	assert.Equal(t, &contracts.WorkspaceUnit{Index: 2, ID: "queue", Base: "b4se"}, action.Workspace.Unit)
-	assert.Equal(t, "b4se", action.Agent.UnitBase)
-	assert.Equal(t, "b4se", action.Agent.ResetTo)
+	assert.Equal(t, &contracts.WorkspaceUnit{Index: 2, ID: "queue", Base: "s1"}, action.Workspace.Unit)
+	assert.Equal(t, "s1", action.Agent.UnitBase)
+	assert.Equal(t, "s1", action.Agent.ResetTo)
 }

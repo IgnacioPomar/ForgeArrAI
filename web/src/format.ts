@@ -58,6 +58,7 @@ export const ideaStatusLabel: Record<string, string> = {
   TESTING: 'Probando',
   CORRECTING: 'Corrigiendo',
   INTEGRATING: 'Integrando',
+  PUBLISHING: 'Publicando la unidad',
   TESTS_GREEN: 'Tests en verde',
   DELIVERED: 'Entregado',
   BLOCKED_CORRECTION_LIMIT: 'Bloqueada: límite de correcciones',

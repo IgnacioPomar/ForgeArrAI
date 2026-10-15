@@ -106,6 +106,9 @@ type Circuit struct {
 	// unitBranch records the branch of a unit the runner created for a task.
 	// It is called under mu.
 	unitBranch func(ctx context.Context, ideaBranchID, taskID, unitID string, created contracts.UnitBranchCreated) error
+	// publications serializes and records the publications of units (nil:
+	// they are only kept in the task).
+	publications Publications
 }
 
 func New(queue *work.Queue, clock func() time.Time) *Circuit {
@@ -274,6 +277,9 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 	if ex.scope == workflow.ScopeIntegration {
 		return c.candidateChecked(ctx, t, step, ex, output)
 	}
+	if ex.scope == workflow.ScopePublish {
+		return c.publishChecked(ctx, t, step, ex, output)
+	}
 
 	switch ex.kind {
 	case "agent":
@@ -299,6 +305,14 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		}
 		ex.outcome = out.Outcome
 		return c.integrateDone(ctx, t, step, ex, out)
+
+	case contracts.KindPublishUnit:
+		var out contracts.PublishUnitOutput
+		if err := json.Unmarshal(output, &out); err != nil {
+			return err
+		}
+		ex.outcome = out.Outcome
+		return c.publishDone(ctx, t, step, ex, out)
 	}
 	return nil
 }
@@ -336,6 +350,10 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 		if st := t.flowStep(t.ownerStep(ex)); st != nil {
 			st.Status = string(workflow.StepFailed)
 		}
+		if publishing(ex) {
+			// The publication stops; what the runner left is kept.
+			c.releaseIdeaBranch(ctx, t)
+		}
 		if ex.unit != "" {
 			t.view.BlockedReason = unitPrefix(t) + t.view.BlockedReason
 			t.failUnit()
@@ -368,7 +386,7 @@ func (c *Circuit) workspace(t *task) *contracts.Workspace {
 		if base == "" {
 			base = t.ideaTip()
 		}
-		ws.Unit = &contracts.WorkspaceUnit{Index: t.view.CurrentUnit + 1, ID: u.ID, Base: base, Branch: u.UnitBranch}
+		ws.Unit = &contracts.WorkspaceUnit{Index: t.view.CurrentUnit + 1, ID: u.ID, Base: base, Branch: u.UnitBranch, Candidate: t.candidate()}
 	}
 	return ws
 }
@@ -428,7 +446,7 @@ func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step) 
 	tool.Command = slices.Clone(tool.Command)
 	commit := ""
 	if t.req.Spec != "" {
-		commit = t.view.LastCommit
+		commit = t.head()
 	}
 	tool.TargetCommit = commit
 	// What the tool commits is squashed into the commit of the unit, except
@@ -474,6 +492,8 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 		capability = implementCapability(action.Agent.Model)
 	case kind == contracts.KindIntegrate:
 		capability = work.Capabilities(contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked)
+	case kind == contracts.KindPublishUnit:
+		capability = work.Capabilities(contracts.CapabilityIdeaBranches)
 	}
 	round := t.view.Round
 	itemID := fmt.Sprintf("%s-%s-r%d", t.view.ID, step, round)
@@ -525,9 +545,10 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	if producer {
 		// Only the result of this run becomes the evidence of the check.
 		ex.scope, ex.checkAttempt = check.Scope, t.flowStep(step).Runs
-		if t.scope() == workflow.ScopeIntegration {
-			// The check runs again on the candidate of the integration.
-			ex.scope, ex.checkAttempt = workflow.ScopeIntegration, t.integrationRuns(step)+1
+		if scope := t.scope(); scope == workflow.ScopeIntegration || scope == workflow.ScopePublish {
+			// The check runs again on the candidate of the integration,
+			// or of the publication of the unit.
+			ex.scope, ex.checkAttempt = scope, t.scopeRuns(step, scope)+1
 		}
 		check.Scope = ex.scope
 		t.setLedger(workflow.Start(t.ledger(), check, unit, workflow.Run{WorkItemID: itemID, Attempt: ex.checkAttempt, Commit: target},
@@ -584,6 +605,12 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 		view.Executions = append(view.Executions, ev)
 	}
 	view.Units = slices.Clone(t.view.Units)
+	for i := range view.Units {
+		if p := view.Units[i].Publication; p != nil {
+			pub := *p
+			view.Units[i].Publication = &pub
+		}
+	}
 	if t.view.Pause != nil {
 		p := *t.view.Pause
 		view.Pause = &p
@@ -604,7 +631,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 
 func isActive(status string) bool {
 	switch status {
-	case contracts.TaskImplementing, contracts.TaskTesting, contracts.TaskCorrecting, contracts.TaskIntegrating:
+	case contracts.TaskImplementing, contracts.TaskTesting, contracts.TaskCorrecting, contracts.TaskIntegrating, contracts.TaskPublishing:
 		return true
 	}
 	return false

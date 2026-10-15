@@ -420,7 +420,7 @@ export interface TaskHumanResponse {
   note?: string
 }
 
-export type UnitStatus = 'pending' | 'implementing' | 'testing' | 'correcting' | 'waiting' | 'done' | 'failed'
+export type UnitStatus = 'pending' | 'implementing' | 'testing' | 'correcting' | 'publishing' | 'waiting' | 'done' | 'failed'
 
 export interface TaskUnit {
   id: string
@@ -432,6 +432,10 @@ export interface TaskUnit {
   commit?: string
   session_id?: string
   round: number
+  // With a branch per idea: the branch of the unit until it is published and
+  // its single commit on the branch of the idea once it is.
+  unit_branch?: string
+  squash_commit?: string
 }
 
 // One step (work item) of a task with its latest attempt.

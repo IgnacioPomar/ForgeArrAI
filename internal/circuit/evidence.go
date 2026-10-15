@@ -24,11 +24,15 @@ func (t *task) setLedger(l workflow.Ledger) {
 	t.view.Checks, t.view.CheckAttempts, t.view.Events = l.Checks, l.Attempts, l.Events
 }
 
-// scope is the scope of the checks of the current stage: in the final
-// stage, the integration scope once the integration rebased the delivery its
-// evidence is on.
+// scope is the scope of the checks of the current stage: in the unit stage,
+// the publish scope while the publication of the unit checks its candidate
+// or advances the idea to it; in the final stage, the integration scope once
+// the integration rebased the delivery its evidence is on.
 func (t *task) scope() string {
 	if t.stage() != workflow.StageFinal {
+		if t.candidate() != "" {
+			return workflow.ScopePublish
+		}
 		return workflow.ScopeUnit
 	}
 	if in := t.view.IntegrationState; in != nil && in.Commit != "" && t.head() != in.Commit {
@@ -37,9 +41,13 @@ func (t *task) scope() string {
 	return workflow.ScopeFinal
 }
 
-// integrating reports whether the integrate step runs: it checks its
-// candidate itself, so nothing of the final stage opens again meanwhile.
-func (t *task) integrating() bool {
+// checkingCandidate reports whether the integrate step runs, or the
+// publication of a unit checks its candidate: they run the checks the
+// candidate lacks themselves, so nothing of the stage opens again meanwhile.
+func (t *task) checkingCandidate() bool {
+	if t.candidate() != "" {
+		return true
+	}
 	in := t.view.IntegrationState
 	return t.stage() == workflow.StageFinal && in != nil && in.Phase != contracts.IntegrationDone
 }
@@ -62,11 +70,15 @@ func (t *task) complexity() string {
 	return t.req.Units[t.view.CurrentUnit].Complexity
 }
 
-// head is the commit the checks verify: the latest delivery, or the base
-// ref a command-only task runs its command on.
+// head is the commit the checks verify: the latest delivery, the candidate
+// of the publication of the unit while it is checked, or the base ref a
+// command-only task runs its command on.
 func (t *task) head() string {
 	if t.req.Spec == "" {
 		return t.view.BaseRef
+	}
+	if c := t.candidate(); c != "" {
+		return c
 	}
 	return t.view.LastCommit
 }
@@ -165,7 +177,7 @@ func (t *task) codeChanged(stepID, old, new, reason string, at time.Time) {
 	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: at, Kind: contracts.EventTransition, Unit: unit, StepID: stepID,
 		Reason: reason, OldCommit: old, NewCommit: new})
 	t.setLedger(workflow.Invalidate(t.ledger(), t.scope(), unit, old, new, reason, at))
-	if t.integrating() {
+	if t.checkingCandidate() {
 		return
 	}
 	t.reopen(nil)
@@ -181,9 +193,10 @@ func (t *task) codeChanged(stepID, old, new, reason string, at time.Time) {
 
 // reopen puts back to pending the steps of the current stage that produce a
 // check (of checks only, when it is not nil) and already ended; none while
-// the integrate step runs, which runs again the checks its candidate lacks.
+// the integrate step or a publication runs again the checks its candidate
+// lacks.
 func (t *task) reopen(checks map[string]bool) {
-	if t.integrating() {
+	if t.checkingCandidate() {
 		return
 	}
 	for _, s := range t.flow.def.StageSteps(t.stage()) {

@@ -1,0 +1,415 @@
+package circuit
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"dor/internal/gitname"
+	"dor/internal/work"
+	"dor/internal/workflow"
+	"dor/pkg/contracts"
+)
+
+// The publication of a unit (LifecycleIdeaBranchV1) closes its stage: the
+// publish_unit step of the flow, or the one the circuit adds after every
+// other step of the stage when the flow has none (implicitPublish). It is a
+// state machine (TaskUnitView.Publication): preparing → checking →
+// advancing → done. Prepare squashes the approved tip of the unit into one
+// commit on the published tip of the idea, the candidate, and moves
+// nothing. The publish_unit gate decides what the candidate needs: the
+// evidence of a check that passed on the same tree under the same
+// configuration is reused (tree_identical, the usual case, as the squash
+// has the tree of the unit), urgency skips the checks (never green) and
+// the rest runs again, one tool at a time, in a worktree of the candidate
+// (scope publish). A check that fails stops the publication: the idea does
+// not move. Advance moves the branch of the idea with compare-and-swap, and
+// the unit is done only once the platform recorded the new tip. The branch
+// of the idea is held under a lease for the whole publication, which
+// serializes it with any other operation on that branch.
+
+// StepPublish is the id of the publish_unit step the circuit adds to the
+// unit stage of a task with a branch per idea whose flow has none.
+const StepPublish = "publish"
+
+var publishSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string", "candidate": "string",
+	"candidate_tree": "string", "source_tree": "string", "idea_tip": "string", "private_ref": "string", "reason": "string",
+	"cleaned": "array", "warnings": "array"}}
+
+// PublishedUnit is a publication that ended, as the circuit records it: the
+// unit UnitID of TaskID moved the branch of the idea IdeaBranchID from
+// ExpectedTip to Commit, its squash (OutcomePublished), or left it at
+// ExpectedTip (OutcomeNoChanges, Commit empty). Its private tip SourceTip
+// stays under PrivateRef; its branch UnitBranch is gone.
+type PublishedUnit struct {
+	IdeaBranchID string
+	TaskID       string
+	UnitID       string
+	UnitBranch   string
+	OperationID  string
+	Outcome      string
+	ExpectedTip  string
+	Commit       string
+	SourceTip    string
+	PrivateRef   string
+}
+
+// Publications serializes and records the publications of units into the
+// branches of their ideas. Its methods are called under the mutex of the
+// circuit.
+type Publications interface {
+	// AcquireIdeaBranchLease takes, or renews, the lease of the branch of
+	// the idea for owner; false when another operation holds it.
+	AcquireIdeaBranchLease(ctx context.Context, ideaBranchID, owner string) (bool, error)
+	// ReleaseIdeaBranchLease gives the lease back if owner still holds it.
+	ReleaseIdeaBranchLease(ctx context.Context, ideaBranchID, owner string) error
+	// RecordUnitPublication records a publication that ended: the new tip
+	// of the branch of the idea, with compare-and-swap, and the outcome of
+	// the branch of the unit. Recording it again is harmless.
+	RecordUnitPublication(ctx context.Context, p PublishedUnit) error
+}
+
+// SetPublications sets where the publications of units are serialized and
+// recorded. Without it they run without a lease and are only kept in the
+// task.
+func (c *Circuit) SetPublications(p Publications) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.publications = p
+}
+
+// implicitPublish adds to the unit stage of a task with a branch per idea
+// and units, when its flow has no publish_unit step, the step that
+// publishes each unit after every other step of the stage. A task without
+// units works on the branch of the idea itself: it has nothing to publish.
+func implicitPublish(req contracts.CreateTaskRequest, def *workflow.Definition) {
+	if contracts.EffectiveLifecycle(req.Lifecycle) != contracts.LifecycleIdeaBranchV1 || len(req.Units) == 0 || len(def.Unit) == 0 ||
+		slices.ContainsFunc(def.Unit, func(s workflow.Step) bool { return s.Kind == workflow.KindPublishUnit }) {
+		return
+	}
+	id := StepPublish
+	for n := 2; slices.ContainsFunc(slices.Concat(def.Unit, def.Final), func(s workflow.Step) bool { return s.ID == id }); n++ {
+		id = fmt.Sprintf("%s_%d", StepPublish, n)
+	}
+	after := make([]string, 0, len(def.Unit))
+	for _, s := range def.Unit {
+		after = append(after, s.ID)
+	}
+	def.Unit = append(slices.Clone(def.Unit), workflow.Step{ID: id, Kind: workflow.KindPublishUnit, After: after})
+}
+
+// publishStep is the publish_unit step of the unit stage, if any.
+func (f *flowRun) publishStep() (workflow.Step, bool) {
+	for _, s := range f.def.Unit {
+		if s.Kind == workflow.KindPublishUnit {
+			return s, true
+		}
+	}
+	return workflow.Step{}, false
+}
+
+// publication is the publication of the current unit; nil before it starts
+// and out of the unit stage.
+func (t *task) publication() *contracts.UnitPublication {
+	if u := t.unit(); u != nil {
+		return u.Publication
+	}
+	return nil
+}
+
+// candidate is the squash of the current unit while the publication checks
+// it or advances the idea to it: the head of the publish scope. It is ""
+// otherwise.
+func (t *task) candidate() string {
+	p := t.publication()
+	if p == nil || (p.Phase != contracts.PublicationChecking && p.Phase != contracts.PublicationAdvancing) {
+		return ""
+	}
+	return p.Candidate
+}
+
+// ideaKey names the idea in the hidden refs of the repository: the idea of
+// the task or, for a task created without one, the branch of the idea.
+func (t *task) ideaKey() string {
+	if t.req.IdeaID != "" {
+		return t.req.IdeaID
+	}
+	return t.view.IdeaBranchID
+}
+
+// publishOperation is the id of the publication of tip of unit into the
+// branch of the idea ideaBranchID: publishing the same tip of the same unit
+// again is the same operation, with the same squash.
+func publishOperation(ideaBranchID, unit, tip string) string {
+	sum := sha256.Sum256([]byte(ideaBranchID + "\x00" + unit + "\x00" + tip))
+	return "PU-" + hex.EncodeToString(sum[:8])
+}
+
+// unitTitle is the title of the squash of a unit: the first line of its
+// title as it is, or its id when it has none.
+func unitTitle(u contracts.TaskUnitView) string {
+	for _, line := range strings.Split(u.Title, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return u.ID
+}
+
+// startPublication starts the publication of the current unit on its head,
+// the commit whose evidence closed the stage. Run again after a pause, it
+// prepares the same publication again, which finds out what was done.
+func (c *Circuit) startPublication(ctx context.Context, t *task, step workflow.Step) error {
+	u, source := t.unit(), t.view.LastCommit
+	if u.UnitBranch == "" || source == "" || t.ideaTip() == "" {
+		c.stopPublication(ctx, t, step, fmt.Sprintf("unit %s cannot be published: the runner did not report its branch, its commit or the branch of the idea", u.ID), "")
+		return nil
+	}
+	p := u.Publication
+	if p == nil || p.SourceTip != source {
+		op := publishOperation(t.view.IdeaBranchID, u.ID, source)
+		p = &contracts.UnitPublication{OperationID: op, SourceBranch: u.UnitBranch, SourceTip: source, PrivateRef: gitname.IdeaUnitRef(t.ideaKey(), op)}
+		u.Publication = p
+	}
+	if p.PrivateRef == "" {
+		c.stopPublication(ctx, t, step, fmt.Sprintf("the idea %q cannot name a ref of the repository", t.ideaKey()), "")
+		return nil
+	}
+	p.ExpectedTip, p.Reason = t.ideaTip(), ""
+	u.Status = contracts.UnitPublishing
+	t.view.Status = contracts.TaskPublishing
+	return c.preparePublication(ctx, t, step)
+}
+
+// preparePublication queues the prepare phase, under the lease.
+func (c *Circuit) preparePublication(ctx context.Context, t *task, step workflow.Step) error {
+	if !c.holdIdeaBranch(ctx, t, step) {
+		return nil
+	}
+	p := t.publication()
+	p.Phase, p.Candidate, p.CandidateTree, p.UrgentSkip = contracts.PublicationPreparing, "", "", false
+	p.Preparations++
+	return c.enqueuePublish(ctx, t, step, contracts.PublishPrepare)
+}
+
+// holdIdeaBranch takes, or renews, the lease of the branch of the idea for
+// the publication, and reports whether it holds it. When another operation
+// holds it, or it cannot be taken, the publication stops: a retry tries
+// again.
+func (c *Circuit) holdIdeaBranch(ctx context.Context, t *task, step workflow.Step) bool {
+	if c.publications == nil {
+		return true
+	}
+	ok, err := c.publications.AcquireIdeaBranchLease(ctx, t.view.IdeaBranchID, t.publication().OperationID)
+	switch {
+	case err != nil:
+		c.stopPublication(ctx, t, step, fmt.Sprintf("the lease of the branch of the idea %s could not be taken", t.view.Branch), err.Error())
+	case !ok:
+		c.stopPublication(ctx, t, step, fmt.Sprintf("the branch of the idea %s is held by another operation", t.view.Branch),
+			"The publication waits for it to end: retry once it has.")
+	}
+	return err == nil && ok
+}
+
+// releaseIdeaBranch gives back the lease of the publication, if any.
+func (c *Circuit) releaseIdeaBranch(ctx context.Context, t *task) {
+	if p := t.publication(); p != nil && c.publications != nil {
+		// A lease left behind expires: the error changes nothing else.
+		_ = c.publications.ReleaseIdeaBranchLease(ctx, t.view.IdeaBranchID, p.OperationID)
+	}
+}
+
+// enqueuePublish queues a phase of the publication on the runner that holds
+// the branches of the task; only a runner that runs publish_unit gets it.
+func (c *Circuit) enqueuePublish(ctx context.Context, t *task, step workflow.Step, phase string) error {
+	u, p := t.unit(), t.publication()
+	spec := contracts.PublishUnitSpec{Phase: phase, OperationID: p.OperationID, IdeaID: t.req.IdeaID, UnitID: u.ID, Title: unitTitle(*u),
+		IdeaBranch: t.view.Branch, ExpectedTip: p.ExpectedTip, UnitBranch: p.SourceBranch, SourceTip: p.SourceTip, PrivateRef: p.PrivateRef}
+	input := p.SourceTip
+	if phase == contracts.PublishAdvance {
+		spec.Candidate, input = p.Candidate, p.Candidate
+	}
+	return c.enqueue(ctx, t, step.ID, contracts.KindPublishUnit, input, t.view.OwnerRunner, publishSchema,
+		contracts.RunnerAction{PublishUnit: &spec}, execution{phase: phase})
+}
+
+// publishDone applies the result of a phase of the publication. Only the
+// awaited phase counts.
+func (c *Circuit) publishDone(ctx context.Context, t *task, step workflow.Step, ex *execution, out contracts.PublishUnitOutput) error {
+	p := t.publication()
+	if p == nil || p.Phase == contracts.PublicationDone || t.latest(step.ID) != ex || t.flowStep(step.ID).Status != string(workflow.StepRunning) {
+		ex.message = "the publication no longer awaits this phase: result ignored"
+		return nil
+	}
+	switch out.Outcome {
+	case contracts.OutcomePrepared:
+		if ex.phase != contracts.PublishPrepare || out.Candidate == "" || out.CandidateTree == "" {
+			c.stopPublication(ctx, t, step, "the runner reported a prepared publication without its candidate", "")
+			return nil
+		}
+		p.Candidate, p.CandidateTree, p.Phase = out.Candidate, out.CandidateTree, contracts.PublicationChecking
+		demand, cand := t.publishDemand(), t.publishCandidate()
+		l, _ := workflow.ApplyGate(t.ledger(), demand, cand, t.flow.hashes, c.clock())
+		t.setLedger(l)
+		p.UrgentSkip = workflow.GateSkipped(l, demand, cand)
+		return c.checkPublication(ctx, t, step)
+	case contracts.OutcomePublished:
+		if out.Candidate == "" || (ex.phase == contracts.PublishAdvance && out.Candidate != p.Candidate) {
+			c.stopPublication(ctx, t, step, fmt.Sprintf("the runner published %q instead of the candidate %s", out.Candidate, shortSHA(p.Candidate)), "")
+			return nil
+		}
+		return c.published(ctx, t, step, out)
+	case contracts.OutcomeNoChanges:
+		return c.published(ctx, t, step, out)
+	case contracts.OutcomeIdeaMoved, contracts.OutcomeBlocked:
+		c.stopPublication(ctx, t, step, fmt.Sprintf("unit %s was not published into %s", t.unit().ID, t.view.Branch), out.Reason)
+		return nil
+	}
+	c.stopPublication(ctx, t, step, fmt.Sprintf("the runner reported the unknown publication outcome %q", out.Outcome), out.Reason)
+	return nil
+}
+
+// publishDemand is what the publish_unit gate demands of the candidate of
+// the current unit. Like the requirements of the unit, a check whose step
+// was skipped by its condition is not demanded.
+func (t *task) publishDemand() workflow.GateDemand {
+	d := workflow.GateRequirements(t.flow.def, workflow.GatePublishUnit, t.req.Risk, []string{t.complexity()}, t.view.UrgentSkipPublishChecks)
+	d.Checks = slices.DeleteFunc(d.Checks, func(r workflow.CheckView) bool {
+		st := t.flowStep(r.StepID)
+		return st != nil && st.Status == string(workflow.StepSkipped)
+	})
+	return d
+}
+
+// publishCandidate is the candidate the gate checks.
+func (t *task) publishCandidate() workflow.Candidate {
+	p := t.publication()
+	return workflow.Candidate{Unit: t.unit().ID, Commit: p.Candidate, Tree: p.CandidateTree}
+}
+
+// checkPublication runs the first check the candidate still lacks, in the
+// order of the flow, one at a time, and advances the idea once none is
+// left.
+func (c *Circuit) checkPublication(ctx context.Context, t *task, publish workflow.Step) error {
+	pending := workflow.GatePending(t.ledger(), t.publishDemand(), t.publishCandidate(), t.flow.hashes)
+	if len(pending) == 0 {
+		return c.advancePublication(ctx, t, publish)
+	}
+	step, ok := t.flow.step(pending[0].StepID)
+	if !ok || step.Kind != workflow.KindTool {
+		c.stopPublication(ctx, t, publish, fmt.Sprintf("check %s of the publish_unit gate is not produced by a tool", pending[0].ID), "")
+		return nil
+	}
+	return c.enqueueTool(ctx, t, step)
+}
+
+// advancePublication queues the advance of the idea to the candidate, from
+// the tip it was prepared on, under the lease.
+func (c *Circuit) advancePublication(ctx context.Context, t *task, step workflow.Step) error {
+	if !c.holdIdeaBranch(ctx, t, step) {
+		return nil
+	}
+	t.publication().Phase = contracts.PublicationAdvancing
+	return c.enqueuePublish(ctx, t, step, contracts.PublishAdvance)
+}
+
+// publishChecked applies the result of a check of the gate run on the
+// candidate. Only the awaited run counts; one that fails, or that changes
+// the candidate, stops the publication without moving the idea.
+func (c *Circuit) publishChecked(ctx context.Context, t *task, step workflow.Step, ex *execution, output json.RawMessage) error {
+	var out contracts.ToolOutput
+	if err := json.Unmarshal(output, &out); err != nil {
+		return err
+	}
+	ex.outcome = out.Outcome
+	passed := out.Outcome == contracts.OutcomeTestsPassed
+	diag := ""
+	if !passed {
+		diag = diagnostics(&out)
+	}
+	check := t.flow.checks[step.ID]
+	verdict := c.recordCheck(t, step, ex, check, passed, diag, out.TargetCommit, out.TargetTree)
+	p := t.publication()
+	publish, ok := t.flow.publishStep()
+	awaited := ok && p != nil && p.Phase == contracts.PublicationChecking && t.view.Status == contracts.TaskPublishing && t.latest(step.ID) == ex
+	switch {
+	case !awaited || verdict == workflow.VerdictDuplicate:
+		return nil
+	case verdict == workflow.VerdictRejected:
+		// Its evidence went stale while it ran: it runs again.
+		return c.checkPublication(ctx, t, publish)
+	case out.Commit != "" && out.Commit != out.TargetCommit:
+		c.stopPublication(ctx, t, publish, fmt.Sprintf("%s changed the candidate %s of unit %s", step.ID, shortSHA(p.Candidate), t.unit().ID),
+			fmt.Sprintf("A check of the candidate must not change it: %s committed %s on it.", step.ID, out.Commit))
+		return nil
+	case !passed:
+		why := "failed"
+		if out.Outcome != contracts.OutcomeTestsFailed {
+			why = "could not run (" + out.Classification + ")"
+		}
+		c.stopPublication(ctx, t, publish, fmt.Sprintf("check %s %s on the candidate %s of unit %s (its squash on %s)",
+			check.ID, why, shortSHA(p.Candidate), t.unit().ID, shortSHA(p.ExpectedTip)), diag)
+		return nil
+	}
+	return c.checkPublication(ctx, t, publish)
+}
+
+// published ends the publication once the runner moved the idea to the
+// candidate (or found nothing to publish): the platform records the new tip
+// and the unit is done; if it cannot, the task waits for a person and a
+// retry records it.
+func (c *Circuit) published(ctx context.Context, t *task, step workflow.Step, out contracts.PublishUnitOutput) error {
+	u, p := t.unit(), t.publication()
+	tip, reason := p.ExpectedTip, contracts.ReasonNoChanges
+	if out.Outcome == contracts.OutcomePublished {
+		p.Candidate, tip, reason = out.Candidate, out.Candidate, contracts.ReasonPublished
+		if out.CandidateTree != "" {
+			p.CandidateTree = out.CandidateTree
+		}
+	}
+	if c.publications != nil {
+		rec := PublishedUnit{IdeaBranchID: t.view.IdeaBranchID, TaskID: t.view.ID, UnitID: u.ID, UnitBranch: p.SourceBranch, OperationID: p.OperationID,
+			Outcome: out.Outcome, ExpectedTip: p.ExpectedTip, SourceTip: p.SourceTip, PrivateRef: p.PrivateRef}
+		if out.Outcome == contracts.OutcomePublished {
+			rec.Commit = tip
+		}
+		if err := c.publications.RecordUnitPublication(ctx, rec); err != nil {
+			c.stopPublication(ctx, t, step, fmt.Sprintf("unit %s reached %s at %s, but the platform could not record it", u.ID, t.view.Branch, shortSHA(tip)),
+				err.Error()+"\nA retry prepares the publication again: it finds the branch of the idea already there and records it.")
+			return nil
+		}
+	}
+	c.releaseIdeaBranch(ctx, t)
+	p.Phase, p.Outcome, p.Reason = contracts.PublicationDone, out.Outcome, out.Reason
+	if out.Outcome == contracts.OutcomePublished {
+		u.SquashCommit = tip
+	}
+	t.view.IdeaTipSHA = tip
+	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: c.clock(), Kind: contracts.EventPublication, Unit: u.ID, StepID: step.ID,
+		Reason: reason, OldCommit: p.ExpectedTip, NewCommit: tip})
+	t.stepDone(step)
+	return c.advance(ctx, t)
+}
+
+// stopPublication pauses the task on the publish step, which failed, and
+// gives the lease back. Everything of the unit is kept: a retry prepares the
+// publication again.
+func (c *Circuit) stopPublication(ctx context.Context, t *task, step workflow.Step, message, diagnostics string) {
+	c.releaseIdeaBranch(ctx, t)
+	if p := t.publication(); p != nil {
+		p.Reason = message
+	}
+	t.flowStep(step.ID).Status = string(workflow.StepFailed)
+	t.pause(contracts.TaskPause{Reason: contracts.PauseLimit, StepID: step.ID, Message: message + "; human intervention required",
+		Diagnostics: diagnostics})
+}
+
+// publishing reports whether ex belongs to the publication of a unit: a
+// phase of it, or a check of its gate.
+func publishing(ex *execution) bool {
+	return ex.kind == contracts.KindPublishUnit || ex.scope == workflow.ScopePublish
+}

@@ -61,7 +61,9 @@ func (fb *feedback) reply() string {
 // one (implement, TestCommand with corrections, integrate). A new task runs
 // a schema v3 flow that could be published; on restore, the v2 flows of the
 // tasks created before v3 run on with the derived legacy policy. Schema v4
-// flows are rejected until the circuit runs the idea branch lifecycle.
+// flows are rejected until the circuit finalizes ideas. A task with a branch
+// per idea and units publishes each unit at the end of its stage
+// (implicitPublish).
 func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int, restore bool) (*flowRun, error) {
 	if req.Flow == nil {
 		return builtinFlow(req, maxCorrections), nil
@@ -89,6 +91,7 @@ func newFlowRun(req contracts.CreateTaskRequest, maxCorrections int, restore boo
 	if err := validate(def); err != nil {
 		return nil, invalid("%v", err)
 	}
+	implicitPublish(req, &def)
 	f := &flowRun{def: def, tools: map[string]contracts.ToolSpec{}, prompts: map[string]contracts.PinnedPrompt{},
 		resume: map[string]contracts.PinnedPrompt{}}
 	shas := map[string]string{}
@@ -146,10 +149,11 @@ func (f *flowRun) index(prompts map[string]string) {
 // builtinFlow is the flow of a task created without one, the behaviour of
 // the circuit before flows: implement in the session of the unit, run
 // TestCommand on the delivery and send its failures back up to
-// maxCorrections times, then integrate. A command-only task (no spec) runs
-// TestCommand once. It is an internal schema v3 flow, not a published one:
-// TestCommand is its required unit check "tests" under the legacy policy;
-// without it the delivery is deliberately untested.
+// maxCorrections times, then integrate (or, with a branch per idea, publish
+// each unit). A command-only task (no spec) runs TestCommand once. It is an
+// internal schema v3 flow, not a published one: TestCommand is its required
+// unit check "tests" under the legacy policy; without it the delivery is
+// deliberately untested.
 func builtinFlow(req contracts.CreateTaskRequest, maxCorrections int) *flowRun {
 	def := workflow.Definition{SchemaVersion: workflow.SchemaVersionChecks, Policy: workflow.PolicyUntested, Checks: map[string]workflow.CheckDef{}}
 	tests := workflow.Step{ID: StepTests, Kind: workflow.KindTool, Tool: StepTests, Check: StepTests}
@@ -171,6 +175,7 @@ func builtinFlow(req contracts.CreateTaskRequest, maxCorrections int) *flowRun {
 		if req.Integrate {
 			def.Final = []workflow.Step{{ID: StepIntegrate, Kind: workflow.KindIntegrate}}
 		}
+		implicitPublish(req, &def)
 	}
 	tool := contracts.ToolSpec{Command: req.TestCommand, Dir: req.TestDir, TimeoutSeconds: req.TimeoutSeconds, Evaluator: req.Evaluator}
 	f := &flowRun{def: def, tools: map[string]contracts.ToolSpec{StepTests: tool}}
@@ -230,6 +235,35 @@ func (f *flowRun) progress(ref *contracts.FlowRef) *contracts.TaskFlowView {
 		}
 	}
 	return v
+}
+
+// completeProgress adds to the progress of a restored task, as pending and
+// in the order of the flow, the steps the flow has and the progress lacks:
+// the publish step added to the tasks with a branch per idea created
+// before units were published.
+func (f *flowRun) completeProgress(v *contracts.TaskFlowView) {
+	have := map[string]contracts.FlowStepView{}
+	for _, s := range v.Steps {
+		have[s.ID] = s
+	}
+	fresh := f.progress(nil).Steps
+	if !slices.ContainsFunc(fresh, func(s contracts.FlowStepView) bool { _, ok := have[s.ID]; return !ok }) {
+		return
+	}
+	steps := make([]contracts.FlowStepView, 0, len(fresh))
+	for _, s := range fresh {
+		if old, ok := have[s.ID]; ok {
+			s = old
+		}
+		steps = append(steps, s)
+		delete(have, s.ID)
+	}
+	for _, s := range v.Steps {
+		if _, left := have[s.ID]; left {
+			steps = append(steps, s)
+		}
+	}
+	v.Steps = steps
 }
 
 // flowStep is the progress of a step, nil if the flow has no such step.
@@ -419,19 +453,19 @@ func (c *Circuit) advance(ctx context.Context, t *task) error {
 
 // unitDone ends the current unit and starts the next one from its commit,
 // or enters the final stage after the last one (a task without units runs
-// the unit stage once). With a branch per idea the next unit starts from the
-// published tip of the idea instead, on a branch of its own: the commits of
-// the unit are private to its branch.
+// the unit stage once). With a branch per idea the next unit, and the final
+// stage, go on from the published tip of the idea instead, where the unit
+// was just published: its own commits are private to its branch.
 func (t *task) unitDone() {
 	u := t.unit()
 	if u != nil {
 		u.Status = contracts.UnitDone
+		base := u.Commit
+		if tip := t.ideaTip(); t.ideaBranches() && tip != "" {
+			base = tip
+			t.view.LastCommit = tip
+		}
 		if t.view.CurrentUnit+1 < len(t.view.Units) {
-			base := u.Commit
-			if tip := t.ideaTip(); t.ideaBranches() && tip != "" {
-				base = tip
-				t.view.LastCommit = tip
-			}
 			t.view.Round = 0
 			t.view.CurrentUnit++
 			next := t.unit()
@@ -482,6 +516,20 @@ func (c *Circuit) start(ctx context.Context, t *task, step workflow.Step) (bool,
 		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
 		t.view.Status = contracts.TaskIntegrating
 		return true, c.startIntegration(ctx, t, step)
+	case workflow.KindPublishUnit:
+		if !t.ideaBranches() || t.unit() == nil {
+			// Without a branch of its own there is nothing to publish.
+			st.Status = string(workflow.StepSkipped)
+			return false, nil
+		}
+		if t.publication() == nil && t.blockOnPending() {
+			// Nothing is published without current evidence of every
+			// check the unit requires. A step run again after a pause
+			// goes on with the publication it started.
+			return true, nil
+		}
+		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
+		return true, c.startPublication(ctx, t, step)
 	case workflow.KindHuman:
 		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
 		t.pause(contracts.TaskPause{Reason: contracts.PauseGate, StepID: step.ID, Message: fmt.Sprintf("step %s waits for a person", step.ID)})

@@ -19,9 +19,12 @@ import (
 
 // A task with a branch per idea and two units: each unit works on a branch
 // agent_<timestamp> of its own, in a worktree of its own, created from the
-// published tip of the idea. Its commits, corrections included, are not
-// squashed; the commits of the first unit are not in the second; and
-// neither the branch of the idea nor the target moves.
+// published tip of the idea, and keeps its commits, corrections included,
+// until it is published: then it becomes one commit on the branch of the
+// idea, titled with the unit, its tests are not run again on the squash
+// (same tree), and its branch and worktree disappear, its tip kept under a
+// hidden ref. The second unit starts where the first was published; neither
+// the target moves nor anything is pushed.
 func TestUnitsOfAnIdeaEndToEnd(t *testing.T) {
 	argsLog := filepath.Join(t.TempDir(), "args.log")
 	promptLog := filepath.Join(t.TempDir(), "prompts.log")
@@ -50,47 +53,84 @@ func TestUnitsOfAnIdeaEndToEnd(t *testing.T) {
 	assert.Nil(t, view.Integration)
 	assert.Equal(t, "forge/the_idea", view.Branch)
 	assert.Equal(t, before, view.IdeaBaseSHA)
-	assert.Equal(t, before, view.IdeaTipSHA, "nothing is published yet")
 
 	require.Len(t, view.Units, 2)
 	agent := regexp.MustCompile(`^agent_\d{8}T\d{6}(_\d+)?$`)
+	first, second := view.Units[0], view.Units[1]
+	assert.Equal(t, 1, first.Round, "the first unit was corrected once")
+	assert.Equal(t, 0, second.Round, "the second starts where Sum was already fixed")
+	assert.Equal(t, before, first.BaseCommit)
+	assert.Equal(t, first.SquashCommit, second.BaseCommit, "the next unit starts where the previous one was published")
 	for i, u := range view.Units {
 		assert.Equal(t, contracts.UnitDone, u.Status, u.ID)
-		assert.Equal(t, 1, u.Round, "each unit was corrected once")
 		assert.Regexp(t, agent, u.UnitBranch)
-		assert.Equal(t, before, u.BaseCommit, "every unit starts from the published tip of the idea")
-		assert.Equal(t, u.Commit, gitOut(t, clone, "rev-parse", "refs/heads/"+u.UnitBranch))
-		assert.Equal(t, before, gitOut(t, clone, "merge-base", "main", u.UnitBranch))
-		dir := filepath.Join(workdir, "tasks", task.ID, "units", strconv.Itoa(i+1), "worktree")
-		assert.Equal(t, u.UnitBranch, gitOut(t, dir, "symbolic-ref", "--short", "HEAD"), "the unit has a worktree of its own")
+		require.NotNil(t, u.Publication, u.ID)
+		assert.Equal(t, contracts.OutcomePublished, u.Publication.Outcome)
+		assert.Equal(t, u.Commit, u.Publication.SourceTip)
+		assert.Equal(t, u.SquashCommit, u.Publication.Candidate)
+		_, err := exec.Command("git", "-C", clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+u.UnitBranch).Output()
+		assert.Error(t, err, "the branch of unit %s is gone", u.ID)
+		assert.NoDirExists(t, filepath.Join(workdir, "tasks", task.ID, "units", strconv.Itoa(i+1), "worktree"), "and so is its worktree")
+		assert.Equal(t, u.Commit, gitOut(t, clone, "rev-parse", u.Publication.PrivateRef), "its tip is kept")
+		assert.True(t, strings.HasPrefix(u.Publication.PrivateRef, "refs/forge/ideas/IB-1/units/"), u.Publication.PrivateRef)
+		assert.Equal(t, gitOut(t, clone, "rev-parse", u.Commit+"^{tree}"), gitOut(t, clone, "rev-parse", u.SquashCommit+"^{tree}"), "the squash is the tree of the unit")
+		assert.Error(t, exec.Command("git", "-C", clone, "merge-base", "--is-ancestor", u.Commit, "forge/the_idea").Run(),
+			"the commits of a unit are private to it")
 	}
-	assert.NotEqual(t, view.Units[0].UnitBranch, view.Units[1].UnitBranch)
-	assert.NoDirExists(t, filepath.Join(workdir, "tasks", task.ID, "worktree"), "the branch of the idea is not checked out")
+	assert.NotEqual(t, first.UnitBranch, second.UnitBranch)
+	assert.Empty(t, gitOut(t, clone, "branch", "--list", "agent_*"))
+	assert.NotContains(t, gitOut(t, clone, "worktree", "list"), filepath.Join(task.ID, "units"))
 
-	first, second := view.Units[0].UnitBranch, view.Units[1].UnitBranch
+	assert.Equal(t, []string{"Add Unit2", "Fix Sum"}, strings.Split(gitOut(t, clone, "log", "--format=%s", "main..forge/the_idea"), "\n"), "one commit per unit, titled with it")
+	assert.Equal(t, []string{first.SquashCommit, before}, strings.Fields(gitOut(t, clone, "rev-list", "--parents", "-n", "1", first.SquashCommit)), "one parent: the published tip")
+	assert.Equal(t, []string{second.SquashCommit, first.SquashCommit}, strings.Fields(gitOut(t, clone, "rev-list", "--parents", "-n", "1", second.SquashCommit)))
+	assert.Equal(t, second.SquashCommit, gitOut(t, clone, "rev-parse", "forge/the_idea"))
+	assert.Equal(t, second.SquashCommit, view.IdeaTipSHA)
+	assert.Equal(t, second.SquashCommit, view.GreenCommit, "the idea is green on its tip")
+	msg := gitOut(t, clone, "log", "-1", "--format=%B", first.SquashCommit)
+	assert.Contains(t, msg, "Forge-Unit: sum\n")
+	assert.Contains(t, msg, "Forge-Source-Branch: "+first.UnitBranch+"\n")
+	assert.Contains(t, msg, "Forge-Source-Tip: "+first.Commit)
 	assert.Equal(t, []string{"fixed Sum after failing tests", "first implementation of Sum"},
-		strings.Split(gitOut(t, clone, "log", "--format=%s", "main.."+first), "\n"), "the correction is not squashed")
-	assert.Equal(t, []string{"fixed Sum after failing tests", "unit 2: return 2", "unit 2: add Unit2"},
-		strings.Split(gitOut(t, clone, "log", "--format=%s", "main.."+second), "\n"))
-	assert.Error(t, exec.Command("git", "-C", clone, "merge-base", "--is-ancestor", view.Units[0].Commit, second).Run(),
-		"the commits of a unit are private to its branch")
-
-	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "forge/the_idea"), "the branch of the idea only moves when a unit is published")
+		strings.Split(gitOut(t, clone, "log", "--format=%s", "main.."+first.Publication.PrivateRef), "\n"), "the correction is not squashed in the unit")
+	assert.Equal(t, []string{"unit 2: return 2", "unit 2: add Unit2"},
+		strings.Split(gitOut(t, clone, "log", "--format=%s", first.SquashCommit+".."+second.Publication.PrivateRef), "\n"))
 	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "main"), "main is not touched")
 	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "origin/main"), "nothing is pushed")
 
+	var steps []string
+	for _, ex := range view.Executions {
+		steps = append(steps, ex.StepID+":"+ex.Outcome)
+	}
+	assert.Equal(t, []string{
+		"implement:delivered", "tests:tests_failed", "implement:delivered", "tests:tests_passed", "publish:prepared", "publish:published",
+		"implement:delivered", "tests:tests_passed", "publish:prepared", "publish:published",
+	}, steps, "the tests do not run again on a squash of the same tree")
+	for _, scope := range []string{"unit", "publish"} {
+		for _, u := range view.Units {
+			found := false
+			for _, ev := range view.Checks {
+				if ev.CheckID == "tests" && ev.Scope == scope && ev.Unit == u.ID {
+					found = true
+					assert.Equal(t, contracts.CheckPassed, ev.Status, scope+"/"+u.ID)
+				}
+			}
+			assert.True(t, found, scope+"/"+u.ID)
+		}
+	}
+
 	raw, err := os.ReadFile(argsLog)
 	require.NoError(t, err)
-	assert.Len(t, strings.Split(strings.TrimSpace(string(raw)), "\n"), 4, "implement + fix of each unit")
+	assert.Len(t, strings.Split(strings.TrimSpace(string(raw)), "\n"), 3, "implement + fix of the first unit, implement of the second")
 	raw, err = os.ReadFile(promptLog)
 	require.NoError(t, err)
 	prompts := strings.Split(strings.TrimSpace(string(raw)), "\n=====\n")
-	require.Len(t, prompts, 4)
-	assert.Contains(t, prompts[0], "on branch "+first+".")
+	require.Len(t, prompts, 3)
+	assert.Contains(t, prompts[0], "on branch "+first.UnitBranch+".")
 	assert.Contains(t, prompts[0], "publishes the unit as one commit on the branch of the idea")
 	assert.Contains(t, prompts[0], "## Branches")
 	assert.Contains(t, prompts[1], "## Branches", "the correction is told too")
-	assert.Contains(t, prompts[2], "on branch "+second+".")
+	assert.Contains(t, prompts[2], "on branch "+second.UnitBranch+".")
 	assert.Contains(t, prompts[2], "already published on the branch of the idea")
 }
 

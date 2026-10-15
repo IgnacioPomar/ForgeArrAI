@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"dor/internal/circuit"
 	"dor/internal/planning"
 	"dor/internal/space"
 	"dor/internal/store/db"
@@ -199,9 +200,9 @@ func (e *implEnv) approvedUnitsIdea(spaceID string) contracts.IdeaView {
 }
 
 // Each unit works on a branch of its own that the runner creates from the
-// published tip of the idea and reports; it is recorded in unit_branches
-// and the next unit is told to start from the published tip, not from the
-// commits of the previous unit.
+// published tip of the idea and reports; it is recorded in unit_branches,
+// then the unit is published and the next one is told to start where it
+// was published, not from the commits of the previous unit.
 func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	e := setupImpl(t)
 	task := e.execute(e.approvedUnitsIdea(e.codeNotebook("api", "main")).ID)
@@ -238,13 +239,36 @@ func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	got, err := e.tasks.Get(e.ctx, task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, branch, got.Units[0].UnitBranch)
-	assert.Equal(t, base, got.IdeaTipSHA)
+	assert.Equal(t, base, got.IdeaTipSHA, "nothing is published yet")
+
+	// The unit is published under the lease of the branch of the idea: the
+	// store records the new tip of the idea and the outcome of the unit.
+	const squash = "5ba5bed5ba5b"
+	prepare, spec := e.claimPublish()
+	require.Equal(t, contracts.PublishPrepare, spec.Phase)
+	assert.Equal(t, spec.OperationID, e.ideaBranches(task.IdeaID)[0].LeaseOwner, "the publication holds the branch of the idea")
+	e.complete(prepare, contracts.PublishUnitOutput{Outcome: contracts.OutcomePrepared, Candidate: squash, CandidateTree: "7ree", IdeaTip: base})
+	advance, adv := e.claimPublish()
+	require.Equal(t, contracts.PublishAdvance, adv.Phase)
+	e.complete(advance, contracts.PublishUnitOutput{Outcome: contracts.OutcomePublished, Candidate: squash, CandidateTree: "7ree", IdeaTip: squash})
+
+	ib := e.ideaBranches(task.IdeaID)[0]
+	assert.Equal(t, squash, ib.TipSha)
+	assert.Equal(t, base, ib.BaseSha)
+	assert.Empty(t, ib.LeaseOwner, "the lease is given back")
+	rows, err = db.New(e.pool).ListTaskUnitBranches(e.ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, contracts.UnitBranchPublished, rows[0].Status)
+	assert.Equal(t, "abc123def456", rows[0].TipSha, "the private tip of the unit")
+	assert.Equal(t, squash, rows[0].SquashCommit)
+	assert.Equal(t, "refs/forge/ideas/"+task.IdeaID+"/units/"+spec.OperationID, rows[0].PrivateRef)
 
 	next := e.claimAgent()
 	require.NoError(t, json.Unmarshal(next.Payload, &action))
 	require.NotNil(t, action.Workspace.Unit)
-	assert.Equal(t, contracts.WorkspaceUnit{Index: 2, ID: "cli", Base: base}, *action.Workspace.Unit)
-	assert.Equal(t, base, action.Agent.UnitBase)
+	assert.Equal(t, contracts.WorkspaceUnit{Index: 2, ID: "cli", Base: squash}, *action.Workspace.Unit, "the next unit starts where the first was published")
+	assert.Equal(t, squash, action.Agent.UnitBase)
 
 	// Repeating the report is harmless; another unit on that branch is not.
 	created := contracts.UnitBranchCreated{Name: branch, BaseSHA: base}
@@ -253,4 +277,107 @@ func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	rows, err = db.New(e.pool).ListTaskUnitBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
+}
+
+// publishCaps can run the publication of a unit.
+var publishCaps = append([]string{contracts.CapabilityIdeaBranches}, implementCaps...)
+
+// claimPublish leases the next phase of the publication of a unit as the
+// runner that holds the branches of the task would.
+func (e *implEnv) claimPublish() (*work.Lease, contracts.PublishUnitSpec) {
+	e.t.Helper()
+	lease, err := e.queue.ClaimFor(e.ctx, "runner-1", publishCaps)
+	require.NoError(e.t, err)
+	require.Equal(e.t, contracts.KindPublishUnit, lease.Kind)
+	var action contracts.RunnerAction
+	require.NoError(e.t, json.Unmarshal(lease.Payload, &action))
+	require.NotNil(e.t, action.PublishUnit)
+	return lease, *action.PublishUnit
+}
+
+// complete publishes output for lease and notifies the circuit, then
+// planning, like the server does.
+func (e *implEnv) complete(lease *work.Lease, output any) {
+	e.t.Helper()
+	raw, err := json.Marshal(output)
+	require.NoError(e.t, err)
+	_, err = e.queue.Complete(e.ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
+		InputGitCommit: lease.InputGitCommit, IdempotencyKey: lease.WorkItemID, Output: raw})
+	require.NoError(e.t, err)
+	require.NoError(e.t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+	require.NoError(e.t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+}
+
+// deliverFirstUnit delivers commit as the first unit of task, on its branch
+// started at base, the tip of the target.
+func (e *implEnv) deliverFirstUnit(task contracts.TaskView, commit, base string) {
+	e.t.Helper()
+	lease := e.claimAgent()
+	h, err := json.Marshal(map[string]any{"summary": "Sub added", "commit": commit})
+	require.NoError(e.t, err)
+	e.complete(lease, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: commit, SessionID: "sess", Handoff: h, UnitBase: base,
+		IdeaBranch: &contracts.IdeaBranchCreated{Name: task.Branch, Target: "main", BaseSHA: base},
+		UnitBranch: &contracts.UnitBranchCreated{Name: "agent_20261015T080000", BaseSHA: base}})
+}
+
+// While another operation holds the branch of the idea the unit is not
+// published: the task, and so the idea, wait for a person, and nothing is
+// queued. Once the lease is free a retry publishes it.
+func TestPublicationWaitsWhileAnotherOperationHoldsTheIdeaBranch(t *testing.T) {
+	e := setupImpl(t)
+	idea := e.approvedUnitsIdea(e.codeNotebook("api", "main"))
+	task := e.execute(idea.ID)
+	q := db.New(e.pool)
+	later := e.now.Add(time.Hour)
+	rows, err := q.AcquireIdeaBranchLease(e.ctx, db.AcquireIdeaBranchLeaseParams{ID: task.IdeaBranchID, Owner: "integration:IO-1", ExpiresAt: &later, Now: e.now})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, rows)
+
+	e.deliverFirstUnit(task, "abc123def456", "0123456789ab")
+	got, err := e.tasks.Get(e.ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	assert.Contains(t, got.Pause.Message, "is held by another operation")
+	assert.Equal(t, contracts.IdeaPaused, e.get(idea.ID).Status)
+	_, err = e.queue.ClaimFor(e.ctx, "runner-1", publishCaps)
+	require.ErrorIs(t, err, work.ErrNoWork)
+	assert.Equal(t, "integration:IO-1", e.ideaBranches(idea.ID)[0].LeaseOwner, "the lease of the other operation is left alone")
+
+	require.NoError(t, q.ReleaseIdeaBranchLease(e.ctx, db.ReleaseIdeaBranchLeaseParams{ID: task.IdeaBranchID, Owner: "integration:IO-1", Now: e.now}))
+	_, err = e.tasks.Respond(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	require.NoError(t, err)
+	require.NoError(t, e.svc.TaskChanged(e.ctx, task.ID))
+	assert.Equal(t, contracts.IdeaImplementing, e.get(idea.ID).Status)
+	_, spec := e.claimPublish()
+	assert.Equal(t, contracts.PublishPrepare, spec.Phase)
+	assert.Equal(t, spec.OperationID, e.ideaBranches(idea.ID)[0].LeaseOwner)
+}
+
+// Recording a publication again is harmless; one from a tip the branch of
+// the idea is not recorded at is refused, and so is a unit branch that is
+// not recorded.
+func TestRecordUnitPublicationIsACompareAndSwap(t *testing.T) {
+	e := setupImpl(t)
+	task := e.execute(e.approvedUnitsIdea(e.codeNotebook("api", "main")).ID)
+	e.deliverFirstUnit(task, "abc123def456", "0123456789ab")
+	p := circuit.PublishedUnit{IdeaBranchID: task.IdeaBranchID, TaskID: task.ID, UnitID: "sub", UnitBranch: "agent_20261015T080000", OperationID: "PU-1",
+		Outcome: contracts.OutcomePublished, ExpectedTip: "0123456789ab", Commit: "5ba5bed5ba5b", SourceTip: "abc123def456", PrivateRef: "refs/forge/ideas/I/units/PU-1"}
+	require.NoError(t, e.svc.RecordUnitPublication(e.ctx, p))
+	require.NoError(t, e.svc.RecordUnitPublication(e.ctx, p), "recorded again")
+	assert.Equal(t, "5ba5bed5ba5b", e.ideaBranches(task.IdeaID)[0].TipSha)
+
+	other := p
+	other.Commit = "0ther0ther00"
+	assert.ErrorContains(t, e.svc.RecordUnitPublication(e.ctx, other), "is recorded at 5ba5bed5ba5b, not at 0123456789ab")
+	unknown := p
+	unknown.UnitID = "cli"
+	assert.ErrorContains(t, e.svc.RecordUnitPublication(e.ctx, unknown), "is not recorded")
+	assert.Equal(t, "5ba5bed5ba5b", e.ideaBranches(task.IdeaID)[0].TipSha)
+
+	none := p
+	none.Outcome, none.Commit = contracts.OutcomeNoChanges, ""
+	require.NoError(t, e.svc.RecordUnitPublication(e.ctx, none))
+	rows, err := db.New(e.pool).ListTaskUnitBranches(e.ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.UnitBranchNoChanges, rows[0].Status)
 }

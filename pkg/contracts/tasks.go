@@ -99,10 +99,13 @@ type PinnedPrompt struct {
 
 // Task statuses.
 const (
-	TaskImplementing           = "IMPLEMENTING"
-	TaskTesting                = "TESTING"
-	TaskCorrecting             = "CORRECTING"
-	TaskIntegrating            = "INTEGRATING" // integrating the result into the base branch of the runner repository
+	TaskImplementing = "IMPLEMENTING"
+	TaskTesting      = "TESTING"
+	TaskCorrecting   = "CORRECTING"
+	TaskIntegrating  = "INTEGRATING" // integrating the result into the base branch of the runner repository
+	// TaskPublishing is a task that publishes its current unit into the
+	// branch of the idea (LifecycleIdeaBranchV1; see UnitPublication).
+	TaskPublishing             = "PUBLISHING"
 	TaskTestsGreen             = "TESTS_GREEN" // awaiting human review; not accepted
 	TaskDelivered              = "DELIVERED"   // commit delivered, no tests configured; awaiting human review
 	TaskBlockedCorrectionLimit = "BLOCKED_CORRECTION_LIMIT"
@@ -360,7 +363,8 @@ const (
 	UnitImplementing = "implementing"
 	UnitTesting      = "testing"
 	UnitCorrecting   = "correcting"
-	UnitWaiting      = "waiting" // the task waits for a person on this unit
+	UnitPublishing   = "publishing" // being squashed into the branch of the idea (see UnitPublication)
+	UnitWaiting      = "waiting"    // the task waits for a person on this unit
 	UnitDone         = "done"
 	UnitFailed       = "failed"
 )
@@ -386,6 +390,41 @@ type TaskUnitView struct {
 	UnitBranch    string `json:"unit_branch,omitempty"`
 	SquashCommit  string `json:"squash_commit,omitempty"`
 	MergeReportID string `json:"merge_report_id,omitempty"`
+	// Publication is the publication of the unit into the branch of the
+	// idea, while it runs and once it ended.
+	Publication *UnitPublication `json:"publication,omitempty"`
+}
+
+// Phases of the publication of a unit (UnitPublication.Phase).
+const (
+	PublicationPreparing = "preparing" // the runner squashes the unit, without moving the idea
+	PublicationChecking  = "checking"  // the checks of the publish_unit gate run on the candidate
+	PublicationAdvancing = "advancing" // the idea moves to the candidate if it is still at the expected tip
+	PublicationDone      = "done"      // published, or nothing to publish (Outcome)
+)
+
+// UnitPublication is the publication of an approved unit into the branch of
+// the idea (LifecycleIdeaBranchV1): SourceBranch at SourceTip, the commit
+// whose evidence closed the unit, is squashed into Candidate, one commit on
+// ExpectedTip, the published tip of the idea; the publish_unit gate checks
+// the candidate (reusing the evidence of its tree, or skipping its checks
+// by urgency: UrgentSkip, never green) and the idea advances to it with
+// compare-and-swap. Outcome is published or no_changes; Reason says why it
+// changed nothing or why it stopped. Preparations counts the prepare phases.
+// The tip of the unit stays under PrivateRef once its branch is removed.
+type UnitPublication struct {
+	OperationID   string `json:"operation_id"`
+	Phase         string `json:"phase"`
+	Outcome       string `json:"outcome,omitempty"`
+	SourceBranch  string `json:"source_branch"`
+	SourceTip     string `json:"source_tip"`
+	ExpectedTip   string `json:"expected_tip"`
+	Candidate     string `json:"candidate,omitempty"`
+	CandidateTree string `json:"candidate_tree,omitempty"`
+	PrivateRef    string `json:"private_ref,omitempty"`
+	UrgentSkip    bool   `json:"urgent_skip,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+	Preparations  int    `json:"preparations"`
 }
 
 // ChecksVersion is the version of the evidence contract: CheckEvidence,
@@ -445,6 +484,10 @@ const (
 	EventInvalidation   = "invalidation"
 	EventResultRejected = "result_rejected"
 	EventIntegration    = "integration"
+	// EventPublication: a unit was published into the branch of the idea,
+	// from OldCommit, the expected tip, to NewCommit, its squash
+	// (ReasonPublished), or it changed nothing (ReasonNoChanges).
+	EventPublication = "publication"
 	// EventGate: a gate reused evidence by tree (ReasonTreeIdentical) or
 	// skipped a check by urgency (ReasonUrgentSkip).
 	EventGate = "gate"
@@ -496,6 +539,10 @@ const (
 	// ReasonUrgentSkip: the check was not run because a person switched
 	// off the checks of the publish_unit gate; it is never green.
 	ReasonUrgentSkip = "urgent_skip"
+	// ReasonPublished and ReasonNoChanges: a unit was published into the
+	// branch of the idea, or left it as it was (EventPublication).
+	ReasonPublished = "published"
+	ReasonNoChanges = "no_changes"
 )
 
 // Phases of a checked integration (TaskIntegration.Phase).

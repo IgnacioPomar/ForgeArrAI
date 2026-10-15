@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"dor/internal/circuit"
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/pkg/contracts"
@@ -105,5 +106,67 @@ func (s *Service) RecordUnitBranch(ctx context.Context, ideaBranchID, taskID, un
 	return s.q().InsertUnitBranch(ctx, db.InsertUnitBranchParams{
 		ID: newID("UB"), IdeaBranchID: ideaBranchID, TaskID: taskID, UnitID: unitID, Name: created.Name,
 		BaseSha: created.BaseSHA, TipSha: created.BaseSHA, Status: contracts.UnitBranchActive, CreatedAt: s.now(),
+	})
+}
+
+// ideaBranchLease is how long a publication holds the branch of its idea
+// without renewing it. It renews it at each of its phases, and a lease left
+// behind by a server that stopped expires.
+const ideaBranchLease = time.Hour
+
+// AcquireIdeaBranchLease takes, or renews, the lease of the branch of an
+// idea for owner, the operation that moves it (circuit.Publications). It
+// reports false when another operation holds it, or the branch is not
+// recorded.
+func (s *Service) AcquireIdeaBranchLease(ctx context.Context, ideaBranchID, owner string) (bool, error) {
+	now := s.now()
+	expires := now.Add(ideaBranchLease)
+	rows, err := s.q().AcquireIdeaBranchLease(ctx, db.AcquireIdeaBranchLeaseParams{ID: ideaBranchID, Owner: owner, ExpiresAt: &expires, Now: now})
+	return rows == 1, err
+}
+
+// ReleaseIdeaBranchLease gives the lease of the branch of an idea back, if
+// owner still holds it.
+func (s *Service) ReleaseIdeaBranchLease(ctx context.Context, ideaBranchID, owner string) error {
+	return s.q().ReleaseIdeaBranchLease(ctx, db.ReleaseIdeaBranchLeaseParams{ID: ideaBranchID, Owner: owner, Now: s.now()})
+}
+
+// RecordUnitPublication records a publication of a unit that ended
+// (circuit.Publications): the branch of the idea advances from the expected
+// tip to the squash with compare-and-swap, and the branch of the unit keeps
+// its outcome, its private tip, the ref that holds it and its squash.
+// Recording it again is harmless; a branch of the idea recorded at another
+// tip, or a unit branch that is not recorded, is refused.
+func (s *Service) RecordUnitPublication(ctx context.Context, p circuit.PublishedUnit) error {
+	status := contracts.UnitBranchPublished
+	if p.Outcome == contracts.OutcomeNoChanges {
+		status = contracts.UnitBranchNoChanges
+	}
+	return s.tx(ctx, func(q *db.Queries) error {
+		now := s.now()
+		b, err := q.GetIdeaBranchForUpdate(ctx, p.IdeaBranchID)
+		if err != nil {
+			return fmt.Errorf("the branch of the idea %s: %w", p.IdeaBranchID, err)
+		}
+		if status == contracts.UnitBranchPublished && b.TipSha != p.Commit {
+			rows, err := q.AdvanceIdeaBranchTip(ctx, db.AdvanceIdeaBranchTipParams{ID: b.ID, NewTip: p.Commit, ExpectedTip: p.ExpectedTip, UpdatedAt: now})
+			if err != nil {
+				return err
+			}
+			if rows == 0 {
+				return fmt.Errorf("the branch %s of the idea is recorded at %s, not at %s where unit %s was published", b.Name, b.TipSha, p.ExpectedTip, p.UnitID)
+			}
+		}
+		units, err := q.ListTaskUnitBranches(ctx, p.TaskID)
+		if err != nil {
+			return err
+		}
+		for _, u := range units {
+			if u.Name == p.UnitBranch && u.UnitID == p.UnitID {
+				return q.PublishUnitBranch(ctx, db.PublishUnitBranchParams{ID: u.ID, Status: status, TipSha: p.SourceTip, SquashCommit: p.Commit,
+					PrivateRef: p.PrivateRef, UpdatedAt: now})
+			}
+		}
+		return fmt.Errorf("the branch %s of unit %s is not recorded", p.UnitBranch, p.UnitID)
 	})
 }

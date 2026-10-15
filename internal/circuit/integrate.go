@@ -274,21 +274,31 @@ func (f *flowRun) integrateStep() (workflow.Step, bool) {
 }
 
 // ownerStep is the step whose progress an execution belongs to: the
-// integrate step for a check run on its candidate.
+// integrate step for a check run on its candidate, the publish step for a
+// check run on the candidate of a unit.
 func (t *task) ownerStep(ex *execution) string {
-	if ex.scope == workflow.ScopeIntegration && t.flow != nil {
+	if t.flow == nil {
+		return ex.stepID
+	}
+	switch ex.scope {
+	case workflow.ScopeIntegration:
 		if s, ok := t.flow.integrateStep(); ok {
+			return s.ID
+		}
+	case workflow.ScopePublish:
+		if s, ok := t.flow.publishStep(); ok {
 			return s.ID
 		}
 	}
 	return ex.stepID
 }
 
-// integrationRuns counts the runs of step on integration candidates.
-func (t *task) integrationRuns(step string) int {
+// scopeRuns counts the runs of step in scope: on integration candidates, or
+// on the candidates of the publications of units.
+func (t *task) scopeRuns(step, scope string) int {
 	n := 0
 	for _, ex := range t.executions {
-		if ex.stepID == step && ex.scope == workflow.ScopeIntegration {
+		if ex.stepID == step && ex.scope == scope {
 			n++
 		}
 	}

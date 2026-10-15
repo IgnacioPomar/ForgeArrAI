@@ -87,7 +87,8 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 		cfg.ToolOutputLimit = defaultToolOutputLimit
 	}
 	if cfg.Capabilities == nil {
-		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool, contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked}
+		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool, contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked,
+			contracts.CapabilityIdeaBranches}
 		if _, err := exec.LookPath(cfg.ClaudeBin); err == nil {
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityPlanClaude)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)
@@ -180,6 +181,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			s.AgentState = "trabajando"
 		} else if action.Integrate != nil {
 			s.State = "integrando en " + action.Integrate.TargetBranch
+		} else if action.PublishUnit != nil {
+			s.State = "publicando la unidad en " + action.PublishUnit.IdeaBranch
 		} else {
 			s.State = "ejecutando herramienta"
 			s.ToolState = "ejecutando"
@@ -255,6 +258,17 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "la base se movió durante la integración"
 			default:
 				s.State = "integrado (" + out.Mode + ")"
+			}
+		})
+	case action.Kind == contracts.KindPublishUnit && action.PublishUnit != nil:
+		var out contracts.PublishUnitOutput
+		out, err = w.runPublishUnit(execCtx, action, log)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "publicación de la unidad fallida"
+			} else {
+				s.State = "unidad: " + out.Outcome
 			}
 		})
 	default:

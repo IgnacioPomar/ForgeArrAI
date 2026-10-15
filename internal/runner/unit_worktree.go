@@ -29,12 +29,16 @@ type taskWorkspace struct {
 }
 
 // unit reports whether the action runs in the worktree of a unit, on a
-// branch of its own whose commits are not squashed.
+// branch of its own whose commits are not squashed (or in the worktree of
+// its candidate, while it is published).
 func (tw *taskWorkspace) unit() bool { return tw.guard != nil }
 
 // prepareTaskWorkspace returns the workspace of an agent or tool action: the
 // worktree of the unit with a branch per idea, the task worktree otherwise.
 func prepareTaskWorkspace(ctx context.Context, workdir, repoRoot, taskID string, ws *contracts.Workspace) (*taskWorkspace, error) {
+	if ws != nil && ws.IdeaBranch && ws.Unit != nil && ws.Unit.Candidate != "" {
+		return ensureCandidateWorktree(ctx, workdir, repoRoot, taskID, ws)
+	}
 	if ws != nil && ws.IdeaBranch && ws.Unit != nil {
 		return ensureUnitWorktree(ctx, workdir, repoRoot, taskID, ws)
 	}
@@ -79,6 +83,55 @@ func ensureUnitWorktree(ctx context.Context, workdir, repoRoot, taskID string, w
 		branches = append(branches, target)
 	}
 	if tw.guard, err = guardRefs(ctx, repo, tw.dir, tw.branch, taskID, branches...); err != nil {
+		return nil, err
+	}
+	return tw, nil
+}
+
+// ensureCandidateWorktree returns the worktree where the checks of the
+// publish_unit gate run on the squashed candidate of the unit ws.Unit:
+// <workdir>/tasks/<task>/units/<n>/publish, detached at the candidate, so
+// that neither the branch of the unit nor the one of the idea is checked out
+// there. One left at another candidate by an earlier preparation is
+// replaced. The checks must not touch the branches of the idea, of the unit
+// or the target either.
+func ensureCandidateWorktree(ctx context.Context, workdir, repoRoot, taskID string, ws *contracts.Workspace) (*taskWorkspace, error) {
+	repo, err := taskRepo(ctx, repoRoot, ws)
+	if err != nil {
+		return nil, err
+	}
+	candidate, err := git(ctx, repo, "rev-parse", "--verify", ws.Unit.Candidate+"^{commit}")
+	if err != nil {
+		return nil, fmt.Errorf("the candidate %s of unit %s is not in %s", ws.Unit.Candidate, ws.Unit.ID, repo)
+	}
+	dir := filepath.Join(workdir, "tasks", taskID, "units", strconv.Itoa(ws.Unit.Index), "publish")
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		if same, err := sameRepo(ctx, dir, repo); err != nil || !same {
+			return nil, fmt.Errorf("candidate worktree %s does not belong to %s: remove it by hand", dir, repo)
+		}
+		if head, _ := headCommit(ctx, dir); head != candidate {
+			if err := retireWorktree(ctx, repo, dir, taskID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+			return nil, err
+		}
+		if _, err := git(ctx, repo, "worktree", "add", "--detach", dir, candidate); err != nil {
+			return nil, err
+		}
+	}
+	branches := []string{ws.Branch}
+	if ws.Unit.Branch != "" {
+		branches = append(branches, ws.Unit.Branch)
+	}
+	if target := targetBranch(ctx, repo, ws.BaseRef); target != "" {
+		branches = append(branches, target)
+	}
+	tw := &taskWorkspace{dir: dir}
+	if tw.guard, err = guardRefs(ctx, repo, dir, "", taskID, branches...); err != nil {
 		return nil, err
 	}
 	return tw, nil

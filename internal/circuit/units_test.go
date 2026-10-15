@@ -26,7 +26,7 @@ func unitTask(maxCorrections int) contracts.CreateTaskRequest {
 }
 
 func caps(models ...string) []string {
-	out := []string{contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked}
+	out := []string{contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked, contracts.CapabilityIdeaBranches}
 	for _, m := range models {
 		out = append(out, contracts.ModelCapability(contracts.CapabilityImplement, m))
 	}

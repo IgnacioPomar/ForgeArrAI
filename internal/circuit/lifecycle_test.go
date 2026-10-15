@@ -196,8 +196,8 @@ func TestLifecycleSurvivesARestart(t *testing.T) {
 // With a branch per idea each unit works on a branch of its own: the runner
 // is told the unit and the published tip it starts from, the branch it
 // reports is recorded once, a tool that commits does not squash into the
-// unit, and the next unit starts from the published tip of the idea, not
-// from the commits of the previous one.
+// unit, and the next unit starts from the published tip of the idea, where
+// the previous one was published, not from its commits.
 func TestUnitsOfAnIdeaWorkOnBranchesOfTheirOwn(t *testing.T) {
 	def := untestedFlow(`{"id": "fmt", "kind": "tool", "tool": "format", "after": ["implement"]}`, `"format": {"command": "gofmt -w .", "commit": true}`)
 	c, q := setup(t)
@@ -217,7 +217,7 @@ func TestUnitsOfAnIdeaWorkOnBranchesOfTheirOwn(t *testing.T) {
 	task, err := c.Create(ctx, req)
 	require.NoError(t, err)
 
-	first, second := contracts.UnitBranchCreated{Name: "agent_20261015T080000", BaseSHA: "b4se"}, contracts.UnitBranchCreated{Name: "agent_20261015T080000_2", BaseSHA: "b4se"}
+	first, second := contracts.UnitBranchCreated{Name: "agent_20261015T080000", BaseSHA: "b4se"}, contracts.UnitBranchCreated{Name: "agent_20261015T080000_2", BaseSHA: "s1"}
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
 		assert.Equal(t, &contracts.WorkspaceUnit{Index: 1, ID: "sub"}, a.Workspace.Unit, "nothing is created yet")
 		out := deliveredFiles("c1", a.Agent.SessionID, "a.go")
@@ -231,11 +231,17 @@ func TestUnitsOfAnIdeaWorkOnBranchesOfTheirOwn(t *testing.T) {
 		assert.Empty(t, a.Tool.UnitBase, "the unit keeps its commits")
 		return passed("c1")
 	})
+	step(t, c, q, circuit.StepPublish, func(contracts.RunnerAction) any {
+		return contracts.PublishUnitOutput{Outcome: contracts.OutcomePrepared, Candidate: "s1", CandidateTree: "t1", IdeaTip: "b4se"}
+	})
+	step(t, c, q, circuit.StepPublish, func(contracts.RunnerAction) any {
+		return contracts.PublishUnitOutput{Outcome: contracts.OutcomePublished, Candidate: "s1", CandidateTree: "t1", IdeaTip: "s1"}
+	})
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
-		assert.Equal(t, &contracts.WorkspaceUnit{Index: 2, ID: "cli", Base: "b4se"}, a.Workspace.Unit)
-		assert.Equal(t, "b4se", a.Agent.UnitBase, "the published tip, not the commit of the first unit")
+		assert.Equal(t, &contracts.WorkspaceUnit{Index: 2, ID: "cli", Base: "s1"}, a.Workspace.Unit)
+		assert.Equal(t, "s1", a.Agent.UnitBase, "the published tip, not the commit of the first unit")
 		out := deliveredFiles("c2", a.Agent.SessionID, "b.go")
-		out.UnitBase = "b4se"
+		out.UnitBase = "s1"
 		out.UnitBranch = &second
 		return out
 	})
@@ -256,8 +262,10 @@ func TestUnitsOfAnIdeaWorkOnBranchesOfTheirOwn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, first.Name, got.Units[0].UnitBranch)
 	assert.Equal(t, second.Name, got.Units[1].UnitBranch)
-	assert.Equal(t, "b4se", got.Units[1].BaseCommit)
-	assert.Equal(t, "b4se", got.IdeaTipSHA)
+	assert.Equal(t, "s1", got.Units[0].SquashCommit)
+	assert.Equal(t, "c1", got.Units[0].Commit, "the unit keeps its own commit, private to its branch")
+	assert.Equal(t, "s1", got.Units[1].BaseCommit)
+	assert.Equal(t, "s1", got.IdeaTipSHA)
 	assert.Equal(t, []record{{"IB-1", task.ID, "sub", first}, {"IB-1", task.ID, "cli", second}}, recorded)
 }
 
