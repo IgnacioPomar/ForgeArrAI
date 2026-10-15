@@ -40,6 +40,36 @@ type CreateTaskRequest struct {
 	// Risk of the task (low|medium|high) for "risk:" conditions; empty is
 	// unknown.
 	Risk string `json:"risk,omitempty"`
+	// Lifecycle fixes how the task delivers its work (see Lifecycle*);
+	// empty is LifecycleLegacyIntegrate (EffectiveLifecycle).
+	Lifecycle string `json:"lifecycle,omitempty"`
+	// UrgentSkipPublishChecks starts the task with the checks of the
+	// publish_unit gate switched off by urgency (see TaskView).
+	UrgentSkipPublishChecks bool `json:"urgent_skip_publish_checks,omitempty"`
+}
+
+// Lifecycles of a task. The lifecycle is fixed when the task is created and
+// never changes: it decides whether the task integrates its own result into
+// the base branch (legacy) or publishes its units on a branch of the idea,
+// which a person integrates apart.
+const (
+	// LifecycleLegacyIntegrate is the integration of the final commit into
+	// the base branch by the task itself. Tasks restored without the field
+	// have it.
+	LifecycleLegacyIntegrate = "legacy_integrate"
+	// LifecycleIdeaBranchV1: every unit is squashed into one commit on
+	// forge/<idea>, and the idea is integrated into its target branch by
+	// an explicit merge --no-ff.
+	LifecycleIdeaBranchV1 = "idea_branch_v1"
+)
+
+// EffectiveLifecycle is the lifecycle of a task that records l: a task
+// without one is a legacy task.
+func EffectiveLifecycle(l string) string {
+	if l == "" {
+		return LifecycleLegacyIntegrate
+	}
+	return l
 }
 
 // FlowRef pins a published flow version in a task: its definition and the
@@ -198,6 +228,19 @@ type TaskView struct {
 	ChecksVersion string `json:"checks_version,omitempty"`
 	// Policy is the delivery profile of the flow the task runs.
 	Policy string `json:"policy,omitempty"`
+	// Lifecycle is the lifecycle fixed when the task was created (see
+	// EffectiveLifecycle for tasks that predate it).
+	Lifecycle string `json:"lifecycle,omitempty"`
+	// IdeaBranchID is the branch of the idea (IdeaBranch) the units of the
+	// task are published on, in LifecycleIdeaBranchV1.
+	IdeaBranchID string `json:"idea_branch_id,omitempty"`
+	// UrgentSkipPublishChecks switches off the checks of the publish_unit
+	// gate when a unit is published; UrgentSkipBy and UrgentSkipAt record
+	// who did it and when. It never affects the checks of the unit cycle,
+	// finalize_idea or the integration.
+	UrgentSkipPublishChecks bool       `json:"urgent_skip_publish_checks,omitempty"`
+	UrgentSkipBy            string     `json:"urgent_skip_by,omitempty"`
+	UrgentSkipAt            *time.Time `json:"urgent_skip_at,omitempty"`
 	// Checks is the current evidence of every check per scope (and unit);
 	// CheckAttempts every result received, never deleted; Events the
 	// invalidations, rejected results and transitions, oldest first.
@@ -325,6 +368,13 @@ type TaskUnitView struct {
 	SessionID  string          `json:"session_id,omitempty"`
 	Round      int             `json:"round"`
 	Handoff    json.RawMessage `json:"handoff,omitempty"`
+	// UnitBranch is the agent_<timestamp> branch the unit works on until it
+	// is published; SquashCommit is its single commit on the branch of the
+	// idea and MergeReportID the report of that publication
+	// (LifecycleIdeaBranchV1).
+	UnitBranch    string `json:"unit_branch,omitempty"`
+	SquashCommit  string `json:"squash_commit,omitempty"`
+	MergeReportID string `json:"merge_report_id,omitempty"`
 }
 
 // ChecksVersion is the version of the evidence contract: CheckEvidence,
@@ -348,13 +398,16 @@ const (
 // Attempt are the latest execution launched for it: any other result is
 // rejected.
 type CheckEvidence struct {
-	CheckID     string    `json:"check_id"`
-	Type        string    `json:"type"`
-	Scope       string    `json:"scope"`
-	Unit        string    `json:"unit,omitempty"`
-	Required    bool      `json:"required"`
-	Status      string    `json:"status"`
-	Commit      string    `json:"commit,omitempty"`
+	CheckID  string `json:"check_id"`
+	Type     string `json:"type"`
+	Scope    string `json:"scope"`
+	Unit     string `json:"unit,omitempty"`
+	Required bool   `json:"required"`
+	Status   string `json:"status"`
+	Commit   string `json:"commit,omitempty"`
+	// TreeSHA is the git tree of Commit: evidence of an identical tree and
+	// configuration is reused (ReasonTreeIdentical) instead of run again.
+	TreeSHA     string    `json:"tree_sha,omitempty"`
 	ConfigHash  string    `json:"config_hash,omitempty"`
 	WorkItemID  string    `json:"work_item_id,omitempty"`
 	Attempt     int       `json:"attempt,omitempty"`
@@ -419,6 +472,12 @@ const (
 	ReasonBaseMoved = "base_moved"
 	// ReasonBaseAdvanced: the base advanced to the checked candidate.
 	ReasonBaseAdvanced = "base_advanced"
+	// ReasonTreeIdentical: the evidence is reused on a commit whose git
+	// tree and check configuration are those of the commit that passed.
+	ReasonTreeIdentical = "tree_identical"
+	// ReasonUrgentSkip: the check was not run because a person switched
+	// off the checks of the publish_unit gate; it is never green.
+	ReasonUrgentSkip = "urgent_skip"
 )
 
 // Phases of a checked integration (TaskIntegration.Phase).

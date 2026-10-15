@@ -22,6 +22,13 @@ const (
 	IdeaPaused               = "PAUSED"    // its task waits for a person (TaskView.Pause)
 	IdeaDelivered            = "DELIVERED" // delivered on a branch; archived automatically
 	IdeaImplementationFailed = "IMPLEMENTATION_FAILED"
+
+	// States of the lifecycle with a branch per idea (LifecycleIdeaBranchV1).
+	// The development state and the integration state are kept apart: a
+	// failed integration attempt leaves the idea READY_TO_INTEGRATE.
+	IdeaReadyToIntegrate = "READY_TO_INTEGRATE" // finished and checked on forge/<idea>; not yet in its target branch
+	IdeaIntegrating      = "INTEGRATING"        // an integration operation is running
+	IdeaIntegrated       = "INTEGRATED"         // merged into its target branch; archived automatically
 )
 
 // Outcomes of an implementation report.

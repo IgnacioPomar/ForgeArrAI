@@ -85,6 +85,29 @@ const CapabilityIntegrate = "integrate"
 // runner never receives them.
 const CapabilityIntegrateChecked = "integrate-checked"
 
+// Kinds of the steps of the lifecycle with a branch per idea
+// (LifecycleIdeaBranchV1), run by the runner that holds the repository.
+const (
+	// KindPublishUnit squashes the approved branch of a unit into one
+	// commit on the branch of the idea.
+	KindPublishUnit = "publish_unit"
+	// KindIntegrationPrepare creates the candidate of the merge --no-ff of
+	// the idea into its target branch, without moving the target.
+	KindIntegrationPrepare = "integration_prepare"
+	// KindIntegrationPublish advances the target branch to the candidate.
+	KindIntegrationPublish = "integration_publish"
+	// KindResolveConflicts is the agent that resolves the conflicts of a
+	// candidate.
+	KindResolveConflicts = "resolve_conflicts"
+	// KindCleanupIdea removes the worktrees, branches and references an
+	// archived idea no longer needs.
+	KindCleanupIdea = "cleanup_idea"
+)
+
+// CapabilityIdeaBranches is announced by runners that run the kinds above,
+// so an older runner never receives them.
+const CapabilityIdeaBranches = "idea-branches"
+
 // Phases of a checked integration. Prepare rebases the single commit of the
 // task on the current tip of the base without moving it, so the candidate
 // can be checked; advance then moves the base to the candidate only if it

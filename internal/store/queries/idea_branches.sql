@@ -1,0 +1,148 @@
+-- name: InsertIdeaBranch :exec
+INSERT INTO idea_branches (id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status, created_at, updated_at)
+VALUES (@id, @idea_id, @task_id, @generation, @name, @target, @base_sha, @tip_sha, @status, @created_at, @created_at);
+
+-- name: GetIdeaBranch :one
+SELECT * FROM idea_branches WHERE id = @id;
+
+-- name: GetIdeaBranchForUpdate :one
+SELECT * FROM idea_branches WHERE id = @id FOR UPDATE;
+
+-- name: ListIdeaBranches :many
+-- Generations of an idea, oldest first.
+SELECT * FROM idea_branches WHERE idea_id = @idea_id ORDER BY generation;
+
+-- name: GetCurrentIdeaBranch :one
+-- The latest generation of an idea.
+SELECT * FROM idea_branches WHERE idea_id = @idea_id ORDER BY generation DESC LIMIT 1;
+
+-- name: IdeaBranchNameTaken :one
+-- Whether a branch of that name still exists in the repository: the server
+-- disambiguates the name of a new idea branch against them.
+SELECT EXISTS (SELECT 1 FROM idea_branches WHERE name = @name AND status <> 'cleaned') AS taken;
+
+-- name: AdvanceIdeaBranchTip :execrows
+-- Compare-and-swap of the published tip of the idea.
+UPDATE idea_branches SET tip_sha = @new_tip, updated_at = @updated_at
+WHERE id = @id AND tip_sha = @expected_tip;
+
+-- name: SetIdeaBranchStatus :exec
+UPDATE idea_branches SET status = @status, updated_at = @updated_at WHERE id = @id;
+
+-- name: AcquireIdeaBranchLease :execrows
+-- Takes the lease when it is free, expired or already the owner's.
+UPDATE idea_branches SET lease_owner = @owner, lease_expires_at = @expires_at, updated_at = @now
+WHERE id = @id AND (lease_owner = '' OR lease_owner = @owner OR lease_expires_at < @now);
+
+-- name: ReleaseIdeaBranchLease :exec
+UPDATE idea_branches SET lease_owner = '', lease_expires_at = NULL, updated_at = @now
+WHERE id = @id AND lease_owner = @owner;
+
+-- name: InsertUnitBranch :exec
+INSERT INTO unit_branches (id, idea_branch_id, task_id, unit_id, name, base_sha, tip_sha, status, created_at, updated_at)
+VALUES (@id, @idea_branch_id, @task_id, @unit_id, @name, @base_sha, @tip_sha, @status, @created_at, @created_at);
+
+-- name: GetUnitBranch :one
+SELECT * FROM unit_branches WHERE id = @id;
+
+-- name: ListUnitBranches :many
+-- Unit branches of an idea branch, oldest first.
+SELECT * FROM unit_branches WHERE idea_branch_id = @idea_branch_id ORDER BY created_at, id;
+
+-- name: ListTaskUnitBranches :many
+SELECT * FROM unit_branches WHERE task_id = @task_id ORDER BY created_at, id;
+
+-- name: UnitBranchNameTaken :one
+SELECT EXISTS (SELECT 1 FROM unit_branches WHERE name = @name AND status <> 'cleaned') AS taken;
+
+-- name: SetUnitBranchTip :exec
+UPDATE unit_branches SET tip_sha = @tip_sha, updated_at = @updated_at WHERE id = @id;
+
+-- name: PublishUnitBranch :exec
+-- The unit was squashed into the idea (or changed nothing): it keeps its
+-- private tip and the resulting commit.
+UPDATE unit_branches SET status = @status, tip_sha = @tip_sha, squash_commit = @squash_commit,
+    private_ref = @private_ref, updated_at = @updated_at
+WHERE id = @id;
+
+-- name: SetUnitBranchStatus :exec
+UPDATE unit_branches SET status = @status, updated_at = @updated_at WHERE id = @id;
+
+-- name: InsertIntegrationOperation :exec
+INSERT INTO integration_operations (id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip,
+    status, idempotency_key, created_at, updated_at)
+VALUES (@id, @idea_id, @idea_branch_id, @strategy, @target, @idea_tip, @target_tip,
+    @status, @idempotency_key, @created_at, @created_at);
+
+-- name: GetIntegrationOperation :one
+SELECT * FROM integration_operations WHERE id = @id;
+
+-- name: GetIntegrationOperationForUpdate :one
+SELECT * FROM integration_operations WHERE id = @id FOR UPDATE;
+
+-- name: ListIntegrationOperations :many
+-- Operations of an idea, newest first.
+SELECT * FROM integration_operations WHERE idea_id = @idea_id ORDER BY created_at DESC, id DESC;
+
+-- name: GetInFlightIntegrationOperation :one
+SELECT * FROM integration_operations
+WHERE idea_id = @idea_id AND status IN ('preparing', 'resolving', 'ready', 'publishing');
+
+-- name: GetIntegrationOperationByKey :one
+SELECT * FROM integration_operations WHERE idea_id = @idea_id AND idempotency_key = @idempotency_key;
+
+-- name: ListIntegrationOperationsInFlight :many
+-- For the reconciliation after a restart.
+SELECT * FROM integration_operations
+WHERE status IN ('preparing', 'resolving', 'ready', 'publishing') ORDER BY created_at, id;
+
+-- name: UpdateIntegrationOperation :execrows
+-- Moves the operation on, raising its revision. The caller states the
+-- revision it saw: another change in between updates nothing.
+UPDATE integration_operations SET idea_tip = @idea_tip, target_tip = @target_tip, candidate_ref = @candidate_ref,
+    candidate_sha = @candidate_sha, result_sha = @result_sha, status = @status, checkpoint = @checkpoint,
+    reason = @reason, merge_report_id = @merge_report_id, revision = revision + 1,
+    updated_at = @updated_at, completed_at = @completed_at
+WHERE id = @id AND revision = @expected_revision;
+
+-- name: InsertMergeReport :exec
+INSERT INTO merge_reports (id, idea_id, task_id, operation, operation_id, status, outcome, report_id,
+    content, content_md, narrative, created_at, finalized_at)
+VALUES (@id, @idea_id, @task_id, @operation, @operation_id, @status, @outcome, @report_id,
+    @content, @content_md, @narrative, @created_at, @finalized_at);
+
+-- name: GetMergeReport :one
+SELECT * FROM merge_reports WHERE id = @id;
+
+-- name: GetMergeReportByOperation :one
+SELECT * FROM merge_reports WHERE operation = @operation AND operation_id = @operation_id;
+
+-- name: ListMergeReports :many
+-- Reports of an idea, newest first.
+SELECT * FROM merge_reports WHERE idea_id = @idea_id ORDER BY created_at DESC, id DESC;
+
+-- name: UpdateProvisionalMergeReport :execrows
+-- A final report is immutable: only a provisional one is updated.
+UPDATE merge_reports SET outcome = @outcome, content = @content, content_md = @content_md, narrative = @narrative
+WHERE id = @id AND status = 'provisional';
+
+-- name: FinalizeMergeReport :execrows
+UPDATE merge_reports SET status = 'final', outcome = @outcome, content = @content, content_md = @content_md,
+    narrative = @narrative, report_id = @report_id, finalized_at = @finalized_at
+WHERE id = @id AND status = 'provisional';
+
+-- name: UpsertIdeaCleanup :exec
+INSERT INTO idea_cleanups (idea_id, state, error, updated_at)
+VALUES (@idea_id, @state, @error, @updated_at)
+ON CONFLICT (idea_id) DO UPDATE SET state = EXCLUDED.state, error = EXCLUDED.error, updated_at = EXCLUDED.updated_at;
+
+-- name: GetIdeaCleanup :one
+SELECT * FROM idea_cleanups WHERE idea_id = @idea_id;
+
+-- name: InsertTaskUrgentSkip :exec
+INSERT INTO task_urgent_skips (task_id, enabled, actor, reason, created_at)
+VALUES (@task_id, @enabled, @actor, @reason, @created_at);
+
+-- name: ListTaskUrgentSkips :many
+-- History of the switch, oldest first.
+SELECT * FROM task_urgent_skips WHERE task_id = @task_id ORDER BY id;

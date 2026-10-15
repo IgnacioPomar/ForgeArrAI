@@ -236,6 +236,29 @@ type Idea struct {
 	FlowID              *string
 }
 
+type IdeaBranch struct {
+	ID             string
+	IdeaID         string
+	TaskID         string
+	Generation     int32
+	Name           string
+	Target         string
+	BaseSha        string
+	TipSha         string
+	Status         string
+	LeaseOwner     string
+	LeaseExpiresAt *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type IdeaCleanup struct {
+	IdeaID    string
+	State     string
+	Error     string
+	UpdatedAt time.Time
+}
+
 type IdeaNote struct {
 	ID          int64
 	IdeaID      string
@@ -261,6 +284,44 @@ type ImplementationReport struct {
 	Outcome   string
 	ContentMd string
 	CreatedAt time.Time
+}
+
+type IntegrationOperation struct {
+	ID             string
+	IdeaID         string
+	IdeaBranchID   string
+	Strategy       string
+	Target         string
+	IdeaTip        string
+	TargetTip      string
+	CandidateRef   string
+	CandidateSha   string
+	ResultSha      string
+	Status         string
+	Checkpoint     string
+	Revision       int32
+	IdempotencyKey string
+	Reason         string
+	MergeReportID  string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	CompletedAt    *time.Time
+}
+
+type MergeReport struct {
+	ID          string
+	IdeaID      string
+	TaskID      string
+	Operation   string
+	OperationID string
+	Status      string
+	Outcome     string
+	ReportID    *string
+	Content     json.RawMessage
+	ContentMd   string
+	Narrative   string
+	CreatedAt   time.Time
+	FinalizedAt *time.Time
 }
 
 type PlanVersion struct {
@@ -460,6 +521,30 @@ type Task struct {
 	Executions json.RawMessage
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+}
+
+type TaskUrgentSkip struct {
+	ID        int64
+	TaskID    string
+	Enabled   bool
+	Actor     string
+	Reason    string
+	CreatedAt time.Time
+}
+
+type UnitBranch struct {
+	ID           string
+	IdeaBranchID string
+	TaskID       string
+	UnitID       string
+	Name         string
+	BaseSha      string
+	TipSha       string
+	SquashCommit string
+	PrivateRef   string
+	Status       string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type WorkItem struct {
