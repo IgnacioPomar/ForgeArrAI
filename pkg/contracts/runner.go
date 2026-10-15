@@ -257,14 +257,17 @@ type ToolOutput struct {
 	// Classification refines the outcome: test, build or ambiguous for
 	// tests_failed; timeout, cancelled, start_failed or workspace for
 	// execution_error.
-	Classification string    `json:"classification,omitempty"`
-	ExitCode       int       `json:"exit_code"`
-	TargetCommit   string    `json:"target_commit"`
-	Command        []string  `json:"command"`
-	StartedAt      time.Time `json:"started_at"`
-	EndedAt        time.Time `json:"ended_at"`
-	Diagnostic     string    `json:"diagnostic,omitempty"` // tail of the relevant output
-	LogsRef        string    `json:"logs_ref,omitempty"`
+	Classification string `json:"classification,omitempty"`
+	ExitCode       int    `json:"exit_code"`
+	TargetCommit   string `json:"target_commit"`
+	// TargetTree is the git tree of TargetCommit, the tree the tool tested:
+	// its evidence is reused on a commit with the same tree.
+	TargetTree string    `json:"target_tree,omitempty"`
+	Command    []string  `json:"command"`
+	StartedAt  time.Time `json:"started_at"`
+	EndedAt    time.Time `json:"ended_at"`
+	Diagnostic string    `json:"diagnostic,omitempty"` // tail of the relevant output
+	LogsRef    string    `json:"logs_ref,omitempty"`
 	// Commit is the commit a ToolSpec.Commit tool created on top of
 	// TargetCommit; empty when it changed nothing.
 	Commit string `json:"commit,omitempty"`

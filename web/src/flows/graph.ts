@@ -2,9 +2,9 @@
 // mirrors internal/workflow) and the graph the editor draws. It holds no
 // state: the steps live in the nodes, the edges are derived from "after" and
 // from on_fail / on_findings, and the node positions go to layout_json, never
-// to the definition. The rest of the definition (schema version, policy and
-// checks) travels untouched beside the graph as its FlowMeta. The server
-// validates whatever this produces.
+// to the definition. The rest of the definition (schema version, policy,
+// checks and gates) travels untouched beside the graph as its FlowMeta. The
+// server validates whatever this produces.
 
 export type StepKind = 'agent' | 'tool' | 'human' | 'integrate' | 'publish_unit' | 'finalize_idea'
 export type Stage = 'unit' | 'final'
@@ -85,6 +85,20 @@ export interface CheckDef {
   required_when?: string
 }
 
+// GateDef mirrors workflow.Gate: the checks a checkpoint of the idea branch
+// lifecycle runs again on its candidate (v4).
+export interface GateDef {
+  check_types: string[]
+  skip_if_tree_tested?: boolean
+  allow_urgent_skip?: boolean
+}
+
+export interface FlowGates {
+  publish_unit?: GateDef
+  finalize_idea?: GateDef
+  integration?: GateDef
+}
+
 export interface FlowDefinition {
   schema_version: number
   unit?: FlowStep[]
@@ -93,13 +107,15 @@ export interface FlowDefinition {
   // v3 and v4: the delivery profile and the quality checks.
   policy?: string
   checks?: Record<string, CheckDef>
+  // v4: the checks run at each checkpoint; an omitted gate takes its default.
+  gates?: FlowGates
   // v1 only; the graphical editor does not edit v1 definitions.
   phase_type?: string
   steps?: unknown[]
 }
 
-// FlowMeta is what the graph does not draw: the schema version, and the
-// policy and checks of v3 and v4.
+// FlowMeta is what the graph does not draw: the schema version, the policy
+// and checks of v3 and v4, and the gates of v4.
 export type FlowMeta = Omit<FlowDefinition, 'unit' | 'final' | 'tools' | 'phase_type' | 'steps'>
 
 export interface Point {
@@ -205,6 +221,7 @@ export function metaOf(def: FlowDefinition): FlowMeta {
   const meta: FlowMeta = { schema_version: def.schema_version }
   if (def.policy !== undefined) meta.policy = def.policy
   if (def.checks !== undefined) meta.checks = clone(def.checks)
+  if (def.gates !== undefined) meta.gates = clone(def.gates)
   return meta
 }
 
@@ -512,13 +529,19 @@ function stepNode(nodes: GraphNode[], id: string) {
 // SEED_DEFINITION starts a new flow (v4, development profile): implement,
 // unit tests and an adversarial review with feedback to the same session,
 // publish the unit into the idea branch, and finalize the idea. Integrating
-// into the target branch is an explicit operation, not a step.
+// into the target branch is an explicit operation, not a step. Its gates are
+// the defaults written out (the seed 00015 of the default flow).
 export const SEED_DEFINITION: FlowDefinition = {
   schema_version: SCHEMA_VERSION,
   policy: 'development',
   checks: {
     'unit-tests': { type: 'unit', scope: 'unit', required: true },
     review: { type: 'review', scope: 'unit', required: true },
+  },
+  gates: {
+    publish_unit: { check_types: ['unit'], skip_if_tree_tested: true, allow_urgent_skip: true },
+    finalize_idea: { check_types: [], skip_if_tree_tested: true },
+    integration: { check_types: ['unit', 'review'], skip_if_tree_tested: true },
   },
   unit: [
     { id: 'implement', kind: 'agent', prompt: 'implementer@1', session: 'unit' },

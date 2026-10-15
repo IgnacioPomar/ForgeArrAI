@@ -179,6 +179,7 @@ func (c *Circuit) candidateChecked(ctx context.Context, t *task, step workflow.S
 	var (
 		passed, execErr  bool
 		diag, reported   string
+		tree             string
 		moved, whyFailed string
 	)
 	switch ex.kind {
@@ -209,7 +210,7 @@ func (c *Circuit) candidateChecked(ctx context.Context, t *task, step workflow.S
 			return err
 		}
 		ex.outcome = out.Outcome
-		passed, reported = out.Outcome == contracts.OutcomeTestsPassed, out.TargetCommit
+		passed, reported, tree = out.Outcome == contracts.OutcomeTestsPassed, out.TargetCommit, out.TargetTree
 		if !passed {
 			diag = diagnostics(&out)
 			execErr = out.Outcome != contracts.OutcomeTestsFailed
@@ -220,7 +221,7 @@ func (c *Circuit) candidateChecked(ctx context.Context, t *task, step workflow.S
 		}
 	}
 	check := t.flow.checks[step.ID]
-	verdict := c.recordCheck(t, step, ex, check, passed, diag, reported)
+	verdict := c.recordCheck(t, step, ex, check, passed, diag, reported, tree)
 	in := t.view.IntegrationState
 	integrate, ok := t.flow.integrateStep()
 	awaited := ok && in != nil && in.Phase == contracts.IntegrationChecking && t.view.Status == contracts.TaskIntegrating && t.latest(step.ID) == ex

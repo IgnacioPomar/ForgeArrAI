@@ -331,7 +331,7 @@ export interface TaskView {
   executions?: TaskExecution[] | null
 }
 
-export type CheckStatus = 'pending' | 'running' | 'passed' | 'failed' | 'stale' | 'not_required'
+export type CheckStatus = 'pending' | 'running' | 'passed' | 'failed' | 'stale' | 'not_required' | 'skipped'
 
 // Mirrors pkg/contracts/tasks.go CheckEvidence (contract checks/v1).
 export interface CheckEvidence {
@@ -342,6 +342,8 @@ export interface CheckEvidence {
   required: boolean
   status: CheckStatus
   commit?: string
+  // tree_sha is the git tree of commit: evidence of an identical tree is reused.
+  tree_sha?: string
   config_hash?: string
   work_item_id?: string
   attempt?: number
@@ -679,6 +681,7 @@ export interface FlowIssue {
   step_id?: string
   tool?: string
   check?: string
+  gate?: string
   code: string
   detail?: string
 }

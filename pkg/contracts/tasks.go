@@ -389,6 +389,10 @@ const (
 	CheckFailed      = "failed"
 	CheckStale       = "stale" // the code or its configuration changed after it
 	CheckNotRequired = "not_required"
+	// CheckSkipped: the check of a gate was not run because a person
+	// switched the gate off by urgency (ReasonUrgentSkip). It is never
+	// green.
+	CheckSkipped = "skipped"
 )
 
 // CheckEvidence is the current evidence of a check in a scope: in the unit
@@ -430,6 +434,9 @@ const (
 	EventInvalidation   = "invalidation"
 	EventResultRejected = "result_rejected"
 	EventIntegration    = "integration"
+	// EventGate: a gate reused evidence by tree (ReasonTreeIdentical) or
+	// skipped a check by urgency (ReasonUrgentSkip).
+	EventGate = "gate"
 )
 
 // Reasons of an invalidation or a rejected result (TaskEvent.Reason,

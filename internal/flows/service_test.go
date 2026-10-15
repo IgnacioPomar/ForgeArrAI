@@ -127,7 +127,7 @@ func TestPublishingNeedsSchemaV3(t *testing.T) {
 	// The published v2 seed stays visible and can be duplicated to migrate it.
 	seed, err := e.svc.GetFlow(ctx, seedFlowID)
 	require.NoError(t, err)
-	assert.Equal(t, 2, seed.PublishedVersion, "the v3 seed is the current version")
+	assert.Equal(t, 3, seed.PublishedVersion, "the v4 seed is the current version")
 	assert.Equal(t, "development", seed.Policy)
 	dup, err := e.svc.DuplicateFlowVersion(ctx, seedFlowID, 1)
 	require.NoError(t, err)
@@ -260,7 +260,7 @@ func TestResolutionIdeaOverNotebookOverGlobal(t *testing.T) {
 
 	g, err := e.svc.ResolveSpace(ctx, child)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: seedFlowID, Name: "Por defecto", Version: 2, Source: contracts.FlowSourceGlobal, HasTests: true, Policy: "development", Runnable: true}, g)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: seedFlowID, Name: "Por defecto", Version: 3, Source: contracts.FlowSourceGlobal, HasTests: true, Policy: "development", Runnable: true}, g)
 
 	pf := publish("Del padre", &parent)
 	require.NoError(t, e.svc.SetSpaceFlow(ctx, parent, &pf))
@@ -406,4 +406,30 @@ func TestSchemaV4PublishesAndRuns(t *testing.T) {
 	var invalid *flows.InvalidFlowError
 	require.ErrorAs(t, err, &invalid)
 	assert.Equal(t, "integrate_removed", invalid.Issues[0].Code)
+}
+
+// The gates of a v4 flow are validated and their issues located on the
+// gate; the default flow seeds its gates.
+func TestSchemaV4Gates(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+
+	withGates := func(gates string) json.RawMessage {
+		return json.RawMessage(strings.Replace(string(flowV4JSON("implementer@1")), `"policy":"development",`, `"policy":"development","gates":`+gates+`,`, 1))
+	}
+	res, err := e.svc.ValidateDefinition(ctx, withGates(`{"publish_unit":{"check_types":["unit"],"allow_urgent_skip":true}}`))
+	require.NoError(t, err)
+	assert.True(t, res.Valid, "%v", res.Issues)
+
+	res, err = e.svc.ValidateDefinition(ctx, withGates(`{"integration":{"check_types":["system"]}}`))
+	require.NoError(t, err)
+	assert.False(t, res.Valid)
+	require.Len(t, res.Issues, 1)
+	assert.Equal(t, contracts.FlowIssue{Gate: "integration", Code: "gate_type_not_produced", Detail: res.Issues[0].Detail}, res.Issues[0])
+
+	def, err := e.svc.Definition(ctx, seedFlowID, 3)
+	require.NoError(t, err)
+	require.NotNil(t, def.Gates)
+	assert.Equal(t, []string{"unit"}, def.Gates.PublishUnit.CheckTypes)
+	assert.True(t, def.Gates.PublishUnit.AllowUrgentSkip)
 }

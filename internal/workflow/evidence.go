@@ -75,18 +75,11 @@ func IntegrationRequirements(def Definition, risk string, complexities []string)
 			required[r.ID] = r
 		}
 	}
-	var out []CheckView
-	for _, g := range def.stages() {
-		for _, s := range g.steps {
-			for _, id := range sortedKeys(required) {
-				if r := required[id]; r.StepID == s.ID {
-					r.Scope = ScopeIntegration
-					out = append(out, r)
-				}
-			}
-		}
+	for id, r := range required {
+		r.Scope = ScopeIntegration
+		required[id] = r
 	}
-	return out
+	return inStepOrder(def, required)
 }
 
 // KeepReviews seeds the evidence of reqs (IntegrationRequirements) on
@@ -129,16 +122,16 @@ func KeepReviews(l Ledger, reqs []CheckView, reviewed, candidate string, samePat
 }
 
 // scopeUnit is the unit evidence of scope is kept under: none out of the
-// unit scope.
+// unit and publish scopes.
 func scopeUnit(scope, unit string) string {
-	if scope != ScopeUnit {
+	if scope != ScopeUnit && scope != ScopePublish {
 		return ""
 	}
 	return unit
 }
 
 // FindEvidence returns the evidence of check in scope (and unit, in the
-// unit scope).
+// unit and publish scopes).
 func FindEvidence(evidence []contracts.CheckEvidence, checkID, scope, unit string) (contracts.CheckEvidence, bool) {
 	if i := findEvidence(evidence, checkID, scope, unit); i >= 0 {
 		return evidence[i], true
@@ -327,7 +320,9 @@ type Result struct {
 	WorkItemID string
 	Attempt    int
 	// Commit is the commit the run checked (its target commit).
-	Commit      string
+	Commit string
+	// Tree is the git tree of Commit, when the runner reported it.
+	Tree        string
 	Passed      bool
 	Diagnostics string
 	At          time.Time
@@ -366,7 +361,7 @@ func Record(l Ledger, r Result, head string) (Ledger, Verdict) {
 		status = contracts.CheckPassed
 	}
 	got := key
-	got.Status, got.Commit, got.WorkItemID, got.Attempt = status, r.Commit, r.WorkItemID, r.Attempt
+	got.Status, got.Commit, got.TreeSHA, got.WorkItemID, got.Attempt = status, r.Commit, r.Tree, r.WorkItemID, r.Attempt
 	got.Diagnostics, got.UpdatedAt = r.Diagnostics, r.At
 
 	i := findEvidence(l.Checks, r.CheckID, r.Scope, r.Unit)
@@ -400,4 +395,117 @@ func Record(l Ledger, r Result, head string) (Ledger, Verdict) {
 	l.Checks[i] = got
 	l.Attempts = append(l.Attempts, contracts.CheckAttempt{CheckEvidence: got})
 	return l, VerdictAccepted
+}
+
+// FindByTree returns the current evidence of check, in any scope, that
+// passed under hash on a commit whose git tree is tree. A review is never
+// found: whether it still holds is decided by the patch it reviewed
+// (KeepReviews), not by the tree.
+func (l Ledger) FindByTree(checkID, tree, hash string) (contracts.CheckEvidence, bool) {
+	if tree == "" || hash == "" {
+		return contracts.CheckEvidence{}, false
+	}
+	i := slices.IndexFunc(l.Checks, func(e contracts.CheckEvidence) bool {
+		return e.CheckID == checkID && e.Type != CheckReview && e.Status == contracts.CheckPassed &&
+			e.TreeSHA == tree && e.ConfigHash == hash
+	})
+	if i < 0 {
+		return contracts.CheckEvidence{}, false
+	}
+	return l.Checks[i], true
+}
+
+// Candidate is the commit a gate checks: in unit (the publish_unit gate),
+// commit and its git tree.
+type Candidate struct {
+	Unit   string
+	Commit string
+	Tree   string
+}
+
+// ApplyGate seeds the evidence that d demands of c, in the scope of the
+// gate, and returns in order the checks still to launch. A check that
+// already has current evidence on the candidate, or runs on it, keeps it. Otherwise, under urgency,
+// it is recorded as skipped (ReasonUrgentSkip) and does not run; when the
+// gate allows it, the evidence of the same tree and configuration
+// (FindByTree) is reused as passed on the candidate (ReasonTreeIdentical);
+// the rest keeps its evidence (pending when it has none) and runs. Every
+// reuse and skip adds an attempt and a gate event; applying the same gate
+// twice changes nothing.
+func ApplyGate(l Ledger, d GateDemand, c Candidate, hashes map[string]string, at time.Time) (Ledger, []CheckView) {
+	l = l.clone()
+	var run []CheckView
+	for _, r := range d.Checks {
+		hash := hashes[r.ID]
+		unit := scopeUnit(r.Scope, c.Unit)
+		i := findEvidence(l.Checks, r.ID, r.Scope, unit)
+		e := contracts.CheckEvidence{CheckID: r.ID, Type: r.Type, Scope: r.Scope, Unit: unit, Required: true, Status: contracts.CheckPending, UpdatedAt: at}
+		if i >= 0 {
+			e = l.Checks[i]
+			inFlight := e.Status == contracts.CheckRunning && e.Commit == c.Commit && e.ConfigHash == hash
+			if inFlight || Current(e, c.Commit, hash) || (d.UrgentSkip && skippedOn(e, c.Commit)) {
+				continue
+			}
+		}
+		event := contracts.TaskEvent{At: at, Kind: contracts.EventGate, Unit: unit, StepID: r.StepID, CheckID: r.ID, NewCommit: c.Commit}
+		src, reused := contracts.CheckEvidence{}, false
+		if d.SkipIfTreeTested && !d.UrgentSkip {
+			src, reused = l.FindByTree(r.ID, c.Tree, hash)
+		}
+		switch {
+		case d.UrgentSkip:
+			e.Status, e.Commit, e.TreeSHA, e.ConfigHash, e.WorkItemID, e.Attempt = contracts.CheckSkipped, c.Commit, c.Tree, hash, "", 0
+			e.Diagnostics = "skipped by urgency: the checks of the " + d.Gate + " gate were switched off; this is not a pass"
+			event.Reason = contracts.ReasonUrgentSkip
+		case reused:
+			e.Status, e.Commit, e.TreeSHA, e.ConfigHash, e.WorkItemID, e.Attempt = contracts.CheckPassed, c.Commit, c.Tree, hash, src.WorkItemID, src.Attempt
+			e.Diagnostics = "reused: the tree " + c.Tree + " passed on " + src.Commit + " under the same configuration"
+			event.Reason, event.OldCommit = contracts.ReasonTreeIdentical, src.Commit
+		default:
+			run = append(run, r)
+		}
+		if event.Reason != "" {
+			e.UpdatedAt = at
+			for j := range l.Attempts {
+				if a := &l.Attempts[j]; sameKey(a.CheckEvidence, e) && !a.Superseded {
+					a.Superseded, a.StaleReason = true, contracts.ReasonSuperseded
+				}
+			}
+			l.Attempts = append(l.Attempts, contracts.CheckAttempt{CheckEvidence: e})
+			l.Events = append(l.Events, event)
+		}
+		if i >= 0 {
+			l.Checks[i] = e
+		} else {
+			l.Checks = append(l.Checks, e)
+		}
+	}
+	return l, run
+}
+
+func skippedOn(e contracts.CheckEvidence, commit string) bool {
+	return e.Status == contracts.CheckSkipped && commit != "" && e.Commit == commit
+}
+
+// GatePending returns, in order, the checks of d without current evidence
+// on the candidate c. Under urgency a check skipped on the candidate is not
+// pending, but it is never green: see GateSkipped.
+func GatePending(l Ledger, d GateDemand, c Candidate, hashes map[string]string) []CheckView {
+	var out []CheckView
+	for _, r := range d.Checks {
+		e, ok := FindEvidence(l.Checks, r.ID, r.Scope, c.Unit)
+		if !ok || !(Current(e, c.Commit, hashes[r.ID]) || (d.UrgentSkip && skippedOn(e, c.Commit))) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// GateSkipped reports whether some check of d was skipped by urgency on the
+// candidate c: the gate let the candidate through without its checks.
+func GateSkipped(l Ledger, d GateDemand, c Candidate) bool {
+	return slices.ContainsFunc(d.Checks, func(r CheckView) bool {
+		e, ok := FindEvidence(l.Checks, r.ID, r.Scope, c.Unit)
+		return ok && skippedOn(e, c.Commit)
+	})
 }

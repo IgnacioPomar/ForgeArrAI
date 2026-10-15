@@ -521,7 +521,7 @@ func (c *Circuit) agentDone(ctx context.Context, t *task, step workflow.Step, ex
 	}
 	check, producer := t.flow.checks[step.ID]
 	if producer {
-		if accepted, err := c.recordResult(ctx, t, step, ex, check, len(blocking) == 0, findingsText(blocking), ""); !accepted {
+		if accepted, err := c.recordResult(ctx, t, step, ex, check, len(blocking) == 0, findingsText(blocking), "", ""); !accepted {
 			return err
 		}
 	}
@@ -573,7 +573,7 @@ func (c *Circuit) toolDone(ctx context.Context, t *task, step workflow.Step, ex 
 		if !passed {
 			diag = diagnostics(&out)
 		}
-		if accepted, err := c.recordResult(ctx, t, step, ex, check, passed, diag, out.TargetCommit); !accepted {
+		if accepted, err := c.recordResult(ctx, t, step, ex, check, passed, diag, out.TargetCommit, out.TargetTree); !accepted {
 			return err
 		}
 	} else if t.req.Spec != "" && out.TargetCommit != head {

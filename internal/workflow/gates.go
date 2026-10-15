@@ -1,0 +1,159 @@
+package workflow
+
+import "slices"
+
+// Gates of the idea branch lifecycle (schema v4): the checkpoints where the
+// checks of a flow run again on a candidate commit.
+const (
+	// GatePublishUnit runs on the squashed candidate of a unit before it is
+	// published into the idea branch (ledger scope ScopePublish).
+	GatePublishUnit = "publish_unit"
+	// GateFinalizeIdea runs on the tip of the idea branch before the idea is
+	// ready to integrate (ledger scope ScopeFinal).
+	GateFinalizeIdea = "finalize_idea"
+	// GateIntegration runs on the merge candidate of the idea into the
+	// target branch (ledger scope ScopeIntegration).
+	GateIntegration = "integration"
+)
+
+// GateNames lists the gates in the order a task meets them.
+var GateNames = []string{GatePublishUnit, GateFinalizeIdea, GateIntegration}
+
+// Gates is the "gates" section of a v4 definition. A gate left out takes
+// its default (GateOf).
+type Gates struct {
+	PublishUnit  *Gate `json:"publish_unit,omitempty"`
+	FinalizeIdea *Gate `json:"finalize_idea,omitempty"`
+	Integration  *Gate `json:"integration,omitempty"`
+}
+
+// Gate declares which checks a checkpoint runs on its candidate.
+type Gate struct {
+	// CheckTypes selects, by type, the required checks of the flow that the
+	// gate runs (whatever their scope). It is mandatory in a declared gate;
+	// an empty list runs nothing.
+	CheckTypes []string `json:"check_types"`
+	// SkipIfTreeTested reuses the evidence of a check that passed, under the
+	// same configuration, on a commit with the same git tree as the
+	// candidate (ReasonTreeIdentical) instead of running it again.
+	SkipIfTreeTested bool `json:"skip_if_tree_tested,omitempty"`
+	// AllowUrgentSkip lets a person switch the checks of the gate off by
+	// urgency (only publish_unit).
+	AllowUrgentSkip bool `json:"allow_urgent_skip,omitempty"`
+}
+
+// gate returns the declared gate named name, or nil.
+func (g *Gates) gate(name string) *Gate {
+	if g == nil {
+		return nil
+	}
+	switch name {
+	case GatePublishUnit:
+		return g.PublishUnit
+	case GateFinalizeIdea:
+		return g.FinalizeIdea
+	case GateIntegration:
+		return g.Integration
+	}
+	return nil
+}
+
+// GateOf returns the gate named name and whether the definition declares
+// it. The defaults of a gate left out are:
+//   - publish_unit: the checks of type unit, reused by tree, and urgency
+//     may skip them;
+//   - finalize_idea: the required checks of the final scope, reused by tree;
+//   - integration: every required check, reused by tree.
+//
+// The defaults of finalize_idea and integration select by scope, not by
+// type: their CheckTypes is nil.
+func (d Definition) GateOf(name string) (Gate, bool) {
+	if g := d.Gates.gate(name); g != nil {
+		return *g, true
+	}
+	switch name {
+	case GatePublishUnit:
+		return Gate{CheckTypes: []string{CheckUnit}, SkipIfTreeTested: true, AllowUrgentSkip: true}, false
+	}
+	return Gate{SkipIfTreeTested: true}, false
+}
+
+// GateScope is the ledger scope of the evidence of a gate.
+func GateScope(name string) string {
+	switch name {
+	case GatePublishUnit:
+		return ScopePublish
+	case GateFinalizeIdea:
+		return ScopeFinal
+	}
+	return ScopeIntegration
+}
+
+// GateDemand is what a gate demands of its candidate.
+type GateDemand struct {
+	Gate string
+	// Checks are the checks the gate runs, in the scope of the gate
+	// (GateScope) and in the order of the steps that produce them.
+	Checks []CheckView
+	// SkipIfTreeTested: see Gate.
+	SkipIfTreeTested bool
+	// UrgentSkip: a person switched the gate off by urgency and the gate
+	// allows it; its checks are recorded as skipped, never as passed.
+	UrgentSkip bool
+}
+
+// GateRequirements returns what gate demands for a task of risk whose
+// units have complexities ([""] when unknown; the publish_unit gate passes
+// the complexity of its unit). urgent is the urgency switch of the task: it
+// only skips the checks of a gate that allows it (publish_unit). A review is
+// never run again when a unit is published.
+func GateRequirements(def Definition, gate, risk string, complexities []string, urgent bool) GateDemand {
+	g, declared := def.GateOf(gate)
+	if len(complexities) == 0 {
+		complexities = []string{""}
+	}
+	candidates := map[string]CheckView{}
+	for _, r := range Requirements(def, ScopeFinal, risk, "") {
+		candidates[r.ID] = r
+	}
+	for _, complexity := range complexities {
+		for _, r := range Requirements(def, ScopeUnit, risk, complexity) {
+			candidates[r.ID] = r
+		}
+	}
+	selected := map[string]CheckView{}
+	for id, c := range candidates {
+		var keep bool
+		switch {
+		case gate == GatePublishUnit && c.Type == CheckReview:
+		case declared || gate == GatePublishUnit:
+			keep = slices.Contains(g.CheckTypes, c.Type)
+		case gate == GateFinalizeIdea:
+			keep = c.Scope == ScopeFinal
+		default:
+			keep = true
+		}
+		if keep {
+			c.Scope = GateScope(gate)
+			selected[id] = c
+		}
+	}
+	return GateDemand{Gate: gate, Checks: inStepOrder(def, selected), SkipIfTreeTested: g.SkipIfTreeTested,
+		UrgentSkip: urgent && g.AllowUrgentSkip && gate == GatePublishUnit}
+}
+
+// inStepOrder returns the checks of set in the order of the steps that
+// produce them.
+func inStepOrder(def Definition, set map[string]CheckView) []CheckView {
+	var out []CheckView
+	for _, g := range def.stages() {
+		for _, s := range g.steps {
+			for _, id := range sortedKeys(set) {
+				if c := set[id]; c.StepID == s.ID {
+					out = append(out, c)
+				}
+			}
+		}
+	}
+	return out
+}

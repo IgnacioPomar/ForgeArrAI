@@ -54,7 +54,7 @@ func TestPinIdeaFlow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, seedFlowID, ref.FlowID)
 	assert.Equal(t, "Por defecto", ref.Name)
-	assert.Equal(t, 2, ref.Version, "the v3 seed is the current version")
+	assert.Equal(t, 3, ref.Version, "the v4 seed is the current version")
 	assert.Contains(t, string(ref.Definition), `"unit-tests"`)
 	require.Len(t, ref.Prompts, 3)
 	assert.Equal(t, "implementer@1", ref.Prompts[0].Ref)

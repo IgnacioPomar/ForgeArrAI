@@ -59,6 +59,10 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 	if dirty, err := dirtyFiles(ctx, dir); err != nil || dirty != "" {
 		return execErr("workspace", "worktree has uncommitted changes:\n"+dirty)
 	}
+	// The tree tested: its evidence is reused on a commit with the same one.
+	if out.TargetTree, err = treeOf(ctx, dir, head); err != nil {
+		return execErr("workspace", err.Error())
+	}
 
 	timeout := defaultToolTimeout
 	if spec.TimeoutSeconds > 0 {

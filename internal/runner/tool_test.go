@@ -30,6 +30,7 @@ func TestToolCommitsWhatItChanged(t *testing.T) {
 	out := runToolIn(t, r, "T-1", head, true, "sh", "-c", "echo formatted >> one.txt; echo new > created.txt")
 	require.Equal(t, contracts.OutcomeTestsPassed, out.Outcome, out.Diagnostic)
 	assert.Equal(t, head, out.TargetCommit)
+	assert.Equal(t, mustGit(t, dir, "rev-parse", head+"^{tree}"), out.TargetTree, "it reports the tree it tested")
 	assert.NotEmpty(t, out.Commit)
 	assert.Equal(t, mustGit(t, dir, "rev-parse", "HEAD"), out.Commit)
 	assert.Equal(t, head, mustGit(t, dir, "rev-parse", "HEAD~1"))

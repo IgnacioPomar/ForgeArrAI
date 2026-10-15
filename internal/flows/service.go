@@ -385,7 +385,7 @@ func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (
 	var verr *workflow.ValidationError
 	if err := workflow.ValidatePublishable(def); errors.As(err, &verr) {
 		for _, i := range verr.Issues {
-			resp.Issues = append(resp.Issues, contracts.FlowIssue{StepID: i.StepID, Tool: i.Tool, Check: i.Check, Code: string(i.Code), Detail: i.Detail})
+			resp.Issues = append(resp.Issues, contracts.FlowIssue{StepID: i.StepID, Tool: i.Tool, Check: i.Check, Gate: i.Gate, Code: string(i.Code), Detail: i.Detail})
 		}
 	}
 	if def.SchemaVersion >= workflow.SchemaVersionFlow {

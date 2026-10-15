@@ -123,6 +123,10 @@ type Definition struct {
 	// v3 and v4: the delivery profile and the quality checks.
 	Policy string              `json:"policy,omitempty"`
 	Checks map[string]CheckDef `json:"checks,omitempty"`
+
+	// v4: the checks run at each checkpoint of the idea branch lifecycle
+	// (see GateOf for the defaults of an omitted gate).
+	Gates *Gates `json:"gates,omitempty"`
 }
 
 type Step struct {
@@ -254,6 +258,11 @@ const (
 	// not run after every other step of its stage (and so after the
 	// producers of its checks).
 	IssueTerminalNotLast IssueCode = "terminal_not_last"
+	// IssueInvalidGate is a malformed gate.
+	IssueInvalidGate IssueCode = "invalid_gate"
+	// IssueGateTypeNotProduced is a type in check_types that no check of
+	// the flow, produced by one of its steps, has.
+	IssueGateTypeNotProduced IssueCode = "gate_type_not_produced"
 )
 
 // Issue is one validation problem. StepID locates it in a step; Tool in an
@@ -265,6 +274,8 @@ type Issue struct {
 	Tool   string
 	// Check locates it in an entry of "checks".
 	Check string
+	// Gate locates it in an entry of "gates".
+	Gate string
 }
 
 // ValidationError reports every problem found, not only the first one.
@@ -283,6 +294,9 @@ func (e *ValidationError) Error() string {
 		}
 		if where == "" && issue.Check != "" {
 			where = "check:" + issue.Check
+		}
+		if where == "" && issue.Gate != "" {
+			where = "gate:" + issue.Gate
 		}
 		parts = append(parts, fmt.Sprintf("%s(%s)", issue.Code, where))
 	}

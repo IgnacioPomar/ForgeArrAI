@@ -189,6 +189,16 @@ func TestImplementFailCorrectGreen(t *testing.T) {
 	assert.NotEqual(t, failed.TargetCommit, passed.TargetCommit, "each run is tied to its commit")
 	assert.Equal(t, view.LastCommit, passed.TargetCommit)
 	assert.Equal(t, view.GreenCommit, passed.TargetCommit)
+	assert.NotEmpty(t, passed.TargetTree)
+	tested := 0
+	for _, e := range view.Checks {
+		if e.CheckID == "tests" {
+			tested++
+			assert.Equal(t, contracts.CheckPassed, e.Status)
+			assert.Equal(t, passed.TargetTree, e.TreeSHA, "the evidence keeps the tree tested")
+		}
+	}
+	assert.Equal(t, 1, tested)
 
 	var fix contracts.AgentOutput
 	require.NoError(t, json.Unmarshal(view.Executions[2].Output, &fix))

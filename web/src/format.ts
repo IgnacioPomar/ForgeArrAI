@@ -119,6 +119,7 @@ export const checkStatusLabel: Record<string, string> = {
   failed: 'fallida',
   stale: 'obsoleta',
   not_required: 'no exigida',
+  skipped: 'omitida por urgencia',
 }
 
 export const eventKindLabel: Record<string, string> = {
@@ -126,6 +127,7 @@ export const eventKindLabel: Record<string, string> = {
   invalidation: 'invalidación',
   result_rejected: 'resultado rechazado',
   integration: 'integración',
+  gate: 'punto de control',
 }
 
 export const integrationPhaseLabel: Record<string, string> = {

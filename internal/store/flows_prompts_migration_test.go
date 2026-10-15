@@ -97,22 +97,29 @@ func TestFlowsPromptsMigration(t *testing.T) {
 		}
 	})
 
-	t.Run("seed flow v3 is the current version and v1 stays as history", func(t *testing.T) {
+	t.Run("seed flow v4 is the current version and v1 and v2 stay as history", func(t *testing.T) {
 		flow, err := q.GetGlobalDefaultFlow(ctx)
 		require.NoError(t, err)
 		latest, err := q.LatestPublishedFlowVersion(ctx, flow.ID)
 		require.NoError(t, err)
-		assert.EqualValues(t, 2, latest.Version)
+		assert.EqualValues(t, 3, latest.Version)
 		def, err := workflow.Parse(latest.DefinitionJson)
 		require.NoError(t, err)
-		assert.Equal(t, workflow.SchemaVersionChecks, def.SchemaVersion)
+		assert.Equal(t, workflow.SchemaVersion, def.SchemaVersion)
 		assert.Equal(t, workflow.PolicyDevelopment, def.PolicyOf())
 		require.NoError(t, workflow.ValidatePublishable(def))
-		old, err := q.GetFlowVersion(ctx, db.GetFlowVersionParams{FlowID: flow.ID, Version: 1})
-		require.NoError(t, err)
-		oldDef, err := workflow.Parse(old.DefinitionJson)
-		require.NoError(t, err)
-		assert.Equal(t, workflow.SchemaVersionFlow, oldDef.SchemaVersion)
+		require.NotNil(t, def.Gates, "the seed writes its gates out")
+		for _, gate := range workflow.GateNames {
+			_, declared := def.GateOf(gate)
+			assert.True(t, declared, gate)
+		}
+		for version, schema := range map[int32]int{1: workflow.SchemaVersionFlow, 2: workflow.SchemaVersionChecks} {
+			old, err := q.GetFlowVersion(ctx, db.GetFlowVersionParams{FlowID: flow.ID, Version: version})
+			require.NoError(t, err)
+			oldDef, err := workflow.Parse(old.DefinitionJson)
+			require.NoError(t, err)
+			assert.Equal(t, schema, oldDef.SchemaVersion, "version %d", version)
+		}
 		v, err := q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: "adversary", Version: 1})
 		require.NoError(t, err)
 		assert.Equal(t, "published", v.Status)
@@ -128,14 +135,14 @@ func TestFlowsPromptsMigration(t *testing.T) {
 
 		now := time.Now().UTC()
 		require.NoError(t, q.InsertFlowVersion(ctx, db.InsertFlowVersionParams{
-			FlowID: flow.ID, Version: 3, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
+			FlowID: flow.ID, Version: 4, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
 		}))
 		require.NoError(t, q.UpdateFlowDraft(ctx, db.UpdateFlowDraftParams{
-			FlowID: flow.ID, Version: 3, DefinitionJson: []byte(`{"schema_version":2}`),
+			FlowID: flow.ID, Version: 4, DefinitionJson: []byte(`{"schema_version":2}`),
 		}))
 		// One draft per flow.
 		assert.Error(t, q.InsertFlowVersion(ctx, db.InsertFlowVersionParams{
-			FlowID: flow.ID, Version: 4, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
+			FlowID: flow.ID, Version: 5, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
 		}))
 	})
 

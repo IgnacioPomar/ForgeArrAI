@@ -241,12 +241,13 @@ func (t *task) countPass(step workflow.Step, old, new string) bool {
 }
 
 // recordResult stores the result of the run ex of check, which the runner reports
-// on reported ("" for the target of ex). Only the awaited run of the check
+// on reported ("" for the target of ex), whose git tree is tree ("" when
+// unknown). Only the awaited run of the check
 // on the head becomes its evidence: any other result is kept as superseded
 // with a result_rejected event and changes nothing else. It reports whether
 // the result was accepted.
-func (c *Circuit) recordResult(ctx context.Context, t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported string) (bool, error) {
-	switch c.recordCheck(t, step, ex, check, passed, diagnostics, reported) {
+func (c *Circuit) recordResult(ctx context.Context, t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported, tree string) (bool, error) {
+	switch c.recordCheck(t, step, ex, check, passed, diagnostics, reported, tree) {
 	case workflow.VerdictAccepted:
 		return true, nil
 	case workflow.VerdictDuplicate:
@@ -257,17 +258,20 @@ func (c *Circuit) recordResult(ctx context.Context, t *task, step workflow.Step,
 
 // recordCheck stores the result of the run ex of check, in the scope it was
 // launched in, and returns the verdict of the evidence engine.
-func (c *Circuit) recordCheck(t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported string) workflow.Verdict {
+func (c *Circuit) recordCheck(t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported, tree string) workflow.Verdict {
 	commit := ex.targetCommit
 	if reported != "" && t.req.Spec != "" {
 		commit = reported
+	}
+	if commit != reported {
+		tree = "" // the tree reported is of another commit
 	}
 	scope := ex.scope
 	if scope == "" {
 		scope = check.Scope // launched before executions recorded it
 	}
 	l, verdict := workflow.Record(t.ledger(), workflow.Result{CheckID: check.ID, Scope: scope, Unit: ex.unit, StepID: step.ID,
-		WorkItemID: ex.itemID, Attempt: ex.checkAttempt, Commit: commit, Passed: passed, Diagnostics: diagnostics, At: c.clock()}, t.head())
+		WorkItemID: ex.itemID, Attempt: ex.checkAttempt, Commit: commit, Tree: tree, Passed: passed, Diagnostics: diagnostics, At: c.clock()}, t.head())
 	t.setLedger(l)
 	switch verdict {
 	case workflow.VerdictDuplicate:

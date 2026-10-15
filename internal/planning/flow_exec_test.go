@@ -75,7 +75,7 @@ func TestExecutePinsTheFlowOfTheIdea(t *testing.T) {
 	task := e.execute(idea.ID)
 	require.NotNil(t, task.Flow)
 	assert.Equal(t, "Por defecto", task.Flow.Name)
-	assert.Equal(t, 3, task.Flow.Version, "the seed v3 is version 2, this test publishes the next one")
+	assert.Equal(t, 4, task.Flow.Version, "the seed v4 is version 3, this test publishes the next one")
 	assert.True(t, task.Flow.HasTests)
 	assert.Equal(t, "development", task.Policy)
 

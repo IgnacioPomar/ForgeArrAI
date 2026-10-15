@@ -167,7 +167,9 @@ const issuesByStep = computed(() => {
 const checkIssues = computed(() => issues.value.filter((i) => i.check && !i.step_id))
 const schemaVersion = computed(() => (definition.value as { schema_version?: number } | null)?.schema_version)
 const toolIssues = computed(() => issues.value.filter((i) => i.tool))
-const flowIssues = computed(() => issues.value.filter((i) => !i.step_id && !i.tool && !i.check))
+// Issues located on a gate (v4 checkpoints).
+const gateIssues = computed(() => issues.value.filter((i) => i.gate))
+const flowIssues = computed(() => issues.value.filter((i) => !i.step_id && !i.tool && !i.check && !i.gate))
 
 const selectedNode = computed(() => nodes.value.filter(isStepNode).find((n) => n.id === selected.value))
 const agentsOfStage = computed(() =>
@@ -356,6 +358,9 @@ const diffAfter = computed(() => stableJSON(defOf(diffTo.value) ?? {}))
     <div v-if="notice" class="alert ok small">{{ notice }}</div>
     <ul v-if="checkIssues.length" class="alert bad small issues">
       <li v-for="(i, n) in checkIssues" :key="n">comprobación <code>{{ i.check }}</code>: <code>{{ i.code }}</code> {{ i.detail }}</li>
+    </ul>
+    <ul v-if="gateIssues.length" class="alert bad small issues">
+      <li v-for="(i, n) in gateIssues" :key="n">punto de control <code>{{ i.gate }}</code>: <code>{{ i.code }}</code> {{ i.detail }}</li>
     </ul>
     <ul v-if="flowIssues.length" class="alert bad small issues">
       <li v-for="(i, n) in flowIssues" :key="n"><code>{{ i.code }}</code> {{ i.detail }}</li>

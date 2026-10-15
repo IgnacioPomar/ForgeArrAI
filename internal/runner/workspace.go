@@ -105,6 +105,11 @@ func headCommit(ctx context.Context, dir string) (string, error) {
 	return git(ctx, dir, "rev-parse", "HEAD")
 }
 
+// treeOf returns the git tree of commit.
+func treeOf(ctx context.Context, dir, commit string) (string, error) {
+	return git(ctx, dir, "rev-parse", commit+"^{tree}")
+}
+
 // dirtyFiles lists uncommitted changes, including untracked files.
 func dirtyFiles(ctx context.Context, dir string) (string, error) {
 	return git(ctx, dir, "status", "--porcelain")

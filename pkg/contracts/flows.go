@@ -82,6 +82,7 @@ type FlowIssue struct {
 	StepID string `json:"step_id,omitempty"`
 	Tool   string `json:"tool,omitempty"`
 	Check  string `json:"check,omitempty"`
+	Gate   string `json:"gate,omitempty"`
 	Code   string `json:"code"`
 	Detail string `json:"detail,omitempty"`
 }

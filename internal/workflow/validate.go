@@ -57,6 +57,9 @@ func (v *validator) phases() {
 	if d.Policy != "" || len(d.Checks) > 0 {
 		v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3 and 4")
 	}
+	if d.Gates != nil {
+		v.add("", IssueFieldNotInSchema, "gates belong to schema_version 4")
+	}
 	if !slices.Contains(PhaseTypes, d.PhaseType) {
 		v.add("", IssueUnknownPhaseType, fmt.Sprintf("phase_type %q", d.PhaseType))
 	}
@@ -85,6 +88,7 @@ func (v *validator) flow() {
 	if d.declaresChecks() {
 		v.checkProducers()
 	}
+	v.gates()
 }
 
 // declare registers the ids of a stage, reporting empty, malformed and
@@ -730,4 +734,55 @@ func ValidatePublishable(def Definition) error {
 		return nil
 	}
 	return &ValidationError{Issues: issues}
+}
+
+func (v *validator) addGate(gate string, code IssueCode, detail string) {
+	v.issues = append(v.issues, Issue{Gate: gate, Code: code, Detail: detail})
+}
+
+// gates validates the gates of a v4 definition and rejects them in v2 and
+// v3. A declared gate lists its check_types, each a known type, once, with
+// a check of the flow produced by some step; publish_unit never runs a
+// review again, and only publish_unit may be skipped by urgency.
+func (v *validator) gates() {
+	d := v.def
+	if d.Gates == nil {
+		return
+	}
+	if d.SchemaVersion != SchemaVersion {
+		v.add("", IssueFieldNotInSchema, "gates belong to schema_version 4")
+		return
+	}
+	produced := map[string]bool{}
+	for _, c := range d.CheckViews() {
+		if c.StepID != "" {
+			produced[c.Type] = true
+		}
+	}
+	for _, name := range GateNames {
+		g := d.Gates.gate(name)
+		if g == nil {
+			continue
+		}
+		if g.CheckTypes == nil {
+			v.addGate(name, IssueInvalidGate, "check_types is mandatory (an empty list runs no check)")
+		}
+		seen := map[string]bool{}
+		for _, typ := range g.CheckTypes {
+			switch {
+			case !slices.Contains(CheckTypes, typ):
+				v.addGate(name, IssueInvalidGate, fmt.Sprintf("check type %q is not one of %v", typ, CheckTypes))
+			case seen[typ]:
+				v.addGate(name, IssueInvalidGate, fmt.Sprintf("check type %q is listed more than once", typ))
+			case name == GatePublishUnit && typ == CheckReview:
+				v.addGate(name, IssueInvalidGate, "a review is never run again when a unit is published: its review runs in the unit")
+			case !produced[typ]:
+				v.addGate(name, IssueGateTypeNotProduced, fmt.Sprintf("no step of the flow produces a check of type %q", typ))
+			}
+			seen[typ] = true
+		}
+		if g.AllowUrgentSkip && name != GatePublishUnit {
+			v.addGate(name, IssueInvalidGate, "only the publish_unit gate can be skipped by urgency")
+		}
+	}
 }
