@@ -136,8 +136,8 @@ func (s *Service) EditUnitScores(ctx context.Context, ideaID string, version int
 		return contracts.UnitSelectionView{}, invalidf("the reason is longer than %d characters", maxSelectionTextLength)
 	case author == "":
 		return contracts.UnitSelectionView{}, invalidf("an author is required to change the scores")
-	case len(req.Scores) == 0 && req.Risk == nil:
-		return contracts.UnitSelectionView{}, invalidf("no scores or risk to change")
+	case len(req.Scores) == 0 && req.Risk == nil && !req.WithdrawException:
+		return contracts.UnitSelectionView{}, invalidf("no scores, risk or exception request to change")
 	}
 	seen := map[string]bool{}
 	for _, c := range req.Scores {
@@ -160,17 +160,25 @@ func (s *Service) EditUnitScores(ctx context.Context, ideaID string, version int
 				return contracts.UnitSelectionView{}, invalidf("a risk field is longer than %d characters", maxSelectionTextLength)
 			}
 		}
+		if !slices.Contains(contracts.UnitRiskLevels, r.Level) {
+			return contracts.UnitSelectionView{}, invalidf("risk level %q is not one of %s", r.Level, strings.Join(contracts.UnitRiskLevels, ", "))
+		}
 		req.Risk = &r
 	}
 	var out contracts.UnitSelectionView
 	err := s.tx(ctx, func(q *db.Queries) error {
-		plan, row, sel, err := s.lockSelection(ctx, q, ideaID, version, unitID, true)
+		plan, row, sel, approved, err := s.lockSelection(ctx, q, ideaID, version, unitID, true)
 		if err != nil {
 			return err
 		}
-		pol, polVersion, err := planPolicy(ctx, q, plan)
+		// The selection is computed again with the active version, the one
+		// the plan will run with (see rowSelection).
+		pol, polVersion, ok, err := activePolicy(ctx, q)
 		if err != nil {
 			return err
+		}
+		if !ok {
+			return conflictf("there is no published selection policy")
 		}
 		scores := sel.Scores
 		var edits []contracts.ScoreEdit
@@ -198,27 +206,83 @@ func (s *Service) EditUnitScores(ctx context.Context, ideaID string, version int
 		if riskChanged {
 			risk = *req.Risk
 		}
-		if len(edits) == 0 && !riskChanged {
+		if req.WithdrawException && sel.Exception == nil {
+			return conflictf("unit %s has no exception request to withdraw", unitID)
+		}
+		if approved {
+			var changed *contracts.UnitRisk
+			if riskChanged {
+				changed = &risk
+			}
+			if err := approvedEdit(unitID, sel, len(row.Assessment) > 0, len(edits) > 0, changed, req.WithdrawException); err != nil {
+				return err
+			}
+		}
+		if len(edits) == 0 && !riskChanged && !req.WithdrawException {
 			return conflictf("the scores already have those points")
 		}
 		a := contracts.UnitAssessment{Scores: scores, Risk: risk}
+		var withdrawn *contracts.ExceptionRequest
 		if sel.Exception != nil {
-			req := sel.Exception.Request
-			a.ExceptionRequest = &req
+			req2 := sel.Exception.Request
+			if req.WithdrawException {
+				withdrawn = &req2
+			} else {
+				a.ExceptionRequest = &req2
+			}
 		}
 		next := policy.Select(a, pol)
+		if approved && next.Status == contracts.SelectionInvalid {
+			// An approved plan never gets a unit no change can unblock. A
+			// unit invalid only because of its exception request is stored
+			// so: withdrawing the request unblocks it (approvedEdit). One
+			// whose own scores and risk are invalid is refused.
+			bare := a
+			bare.ExceptionRequest = nil
+			if own := policy.Select(bare, pol); own.Status == contracts.SelectionInvalid {
+				return conflictf("unit %s of the approved plan would become invalid (%s): set a valid risk level (%s) together with the scores", unitID, strings.Join(own.Problems, "; "), strings.Join(contracts.UnitRiskLevels, ", "))
+			}
+		}
 		next.PolicyVersion = polVersion
 		next.Edits = append(slices.Clone(sel.Edits), edits...)
-		before := map[string]any{"status": sel.Status, "total": sel.Total, "model": sel.Model, "effort": sel.Effort, "policy_version": sel.PolicyVersion}
-		after := map[string]any{"status": next.Status, "total": next.Total, "model": next.Model, "effort": next.Effort, "policy_version": next.PolicyVersion}
-		if sel.Exception != nil && sel.Exception.Decision != nil && (next.Exception == nil || next.Exception.Decision == nil) {
-			before["exception_decision"] = sel.Exception.Decision
+		before, err := storedAudit(row)
+		if err != nil {
+			return err
 		}
-		payload, _ := json.Marshal(map[string]any{"edits": edits, "before": before, "after": after, "risk_changed": riskChanged})
+		if row.PolicyVersion != int32(sel.PolicyVersion) {
+			// The selection the active version gave the unit, which the
+			// edit replaces.
+			before["active"] = selectionAudit(sel)
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"edits": edits, "before": before, "after": selectionAudit(next), "risk_changed": riskChanged,
+			"exception_withdrawn": withdrawn,
+		})
 		out, err = s.saveSelection(ctx, q, plan, row, next, eventScoreEdited, author, reason, payload)
 		return err
 	})
 	return out, err
+}
+
+// selectionAudit is what the audit records of a selection.
+func selectionAudit(sel contracts.UnitSelection) map[string]any {
+	out := map[string]any{"status": sel.Status, "total": sel.Total, "model": sel.Model, "effort": sel.Effort, "policy_version": sel.PolicyVersion}
+	if sel.Exception != nil && sel.Exception.Decision != nil {
+		out["exception_decision"] = sel.Exception.Decision
+	}
+	return out
+}
+
+// storedAudit is what the audit records of the stored selection of a unit
+// before a change: its status and policy version as stored, which the
+// change may move to the active version.
+func storedAudit(row db.UnitSelection) (map[string]any, error) {
+	var stored contracts.UnitSelection
+	if err := json.Unmarshal(row.Selection, &stored); err != nil {
+		return nil, fmt.Errorf("selection of unit %s: %w", row.UnitID, err)
+	}
+	stored.Status, stored.PolicyVersion = row.Status, int(row.PolicyVersion)
+	return selectionAudit(stored), nil
 }
 
 // DecideUnitException approves or rejects the exception request of a unit of
@@ -236,7 +300,7 @@ func (s *Service) DecideUnitException(ctx context.Context, ideaID string, versio
 	}
 	var out contracts.UnitSelectionView
 	err := s.tx(ctx, func(q *db.Queries) error {
-		plan, row, sel, err := s.lockSelection(ctx, q, ideaID, version, unitID, false)
+		plan, row, sel, _, err := s.lockSelection(ctx, q, ideaID, version, unitID, false)
 		if err != nil {
 			return err
 		}
@@ -255,9 +319,17 @@ func (s *Service) DecideUnitException(ctx context.Context, ideaID string, versio
 		if err != nil {
 			return invalidf("%v", err)
 		}
+		before, err := storedAudit(row)
+		if err != nil {
+			return err
+		}
+		if row.PolicyVersion != int32(sel.PolicyVersion) {
+			before["active"] = selectionAudit(sel)
+		}
 		payload, _ := json.Marshal(map[string]any{
 			"approved": d.Approved, "request": sel.Exception.Request,
-			"model": next.Model, "effort": next.Effort, "status": next.Status,
+			"model": next.Model, "effort": next.Effort, "status": next.Status, "policy_version": next.PolicyVersion,
+			"before": before,
 		})
 		out, err = s.saveSelection(ctx, q, plan, row, next, eventExceptionDecided, author, reason, payload)
 		return err
@@ -265,55 +337,142 @@ func (s *Service) DecideUnitException(ctx context.Context, ideaID string, versio
 	return out, err
 }
 
-// lockSelection locks the idea and loads the stored selection of a unit of
-// the latest plan version, which must still be open for changes.
+// lockSelection locks the idea and loads the selection of a unit of the
+// latest plan version under the active policy version (rowSelection): edits
+// and exception decisions work on the selection the plan will run with.
+//
+// The plan must still be open for changes, with one exception: the approved
+// plan version of an idea that is approved or whose implementation failed
+// (no task runs it) can have the units changed that the active policy
+// version leaves without a runnable selection. A later policy version can
+// block a unit of a plan approved before it (an exception that is no longer
+// allowed, an approval on behalf of a policy that now requires a person, a
+// legacy unit that now must be scored), and this is how a person unblocks
+// it; the approval stands, and the execution checks the units again.
 //
 // With materialize, a plan version that predates the policy (no selection
 // rows) gets an unscored selection for each of its units first, and the
 // plan version is marked as assessed with the active policy: from then on
 // it follows the rules of the policy, not the legacy ones.
-func (s *Service) lockSelection(ctx context.Context, q *db.Queries, ideaID string, version int, unitID string, materialize bool) (db.GetPlanVersionRow, db.UnitSelection, contracts.UnitSelection, error) {
+func (s *Service) lockSelection(ctx context.Context, q *db.Queries, ideaID string, version int, unitID string, materialize bool) (db.GetPlanVersionRow, db.UnitSelection, contracts.UnitSelection, bool, error) {
 	var none contracts.UnitSelection
+	fail := func(err error) (db.GetPlanVersionRow, db.UnitSelection, contracts.UnitSelection, bool, error) {
+		return db.GetPlanVersionRow{}, db.UnitSelection{}, none, false, err
+	}
 	idea, err := lockIdea(ctx, q, ideaID)
 	if err != nil {
-		return db.GetPlanVersionRow{}, db.UnitSelection{}, none, err
+		return fail(err)
 	}
+	approved := false
 	if err := checkOpen(idea); err != nil {
-		return db.GetPlanVersionRow{}, db.UnitSelection{}, none, err
+		if !blockedApprovedPlan(idea, version) {
+			return fail(err)
+		}
+		approved = true
 	}
 	latest, err := latestPlan(ctx, q, ideaID)
 	if err != nil {
-		return db.GetPlanVersionRow{}, db.UnitSelection{}, none, err
+		return fail(err)
 	}
 	if latest == nil {
-		return db.GetPlanVersionRow{}, db.UnitSelection{}, none, fmt.Errorf("%w: idea %s has no plan", ErrNotFound, ideaID)
+		return fail(fmt.Errorf("%w: idea %s has no plan", ErrNotFound, ideaID))
 	}
 	if int(latest.Version) != version {
-		return db.GetPlanVersionRow{}, db.UnitSelection{}, none, conflictf("only the latest plan version (v%d) can be changed", latest.Version)
+		return fail(conflictf("only the latest plan version (v%d) can be changed", latest.Version))
+	}
+	pol, active, ok, err := activePolicy(ctx, q)
+	if err != nil {
+		return fail(err)
 	}
 	if !materialize && latest.SelectionPolicyVersion == nil {
-		return db.GetPlanVersionRow{}, db.UnitSelection{}, none, conflictf("plan v%d predates the selection policy: score the unit first", version)
+		return fail(conflictf("plan v%d predates the selection policy: score the unit first", version))
 	}
 	if materialize && latest.SelectionPolicyVersion == nil {
 		if !slices.ContainsFunc(planUnits(latest.Units), func(u contracts.PlanUnit) bool { return u.ID == unitID }) {
-			return db.GetPlanVersionRow{}, db.UnitSelection{}, none, ErrNotFound
+			return fail(ErrNotFound)
+		}
+		if approved && ok && pol.Legacy == contracts.LegacyRunAsPlanned {
+			return fail(approvedRunnable(idea, version, unitID, contracts.SelectionLegacy))
 		}
 		if err := s.materializeLegacy(ctx, q, *latest, unitID); err != nil {
-			return db.GetPlanVersionRow{}, db.UnitSelection{}, none, err
+			return fail(err)
 		}
 		if latest, err = latestPlan(ctx, q, ideaID); err != nil {
-			return db.GetPlanVersionRow{}, db.UnitSelection{}, none, err
+			return fail(err)
 		}
 	}
 	row, err := q.GetUnitSelection(ctx, db.GetUnitSelectionParams{IdeaID: ideaID, PlanVersion: int32(version), UnitID: unitID})
 	if err != nil {
-		return db.GetPlanVersionRow{}, db.UnitSelection{}, none, mapNotFound(err)
+		return fail(mapNotFound(err))
 	}
-	var sel contracts.UnitSelection
-	if err := json.Unmarshal(row.Selection, &sel); err != nil {
-		return db.GetPlanVersionRow{}, db.UnitSelection{}, none, fmt.Errorf("selection of unit %s: %w", unitID, err)
+	sel, _, err := rowSelection(row, pol, active, ok)
+	if err != nil {
+		return fail(err)
 	}
-	return *latest, row, sel, nil
+	if approved && (sel.Status == contracts.SelectionReady || sel.Status == contracts.SelectionLegacy) {
+		return fail(approvedRunnable(idea, version, unitID, sel.Status))
+	}
+	return *latest, row, sel, approved, nil
+}
+
+// approvedEdit restricts a change to a blocked unit of an approved plan to
+// the one that unblocks it, so that the review approved stays as it was
+// (risk only adds safeguards, and the scores fix band, model and budget):
+//
+//   - exception_pending: only the decision on the exception
+//     (DecideUnitException), never an edit;
+//   - invalid or exception_rejected because of the exception: only
+//     withdrawing it, with no score or risk change;
+//   - unscored (a legacy unit the active version requires to score): the
+//     scores and the risk. A unit the planner never assessed (legacy, or
+//     materialized from a plan that predates the policy) had no risk when
+//     the plan was approved, so a person sets it, also in several edits;
+//     one the planner assessed keeps its approved risk, which can only be
+//     raised (more safeguards), never lowered.
+//
+// An edit that would leave the unit invalid by its own scores and risk (no
+// valid risk level) is refused before it is stored (see EditUnitScores);
+// one invalid only because of its exception request is stored, and then
+// withdrawing the request unblocks it.
+//
+// No change after the approval unblocks any other status.
+func approvedEdit(unitID string, sel contracts.UnitSelection, assessed, scored bool, risk *contracts.UnitRisk, withdraw bool) error {
+	riskChanged := risk != nil
+	switch {
+	case sel.Status == contracts.SelectionExceptionPending:
+		return conflictf("unit %s of the approved plan waits for the decision on its exception: decide it (POST …/units/%s/exception); its scores and risk stay as approved", unitID, unitID)
+	case (sel.Status == contracts.SelectionInvalid || sel.Status == contracts.SelectionExceptionRejected) && sel.Exception != nil:
+		if !withdraw || scored || riskChanged {
+			return conflictf("unit %s of the approved plan is %s because of its exception: only withdrawing it (withdraw_exception, with no score or risk change) unblocks it", unitID, sel.Status)
+		}
+	case sel.Status == contracts.SelectionUnscored || sel.Status == contracts.SelectionInvalid && sel.Exception == nil && !assessed:
+		// (A unit the planner never assessed left invalid without a risk
+		// is scored the same way.)
+		if withdraw {
+			return conflictf("unit %s of the approved plan is %s: only scoring it unblocks it", unitID, sel.Status)
+		}
+		approved := slices.Index(contracts.UnitRiskLevels, sel.Risk.Level)
+		if riskChanged && assessed && approved >= 0 && slices.Index(contracts.UnitRiskLevels, risk.Level) < approved {
+			return conflictf("unit %s of the approved plan keeps its approved risk %s: it can only be raised", unitID, sel.Risk.Level)
+		}
+	default:
+		return conflictf("unit %s of the approved plan is %s, which no change after the approval unblocks: publish a policy version that allows it or cancel the idea", unitID, sel.Status)
+	}
+	return nil
+}
+
+// blockedApprovedPlan tells whether version is the approved plan of an idea
+// that is approved or whose implementation failed: no task runs it, and the
+// units the active policy version blocks can still be changed.
+func blockedApprovedPlan(idea db.Idea, version int) bool {
+	return (idea.Status == contracts.IdeaApproved || idea.Status == contracts.IdeaImplementationFailed) &&
+		idea.ApprovedPlanVersion != nil && int(*idea.ApprovedPlanVersion) == version
+}
+
+// approvedRunnable refuses a change to a unit of an approved plan that can
+// run as it is.
+func approvedRunnable(idea db.Idea, version int, unitID, status string) error {
+	return conflictf("the idea is %s: in its approved plan v%d only the units without a runnable selection under the active selection policy can be changed, and unit %s is %s", idea.Status, version, unitID, status)
 }
 
 // saveSelection stores the new selection of a unit, mirrors the model,
@@ -371,24 +530,6 @@ func (s *Service) saveSelection(ctx context.Context, q *db.Queries, plan db.GetP
 		}
 	}
 	return view, nil
-}
-
-// planPolicy returns the policy version the plan version was assessed with:
-// the edits of a plan keep that version (publishing a newer one changes
-// nothing until the plan is assessed again), so all its units share it.
-func planPolicy(ctx context.Context, q *db.Queries, plan db.GetPlanVersionRow) (contracts.SelectionPolicy, int, error) {
-	var pol contracts.SelectionPolicy
-	if plan.SelectionPolicyVersion == nil || *plan.SelectionPolicyVersion == 0 {
-		return pol, 0, conflictf("plan v%d was assessed without a selection policy: plan again", plan.Version)
-	}
-	v, err := q.GetSelectionPolicyVersion(ctx, *plan.SelectionPolicyVersion)
-	if err != nil {
-		return pol, 0, mapNotFound(err)
-	}
-	if err := json.Unmarshal(v.PolicyJson, &pol); err != nil {
-		return pol, 0, fmt.Errorf("selection policy %d: %w", v.Version, err)
-	}
-	return pol, int(v.Version), nil
 }
 
 // materializeLegacy stores an unscored selection for every unit of a plan

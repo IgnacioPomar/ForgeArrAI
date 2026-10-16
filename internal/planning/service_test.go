@@ -557,7 +557,7 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "not-allowed"})
 	require.ErrorIs(t, err, planning.ErrInvalid)
 
-	e.svc.RunnerSeen(e.ctx, "runner-1", append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, testCaps...), nil)
+	e.svc.RunnerSeen(e.ctx, "runner-1", implementCaps, nil)
 	cfg, err := e.svc.Config(e.ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"claude-haiku-5-5"}, cfg.ImplementModelsAvailable)
@@ -571,7 +571,7 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	assert.Equal(t, "claude-haiku-5-5", view.ExecutionModel)
 
 	// The runner receives the approved plan as the spec.
-	claimed, err := e.queue.ClaimFor(e.ctx, "runner-1", []string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"})
+	claimed, err := e.queue.ClaimFor(e.ctx, "runner-1", implementCaps)
 	require.NoError(t, err)
 	var action contracts.RunnerAction
 	require.NoError(t, json.Unmarshal(claimed.Payload, &action))
@@ -633,7 +633,7 @@ func (e *env) approvedIdea(spaceID string) contracts.IdeaView {
 func TestExecuteUsesThePrimarySourceOfTheNotebook(t *testing.T) {
 	e := setup(t)
 	e.svc.SetTasks(circuit.New(e.queue, func() time.Time { return e.now }))
-	caps := append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, testCaps...)
+	caps := implementCaps
 	e.svc.RunnerSeen(e.ctx, "runner-1", caps, nil)
 	spaces := space.New(e.pool, time.Now, nil)
 	parent, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "product", Name: "Plataforma"})

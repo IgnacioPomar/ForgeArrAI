@@ -212,7 +212,7 @@ func TestUnitSelectionRequiresEnforcementCapabilities(t *testing.T) {
 	req := unitTask(3)
 	req.Units = []contracts.TaskUnit{
 		{ID: "sub", Title: "Add Sub", Spec: "scope sub", Model: "haiku", Effort: "low", Selection: &contracts.SelectionSnapshot{
-			UnitSelection: contracts.UnitSelection{Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 1}},
+			UnitSelection: contracts.UnitSelection{Model: "haiku", Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 1}, Status: contracts.SelectionReady},
 			BudgetEnforce: true,
 		}},
 		{ID: "cli", Title: "Add the CLI", Spec: "scope cli", Model: "haiku"},
@@ -232,7 +232,7 @@ func TestUnitSelectionRequiresEnforcementCapabilities(t *testing.T) {
 
 func enforcedSelection() *contracts.SelectionSnapshot {
 	return &contracts.SelectionSnapshot{
-		UnitSelection: contracts.UnitSelection{Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 1}},
+		UnitSelection: contracts.UnitSelection{Model: "haiku", Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 1}, Status: contracts.SelectionReady},
 		BudgetEnforce: true,
 	}
 }

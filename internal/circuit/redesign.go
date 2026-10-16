@@ -170,6 +170,12 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts
 		from = t.view.Units[kept].ID
 	}
 	rest, warnings := t.remainingUnits(kept, units)
+	// The units of the new plan are pinned now; the kept ones keep the
+	// snapshot they ran with.
+	rest, err := pinSelections(rest, t.flow.def)
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
 	if t.ideaBranches() {
 		for i := range t.view.Units[:kept] {
 			if !t.unitVerified(i) {
@@ -215,7 +221,7 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts
 	} else {
 		t.enterFinal()
 	}
-	err := c.advance(ctx, t)
+	err = c.advance(ctx, t)
 	if serr := c.save(ctx, t); err == nil {
 		err = serr
 	}

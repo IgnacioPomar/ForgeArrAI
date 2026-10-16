@@ -417,6 +417,12 @@ type TaskUnitView struct {
 	// Publication is the publication of the unit into the branch of the
 	// idea, while it runs and once it ended.
 	Publication *UnitPublication `json:"publication,omitempty"`
+	// Selection is the selection pinned in the unit when the task was
+	// created (TaskUnit.Selection). Legacy marks a unit that runs outside
+	// the selection policy: one of a task that predates it (no snapshot)
+	// or of a plan run as planned. Both are filled in the views only.
+	Selection *SelectionSnapshot `json:"selection,omitempty"`
+	Legacy    bool               `json:"legacy,omitempty"`
 }
 
 // FinalUnitID is the id of TaskView.FinalUnit, the unit of the final stage.

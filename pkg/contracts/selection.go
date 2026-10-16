@@ -202,16 +202,29 @@ type UnitSelection struct {
 // the task is created; later policy versions do not change it.
 type SelectionSnapshot struct {
 	UnitSelection
-	BudgetEnforce bool      `json:"budget_enforce"`
-	Thresholds    []float64 `json:"thresholds,omitempty"`
-	Complexity    string    `json:"complexity,omitempty"`
-	Legacy        bool      `json:"legacy,omitempty"`
-	// StepOverrides records that a flow step with a fixed model overrides
-	// the selection.
-	StepOverrides bool `json:"step_overrides,omitempty"`
+	// AssessedPolicyVersion is the policy version the plan was assessed
+	// and reviewed with when it differs from PolicyVersion, the active one
+	// the selection was computed again with when the task was created.
+	AssessedPolicyVersion int       `json:"assessed_policy_version,omitempty"`
+	BudgetEnforce         bool      `json:"budget_enforce"`
+	Thresholds            []float64 `json:"thresholds,omitempty"`
+	Complexity            string    `json:"complexity,omitempty"`
+	Legacy                bool      `json:"legacy,omitempty"`
+	// StepOverrides are the agent steps of the unit stage that run with a
+	// model fixed by the published flow (model or model_by_complexity)
+	// instead of the model of the selection. The circuit records them when
+	// the task is created.
+	StepOverrides []StepModelOverride `json:"step_overrides,omitempty"`
 	// ProposedIgnored keeps a model/effort proposed by the LLM, which the
 	// server ignores.
 	ProposedIgnored json.RawMessage `json:"proposed_ignored,omitempty"`
+}
+
+// StepModelOverride is an agent step of the unit stage whose flow fixes its
+// model, which overrides the model of the unit selection for that step.
+type StepModelOverride struct {
+	Step  string `json:"step"`
+	Model string `json:"model"`
 }
 
 // ProposedSelection is a model or effort proposed by the planner for a
@@ -228,10 +241,14 @@ type UnitSelectionView struct {
 	Position    int    `json:"position"`
 	// Assessment is the one delivered by the planner; nil when it delivered
 	// none.
-	Assessment      *UnitAssessment    `json:"assessment,omitempty"`
-	Selection       UnitSelection      `json:"selection"`
-	ProposedIgnored *ProposedSelection `json:"proposed_ignored,omitempty"`
-	UpdatedAt       time.Time          `json:"updated_at"`
+	Assessment *UnitAssessment `json:"assessment,omitempty"`
+	// Selection is the one the active policy version gives the unit: when
+	// it was assessed with another version (AssessedPolicyVersion), it is
+	// computed again from its stored scores, risk and exception request.
+	Selection             UnitSelection      `json:"selection"`
+	AssessedPolicyVersion int                `json:"assessed_policy_version,omitempty"`
+	ProposedIgnored       *ProposedSelection `json:"proposed_ignored,omitempty"`
+	UpdatedAt             time.Time          `json:"updated_at"`
 }
 
 // SelectionPolicyVersionView is one version of the selection policy.
@@ -322,9 +339,13 @@ type EditUnitScoresRequest struct {
 	Scores []ScoreChange `json:"scores"`
 	// Risk, when set, replaces the risk evaluation of the unit (a plan that
 	// predates the policy has none).
-	Risk   *UnitRisk `json:"risk,omitempty"`
-	Reason string    `json:"reason"`
-	Author string    `json:"author,omitempty"`
+	Risk *UnitRisk `json:"risk,omitempty"`
+	// WithdrawException drops the exception request of the unit, which
+	// then runs with its band: the way out of an exception the active
+	// policy no longer allows (invalid) or that was rejected.
+	WithdrawException bool   `json:"withdraw_exception,omitempty"`
+	Reason            string `json:"reason"`
+	Author            string `json:"author,omitempty"`
 }
 
 // DecideUnitExceptionRequest approves or rejects the exception request of a

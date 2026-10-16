@@ -70,7 +70,10 @@ type Deps struct {
 	Flows     FlowService
 	Policy    PolicyService
 	Selection SelectionService
-	Logger    *slog.Logger
+	// TaskModels are the models a task created through the API may name
+	// (the models allowed to the planner); empty: any but claude-fable-5-1.
+	TaskModels []string
+	Logger     *slog.Logger
 	// RunnerToken and APIToken, when set, are required as bearer tokens on
 	// /runner/v1 and /api/v1 respectively.
 	RunnerToken string
@@ -343,6 +346,12 @@ func (a *api) createTask(w http.ResponseWriter, r *http.Request) {
 	var req contracts.CreateTaskRequest
 	if err := decode(r, &req); err != nil {
 		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
+		return
+	}
+	// A task created through the API runs outside the selection policy,
+	// with the restrictions of its legacy units.
+	if err := checkDirectTask(req, a.deps.TaskModels); err != nil {
+		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, err.Error(), requestID(a.deps))
 		return
 	}
 	view, err := a.deps.Tasks.Create(r.Context(), req)

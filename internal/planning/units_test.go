@@ -74,11 +74,12 @@ func TestPromptExplainsPolicy(t *testing.T) {
 // with a warning; no units is one implicit unit with the execution model.
 func TestTaskUnitsDefaultModel(t *testing.T) {
 	s := &Service{cfg: Config{PlanModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}}}
-	units, models, warnings := s.taskUnits([]contracts.PlanUnit{
+	units, models, warnings, err := s.taskUnits([]contracts.PlanUnit{
 		{ID: "a", Title: "A", Goal: "g", ScopeMarkdown: "s", Model: "claude-opus-5-5", Effort: "high"},
 		{ID: "b", Title: "B", Model: "gone-model"},
 		{ID: "c", Title: "C"},
-	}, "claude-haiku-5-5")
+	}, "claude-haiku-5-5", nil)
+	require.NoError(t, err)
 	require.Len(t, units, 3)
 	assert.Equal(t, contracts.TaskUnit{ID: "a", Title: "A", Spec: "Goal: g\n\ns", Model: "claude-opus-5-5", Effort: "high"}, units[0])
 	assert.Equal(t, "claude-haiku-5-5", units[1].Model)
@@ -87,7 +88,8 @@ func TestTaskUnitsDefaultModel(t *testing.T) {
 	require.Len(t, warnings, 1)
 	assert.Contains(t, warnings[0], `"gone-model" no está permitido`)
 
-	units, models, warnings = s.taskUnits(nil, "claude-haiku-5-5")
+	units, models, warnings, err = s.taskUnits(nil, "claude-haiku-5-5", nil)
+	require.NoError(t, err)
 	assert.Empty(t, units)
 	assert.Equal(t, []string{"claude-haiku-5-5"}, models)
 	assert.Empty(t, warnings)

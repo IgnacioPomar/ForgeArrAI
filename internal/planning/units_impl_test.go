@@ -45,7 +45,7 @@ func TestExecuteUnitsWithSeveralModels(t *testing.T) {
 	e.svc.RunnerSeen(e.ctx, "runner-2", append([]string{"implement:claude/claude-opus-5-5"}, testCaps...), nil)
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrConflict)
-	assert.Contains(t, err.Error(), "every model")
+	assert.Contains(t, err.Error(), "claude-haiku-5-5, claude-opus-5-5")
 
 	both := append([]string{"implement:claude/claude-opus-5-5"}, implementCaps...)
 	e.svc.RunnerSeen(e.ctx, "runner-1", both, nil)

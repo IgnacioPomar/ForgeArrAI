@@ -12,7 +12,7 @@ import (
 
 func enforcedSel() *contracts.SelectionSnapshot {
 	return &contracts.SelectionSnapshot{
-		UnitSelection: contracts.UnitSelection{Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 1}},
+		UnitSelection: contracts.UnitSelection{Model: "haiku", Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 1}, Status: contracts.SelectionReady},
 		BudgetEnforce: true,
 	}
 }

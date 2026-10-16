@@ -260,19 +260,29 @@ func TestEditUnitScoresOfAnUnknownUnitInALegacyPlanStoresNothing(t *testing.T) {
 	assert.Empty(t, e.selections(idea.ID, 1))
 }
 
-// A later policy version does not mix into a plan assessed with an earlier
-// one: the edit recalculates with the version recorded for the plan.
-func TestEditUnitScoresKeepsThePolicyVersionOfThePlan(t *testing.T) {
+// The whole path before the execution works with the active policy
+// version, the one the plan will run with: after a later version is
+// published, the view shows every unit selected with it (with the version
+// it was assessed with), and an edit recalculates and stores the selection
+// with it.
+func TestEditUnitScoresUsesTheActivePolicyVersion(t *testing.T) {
 	e := setup(t)
 	idea := e.planWithUnits(planning.ScoredUnits("a", "b"))
 	e.publishLegacyMode(contracts.LegacyRunAsPlanned)
+	for _, s := range e.selections(idea.ID, 1) {
+		assert.Equal(t, 2, s.Selection.PolicyVersion, s.UnitID)
+		assert.Equal(t, 1, s.AssessedPolicyVersion, s.UnitID)
+	}
 
 	v, err := e.editScores(idea.ID, "a", "r", contracts.ScoreChange{Factor: contracts.FactorCoupling, Points: 1})
 	require.NoError(t, err)
-	assert.Equal(t, 1, v.Selection.PolicyVersion)
-	for _, s := range e.selections(idea.ID, 1) {
-		assert.Equal(t, 1, s.Selection.PolicyVersion, s.UnitID)
-	}
+	assert.Equal(t, 2, v.Selection.PolicyVersion)
+	assert.Zero(t, v.AssessedPolicyVersion)
+	sels := e.selections(idea.ID, 1)
+	assert.Equal(t, 2, sels[0].Selection.PolicyVersion)
+	assert.Zero(t, sels[0].AssessedPolicyVersion, "stored with the active version")
+	assert.Equal(t, 2, sels[1].Selection.PolicyVersion)
+	assert.Equal(t, 1, sels[1].AssessedPolicyVersion)
 }
 
 // With legacy: run_as_planned the units of a plan that predates the policy

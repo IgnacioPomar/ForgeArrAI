@@ -112,6 +112,11 @@ func TestRedesignContinueReplansTheSameTask(t *testing.T) {
 	assert.Equal(t, []string{"sub", "parser", "cli"}, []string{got.Units[0].ID, got.Units[1].ID, got.Units[2].ID})
 	assert.Equal(t, 1, got.CurrentUnit)
 	assert.Equal(t, "abc123def456", got.Units[0].Commit)
+	for _, u := range got.Units[1:] {
+		require.NotNil(t, u.Selection, "the units of the new plan pin their selection: %s", u.ID)
+		assert.Equal(t, contracts.SelectionReady, u.Selection.Status)
+		assert.Equal(t, "claude-haiku-5-5", u.Selection.Model)
+	}
 
 	lease = e.claimAgent()
 	var next contracts.RunnerAction

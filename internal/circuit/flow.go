@@ -386,7 +386,7 @@ func (t *task) modelFor(step workflow.Step) string {
 	if !ok {
 		return step.ModelFor(t.req.Model, "")
 	}
-	m := t.view.Units[i].Model
+	m, _ := t.unitChoice(i)
 	if m == "" {
 		m = t.req.Model
 	}

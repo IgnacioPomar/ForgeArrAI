@@ -98,6 +98,8 @@ func main() {
 		deps.Registry = registry.New(pool, registry.Config{HeartbeatInterval: *runnerHeartbeat}, time.Now, logger)
 	}
 	deps.Queue = queue
+	// Tasks created through the API name only the models of the planner.
+	deps.TaskModels = splitList(*planModels)
 	tasks := circuit.New(queue, time.Now)
 	// Tasks created before their conflict resolver was fixed in them.
 	tasks.SetConflictResolver(*registry.ConflictResolver.Pin(*resolverModel, nil))

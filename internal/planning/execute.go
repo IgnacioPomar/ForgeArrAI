@@ -253,30 +253,50 @@ func (s *Service) startImplementation(ctx context.Context, q *db.Queries, idea d
 	return q.SetIdeaExecution(ctx, db.SetIdeaExecutionParams{ID: idea.ID, ExecutionTaskID: task.ID, ExecutionModel: model, UpdatedAt: now})
 }
 
-// taskUnits turns the units of the approved plan into the units of the task.
-// A unit without a model, or with one that is not allowed, uses model (the
-// model of the execution) and leaves a warning for the report. models lists
-// every distinct model of the task, model first.
-func (s *Service) taskUnits(plan []contracts.PlanUnit, model string) (units []contracts.TaskUnit, models, warnings []string) {
+// taskUnits turns the units of the approved plan into the units of the task
+// and pins in each one its selection snapshot (snaps, by unit id; see
+// selectionSnapshots). A unit of the selection policy runs with the model
+// and effort of its selection or not at all: it must be ready, and its model
+// allowed. A legacy unit (no snapshot, or a legacy one) without a model, or
+// with one that is not allowed, uses model (the model of the execution) and
+// leaves a warning for the report; its legacy snapshot records the model it
+// ends up with. models lists every distinct model of the task, model first.
+func (s *Service) taskUnits(plan []contracts.PlanUnit, model string, snaps map[string]*contracts.SelectionSnapshot) (units []contracts.TaskUnit, models, warnings []string, err error) {
 	models = []string{model}
 	if len(plan) > 0 {
 		models = nil
 	}
 	for i, u := range plan {
-		m := u.Model
-		if m != "" && s.checkModel(m) != nil {
-			warnings = append(warnings, fmt.Sprintf("unidad %d (%s): el modelo %q no está permitido; se usa %q", i+1, u.Title, m, model))
-			m = ""
-		}
-		if m == "" {
-			m = model
+		snap := snaps[u.ID]
+		m, effort := u.Model, u.Effort
+		if snap != nil && !snap.Legacy {
+			if snap.Status != contracts.SelectionReady {
+				return nil, nil, nil, conflictf("unit %d (%s): its selection is %s and cannot run", i+1, u.ID, snap.Status)
+			}
+			if err := s.checkModel(snap.Model); err != nil {
+				return nil, nil, nil, conflictf("unit %d (%s): the model %q assigned by the selection policy is not allowed: %v", i+1, u.ID, snap.Model, err)
+			}
+			m, effort = snap.Model, snap.Effort
+		} else {
+			if m != "" && s.checkModel(m) != nil {
+				warnings = append(warnings, fmt.Sprintf("unidad %d (%s): el modelo %q no está permitido; se usa %q", i+1, u.Title, m, model))
+				m = ""
+			}
+			if m == "" {
+				m = model
+			}
+			if snap != nil {
+				pinned := *snap
+				pinned.Model, pinned.Effort = m, effort
+				snap = &pinned
+			}
 		}
 		if !slices.Contains(models, m) {
 			models = append(models, m)
 		}
-		units = append(units, contracts.TaskUnit{ID: u.ID, Title: u.Title, Spec: unitSpec(u), Model: m, Effort: u.Effort, Complexity: u.Complexity})
+		units = append(units, contracts.TaskUnit{ID: u.ID, Title: u.Title, Spec: unitSpec(u), Model: m, Effort: effort, Complexity: u.Complexity, Selection: snap})
 	}
-	return units, models, warnings
+	return units, models, warnings, nil
 }
 
 // unitSpec is the scope of a unit given to the agent.

@@ -175,6 +175,9 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		// their sum, so it only matters when the request lowers it.
 		maxCorrections = flow.feedbackBudget()
 	}
+	if req.Units, err = pinSelections(req.Units, flow.def); err != nil {
+		return contracts.TaskView{}, err
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -443,7 +446,7 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 		// Each unit runs with its own model and effort in a session of its
 		// own, from the second one on on top of the commit of the previous
 		// unit (of the published tip of the idea, with a branch per idea).
-		spec.Effort = u.Effort
+		_, spec.Effort = t.unitChoice(t.view.CurrentUnit)
 		spec.Unit = &contracts.AgentUnit{ID: u.ID, Title: u.Title, Index: t.view.CurrentUnit + 1, Total: len(t.view.Units), Spec: t.req.Units[t.view.CurrentUnit].Spec}
 		spec.UnitBase = u.BaseCommit
 		spec.PreviousUnits = previousUnits(t, t.view.CurrentUnit)
@@ -666,6 +669,13 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 			pub := *p
 			view.Units[i].Publication = &pub
 		}
+		// The snapshot lives in the request; a unit without one predates
+		// the selection policy.
+		view.Units[i].Selection, view.Units[i].Legacy = nil, true
+		if i < len(t.req.Units) && t.req.Units[i].Selection != nil {
+			sel := *t.req.Units[i].Selection
+			view.Units[i].Selection, view.Units[i].Legacy = &sel, sel.Legacy
+		}
 	}
 	if f := t.view.FinalUnit; f != nil {
 		unit := *f
@@ -853,6 +863,9 @@ func (t *task) models() []string {
 	}
 	for i, u := range units {
 		unitModel, complexity := u.Model, ""
+		if i < len(t.view.Units) {
+			unitModel, _ = t.unitChoice(i)
+		}
 		if unitModel == "" {
 			unitModel = t.req.Model
 		}
@@ -918,8 +931,10 @@ func (t *task) enforcementCapabilities(stepID string, first bool) string {
 // selectionCapabilities are the capabilities the selection of unit i
 // requires when the step takes its model from it.
 func (t *task) selectionCapabilities(s workflow.Step, i int) []string {
-	const marker = "\x00unit"
-	if i >= len(t.req.Units) || s.ModelFor(marker, t.req.Units[i].Complexity) != marker {
+	if i >= len(t.req.Units) {
+		return nil
+	}
+	if _, fixed := s.FixedModel(t.req.Units[i].Complexity); fixed {
 		return nil
 	}
 	return contracts.RequiredCapabilities(t.req.Units[i].Selection)
@@ -932,6 +947,53 @@ func unitPrefix(t *task) string {
 		return ""
 	}
 	return fmt.Sprintf("unit %d/%d (%s): ", t.view.CurrentUnit+1, len(t.view.Units), u.Title)
+}
+
+// pinSelections makes the selection snapshot of each unit the reference of
+// what it runs with: a unit of the policy takes the model, the effort and the
+// complexity of its snapshot, whatever the rest of the request carries, and
+// cannot be created unless its selection is ready. The snapshot records the
+// agent steps of the unit stage whose model the flow fixes, which override
+// the selection. Units without a snapshot (tasks that predate the policy)
+// and legacy snapshots (plans run as planned) keep their model and effort.
+// The snapshot is never changed afterwards: publishing another policy
+// version does not touch a task already created.
+func pinSelections(units []contracts.TaskUnit, def workflow.Definition) ([]contracts.TaskUnit, error) {
+	out := slices.Clone(units)
+	for i := range out {
+		u := &out[i]
+		if u.Selection == nil {
+			continue
+		}
+		sel := *u.Selection
+		if !sel.Legacy {
+			if sel.Status != contracts.SelectionReady {
+				return nil, fmt.Errorf("%w: unit %d (%s): its selection is %s and cannot run", ErrInvalid, i+1, u.ID, sel.Status)
+			}
+			if sel.Model == "" {
+				return nil, fmt.Errorf("%w: unit %d (%s): its selection assigns no model", ErrInvalid, i+1, u.ID)
+			}
+			u.Model, u.Effort = sel.Model, sel.Effort
+			if sel.Complexity != "" {
+				u.Complexity = sel.Complexity
+			}
+		}
+		sel.StepOverrides = def.UnitModelOverrides(u.Complexity)
+		u.Selection = &sel
+	}
+	return out, nil
+}
+
+// unitChoice is the model and the effort unit i runs with: those of its
+// pinned selection, or the ones planned for a legacy unit ("" model: the
+// model of the task).
+func (t *task) unitChoice(i int) (model, effort string) {
+	if i < len(t.req.Units) {
+		if sel := t.req.Units[i].Selection; sel != nil && !sel.Legacy {
+			return sel.Model, sel.Effort
+		}
+	}
+	return t.view.Units[i].Model, t.view.Units[i].Effort
 }
 
 func unitViews(units []contracts.TaskUnit) []contracts.TaskUnitView {
