@@ -94,7 +94,7 @@ func (t *task) head() string {
 // required on this head: only a v2 test step under a "when" can be, as a v3
 // one runs whenever its check is required.
 func (t *task) requirements() []workflow.CheckView {
-	reqs := workflow.Requirements(t.flow.def, t.scope(), t.req.Risk, t.complexity())
+	reqs := workflow.Requirements(t.flow.def, t.scope(), t.req.Risk, t.complexity(), t.currentSafety())
 	if t.scope() == workflow.ScopeIntegration {
 		complexities := []string{""}
 		if len(t.req.Units) > 0 {
@@ -103,7 +103,7 @@ func (t *task) requirements() []workflow.CheckView {
 				complexities = append(complexities, u.Complexity)
 			}
 		}
-		reqs = workflow.IntegrationRequirements(t.flow.def, t.req.Risk, complexities)
+		reqs = workflow.IntegrationRequirements(t.flow.def, t.req.Risk, complexities, t.unitSafeties()...)
 	}
 	var out []workflow.CheckView
 	for _, r := range reqs {
@@ -162,7 +162,7 @@ func (t *task) derive() {
 // seed adds the evidence of the checks of the current scope that have none
 // yet: pending when required, not_required otherwise.
 func (t *task) seed(at time.Time) {
-	t.setLedger(workflow.Seed(t.ledger(), t.flow.def, t.scope(), t.unitKey(), t.req.Risk, t.complexity(), at))
+	t.setLedger(workflow.Seed(t.ledger(), t.flow.def, t.scope(), t.unitKey(), t.req.Risk, t.complexity(), at, t.currentSafety()))
 }
 
 // codeChanged is the single point where the code of the task moves, from

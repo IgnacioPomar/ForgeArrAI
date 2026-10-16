@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"dor/internal/gitname"
 	"dor/internal/work"
@@ -344,7 +345,7 @@ func (t *task) publishDemand() workflow.GateDemand {
 	if t.unit() == nil {
 		complexities = t.unitComplexities() // the repair of the final stage
 	}
-	d := workflow.GateRequirements(t.flow.def, workflow.GatePublishUnit, t.req.Risk, complexities, t.view.UrgentSkipPublishChecks)
+	d := workflow.GateRequirements(t.flow.def, workflow.GatePublishUnit, t.req.Risk, complexities, t.view.UrgentSkipPublishChecks, t.publishSafeties()...)
 	d.Checks = slices.DeleteFunc(d.Checks, func(r workflow.CheckView) bool {
 		st := t.flowStep(r.StepID)
 		return st != nil && st.Status == string(workflow.StepSkipped)
@@ -509,4 +510,60 @@ func mergeOutcome(outcome string) string {
 		return contracts.MergeOutcomePublished
 	}
 	return contracts.MergeOutcomeNoChanges
+}
+
+// unitSafety is the risk evaluation pinned in unit i of the task: its
+// unit_risk level and the checks the policy requires for it. A unit without
+// a snapshot (a legacy one) has an unknown level and no safeguards.
+func (t *task) unitSafety(i int) workflow.UnitSafety {
+	if i < 0 || i >= len(t.req.Units) || t.req.Units[i].Selection == nil {
+		return workflow.UnitSafety{}
+	}
+	s := t.req.Units[i].Selection
+	return workflow.UnitSafety{Risk: s.Risk.Level, Safeguards: s.RequiredChecks}
+}
+
+// unitSafeties are the safeties of every unit of the task, aligned with
+// unitComplexities (none without units).
+func (t *task) unitSafeties() []workflow.UnitSafety {
+	out := make([]workflow.UnitSafety, len(t.req.Units))
+	for i := range out {
+		out[i] = t.unitSafety(i)
+	}
+	return out
+}
+
+// currentSafety is the safety of the unit being run (none in the final stage).
+func (t *task) currentSafety() workflow.UnitSafety {
+	if t.unit() == nil {
+		return workflow.UnitSafety{}
+	}
+	return t.unitSafety(t.view.CurrentUnit)
+}
+
+// publishSafeties are the safeties aligned with the complexities of
+// publishDemand: the one of the current unit, or every unit's in the final
+// stage.
+func (t *task) publishSafeties() []workflow.UnitSafety {
+	if t.unit() == nil {
+		return t.unitSafeties()
+	}
+	return []workflow.UnitSafety{t.currentSafety()}
+}
+
+// unmetSafeguards are the events, one per unit and safeguard, for the
+// safeguards pinned in the selections that no unit check of the flow
+// satisfies: with this flow they demand nothing, and the task records it.
+func unmetSafeguards(units []contracts.TaskUnit, def workflow.Definition, at time.Time) []contracts.TaskEvent {
+	var out []contracts.TaskEvent
+	for _, u := range units {
+		if u.Selection == nil {
+			continue
+		}
+		for _, name := range workflow.UnmatchedSafeguards(def, u.Selection.RequiredChecks) {
+			out = append(out, contracts.TaskEvent{At: at, Kind: contracts.EventSafeguardUnmet, Unit: u.ID, CheckID: name,
+				Reason: "no unit check of the flow satisfies the safeguard " + name})
+		}
+	}
+	return out
 }

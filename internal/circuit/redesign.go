@@ -61,7 +61,7 @@ func (t *task) unitVerified(i int) bool {
 	}) {
 		return true
 	}
-	for _, r := range workflow.Requirements(t.flow.def, workflow.ScopeUnit, t.req.Risk, t.req.Units[i].Complexity) {
+	for _, r := range workflow.Requirements(t.flow.def, workflow.ScopeUnit, t.req.Risk, t.req.Units[i].Complexity, t.unitSafety(i)) {
 		e, ok := workflow.FindEvidence(t.view.Checks, r.ID, r.Scope, u.ID)
 		if ok && e.Status != contracts.CheckPending && !workflow.Current(e, u.Commit, t.flow.hashes[r.ID]) {
 			return false

@@ -397,7 +397,7 @@ func (c *Circuit) integrationPrepared(ctx context.Context, t *task, out contract
 // Like the requirements of a stage, a check whose step was skipped by its
 // condition is not demanded.
 func (t *task) integrationDemand() workflow.GateDemand {
-	d := workflow.GateRequirements(t.flow.def, workflow.GateIntegration, t.req.Risk, t.unitComplexities(), false)
+	d := workflow.GateRequirements(t.flow.def, workflow.GateIntegration, t.req.Risk, t.unitComplexities(), false, t.unitSafeties()...)
 	if t.resolvedCandidate() && !t.view.IdeaIntegration.Resolution.ReviewApproved {
 		// An adversary reviews the conflicts an agent resolved.
 		d, _ = workflow.WithReviews(t.flow.def, d)

@@ -8,8 +8,8 @@ import (
 )
 
 // Predicate is a named, server-evaluated condition allowed in "when".
-// Besides the plain names below, three take an argument after a colon:
-// risk:<level>, complexity:<level> and changed_files_match:<glob>.
+// Besides the plain names below, four take an argument after a colon:
+// risk:<level>, unit_risk:<R0..R3>, complexity:<level> and changed_files_match:<glob>.
 type Predicate string
 
 const (
@@ -25,6 +25,7 @@ const (
 // Parametrized predicate names.
 const (
 	predRisk              = "risk"
+	predUnitRisk          = "unit_risk"
 	predComplexity        = "complexity"
 	predChangedFilesMatch = "changed_files_match"
 )
@@ -34,6 +35,10 @@ var (
 	RiskLevels       = []string{"low", "medium", "high"}
 	ComplexityLevels = []string{"low", "medium", "high"}
 )
+
+// UnitRiskLevels of "unit_risk:": the R0-R3 evaluation of a plan unit. It
+// only adds safeguards; it never selects a model.
+var UnitRiskLevels = []string{"R0", "R1", "R2", "R3"}
 
 var plainPredicates = []Predicate{
 	PredBlockingQuestionsOpen, PredQuestionsAnswered, PredDependenciesDone,
@@ -55,6 +60,10 @@ func ParsePredicate(p Predicate) (name, arg string, err error) {
 	case predRisk:
 		if !slices.Contains(RiskLevels, arg) {
 			return "", "", fmt.Errorf("risk level %q is not one of %v", arg, RiskLevels)
+		}
+	case predUnitRisk:
+		if !slices.Contains(UnitRiskLevels, arg) {
+			return "", "", fmt.Errorf("unit risk %q is not one of %v", arg, UnitRiskLevels)
 		}
 	case predComplexity:
 		if !slices.Contains(ComplexityLevels, arg) {

@@ -406,3 +406,34 @@ func TestNoIntegrateWithoutTheFlag(t *testing.T) {
 	_, err = q.Claim(ctx, "r1")
 	assert.ErrorIs(t, err, work.ErrNoWork)
 }
+
+// Create records the safeguards pinned in a unit selection that no check of
+// the flow satisfies, and only those.
+func TestCreateRecordsUnmetSafeguards(t *testing.T) {
+	c, _ := setup(t)
+	sel := func(checks ...string) *contracts.SelectionSnapshot {
+		return &contracts.SelectionSnapshot{UnitSelection: contracts.UnitSelection{
+			Model: "haiku", Effort: "low", Status: contracts.SelectionReady, RequiredChecks: checks}}
+	}
+	req := devTask(1)
+	req.Units = []contracts.TaskUnit{
+		{ID: "a", Title: "a", Selection: sel("failure_recovery", "unit")},
+		{ID: "b", Title: "b"},
+	}
+	task, err := c.Create(context.Background(), req)
+	require.NoError(t, err)
+	var got []string
+	for _, e := range task.Events {
+		if e.Kind == contracts.EventSafeguardUnmet {
+			got = append(got, e.Unit+":"+e.CheckID)
+		}
+	}
+	assert.Equal(t, []string{"a:failure_recovery"}, got, "the matching safeguard and the unit without selection record nothing")
+
+	req.Units = []contracts.TaskUnit{{ID: "a", Title: "a", Selection: sel("unit")}, {ID: "b", Title: "b"}}
+	task, err = c.Create(context.Background(), req)
+	require.NoError(t, err)
+	for _, e := range task.Events {
+		assert.NotEqual(t, contracts.EventSafeguardUnmet, e.Kind)
+	}
+}

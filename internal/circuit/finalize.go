@@ -162,7 +162,7 @@ func (c *Circuit) finalizeGate(ctx context.Context, t *task, step workflow.Step)
 // idea. Like the requirements of the final stage, a check whose step was
 // skipped by its condition is not demanded.
 func (t *task) finalizeDemand() workflow.GateDemand {
-	d := workflow.GateRequirements(t.flow.def, workflow.GateFinalizeIdea, t.req.Risk, t.unitComplexities(), false)
+	d := workflow.GateRequirements(t.flow.def, workflow.GateFinalizeIdea, t.req.Risk, t.unitComplexities(), false, t.unitSafeties()...)
 	d.Checks = slices.DeleteFunc(d.Checks, func(r workflow.CheckView) bool {
 		st := t.flowStep(r.StepID)
 		return st != nil && st.Status == string(workflow.StepSkipped)

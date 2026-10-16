@@ -699,6 +699,10 @@ const (
 	// EventFinalization: the idea was finalized at NewCommit, its tip: its
 	// finalize_idea gate passed and it is ready to integrate.
 	EventFinalization = "finalization"
+	// EventSafeguardUnmet: a safeguard pinned in the selection of Unit
+	// (CheckID is its name) is satisfied by no unit check of the flow, so it
+	// demands nothing.
+	EventSafeguardUnmet = "safeguard_unmet"
 )
 
 // Reasons of an invalidation or a rejected result (TaskEvent.Reason,

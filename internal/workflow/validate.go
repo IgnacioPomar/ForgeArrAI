@@ -502,14 +502,14 @@ func (v *validator) policyAndChecks() {
 }
 
 // requiredWhen parses the predicate of a conditional check. Only what is
-// known before running qualifies: risk:<level> and complexity:<level>.
+// known before running qualifies: risk:<level>, unit_risk:<level> and complexity:<level>.
 func requiredWhen(p Predicate) (name, arg string, err error) {
 	name, arg, err = ParsePredicate(p)
 	if err != nil {
 		return "", "", err
 	}
-	if name != predRisk && name != predComplexity {
-		return "", "", fmt.Errorf("required_when %q is not known before running; use risk:<level> or complexity:<level>", p)
+	if name != predRisk && name != predUnitRisk && name != predComplexity {
+		return "", "", fmt.Errorf("required_when %q is not known before running; use risk:<level>, unit_risk:<level> or complexity:<level>", p)
 	}
 	return name, arg, nil
 }

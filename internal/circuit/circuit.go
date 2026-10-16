@@ -206,6 +206,7 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}}
+	t.view.Events = append(t.view.Events, unmetSafeguards(req.Units, flow.def, now)...)
 	if req.UrgentSkipPublishChecks {
 		t.view.UrgentSkipPublishChecks, t.view.UrgentSkipBy, t.view.UrgentSkipAt = true, req.UrgentSkipBy, &now
 	}

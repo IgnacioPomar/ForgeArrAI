@@ -224,7 +224,7 @@ func TestValidateAcceptsTransitiveFeedbackTarget(t *testing.T) {
 func TestValidateAcceptsEveryPredicate(t *testing.T) {
 	for _, when := range []workflow.Predicate{
 		"", "blocking_questions_open", "questions_answered", "dependencies_done", "required_tests_green",
-		"required_tests_failed", "previous_failed", "risk:low", "risk:high", "complexity:medium",
+		"required_tests_failed", "previous_failed", "risk:low", "risk:high", "complexity:medium", "unit_risk:R0", "unit_risk:R3",
 		"changed_files_match:*.go", "changed_files_match:web/src/*.vue",
 	} {
 		def := v2Base()
@@ -232,7 +232,7 @@ func TestValidateAcceptsEveryPredicate(t *testing.T) {
 		assert.NoError(t, workflow.Validate(def), string(when))
 	}
 	for _, when := range []workflow.Predicate{
-		"risk:", "risk:extreme", "complexity:huge", "changed_files_match:", "changed_files_match:[", "os.exit(1)", "RISK:high", "risk",
+		"risk:", "risk:extreme", "complexity:huge", "unit_risk:", "unit_risk:R4", "unit_risk:low", "changed_files_match:", "changed_files_match:[", "os.exit(1)", "RISK:high", "risk",
 	} {
 		def := v2Base()
 		def.Unit[0].When = when

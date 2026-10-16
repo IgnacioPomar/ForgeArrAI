@@ -297,7 +297,7 @@ func (t *task) resetStage(stage workflow.Stage) {
 // evalState is the input of workflow.Evaluate for the current stage. The
 // test facts come from the evidence on the head.
 func (t *task) evalState() workflow.State {
-	st := workflow.State{Steps: map[string]workflow.StepState{}, Stage: t.stage(), Risk: t.req.Risk, Complexity: t.complexity()}
+	st := workflow.State{Steps: map[string]workflow.StepState{}, Stage: t.stage(), Risk: t.req.Risk, Complexity: t.complexity(), UnitRisk: t.currentSafety().Risk}
 	for _, s := range t.view.Flow.Steps {
 		if s.Stage == string(st.Stage) {
 			st.Steps[s.ID] = workflow.StepState{Status: workflow.StepStatus(s.Status), Attempts: s.Runs}
