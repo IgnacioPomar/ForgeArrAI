@@ -74,6 +74,11 @@ func (c *Circuit) ResumeFailure(ctx context.Context, id, failedItem string) (con
 		action.Agent.SessionID = newUUID()
 	}
 	action.Agent.ResetTo = ""
+	if action.Agent.Unit != nil && t.unit() != nil {
+		// The pinned action carries the limits of the failed run; the retry
+		// gets the balance that run left.
+		action.Agent.Enforcement = t.unitEnforcement(step, t.view.CurrentUnit)
+	}
 	extra := execution{feedbackFrom: marker, promptRef: ex.promptRef, promptSha256: ex.promptSha256}
 	st := t.flowStep(step.ID)
 	st.Runs++

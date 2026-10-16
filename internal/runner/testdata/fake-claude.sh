@@ -17,6 +17,12 @@
 # FAKE_CLAUDE_ARGS_LOG, when set, receives one line per run with the
 # arguments other than the prompt.
 # FAKE_CLAUDE_NO_EFFORT=1 hides --effort from --help.
+# FAKE_CLAUDE_NO_ENFORCE=1 hides --max-budget-usd and --disallowedTools from
+# --help. FAKE_CLAUDE_SLEEP=<seconds> waits before doing anything (a time
+# limit); FAKE_CLAUDE_MODE=over-budget ends with error_max_budget_usd;
+# FAKE_CLAUDE_MODEL_USAGE=<json> is the modelUsage of the result event.
+# FAKE_CLAUDE_COST=<usd> is the total_cost_usd of the result events.
+# FAKE_CLAUDE_MODE=crash ends with an error and no result event.
 # FAKE_CLAUDE_MOVE_REF=<ref> makes an implementation also point ref at the
 # commit it delivers, as an agent that touches branches it must not.
 set -euo pipefail
@@ -26,6 +32,10 @@ if [[ "${1:-}" == "--help" ]]; then
   echo "  --model <model>     Model for the current session"
   if [[ "${FAKE_CLAUDE_NO_EFFORT:-}" != "1" ]]; then
     echo "  --effort <level>    Effort level for the current session (low, medium, high, xhigh, max)"
+  fi
+  if [[ "${FAKE_CLAUDE_NO_ENFORCE:-}" != "1" ]]; then
+    echo "  --max-budget-usd <amount>  Maximum dollar amount to spend on API calls"
+    echo "  --disallowedTools, --disallowed-tools <tools...>  Tools to deny"
   fi
   echo "  --settings <file-or-json>  Additional settings"
   exit 0
@@ -38,7 +48,7 @@ while [[ $# -gt 0 ]]; do
     --resume) session="$2"; resume=1; logged+=("$1" "$2"); shift 2 ;;
     -p) prompt="$2"; shift 2 ;;
     --output-format) shift 2 ;;
-    --model|--effort|--settings) logged+=("$1" "$2"); shift 2 ;;
+    --model|--effort|--settings|--max-budget-usd|--disallowedTools) logged+=("$1" "$2"); shift 2 ;;
     *) shift ;;
   esac
 done
@@ -50,14 +60,32 @@ if [[ -n "${FAKE_CLAUDE_PROMPT_LOG:-}" ]]; then
   printf '%s\n=====\n' "$prompt" >> "$FAKE_CLAUDE_PROMPT_LOG"
 fi
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$session\",\"model\":\"fake\"}"
+if [[ -n "${FAKE_CLAUDE_SLEEP:-}" ]]; then
+  sleep "$FAKE_CLAUDE_SLEEP"
+fi
+usage=""
+if [[ -n "${FAKE_CLAUDE_MODEL_USAGE:-}" ]]; then
+  usage=",\"modelUsage\":$FAKE_CLAUDE_MODEL_USAGE"
+fi
+if [[ -n "${FAKE_CLAUDE_COST:-}" ]]; then
+  usage="$usage,\"total_cost_usd\":$FAKE_CLAUDE_COST"
+fi
+if [[ "${FAKE_CLAUDE_MODE:-}" == "crash" ]]; then
+  echo "authentication failed" >&2
+  exit 1
+fi
+if [[ "${FAKE_CLAUDE_MODE:-}" == "over-budget" ]]; then
+  echo "{\"type\":\"result\",\"subtype\":\"error_max_budget_usd\",\"is_error\":true,\"num_turns\":3,\"total_cost_usd\":0.5,\"session_id\":\"$session\"$usage}"
+  exit 1
+fi
 
 if [[ "${FAKE_CLAUDE_MODE:-}" == "no-commit" ]]; then
-  echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"session_id\":\"$session\"}"
+  echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"session_id\":\"$session\"$usage}"
   exit 0
 fi
 
 
-result="{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"session_id\":\"$session\"}"
+result="{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"session_id\":\"$session\"$usage}"
 
 # Stops to ask a person, without committing.
 if [[ "${FAKE_CLAUDE_MODE:-}" == "ask" || ( $resume -eq 0 && "$prompt" == *FAKE_ASK* ) ]]; then
@@ -127,4 +155,4 @@ if [[ -n "${FAKE_CLAUDE_MOVE_REF:-}" ]]; then
   git update-ref "$FAKE_CLAUDE_MOVE_REF" "$commit"
 fi
 printf '{"summary":"%s","commit":"%s","files_changed":%s,"notes":""}\n' "$summary" "$commit" "$files" > "$FORGE_HANDOFF_PATH"
-echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":2,\"total_cost_usd\":0.01,\"session_id\":\"$session\"}"
+echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":2,\"total_cost_usd\":0.01,\"session_id\":\"$session\"$usage}"

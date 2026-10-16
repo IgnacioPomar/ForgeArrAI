@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,6 +26,27 @@ type deliveryError struct {
 }
 
 func (e *deliveryError) Error() string { return e.kind + ": " + e.msg }
+
+// meteredError is a delivery error of an agent invocation that ran: the
+// metrics of the run travel with the failure to the server.
+type meteredError struct {
+	*deliveryError
+	metrics *contracts.FailureMetrics
+}
+
+func (e *meteredError) Unwrap() error { return e.deliveryError }
+
+// metered attaches the metrics of the stream, when the CLI ran, to err.
+func metered(err error, s *claudeStream) error {
+	var de *deliveryError
+	if s == nil || !errors.As(err, &de) {
+		return err
+	}
+	if m := s.failureMetrics(); m != nil {
+		return &meteredError{de, m}
+	}
+	return err
+}
 
 // handoff is the structured delivery the agent writes. Extra fields are kept.
 type handoff struct {
@@ -109,7 +131,7 @@ var findingSeverities = []string{"blocker", "should", "nit"}
 // validates its delivery: a new commit on the task branch, a clean worktree
 // and a handoff whose commit is HEAD. Output on stdout is never parsed to
 // detect a delivery.
-func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.AgentOutput, error) {
+func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (_ contracts.AgentOutput, retErr error) {
 	spec := action.Agent
 	if spec.Recovery {
 		// A missing checkout must never silently become a fresh implementation.
@@ -230,13 +252,16 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	w.hub.Line(PanelAgent, agentHeader(verb, action))
 
 	runnerEvent(sink, map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "session_id": spec.SessionID, "resume": resume, "model": spec.Model, "effort": spec.Effort, "unit": unitLabel(spec.Unit), "dir": dir, "base_commit": before})
-	stream, err := w.runClaude(ctx, dir, spec.SessionID, spec.Model, spec.Effort, resume, prompt, handoffPath, logFile, sink)
+	stream, err := w.runClaude(ctx, dir, spec.SessionID, spec.Model, spec.Effort, resume, prompt, handoffPath, logFile, sink, spec.Enforcement)
 	// Only a positively identified missing provider session permits a fresh one.
 	// Usage limits and arbitrary failures never trigger an automatic invocation.
 	if spec.Recovery && err != nil && missingAgentSession(err.Error()) && ctx.Err() == nil {
 		runnerEvent(sink, map[string]any{"msg": "Sesión original inexistente: se abre otra con el contexto de recuperación completo", "recovery_session_fallback": true, "reason": err.Error()})
-		stream, err = w.runClaude(ctx, dir, newSessionID(), spec.Model, spec.Effort, false, prompt, handoffPath, logFile, sink)
+		stream, err = w.runClaude(ctx, dir, newSessionID(), spec.Model, spec.Effort, false, prompt, handoffPath, logFile, sink, spec.Enforcement)
 	}
+	// Whatever fails from here on, the CLI has run and spent: its metrics go
+	// with the failure.
+	defer func() { retErr = metered(retErr, stream) }()
 	sessionID := stream.sessionID
 	if tw.guard != nil {
 		// Whatever the agent did, it must not have touched other refs.
@@ -248,6 +273,10 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	if err != nil {
 		if ctx.Err() != nil {
 			return contracts.AgentOutput{}, ctx.Err()
+		}
+		var de *deliveryError
+		if errors.As(err, &de) {
+			return contracts.AgentOutput{}, de
 		}
 		if temporaryUsageLimit(err.Error()) {
 			return contracts.AgentOutput{}, &deliveryError{"provider_usage_limit", "Límite temporal del proveedor. Espera al restablecimiento indicado y reanuda manualmente; el avance se conserva. " + err.Error()}
@@ -284,6 +313,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		}
 		if stream.done {
 			out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
+			out.ModelUsage, out.ModelsUsed = stream.modelUsage, stream.models
 		}
 		return out, nil
 	}
@@ -333,6 +363,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 	if stream.done {
 		out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
+		out.ModelUsage, out.ModelsUsed = stream.modelUsage, stream.models
 	}
 	return out, nil
 }
@@ -340,7 +371,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 // runClaude runs Claude Code headless in dir and streams its progress to the
 // agent panel and to sink. The stream it returns holds the session id and the
 // metrics reported by the CLI.
-func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model, effort string, resume bool, prompt, handoffPath string, log *os.File, sink *eventSink) (*claudeStream, error) {
+func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model, effort string, resume bool, prompt, handoffPath string, log *os.File, sink *eventSink, enf *contracts.AgentEnforcement) (*claudeStream, error) {
 	args := []string{"-p", prompt, "--output-format", "stream-json", "--verbose"}
 	if resume {
 		args = append(args, "--resume", sessionID)
@@ -353,7 +384,26 @@ func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model, effort st
 	if effort != "" {
 		args = append(args, effortArgs(w.claudeHelp(ctx), effort)...)
 	}
+	var budgetArgs, toolArgs []string
+	if enf != nil {
+		help := w.claudeHelp(ctx)
+		if err := checkEnforcement(help, enf); err != nil {
+			return &claudeStream{hub: w.hub}, err
+		}
+		budgetArgs, toolArgs = enforcementArgs(help, enf)
+	}
+	args = append(args, budgetArgs...)
 	args = append(args, w.cfg.ClaudeArgs...)
+	args = append(args, toolArgs...)
+
+	// The time limit kills the process; the parent context tells a stop of
+	// the runner from the limit.
+	parent := ctx
+	if enf != nil && enf.TimeoutSeconds > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(enf.TimeoutSeconds)*time.Second)
+		defer cancel()
+	}
 
 	cmd := exec.CommandContext(ctx, w.cfg.ClaudeBin, args...)
 	cmd.Dir = dir
@@ -362,17 +412,29 @@ func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model, effort st
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = 15 * time.Second
 
+	started := time.Now()
 	stream := &claudeStream{hub: w.hub}
+	if enf != nil {
+		stream.capUSD = enf.MaxBudgetUSD
+	}
 	stdout := &lineWriter{hub: w.hub, panel: PanelAgent, file: log, transform: stream.render, observe: func(line string) { sink.Add("claude", line) }}
 	var stderr strings.Builder
 	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	stdout.Flush()
+	stream.elapsedMS = time.Since(started).Milliseconds()
 	if msg := strings.TrimSpace(stderr.String()); msg != "" {
 		for _, line := range strings.Split(tail(msg, 4096), "\n") {
 			w.hub.Line(PanelAgent, "stderr: "+line)
 		}
+	}
+	if err != nil && parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		stream.killed = true
+		return stream, &deliveryError{"time_limit", fmt.Sprintf("the agent reached the time limit of the unit (%ds) and was stopped%s", enf.TimeoutSeconds, stream.spent())}
+	}
+	if enf != nil && enf.MaxBudgetUSD > 0 && stream.budgetExhausted() {
+		return stream, &deliveryError{"budget_exhausted", fmt.Sprintf("the agent reached the cost cap of the invocation ($%g, an estimate of the CLI) and stopped%s", enf.MaxBudgetUSD, stream.spent())}
 	}
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -398,18 +460,27 @@ type claudeStream struct {
 	costUSD    float64
 	durationMS int64
 	numTurns   int
+	// subtype, modelUsage and models are those of the last result event:
+	// models are the keys of modelUsage, sorted.
+	elapsedMS  int64   // measured by the runner
+	capUSD     float64 // the cost cap the run was launched with
+	killed     bool    // the process was killed at the time limit
+	subtype    string
+	modelUsage json.RawMessage
+	models     []string
 }
 
 type claudeEvent struct {
-	Type       string  `json:"type"`
-	Subtype    string  `json:"subtype"`
-	SessionID  string  `json:"session_id"`
-	Model      string  `json:"model"`
-	IsError    bool    `json:"is_error"`
-	Result     string  `json:"result"`
-	NumTurns   int     `json:"num_turns"`
-	CostUSD    float64 `json:"total_cost_usd"`
-	DurationMS int64   `json:"duration_ms"`
+	Type       string          `json:"type"`
+	Subtype    string          `json:"subtype"`
+	SessionID  string          `json:"session_id"`
+	Model      string          `json:"model"`
+	IsError    bool            `json:"is_error"`
+	Result     string          `json:"result"`
+	NumTurns   int             `json:"num_turns"`
+	CostUSD    float64         `json:"total_cost_usd"`
+	DurationMS int64           `json:"duration_ms"`
+	ModelUsage json.RawMessage `json:"modelUsage"`
 	Message    struct {
 		Content []struct {
 			Type    string          `json:"type"`
@@ -455,6 +526,7 @@ func (s *claudeStream) render(line string) (string, bool) {
 	case "result":
 		s.isError = ev.IsError || ev.Subtype != "success"
 		s.done, s.costUSD, s.durationMS, s.numTurns = true, ev.CostUSD, ev.DurationMS, ev.NumTurns
+		s.subtype, s.modelUsage, s.models = ev.Subtype, ev.ModelUsage, modelNames(ev.ModelUsage)
 		if s.isError {
 			s.lastError = ev.Subtype + " " + ev.Result
 		}
@@ -662,4 +734,48 @@ func needsHumanLine(n *contracts.NeedsHuman) string {
 		return "rediseño — " + n.Redesign.Reason
 	}
 	return strings.Join(n.Questions, " · ")
+}
+
+// modelNames lists the models of the modelUsage object of a result event.
+func modelNames(raw json.RawMessage) []string {
+	var mu map[string]json.RawMessage
+	if json.Unmarshal(raw, &mu) != nil {
+		return nil
+	}
+	out := make([]string, 0, len(mu))
+	for m := range mu {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// budgetExhausted is a run that the CLI stopped at its cost cap.
+func (s *claudeStream) budgetExhausted() bool { return s.subtype == "error_max_budget_usd" }
+
+// spent is the cost the CLI reported, for the message of a stopped run; the
+// failure of a work item carries no metrics.
+func (s *claudeStream) spent() string {
+	if !s.done {
+		return ""
+	}
+	return fmt.Sprintf(" (coste notificado $%.4f)", s.costUSD)
+}
+
+// failureMetrics are the metrics of a run that failed after the CLI started:
+// those of its result event, or only the time it ran when it was killed
+// before reporting one.
+func (s *claudeStream) failureMetrics() *contracts.FailureMetrics {
+	if s.done {
+		return &contracts.FailureMetrics{CostUSD: &s.costUSD, CostCapUSD: s.capUSD, DurationMS: s.durationMS, NumTurns: &s.numTurns, ModelUsage: s.modelUsage, ModelsUsed: s.models}
+	}
+	if s.elapsedMS == 0 {
+		return nil
+	}
+	m := &contracts.FailureMetrics{DurationMS: s.elapsedMS}
+	if s.killed {
+		// Killed before it reported a cost: the circuit counts the cap.
+		m.CostCapUSD = s.capUSD
+	}
+	return m
 }

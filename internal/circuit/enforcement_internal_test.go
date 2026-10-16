@@ -1,6 +1,7 @@
 package circuit
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,4 +83,73 @@ func TestEnforcementOnIntegrationCandidateUsesLastUnit(t *testing.T) {
 	tk = flowTaskOf(t, agentStep("impl", ""), "", contracts.TaskUnit{ID: "a"}, last)
 	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflow.StageFinal)}
 	assert.Equal(t, wantCaps, tk.enforcementCapabilities("impl", false))
+}
+
+func budgetSel(enforce, subagents bool) *contracts.SelectionSnapshot {
+	return &contracts.SelectionSnapshot{
+		UnitSelection: contracts.UnitSelection{Model: "haiku", Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}, Delegation: contracts.PolicyDelegation{AllowSubagents: subagents}, Status: contracts.SelectionReady},
+		BudgetEnforce: enforce,
+	}
+}
+
+// The limits bind only the steps that take the model of the selection, and
+// only the controls the snapshot enables.
+func TestUnitEnforcementOnlyBindsSelectionSteps(t *testing.T) {
+	steps := agentStep("impl", "") + "," + agentStep("rev", `, "model": "opus", "after": ["impl"]`) + "," +
+		agentStep("cx", `, "model_by_complexity": {"high": "opus"}, "after": ["rev"]`) + "," +
+		agentStep("lo", `, "model_by_complexity": {"low": "opus"}, "after": ["cx"]`)
+	unit := contracts.TaskUnit{ID: "a", Complexity: "high", Selection: budgetSel(true, false)}
+	tk := flowTaskOf(t, steps, "", unit)
+	step := func(id string) workflow.Step {
+		s, _, ok := tk.flow.def.Step(id)
+		require.True(t, ok)
+		return s
+	}
+	bound := &contracts.AgentEnforcement{MaxBudgetUSD: 3, TimeoutSeconds: 2400, DisallowedTools: []string{"Task", "Agent"}}
+	assert.Equal(t, bound, tk.unitEnforcement(step("impl"), 0), "a step on the unit model is bound")
+	assert.Nil(t, tk.unitEnforcement(step("rev"), 0), "a fixed model is exempt")
+	assert.Nil(t, tk.unitEnforcement(step("cx"), 0), "model_by_complexity covering the unit is exempt")
+	assert.Equal(t, bound, tk.unitEnforcement(step("lo"), 0), "model_by_complexity not covering it falls to the unit")
+
+	// Budget not enforced: no cap and no limit, only the ban if subagents are off.
+	tk.req.Units[0].Selection = budgetSel(false, false)
+	assert.Equal(t, &contracts.AgentEnforcement{DisallowedTools: []string{"Task", "Agent"}}, tk.unitEnforcement(step("impl"), 0))
+	tk.req.Units[0].Selection = budgetSel(false, true)
+	assert.Equal(t, &contracts.AgentEnforcement{}, tk.unitEnforcement(step("impl"), 0), "nothing to impose")
+
+	// Legacy and no snapshot.
+	tk.req.Units[0].Selection = &contracts.SelectionSnapshot{Legacy: true, BudgetEnforce: true}
+	assert.Nil(t, tk.unitEnforcement(step("impl"), 0))
+	tk.req.Units[0].Selection = nil
+	assert.Nil(t, tk.unitEnforcement(step("impl"), 0))
+}
+
+// The cap of an invocation is the balance the earlier ones of the unit left:
+// the cost and time of deliveries and of failed runs; a run killed before it
+// reported a cost counts the cap it had; other units and tools do not count.
+func TestUnitEnforcementGivesTheBalanceOfTheUnit(t *testing.T) {
+	unit := contracts.TaskUnit{ID: "a", Selection: budgetSel(true, true)}
+	other := contracts.TaskUnit{ID: "b", Selection: budgetSel(true, true)}
+	tk := flowTaskOf(t, agentStep("impl", ""), "", unit, other)
+	step, _, _ := tk.flow.def.Step("impl")
+	assert.Equal(t, &contracts.AgentEnforcement{MaxBudgetUSD: 3, TimeoutSeconds: 2400}, tk.unitEnforcement(step, 0), "nothing spent")
+
+	add := func(unitID, kind, output string) {
+		tk.executions = append(tk.executions, &execution{unit: unitID, kind: kind, output: json.RawMessage(output)})
+	}
+	add("a", "agent", `{"outcome":"delivered","cost_usd":0.75,"duration_ms":300000}`) // a delivery
+	add("a", "agent", `{"cost_usd":0.5,"cost_cap_usd":2.25,"duration_ms":120000}`)    // a cut run that reported
+	add("a", "agent", `{"cost_cap_usd":0.5,"duration_ms":60000}`)                     // killed: counts its cap
+	add("a", "tool", `{"outcome":"tests_failed","cost_usd":9,"duration_ms":9999999}`) // not an agent
+	add("b", "agent", `{"cost_usd":9,"duration_ms":9999999}`)                         // another unit
+	add("a", "agent", `not json`)                                                     // unreadable: ignored
+	got := tk.unitEnforcement(step, 0)
+	assert.InDelta(t, 3-0.75-0.5-0.5, got.MaxBudgetUSD, 1e-9)
+	assert.Equal(t, 40*60-300-120-60, got.TimeoutSeconds)
+
+	// A spent balance still yields the minimum cap and limit, never none.
+	add("a", "agent", `{"cost_usd":5,"duration_ms":9999999}`)
+	got = tk.unitEnforcement(step, 0)
+	assert.Equal(t, 0.01, got.MaxBudgetUSD)
+	assert.Equal(t, 1, got.TimeoutSeconds)
 }

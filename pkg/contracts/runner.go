@@ -729,6 +729,21 @@ type AgentSpec struct {
 	// the last green commit). What the worktree held past it stays under
 	// refs/forge/abandoned/<task>/.
 	ResetTo string `json:"reset_to,omitempty"`
+	// Enforcement are the limits the runner imposes on the CLI, taken from
+	// the selection snapshot of the unit. Nil: none (a legacy unit).
+	Enforcement *AgentEnforcement `json:"enforcement,omitempty"`
+}
+
+// AgentEnforcement are the controls of a selection snapshot that the runner
+// imposes on the agent CLI: the cost cap of the invocation (the balance of
+// the unit), its time limit and the tools it may not use. A runner whose CLI
+// lacks the flag for a control that is set refuses the work instead of
+// running without it. The cost cap is the estimate of the CLI, not the
+// billed amount.
+type AgentEnforcement struct {
+	MaxBudgetUSD    float64  `json:"max_budget_usd,omitempty"`
+	TimeoutSeconds  int      `json:"timeout_seconds,omitempty"`
+	DisallowedTools []string `json:"disallowed_tools,omitempty"`
 }
 
 // Tool outcomes. A failed test is a valid tool result, not a runner failure.
@@ -787,6 +802,11 @@ type AgentOutput struct {
 	CostUSD    *float64 `json:"cost_usd,omitempty"`
 	DurationMS *int64   `json:"duration_ms,omitempty"`
 	NumTurns   *int     `json:"num_turns,omitempty"`
+	// ModelUsage is the per-model usage of the last result event of the CLI
+	// and ModelsUsed the models in it, sorted: the main agent and its
+	// subagents. The circuit checks them against the selection.
+	ModelUsage json.RawMessage `json:"model_usage,omitempty"`
+	ModelsUsed []string        `json:"models_used,omitempty"`
 	// UnitBase is the commit the unit started from (see AgentSpec.UnitBase).
 	UnitBase string `json:"unit_base,omitempty"`
 	// Findings of an agent whose step outputs findings (an adversary).
@@ -876,6 +896,26 @@ type FailureRequest struct {
 	ErrorKind  string `json:"error_kind"`
 	Retryable  bool   `json:"retryable"`
 	Message    string `json:"message,omitempty"`
+	// Metrics of an agent invocation that ended in failure, when it ran.
+	Metrics *FailureMetrics `json:"metrics,omitempty"`
+}
+
+// FailureMetrics are the metrics of an agent invocation that failed (stopped
+// at the cost cap or the time limit, or ended in error), so that the circuit
+// can add its spend to the balance of the unit and check the models it used.
+// CostUSD is nil when the CLI reported no result. If the runner killed the
+// process at the time limit, CostCapUSD is the cost cap the invocation ran
+// with (0: none) and the circuit counts it as what it spent; any other
+// failure without a result (the CLI crashed, did not start, an auth or
+// network error) sends no cap and spent no counted cost. DurationMS is
+// measured by the runner when the CLI reported none.
+type FailureMetrics struct {
+	CostUSD    *float64        `json:"cost_usd,omitempty"`
+	CostCapUSD float64         `json:"cost_cap_usd,omitempty"`
+	DurationMS int64           `json:"duration_ms"`
+	NumTurns   *int            `json:"num_turns,omitempty"`
+	ModelUsage json.RawMessage `json:"model_usage,omitempty"`
+	ModelsUsed []string        `json:"models_used,omitempty"`
 }
 
 // ErrorResponse is the body of every non-2xx API response.

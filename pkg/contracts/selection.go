@@ -326,6 +326,32 @@ func RequiredCapabilities(sel *SelectionSnapshot) []string {
 	return out
 }
 
+// DelegationTools are the tools of Claude Code that launch subagents.
+var DelegationTools = []string{"Task", "Agent"}
+
+// EnforcementFor is what the runner imposes on an invocation of a unit with
+// this snapshot. remainingUSD is the balance of the cost budget and
+// remaining the time left of the time budget, both after what earlier
+// invocations spent; a balance already spent still yields a cap (one cent)
+// and a minimum limit (one second), so that the CLI stops at once instead of
+// running without them. A nil snapshot or a legacy unit imposes nothing.
+func EnforcementFor(sel *SelectionSnapshot, remainingUSD float64, remaining time.Duration) *AgentEnforcement {
+	if sel == nil || sel.Legacy {
+		return nil
+	}
+	e := &AgentEnforcement{}
+	if sel.BudgetEnforce && sel.Budget.MaxCostUSD > 0 {
+		e.MaxBudgetUSD = max(remainingUSD, 0.01)
+	}
+	if sel.BudgetEnforce && sel.Budget.MaxMinutes > 0 {
+		e.TimeoutSeconds = max(int(remaining.Seconds()), 1)
+	}
+	if !sel.Delegation.AllowSubagents {
+		e.DisallowedTools = append([]string(nil), DelegationTools...)
+	}
+	return e
+}
+
 // ScoreChange is the new points of one factor of a unit.
 type ScoreChange struct {
 	Factor string `json:"factor"`

@@ -266,6 +266,12 @@ func TestFailure(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	assert.Equal(t, work.FailureSubmission{WorkItemID: "w1", RunnerID: "r1", ErrorKind: "tool_crashed", Retryable: true}, got)
 
+	// The metrics of an invocation that was cut travel with the failure.
+	rec = do(t, h, http.MethodPost, "/runner/v1/failure", `{"runner_id":"r1","work_item_id":"w1","error_kind":"budget_exhausted","metrics":{"cost_usd":0.5,"duration_ms":10,"models_used":["m"]}}`, headers)
+	assert.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	assert.Equal(t, "budget_exhausted", got.ErrorKind)
+	assert.JSONEq(t, `{"cost_usd":0.5,"duration_ms":10,"models_used":["m"]}`, string(got.Metrics))
+
 	rec = do(t, h, http.MethodPost, "/runner/v1/failure", `{"runner_id":"r1","work_item_id":"w1"}`, headers)
 	assertError(t, rec, http.StatusBadRequest, server.CodeInvalidRequest)
 }

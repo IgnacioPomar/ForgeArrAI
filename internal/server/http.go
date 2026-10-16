@@ -302,6 +302,9 @@ func (a *api) failure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sub := work.FailureSubmission{WorkItemID: req.WorkItemID, RunnerID: req.RunnerID, Attempt: req.Attempt, ErrorKind: req.ErrorKind, Retryable: req.Retryable}
+	if req.Metrics != nil {
+		sub.Metrics, _ = json.Marshal(req.Metrics)
+	}
 	if err := a.deps.Queue.Fail(r.Context(), sub); err != nil {
 		a.queueError(w, err)
 		return

@@ -366,6 +366,11 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 	}
 	ex.errorKind = sub.ErrorKind
 	ex.message = message
+	if len(sub.Metrics) > 0 {
+		// The metrics of a failed invocation (contracts.FailureMetrics) are
+		// kept as the output of the execution, as those of a delivery are.
+		ex.output = sub.Metrics
+	}
 	t.view.UpdatedAt = now
 	if ex.operation != "" {
 		// The integration of the idea fails; the task, which ended, is
@@ -448,6 +453,7 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 		// own, from the second one on on top of the commit of the previous
 		// unit (of the published tip of the idea, with a branch per idea).
 		_, spec.Effort = t.unitChoice(t.view.CurrentUnit)
+		spec.Enforcement = t.unitEnforcement(step, t.view.CurrentUnit)
 		spec.Unit = &contracts.AgentUnit{ID: u.ID, Title: u.Title, Index: t.view.CurrentUnit + 1, Total: len(t.view.Units), Spec: t.req.Units[t.view.CurrentUnit].Spec}
 		spec.UnitBase = u.BaseCommit
 		spec.PreviousUnits = previousUnits(t, t.view.CurrentUnit)
@@ -995,6 +1001,49 @@ func (t *task) unitChoice(i int) (model, effort string) {
 		}
 	}
 	return t.view.Units[i].Model, t.view.Units[i].Effort
+}
+
+// unitEnforcement are the limits the runner imposes on an agent step of unit
+// i: those of its pinned selection, nil for a legacy unit and for a step whose
+// model the flow fixes (it is not governed by the selection, see
+// selectionCapabilities). The invocation gets the balance of the budget of the
+// unit that earlier invocations left (see unitSpent); a spent balance still
+// yields the minimum cap and limit of EnforcementFor. Refusing to launch
+// without balance, pausing and the thresholds belong to the budget cut of the
+// circuit.
+func (t *task) unitEnforcement(step workflow.Step, i int) *contracts.AgentEnforcement {
+	if i >= len(t.req.Units) || t.req.Units[i].Selection == nil {
+		return nil
+	}
+	if _, fixed := step.FixedModel(t.req.Units[i].Complexity); fixed {
+		return nil
+	}
+	sel := t.req.Units[i].Selection
+	usd, spent := t.unitSpent(t.view.Units[i].ID)
+	return contracts.EnforcementFor(sel, sel.Budget.MaxCostUSD-usd, time.Duration(sel.Budget.MaxMinutes)*time.Minute-spent)
+}
+
+// unitSpent is what the agent executions of the unit have spent so far: the
+// cost and the time of their outputs (a delivery or the metrics of a failed
+// run). A run that reported no cost because it was killed counts the cost cap
+// it ran with.
+func (t *task) unitSpent(unitID string) (usd float64, elapsed time.Duration) {
+	for _, ex := range t.executions {
+		if ex.unit != unitID || ex.kind != "agent" || len(ex.output) == 0 {
+			continue
+		}
+		var m contracts.FailureMetrics // the fields of AgentOutput have the same names
+		if json.Unmarshal(ex.output, &m) != nil {
+			continue
+		}
+		if m.CostUSD != nil {
+			usd += *m.CostUSD
+		} else {
+			usd += m.CostCapUSD
+		}
+		elapsed += time.Duration(m.DurationMS) * time.Millisecond
+	}
+	return usd, elapsed
 }
 
 func unitViews(units []contracts.TaskUnit) []contracts.TaskUnitView {
