@@ -37,11 +37,16 @@ type env struct {
 	pool  *pgxpool.Pool
 }
 
-func setup(t *testing.T) *env {
+// setup gives a service on a new schema; models replace the allowed plan
+// models (opus and haiku by default).
+func setup(t *testing.T, models ...string) *env {
+	if len(models) == 0 {
+		models = []string{"claude-opus-5-5", "claude-haiku-5-5"}
+	}
 	pool := storetest.New(t)
 	queue := work.New(store.NewWorkStore(pool), time.Now, time.Minute)
 	e := &env{t: t, ctx: context.Background(), queue: queue, now: time.Now(), pool: pool}
-	e.svc = planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}, ReviewModels: []string{"", "gpt-x"}}, func() time.Time { return e.now }, nil)
+	e.svc = planning.New(pool, queue, planning.Config{PlanModels: models, ReviewModels: []string{"", "gpt-x"}}, func() time.Time { return e.now }, nil)
 	e.svc.RunnerSeen(e.ctx, "runner-1", testCaps, nil)
 	return e
 }
@@ -99,7 +104,7 @@ func planOutput(session, status string, questions ...contracts.PlanQuestion) con
 	}
 	return contracts.PlanOutput{
 		Outcome: contracts.OutcomePlanned, SessionID: session, ModeUsed: contracts.RoundModeResume,
-		Result:    contracts.PlanResult{Status: status, Summary: "s", PlanMarkdown: "# Plan " + status, Questions: questions, Assumptions: []string{}},
+		Result:    contracts.PlanResult{Status: status, Summary: "s", PlanMarkdown: "# Plan " + status, Questions: questions, Assumptions: []string{}, Units: planning.ScoredUnits("main")},
 		Metrics:   contracts.RunMetrics{CostUSD: 1.5, NumTurns: 3, ModelsUsed: []string{"claude-opus-5-5", "claude-haiku-5-5"}},
 		Subagents: []contracts.SubagentUse{{ToolUseID: "t1", SubagentType: "Explore", Model: "claude-haiku-5-5"}},
 	}
@@ -606,6 +611,10 @@ func TestIdeasBelongToANotebook(t *testing.T) {
 func ptrTo(s string) *string { return &s }
 
 // approvedIdea creates an idea in the notebook and approves its first plan.
+// approvedIdea approves a plan without units of development. Only plans that
+// predate the selection policy run that way (the whole plan as one implicit
+// unit with the model of the execution), so the plan is marked as such: the
+// tests built on it exercise that legacy execution.
 func (e *env) approvedIdea(spaceID string) contracts.IdeaView {
 	e.t.Helper()
 	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add a Sub function.", SpaceID: spaceID, MaxRounds: 5})
@@ -613,7 +622,10 @@ func (e *env) approvedIdea(spaceID string) contracts.IdeaView {
 	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
 	require.NoError(e.t, err)
 	lease, _ := e.claim(contracts.KindPlan)
-	e.publish(lease, planOutput("s1", contracts.PlanReady))
+	out := planOutput("s1", contracts.PlanReady)
+	out.Result.Units = nil
+	e.publish(lease, out)
+	e.predatePolicy(idea.ID, 1)
 	require.NoError(e.t, e.svc.Approve(e.ctx, idea.ID, 1))
 	return idea
 }

@@ -16,7 +16,10 @@ import (
 )
 
 func planUnit(id, title string) contracts.PlanUnit {
-	return contracts.PlanUnit{ID: id, Title: title, Goal: "goal " + id, ScopeMarkdown: "scope " + id, Complexity: "low", Model: "claude-haiku-5-5", Effort: "low"}
+	// 0 points: the cheapest band of the policy (haiku, low effort).
+	u := planning.ScoredUnit(id, 0, 0, 0, 0, "R0")
+	u.Title = title
+	return u
 }
 
 // redesign publishes an agent that requests a redesign, and notifies the
@@ -338,4 +341,95 @@ func TestRedesignRestartOfACodeIdeaOpensANewGeneration(t *testing.T) {
 	old, err := e.tasks.Get(e.ctx, task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.TaskSuperseded, old.Status)
+}
+
+// Continue never swaps the model the policy assigned to a unit of the new
+// plan for the model of the execution: when the server does not allow it
+// (sonnet, band 3-4, is not among the models of this server), approving
+// the new plan fails and the task keeps waiting for a plan.
+func TestRedesignContinueRefusesAUnitModelNotAllowed(t *testing.T) {
+	e := setupImpl(t)
+	idea, task := e.redesignedIdea()
+	_, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	require.NoError(t, err)
+
+	lease, _ := e.claim(contracts.KindPlan)
+	parser := planning.ScoredUnit("parser", 1, 1, 1, 0, "R1")
+	parser.Title = "Add a parser"
+	out := planOutput("s1", contracts.PlanReady)
+	out.Result.Units = []contracts.PlanUnit{planUnit("sub", "Add Sub"), parser, planUnit("cli", "Add the CLI")}
+	e.publish(lease, out)
+	require.Equal(t, "claude-sonnet-5-5", e.get(idea.ID).Plans[1].Units[1].Model)
+
+	err = e.svc.Approve(e.ctx, idea.ID, 2)
+	require.ErrorIs(t, err, planning.ErrConflict)
+	assert.Contains(t, err.Error(), `parser ("claude-sonnet-5-5")`)
+	view := e.get(idea.ID)
+	assert.NotEqual(t, contracts.IdeaApproved, view.Status)
+	got, err := e.tasks.Get(e.ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TaskAwaitingPlan, got.Status)
+}
+
+// Continue applies the same rules as Execute to a new plan that predates the
+// policy (a plan produced before the migration for a task already waiting
+// for it), run as planned: units without an allowed model never fall back
+// to Fable as the model of the execution, and the units are clamped (Fable
+// cleared, xhigh and max limited to high).
+func TestRedesignContinueOfALegacyPlanRunsAsPlannedWithItsRestrictions(t *testing.T) {
+	e := setupImpl(t, "claude-opus-5-5", "claude-fable-5-1", "claude-haiku-5-5")
+	e.svc.RunnerSeen(e.ctx, "runner-1", append([]string{"implement:claude/claude-opus-5-5"}, implementCaps...), nil)
+	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Title: "Sub y CLI", Body: "Add Sub and a CLI.", MaxRounds: 1})
+	require.NoError(t, err)
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	out := planOutput("s1", contracts.PlanReady)
+	out.Result.Units = []contracts.PlanUnit{planUnit("sub", "Add Sub"), planUnit("cli", "Add the CLI")}
+	e.publish(lease, out)
+	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
+	// The units of the policy carry haiku: Fable is only the model of the
+	// execution, never used by them.
+	task, err := e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-fable-5-1"})
+	require.NoError(t, err)
+	e.deliver(e.claimAgent(), map[string]any{"summary": "Sub added", "commit": "abc123def456"})
+	e.redesign(e.claimAgent())
+	_, err = e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	require.NoError(t, err)
+	lease, _ = e.claim(contracts.KindPlan)
+	e.publish(lease, planOutput("s1", contracts.PlanReady))
+
+	e.publishLegacyMode(contracts.LegacyRunAsPlanned)
+	setLegacyUnits := func(units ...contracts.PlanUnit) {
+		e.predatePolicy(idea.ID, 2)
+		raw, err := json.Marshal(units)
+		require.NoError(t, err)
+		_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET units = $2 WHERE idea_id = $1 AND version = 2`, idea.ID, raw)
+		require.NoError(t, err)
+	}
+	e.now = e.now.Add(time.Second)
+
+	// Fable as a unit model is cleared, and so would fall back to Fable.
+	setLegacyUnits(
+		contracts.PlanUnit{ID: "sub", Title: "Add Sub", Model: "claude-haiku-5-5", Effort: "low"},
+		contracts.PlanUnit{ID: "parser", Title: "Add a parser", Model: "claude-fable-5-1", Effort: "max"},
+	)
+	err = e.svc.Approve(e.ctx, idea.ID, 2)
+	require.ErrorIs(t, err, planning.ErrConflict)
+	assert.Contains(t, err.Error(), "only allowed as an approved exception")
+	got, err := e.tasks.Get(e.ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TaskAwaitingPlan, got.Status)
+
+	// Allowed models of their own: the task goes on, clamped.
+	setLegacyUnits(
+		contracts.PlanUnit{ID: "sub", Title: "Add Sub", Model: "claude-haiku-5-5", Effort: "low"},
+		contracts.PlanUnit{ID: "parser", Title: "Add a parser", Model: "claude-opus-5-5", Effort: "xhigh"},
+	)
+	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 2))
+	got, err = e.tasks.Get(e.ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, got.Units, 2)
+	assert.Equal(t, "claude-opus-5-5", got.Units[1].Model)
+	assert.Equal(t, "high", got.Units[1].Effort, "xhigh is limited to high")
 }

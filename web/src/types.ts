@@ -116,6 +116,9 @@ export interface PlanUnit {
   complexity_reason: string
   model: string
   effort: EffortLevel
+  // Scores of the planner; the server assigns model and effort from them
+  // with the selection policy. Absent in plans that predate the policy.
+  assessment?: Record<string, unknown> | null
 }
 
 // A part of the idea unrelated to the rest, proposed as a separate idea.
@@ -182,6 +185,9 @@ export interface Review {
   plan_version: number
   run_id: string
   run_status: RunStatus
+  // policy: findings of the selection policy on the units of a plan, not a
+  // review run.
+  source?: 'policy'
   model?: string
   summary?: string
   created_at: string

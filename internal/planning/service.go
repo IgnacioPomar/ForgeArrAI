@@ -478,6 +478,8 @@ func (s *Service) DeleteIdea(ctx context.Context, id string) error {
 			return err
 		}
 		steps := []func() error{
+			func() error { return q.DeleteUnitSelectionEventsByIdea(ctx, id) },
+			func() error { return q.DeleteUnitSelectionsByIdea(ctx, id) },
 			func() error { return q.DeleteFindingsByIdea(ctx, id) },
 			func() error { return q.DeleteReviewsByIdea(ctx, id) },
 			func() error { return q.DeleteAnswersByIdea(ctx, id) },
@@ -709,10 +711,13 @@ func reviewViews(runs []db.Run, reviews []db.Review, findings []db.Finding) []co
 	}
 	out := []contracts.ReviewView{}
 	for _, r := range runs {
-		if r.Kind != contracts.KindReview {
+		v := contracts.ReviewView{RunID: r.ID, RunStatus: r.Status, Model: r.Model, CreatedAt: r.CreatedAt, Findings: []contracts.FindingView{}}
+		switch _, fromPolicy := byRun[r.ID]; {
+		case r.Kind == contracts.KindPlan && fromPolicy:
+			v.Source = "policy"
+		case r.Kind != contracts.KindReview:
 			continue
 		}
-		v := contracts.ReviewView{RunID: r.ID, RunStatus: r.Status, Model: r.Model, CreatedAt: r.CreatedAt, Findings: []contracts.FindingView{}}
 		if r.PlanVersion != nil {
 			v.PlanVersion = int(*r.PlanVersion)
 		}

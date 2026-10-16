@@ -25,8 +25,8 @@ type implEnv struct {
 	tasks *circuit.Circuit
 }
 
-func setupImpl(t *testing.T) *implEnv {
-	e := setup(t)
+func setupImpl(t *testing.T, models ...string) *implEnv {
+	e := setup(t, models...)
 	tasks := circuit.New(e.queue, func() time.Time { return e.now })
 	e.svc.SetTasks(tasks)
 	tasks.SetBranchTaken(e.svc.IdeaBranchTaken)

@@ -229,7 +229,10 @@ func (s *Service) applyRedesign(ctx context.Context, q *db.Queries, idea db.Idea
 		}
 		return s.discardUnitBranches(ctx, q, view.ID)
 	}
-	units, models, warnings := s.taskUnits(planUnits(plan.Units), model)
+	units, models, warnings, err := s.planTaskUnits(ctx, q, plan, model)
+	if err != nil {
+		return err
+	}
 	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, models, requiredCapabilities(units)); err != nil {
 		return err
 	}

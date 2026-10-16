@@ -60,8 +60,10 @@ type roundContext struct {
 	Findings     []findingContext        `json:"findings"`    // review findings sent to the planner
 	Notes        []noteContext           `json:"notes"`       // every note the user added on their own
 	NewNotes     []noteContext           `json:"new_notes"`   // notes not yet seen by the planner
-	// Models are the implementation models a unit may use.
-	Models []string `json:"models,omitempty"`
+	// Policy is the selection policy that assigns the model, the effort and
+	// the budget of the units from their scores; nil when none is published.
+	Policy        *contracts.SelectionPolicy `json:"selection_policy,omitempty"`
+	PolicyVersion int                        `json:"selection_policy_version,omitempty"`
 	// Completed are the units the task of the idea already implemented,
 	// when it continues after a redesign: the new plan keeps them.
 	Completed []completedUnit `json:"completed_units,omitempty"`
@@ -202,7 +204,7 @@ func writeTask(b *strings.Builder, c roundContext) {
 		b.WriteString(" This is the last round: avoid new questions unless the plan would be wrong without them.")
 	}
 	b.WriteString("\n")
-	writeUnitGuide(b, c.Models)
+	writeUnitGuide(b, c.Policy, c.PolicyVersion)
 }
 
 // statelessPrompt contains the whole versioned context: it is used for a
@@ -284,23 +286,60 @@ func reviewInput(title string, ideaVersion int, idea string, history []answeredQ
 	return b.String()
 }
 
-// writeUnitGuide lists the models and effort levels a unit of development
-// may use.
-func writeUnitGuide(b *strings.Builder, models []string) {
-	b.WriteString("\n## Units of development\n\nSplit the plan into `units` (as many as needed, no maximum) and move unrelated parts to `split_suggestions`.")
-	if len(models) > 0 {
-		fmt.Fprintf(b, " Allowed implementation models for `model`: %s.", "`"+strings.Join(models, "`, `")+"`")
+// writeUnitGuide explains how the units are assessed: the planner scores
+// them and the selection policy assigns the model, the effort and the
+// budget. It lists the bands and the exceptions of the active policy; no
+// model is offered for the planner to choose.
+func writeUnitGuide(b *strings.Builder, pol *contracts.SelectionPolicy, version int) {
+	b.WriteString("\n## Units of development\n\nSplit the plan into `units` (as many as needed, no maximum) and move unrelated parts to `split_suggestions`. Give every unit its `assessment`: score `uncertainty`, `coupling`, `coordination` and `verification` from 0 to 2 with a reason each, and evaluate its risk apart (`R0`..`R3`). You do not choose the model nor the effort: the server adds up the points and assigns them with the selection policy; risk only adds safeguards.")
+	if pol == nil {
+		b.WriteString(" No selection policy is published yet: score the units anyway.\n")
+		return
 	}
-	fmt.Fprintf(b, " Effort levels for `effort`: %s. Use a cheap model and low effort for mechanical units, a strong model and high effort for delicate or risky ones.\n", "`"+strings.Join(contracts.EffortLevels, "`, `")+"`")
+	fmt.Fprintf(b, "\n\nBands of the selection policy (version %d), by total points:\n\n", version)
+	for _, band := range pol.Bands {
+		fmt.Fprintf(b, "- %d–%d: `%s`, effort `%s`", band.Min, band.Max, band.Model, band.Effort)
+		if band.Warn != "" {
+			fmt.Fprintf(b, " (%s)", band.Warn)
+		}
+		b.WriteString("\n")
+	}
+	ex := pol.Exceptions
+	if len(ex.Models) == 0 && len(ex.Efforts) == 0 {
+		b.WriteString("\nThe policy allows no exceptions: leave `exception_request` null.\n")
+		return
+	}
+	b.WriteString("\nOnly when you are convinced that the band cannot do a unit, fill its `exception_request`")
+	if len(ex.Models) > 0 {
+		fmt.Fprintf(b, "; models: %s", codeList(ex.Models))
+	}
+	if len(ex.Efforts) > 0 {
+		fmt.Fprintf(b, "; efforts: %s", codeList(ex.Efforts))
+	}
+	b.WriteString(". Explain the problem, why high effort is not enough, the expected result and the extra budget.")
+	if ex.RequireApproval {
+		b.WriteString(" A person must approve it and the unit stays blocked until then.")
+	}
+	b.WriteString(" Otherwise leave `exception_request` null.\n")
 }
 
 // writeUnits renders the units of development and the split suggestions of
-// a plan for the reviewer.
+// a plan for the reviewer: the scores and the risk of each unit, or the
+// model and effort of a plan that predates the selection policy.
 func writeUnits(b *strings.Builder, units []contracts.PlanUnit, splits []contracts.SplitSuggestion) {
 	if len(units) > 0 {
 		b.WriteString("\n## Units\n\n")
 		for i, u := range units {
-			fmt.Fprintf(b, "%d. **%s** (`%s`) — complexity %s (%s); model `%s`, effort `%s`\n   Goal: %s\n", i+1, u.Title, u.ID, orDash(u.Complexity), u.ComplexityReason, orDash(u.Model), orDash(u.Effort), u.Goal)
+			fmt.Fprintf(b, "%d. **%s** (`%s`) — ", i+1, u.Title, u.ID)
+			if a := u.Assessment; a != nil {
+				fmt.Fprintf(b, "%s; risk %s", scoreLine(a.Scores), orDash(a.Risk.Level))
+				if a.ExceptionRequest != nil {
+					fmt.Fprintf(b, "; exception requested (model `%s`, effort `%s`)", orDash(a.ExceptionRequest.Model), orDash(a.ExceptionRequest.Effort))
+				}
+				fmt.Fprintf(b, "\n   Goal: %s\n", u.Goal)
+			} else {
+				fmt.Fprintf(b, "complexity %s (%s); model `%s`, effort `%s`\n   Goal: %s\n", orDash(u.Complexity), u.ComplexityReason, orDash(u.Model), orDash(u.Effort), u.Goal)
+			}
 			if s := strings.TrimSpace(u.ScopeMarkdown); s != "" {
 				fmt.Fprintf(b, "   Scope: %s\n", strings.ReplaceAll(s, "\n", "\n   "))
 			}
@@ -312,6 +351,23 @@ func writeUnits(b *strings.Builder, units []contracts.PlanUnit, splits []contrac
 			fmt.Fprintf(b, "- **%s**: %s\n", s.Title, s.Reason)
 		}
 	}
+}
+
+// scoreLine renders the points of the four factors and their total; a
+// factor without points shows a dash.
+func scoreLine(s contracts.UnitScores) string {
+	parts := make([]string, 0, len(contracts.ScoreFactors))
+	total := 0
+	for _, name := range contracts.ScoreFactors {
+		f, _ := s.Factor(name)
+		if f.Points == nil {
+			parts = append(parts, name+" -")
+			continue
+		}
+		total += *f.Points
+		parts = append(parts, fmt.Sprintf("%s %d", name, *f.Points))
+	}
+	return fmt.Sprintf("points: %s (total %d)", strings.Join(parts, ", "), total)
 }
 
 func orDash(s string) string {

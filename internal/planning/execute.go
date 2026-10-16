@@ -139,10 +139,11 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model
 		}
 		return contracts.TaskView{}, err
 	}
-	// Each unit of the plan runs with its own model and effort; the model
-	// of the execution is the default, also for a unit whose model is no
-	// longer allowed.
-	units, models, warnings := s.taskUnits(planUnits(plan.Units), model)
+	// The units of the task, with every restriction of the selection policy.
+	units, models, warnings, err := s.planTaskUnits(ctx, q, plan, model)
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
 	// The flow is pinned now: later edits never change a running task. Its
 	// agent steps may fix models of their own.
 	flow, err := s.pinFlow(ctx, ideaID)

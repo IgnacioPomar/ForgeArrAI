@@ -214,6 +214,26 @@ type SelectionSnapshot struct {
 	ProposedIgnored json.RawMessage `json:"proposed_ignored,omitempty"`
 }
 
+// ProposedSelection is a model or effort proposed by the planner for a
+// unit. The server never uses it; it is kept for the audit.
+type ProposedSelection struct {
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+// UnitSelectionView is the stored selection of a unit of a plan version.
+type UnitSelectionView struct {
+	UnitID      string `json:"unit_id"`
+	PlanVersion int    `json:"plan_version"`
+	Position    int    `json:"position"`
+	// Assessment is the one delivered by the planner; nil when it delivered
+	// none.
+	Assessment      *UnitAssessment    `json:"assessment,omitempty"`
+	Selection       UnitSelection      `json:"selection"`
+	ProposedIgnored *ProposedSelection `json:"proposed_ignored,omitempty"`
+	UpdatedAt       time.Time          `json:"updated_at"`
+}
+
 // SelectionPolicyVersionView is one version of the selection policy.
 type SelectionPolicyVersionView struct {
 	Version     int             `json:"version"`

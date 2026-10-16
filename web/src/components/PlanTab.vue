@@ -143,8 +143,8 @@ async function adoptTitle() {
                 <span v-else class="muted">—</span>
                 <div v-if="u.complexity_reason" class="small muted">{{ u.complexity_reason }}</div>
               </td>
-              <td class="small mono">{{ u.model || 'el de la ejecución' }}</td>
-              <td class="small">{{ u.effort || 'por defecto' }}</td>
+              <td class="small mono">{{ u.model || (u.assessment ? 'sin asignar (bloqueada por la política)' : 'el de la ejecución') }}</td>
+              <td class="small">{{ u.effort || (u.assessment ? 'sin asignar' : 'por defecto') }}</td>
             </tr>
           </tbody>
         </table>

@@ -136,17 +136,23 @@ var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // PlanUnit is a unit of development of a plan: a small, ordered part that
 // leaves the tree building and the tests green, delivered as one commit.
-// Model and Effort are those of its implementation; empty means the model
-// of the execution and the default effort of the CLI.
+// Assessment is what the planner scored; the server computes the model, the
+// effort and the budget from it with the selection policy (UnitSelection)
+// and derives Complexity from the total. The server never reads a Model or
+// Effort proposed by the planner: in a scored unit they are a copy of the
+// selection the policy assigned when the plan arrived (empty until the unit
+// is ready); only plans that predate the policy (legacy) carry those of
+// the planner.
 type PlanUnit struct {
-	ID               string `json:"id"`
-	Title            string `json:"title"`
-	Goal             string `json:"goal"`
-	ScopeMarkdown    string `json:"scope_md"`
-	Complexity       string `json:"complexity"`
-	ComplexityReason string `json:"complexity_reason"`
-	Model            string `json:"model"`
-	Effort           string `json:"effort"`
+	ID               string          `json:"id"`
+	Title            string          `json:"title"`
+	Goal             string          `json:"goal"`
+	ScopeMarkdown    string          `json:"scope_md"`
+	Complexity       string          `json:"complexity"`
+	ComplexityReason string          `json:"complexity_reason"`
+	Model            string          `json:"model"`
+	Effort           string          `json:"effort"`
+	Assessment       *UnitAssessment `json:"assessment,omitempty"`
 }
 
 // SplitSuggestion is a part of the idea unrelated to the rest, proposed as
