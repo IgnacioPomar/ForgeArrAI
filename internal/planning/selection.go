@@ -302,15 +302,18 @@ func clampLegacyUnits(units []contracts.PlanUnit, models []string) ([]contracts.
 // assigned model (band or approved exception) is empty or no longer allowed
 // by the server: such a unit runs on the model the policy assigned or not
 // at all, and never falls back to the model of the execution (which taskUnits
-// would do). It is one step of planTaskUnits; plans that predate the policy
-// are restricted by the other steps.
-func (s *Service) checkAssignedModels(plan db.GetPlanVersionRow, units []contracts.PlanUnit) error {
+// would do). The exception are the units kept as legacy (legacy:
+// run_as_planned), which run as planned and may have no model, like the
+// units of a plan that predates the policy. It is one step of
+// planTaskUnits; plans that predate the policy are restricted by the other
+// steps.
+func (s *Service) checkAssignedModels(plan db.GetPlanVersionRow, units []contracts.PlanUnit, legacy map[string]bool) error {
 	if plan.SelectionPolicyVersion == nil {
 		return nil
 	}
 	var refused []string
 	for _, u := range units {
-		if u.Model == "" || s.checkModel(u.Model) != nil {
+		if (u.Model == "" && !legacy[u.ID]) || (u.Model != "" && s.checkModel(u.Model) != nil) {
 			refused = append(refused, fmt.Sprintf("%s (%q)", u.ID, u.Model))
 		}
 	}
@@ -342,13 +345,27 @@ func (s *Service) planTaskUnits(ctx context.Context, q *db.Queries, plan db.GetP
 	if runAsPlanned {
 		planned, legacyWarnings = clampLegacyUnits(planned, s.cfg.PlanModels)
 	}
-	// Fable is only allowed as an approved exception, which a plan that
-	// predates the policy cannot have.
-	if plan.SelectionPolicyVersion == nil && model == policy.FableModel &&
-		(len(planned) == 0 || slices.ContainsFunc(planned, func(u contracts.PlanUnit) bool { return u.Model == "" })) {
+	// Units kept as legacy of a plan scored in part.
+	legacy := map[string]bool{}
+	if plan.SelectionPolicyVersion != nil {
+		rows, err := q.ListUnitSelections(ctx, db.ListUnitSelectionsParams{IdeaID: plan.IdeaID, PlanVersion: plan.Version})
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for _, r := range rows {
+			legacy[r.UnitID] = r.Status == contracts.SelectionLegacy
+		}
+	}
+	// Fable is only allowed as an approved exception, which a legacy unit
+	// (or a plan that predates the policy) cannot have: none may fall back
+	// to it as the model of the execution.
+	if model == policy.FableModel && (plan.SelectionPolicyVersion == nil && len(planned) == 0 ||
+		slices.ContainsFunc(planned, func(u contracts.PlanUnit) bool {
+			return u.Model == "" && (plan.SelectionPolicyVersion == nil || legacy[u.ID])
+		})) {
 		return nil, nil, nil, conflictf("plan v%d predates the selection policy: its implicit unit or units without an allowed model would fall back to %s, which is only allowed as an approved exception; choose another execution model", plan.Version, policy.FableModel)
 	}
-	if err := s.checkAssignedModels(plan, planned); err != nil {
+	if err := s.checkAssignedModels(plan, planned, legacy); err != nil {
 		return nil, nil, nil, err
 	}
 	units, models, warnings = s.taskUnits(planned, model)

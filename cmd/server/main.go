@@ -90,6 +90,7 @@ func main() {
 		cfg.AuthRequired = *apiToken != ""
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
+		deps.Selection = plans
 		deps.Spaces = space.New(pool, time.Now, logger)
 		flowSvc = flows.New(pool, nil, time.Now, logger)
 		deps.Flows = flowSvc

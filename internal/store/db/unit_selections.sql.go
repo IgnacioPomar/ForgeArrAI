@@ -45,6 +45,35 @@ func (q *Queries) GetPlanSelectionPolicyVersion(ctx context.Context, arg GetPlan
 	return selection_policy_version, err
 }
 
+const getUnitSelection = `-- name: GetUnitSelection :one
+SELECT idea_id, plan_version, unit_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at FROM unit_selections WHERE idea_id = $1 AND plan_version = $2 AND unit_id = $3
+`
+
+type GetUnitSelectionParams struct {
+	IdeaID      string
+	PlanVersion int32
+	UnitID      string
+}
+
+func (q *Queries) GetUnitSelection(ctx context.Context, arg GetUnitSelectionParams) (UnitSelection, error) {
+	row := q.db.QueryRow(ctx, getUnitSelection, arg.IdeaID, arg.PlanVersion, arg.UnitID)
+	var i UnitSelection
+	err := row.Scan(
+		&i.IdeaID,
+		&i.PlanVersion,
+		&i.UnitID,
+		&i.Position,
+		&i.Assessment,
+		&i.Selection,
+		&i.Status,
+		&i.PolicyVersion,
+		&i.ProposedIgnored,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const insertUnitSelection = `-- name: InsertUnitSelection :exec
 INSERT INTO unit_selections (idea_id, plan_version, unit_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
@@ -202,5 +231,48 @@ type SetPlanSelectionPolicyVersionParams struct {
 
 func (q *Queries) SetPlanSelectionPolicyVersion(ctx context.Context, arg SetPlanSelectionPolicyVersionParams) error {
 	_, err := q.db.Exec(ctx, setPlanSelectionPolicyVersion, arg.SelectionPolicyVersion, arg.IdeaID, arg.Version)
+	return err
+}
+
+const updatePlanVersionUnits = `-- name: UpdatePlanVersionUnits :exec
+UPDATE plan_versions SET units = $1 WHERE idea_id = $2 AND version = $3
+`
+
+type UpdatePlanVersionUnitsParams struct {
+	Units   json.RawMessage
+	IdeaID  string
+	Version int32
+}
+
+func (q *Queries) UpdatePlanVersionUnits(ctx context.Context, arg UpdatePlanVersionUnitsParams) error {
+	_, err := q.db.Exec(ctx, updatePlanVersionUnits, arg.Units, arg.IdeaID, arg.Version)
+	return err
+}
+
+const updateUnitSelection = `-- name: UpdateUnitSelection :exec
+UPDATE unit_selections SET selection = $1, status = $2, policy_version = $3, updated_at = $4
+WHERE idea_id = $5 AND plan_version = $6 AND unit_id = $7
+`
+
+type UpdateUnitSelectionParams struct {
+	Selection     json.RawMessage
+	Status        string
+	PolicyVersion int32
+	UpdatedAt     time.Time
+	IdeaID        string
+	PlanVersion   int32
+	UnitID        string
+}
+
+func (q *Queries) UpdateUnitSelection(ctx context.Context, arg UpdateUnitSelectionParams) error {
+	_, err := q.db.Exec(ctx, updateUnitSelection,
+		arg.Selection,
+		arg.Status,
+		arg.PolicyVersion,
+		arg.UpdatedAt,
+		arg.IdeaID,
+		arg.PlanVersion,
+		arg.UnitID,
+	)
 	return err
 }

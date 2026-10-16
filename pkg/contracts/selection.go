@@ -308,3 +308,35 @@ func RequiredCapabilities(sel *SelectionSnapshot) []string {
 	}
 	return out
 }
+
+// ScoreChange is the new points of one factor of a unit.
+type ScoreChange struct {
+	Factor string `json:"factor"`
+	Points int    `json:"points"`
+}
+
+// EditUnitScoresRequest corrects scores of a unit before the plan runs. The
+// reason is mandatory; the server recalculates the selection with the active
+// policy and audits who changed what.
+type EditUnitScoresRequest struct {
+	Scores []ScoreChange `json:"scores"`
+	// Risk, when set, replaces the risk evaluation of the unit (a plan that
+	// predates the policy has none).
+	Risk   *UnitRisk `json:"risk,omitempty"`
+	Reason string    `json:"reason"`
+	Author string    `json:"author,omitempty"`
+}
+
+// DecideUnitExceptionRequest approves or rejects the exception request of a
+// unit. Rejecting needs a reason.
+type DecideUnitExceptionRequest struct {
+	Approved bool   `json:"approved"`
+	Reason   string `json:"reason"`
+	Author   string `json:"author,omitempty"`
+}
+
+// UnitSelectionsResponse are the selections of the units of a plan version.
+type UnitSelectionsResponse struct {
+	PlanVersion int                 `json:"plan_version"`
+	Units       []UnitSelectionView `json:"units"`
+}

@@ -24,3 +24,13 @@ WHERE idea_id = @idea_id AND version = @version;
 
 -- name: GetPlanSelectionPolicyVersion :one
 SELECT selection_policy_version FROM plan_versions WHERE idea_id = @idea_id AND version = @version;
+
+-- name: GetUnitSelection :one
+SELECT * FROM unit_selections WHERE idea_id = @idea_id AND plan_version = @plan_version AND unit_id = @unit_id;
+
+-- name: UpdateUnitSelection :exec
+UPDATE unit_selections SET selection = @selection, status = @status, policy_version = @policy_version, updated_at = @updated_at
+WHERE idea_id = @idea_id AND plan_version = @plan_version AND unit_id = @unit_id;
+
+-- name: UpdatePlanVersionUnits :exec
+UPDATE plan_versions SET units = @units WHERE idea_id = @idea_id AND version = @version;

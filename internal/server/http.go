@@ -62,14 +62,15 @@ type TaskService interface {
 }
 
 type Deps struct {
-	Queue    RunnerQueue
-	Tasks    TaskService
-	Planning PlanningService
-	Spaces   SpaceService
-	Registry RegistryService
-	Flows    FlowService
-	Policy   PolicyService
-	Logger   *slog.Logger
+	Queue     RunnerQueue
+	Tasks     TaskService
+	Planning  PlanningService
+	Spaces    SpaceService
+	Registry  RegistryService
+	Flows     FlowService
+	Policy    PolicyService
+	Selection SelectionService
+	Logger    *slog.Logger
 	// RunnerToken and APIToken, when set, are required as bearer tokens on
 	// /runner/v1 and /api/v1 respectively.
 	RunnerToken string
@@ -111,6 +112,7 @@ func NewHandler(deps Deps) http.Handler {
 	a.registryRoutes(mux)
 	a.flowRoutes(mux)
 	a.policyRoutes(mux)
+	a.selectionRoutes(mux)
 	if deps.Web != nil {
 		mux.Handle("GET /", deps.Web)
 	}
