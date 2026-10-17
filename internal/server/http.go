@@ -62,14 +62,15 @@ type TaskService interface {
 }
 
 type Deps struct {
-	Queue     RunnerQueue
-	Tasks     TaskService
-	Planning  PlanningService
-	Spaces    SpaceService
-	Registry  RegistryService
-	Flows     FlowService
-	Policy    PolicyService
-	Selection SelectionService
+	Queue       RunnerQueue
+	Tasks       TaskService
+	Planning    PlanningService
+	Spaces      SpaceService
+	Registry    RegistryService
+	Flows       FlowService
+	Policy      PolicyService
+	Selection   SelectionService
+	Calibration CalibrationService
 	// TaskModels are the models a task created through the API may name
 	// (the models allowed to the planner); empty: any but claude-fable-5-1.
 	TaskModels []string
@@ -116,6 +117,7 @@ func NewHandler(deps Deps) http.Handler {
 	a.flowRoutes(mux)
 	a.policyRoutes(mux)
 	a.selectionRoutes(mux)
+	a.calibrationRoutes(mux)
 	if deps.Web != nil {
 		mux.Handle("GET /", deps.Web)
 	}

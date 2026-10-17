@@ -530,3 +530,46 @@ type BudgetExtension struct {
 	ExtraMinutes int     `json:"extra_minutes,omitempty"`
 	Author       string  `json:"author,omitempty"`
 }
+
+// CalibrationReport aggregates what the units of the tasks spent against the
+// selection they ran with, to calibrate the budgets of the policy. Spent is
+// the estimate of the provider, not the amount billed.
+type CalibrationReport struct {
+	Tasks int `json:"tasks"`
+	Units int `json:"units"`
+	// LegacyUnits ran outside the policy; they are counted under the
+	// "legacy" key of every dimension.
+	LegacyUnits int                `json:"legacy_units"`
+	ByBand      []CalibrationGroup `json:"by_band"`
+	ByRisk      []CalibrationGroup `json:"by_risk"`
+	ByModel     []CalibrationGroup `json:"by_model"`
+	ByEffort    []CalibrationGroup `json:"by_effort"`
+	ByPolicy    []CalibrationGroup `json:"by_policy_version"`
+}
+
+// CalibrationGroup is the consumption of the units that share Key.
+type CalibrationGroup struct {
+	Key         string  `json:"key"`
+	Units       int     `json:"units"`
+	Done        int     `json:"done"`
+	Failed      int     `json:"failed"`
+	Exhausted   int     `json:"exhausted"`
+	Violations  int     `json:"violations"`
+	Corrections int     `json:"corrections"`
+	SpentUSD    float64 `json:"spent_usd"`
+	MaxSpentUSD float64 `json:"max_spent_usd"`
+	AvgSpentUSD float64 `json:"avg_spent_usd"`
+	LimitUSD    float64 `json:"limit_usd,omitempty"`
+	// Utilization is SpentUSD / LimitUSD over the units that have a cost limit.
+	Utilization float64 `json:"utilization,omitempty"`
+	AvgMinutes  float64 `json:"avg_minutes"`
+}
+
+// CalibrationFilter narrows the tasks of a calibration report: those of one
+// idea and/or created since a time. Since selects tasks by creation, not by
+// when they spent: a task counts whole (all its spend) or not at all. The
+// zero value is every task.
+type CalibrationFilter struct {
+	IdeaID string
+	Since  time.Time
+}

@@ -8,6 +8,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/store/db"
+	"dor/pkg/contracts"
 )
 
 // TaskStore is the PostgreSQL circuit.Store.
@@ -55,6 +56,24 @@ func (s *TaskStore) List(ctx context.Context) ([]circuit.Record, error) {
 	out := make([]circuit.Record, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, circuit.Record{ID: r.ID, IdeaID: r.IdeaID, Req: r.Req, View: r.View, Executions: r.Executions, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt})
+	}
+	return out, nil
+}
+
+// Views returns the units of the tasks that match the filter, for the
+// calibration report; the rest of each view is not read.
+func (s *TaskStore) Views(ctx context.Context, f contracts.CalibrationFilter) ([]contracts.TaskView, error) {
+	rows, err := db.New(s.pool).ListTaskUnitViews(ctx, db.ListTaskUnitViewsParams{IdeaID: f.IdeaID, Since: f.Since})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]contracts.TaskView, 0, len(rows))
+	for _, r := range rows {
+		var v contracts.TaskView
+		if err := json.Unmarshal(r.View, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }

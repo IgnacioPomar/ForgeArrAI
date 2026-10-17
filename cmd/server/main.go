@@ -95,6 +95,7 @@ func main() {
 		flowSvc = flows.New(pool, nil, time.Now, logger)
 		deps.Flows = flowSvc
 		deps.Policy = policy.New(pool, cfg.PlanModels, time.Now, logger)
+		deps.Calibration = policy.CalibrationService{Views: store.NewTaskStore(pool).Views}
 		deps.Registry = registry.New(pool, registry.Config{HeartbeatInterval: *runnerHeartbeat}, time.Now, logger)
 	}
 	deps.Queue = queue

@@ -54,6 +54,47 @@ func (q *Queries) InsertUnitBudgetEvent(ctx context.Context, arg InsertUnitBudge
 	return err
 }
 
+const listTaskUnitViews = `-- name: ListTaskUnitViews :many
+SELECT id, idea_id, jsonb_build_object('id', id, 'units', COALESCE(view->'units', '[]'::jsonb))::jsonb AS view
+FROM tasks
+WHERE ($1::text = '' OR idea_id = $1::text)
+  AND created_at >= $2::timestamptz
+ORDER BY created_at, id
+`
+
+type ListTaskUnitViewsParams struct {
+	IdeaID string
+	Since  time.Time
+}
+
+type ListTaskUnitViewsRow struct {
+	ID     string
+	IdeaID string
+	View   json.RawMessage
+}
+
+// Only the units of the view (the calibration needs no more), optionally of
+// one idea and of the tasks created since a date.
+func (q *Queries) ListTaskUnitViews(ctx context.Context, arg ListTaskUnitViewsParams) ([]ListTaskUnitViewsRow, error) {
+	rows, err := q.db.Query(ctx, listTaskUnitViews, arg.IdeaID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTaskUnitViewsRow
+	for rows.Next() {
+		var i ListTaskUnitViewsRow
+		if err := rows.Scan(&i.ID, &i.IdeaID, &i.View); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTasks = `-- name: ListTasks :many
 SELECT id, idea_id, req, view, executions, created_at, updated_at FROM tasks ORDER BY created_at, id
 `

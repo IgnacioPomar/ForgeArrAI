@@ -18,3 +18,12 @@ ON CONFLICT (task_id, seq) DO NOTHING;
 
 -- name: ListUnitBudgetEvents :many
 SELECT * FROM unit_budget_events WHERE task_id = @task_id ORDER BY seq;
+
+-- name: ListTaskUnitViews :many
+-- Only the units of the view (the calibration needs no more), optionally of
+-- one idea and of the tasks created since a date.
+SELECT id, idea_id, jsonb_build_object('id', id, 'units', COALESCE(view->'units', '[]'::jsonb))::jsonb AS view
+FROM tasks
+WHERE (@idea_id::text = '' OR idea_id = @idea_id::text)
+  AND created_at >= @since::timestamptz
+ORDER BY created_at, id;
