@@ -329,6 +329,8 @@ export interface TaskView {
   checks_version?: string
   policy?: string
   checks?: CheckEvidence[] | null
+  // Sync of the target into the branch of the idea that a correction unit asked for.
+  sync?: TaskSync
   check_attempts?: CheckAttempt[] | null
   events?: TaskEvent[] | null
   // Units of development, when the task has them, and the current one.
@@ -896,6 +898,31 @@ export interface MergeReportSHAs {
   candidate?: string
   candidate_tree?: string
   commit?: string
+}
+
+// Mirrors pkg/contracts/sync.go TaskSync.
+export interface TaskSync {
+  operation_id: string
+  integration?: string
+  unit: string
+  target: string
+  status: 'running' | 'done' | 'conflicts' | 'failed'
+  reason?: string
+  expected_tip: string
+  tip?: string
+  target_tip?: string
+  conflicts?: IntegrationConflict[]
+  reopened?: boolean
+  merge_report_id?: string
+  created_at: string
+  ended_at?: string
+}
+
+export interface CorrectionRequest {
+  title: string
+  spec: string
+  model?: string
+  effort?: string
 }
 
 export type MergeOperation = 'publish_unit' | 'repair' | 'integration' | 'cleanup' | 'sync_target'

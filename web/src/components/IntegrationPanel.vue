@@ -30,6 +30,49 @@ const canCancel = computed(() => ['preparing', 'resolving', 'ready'].includes(op
 // A failed operation whose candidate exists can be integrated anyway: the person says why, and the checks stay failed in the report.
 const canOverride = computed(() => op.value?.status === 'failed' && !!op.value.candidate && op.value.checkpoint === 'candidate_created')
 const overrideReason = ref('')
+const ackTests = ref(false)
+
+// Tests (unit, system, mutation) that failed on the candidate: integrating it leaves the target broken.
+const failingTests = computed(() =>
+  (props.task.checks ?? [])
+    .filter((c) => c.scope === 'integration' && c.status === 'failed' && c.commit === op.value?.candidate && ['unit', 'system', 'mutation'].includes(c.type))
+    .map((c) => c.check_id),
+)
+// A failed or stale operation of an idea ready to integrate can be corrected with a new unit; one that is ready is cancelled first.
+const syncing = computed(() => props.task.sync?.status === 'running')
+const canCorrect = computed(() => ready.value && ['failed', 'stale'].includes(op.value?.status ?? '') && !syncing.value)
+const correctionHint = computed(() => (ready.value && op.value?.status === 'ready' ? 'Cancela la integración antes de crear una unidad de corrección.' : ''))
+const showCorrection = ref(false)
+const corrTitle = ref('')
+const corrSpec = ref('')
+const corrModel = ref('')
+const corrEffort = ref('')
+function openCorrection() {
+  const checks = failingTests.value.length ? failingTests.value.join(', ') : (op.value?.reason ?? 'la integración')
+  corrTitle.value = failingTests.value.length ? 'Corregir: fallan las pruebas ' + checks + ' tras integrar ' + target.value : 'Corregir el fallo de la integración en ' + target.value
+  const lines = [
+    'La integración ' + (op.value?.operation_id ?? '') + ' de esta idea en ' + target.value + ' falló y hay que corregirla.',
+    '',
+    'La rama de la idea ya incluye ' + target.value + ' (se ha mezclado automáticamente antes de empezar), así que el fallo debería reproducirse en tu copia.',
+    failingTests.value.length ? 'Pruebas que fallan en el candidato: ' + checks + '.' : '',
+    op.value?.reason ? '\nMotivo registrado:\n' + op.value.reason : '',
+    op.value?.diagnostics ? '\nSalida:\n' + op.value.diagnostics : '',
+    '',
+    'Arréglalo sin cambiar el alcance de la idea y deja las pruebas en verde.',
+  ]
+  corrSpec.value = lines.filter((l, i) => l !== '' || lines[i - 1] !== '').join('\n')
+  showCorrection.value = true
+}
+const createCorrection = () =>
+  act(async () => {
+    await api.createCorrection(props.idea.id, op.value!.operation_id, {
+      title: corrTitle.value.trim(),
+      spec: corrSpec.value.trim(),
+      model: corrModel.value.trim() || undefined,
+      effort: corrEffort.value.trim() || undefined,
+    })
+    showCorrection.value = false
+  })
 const pause = computed(() => (op.value?.status === 'resolving' ? op.value.resolution?.pause : undefined))
 const visible = computed(() => props.task.lifecycle === 'idea_branch_v1' && (ready.value || !!op.value || ['INTEGRATING', 'INTEGRATED'].includes(props.idea.status)))
 
@@ -81,12 +124,14 @@ const publish = () => {
 }
 const override = () => {
   if (!overrideReason.value.trim()) return
+  if (failingTests.value.length && !ackTests.value) return
   if (!confirm(`¿Ignorar las comprobaciones fallidas e integrar en ${target.value}? Quedará registrado con tu motivo y las comprobaciones seguirán constando como fallidas.`)) return
   act(async () => {
     const current = await api.integration(props.idea.id, op.value!.operation_id)
-    await api.overrideIntegration(props.idea.id, op.value!, current.revision, overrideReason.value.trim(), await overrideKey.ensure())
+    await api.overrideIntegration(props.idea.id, op.value!, current.revision, overrideReason.value.trim(), await overrideKey.ensure(), ackTests.value)
     await overrideKey.refresh()
     overrideReason.value = ''
+    ackTests.value = false
   })
 }
 const cancel = () => {
@@ -123,11 +168,45 @@ const respond = (decision: 'retry' | 'approve') =>
     <div v-if="op?.override" class="alert warn small">
       Se integra aunque la operación falló<template v-if="op.override.checks?.length"> (comprobaciones: <span class="mono">{{ op.override.checks.join(', ') }}</span>)</template> por decisión de {{ op.override.by || 'una persona' }}: {{ op.override.reason }}
     </div>
-    <div v-if="canOverride" class="alert warn stack">
-      <div class="small">La operación falló, pero el candidato existe. Puedes integrarlo igualmente: el informe seguirá mostrando el fallo y tu motivo.</div>
-      <input v-model="overrideReason" placeholder="Motivo para ignorar las comprobaciones (obligatorio)" />
-      <div class="row"><button class="danger" :disabled="acting || !overrideReason.trim()" @click="override">Ignorar e integrar en {{ target }}</button></div>
+    <div v-if="failingTests.length" class="alert bad stack">
+      <strong>Las pruebas fallan en el candidato: <span class="mono">{{ failingTests.join(', ') }}</span>.</strong>
+      <div class="small">Integrarlo dejaría {{ target }} con pruebas rotas. Lo recomendable es crear una unidad de corrección.</div>
     </div>
+    <div v-if="task.sync" class="small">
+      <div v-if="task.sync.status === 'running'" class="alert warn">Trayendo {{ task.sync.target }} a la rama de la idea para la unidad {{ task.sync.unit }}…</div>
+      <div v-else-if="task.sync.status === 'conflicts'" class="alert bad">
+        Traer {{ task.sync.target }} a la rama de la idea se detiene en conflictos y no se ha tocado nada:
+        <span v-for="c in task.sync.conflicts ?? []" :key="c.path" class="mono">{{ c.path }} </span>
+      </div>
+      <div v-else-if="task.sync.status === 'failed'" class="alert bad">La sincronización con {{ task.sync.target }} no se pudo hacer: {{ task.sync.reason }}</div>
+      <div v-else-if="task.sync.reopened" class="muted">Corrección {{ task.sync.unit }} creada: {{ task.sync.target }} se mezcló en la rama de la idea.</div>
+    </div>
+    <div v-if="canCorrect" class="stack">
+      <div class="row"><button class="primary" :disabled="acting" @click="openCorrection">Crear unidad de corrección</button></div>
+      <div v-if="showCorrection" class="card stack">
+        <div class="small muted">Primero se mezcla {{ target }} en la rama de la idea (automático, sin IA); después se añade la unidad y se repite todo el ciclo hasta una nueva integración.</div>
+        <input v-model="corrTitle" placeholder="Título de la unidad" />
+        <textarea v-model="corrSpec" rows="10" placeholder="Qué hay que corregir"></textarea>
+        <div class="row">
+          <input v-model="corrModel" placeholder="Modelo (opcional)" />
+          <input v-model="corrEffort" placeholder="Esfuerzo (opcional)" />
+        </div>
+        <div class="row">
+          <button class="primary" :disabled="acting || !corrTitle.trim() || !corrSpec.trim()" @click="createCorrection">Crear y empezar</button>
+          <button :disabled="acting" @click="showCorrection = false">Cancelar</button>
+        </div>
+      </div>
+    </div>
+    <div v-else-if="correctionHint" class="small muted">{{ correctionHint }}</div>
+    <details v-if="canOverride" :open="!failingTests.length">
+      <summary class="small">{{ failingTests.length ? 'Ignorar e integrar igualmente (no recomendado)' : 'Ignorar e integrar' }}</summary>
+      <div class="alert warn stack">
+        <div class="small">La operación falló, pero el candidato existe. Puedes integrarlo igualmente: el informe seguirá mostrando el fallo y tu motivo.</div>
+        <input v-model="overrideReason" placeholder="Motivo para ignorar las comprobaciones (obligatorio)" />
+        <label v-if="failingTests.length" class="small"><input v-model="ackTests" type="checkbox" /> Entiendo que {{ target }} quedará con pruebas fallidas</label>
+        <div class="row"><button class="danger" :disabled="acting || !overrideReason.trim() || (failingTests.length > 0 && !ackTests)" @click="override">Ignorar e integrar en {{ target }}</button></div>
+      </div>
+    </details>
 
     <div v-if="op?.conflicts?.length">
       <strong class="small">Conflictos</strong>

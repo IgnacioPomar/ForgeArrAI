@@ -11,6 +11,7 @@ import (
 	"dor/internal/circuit"
 	"dor/internal/store"
 	"dor/internal/store/db"
+	"dor/internal/workflow"
 	"dor/pkg/contracts"
 )
 
@@ -724,6 +725,14 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 	case req.ExpectedRevision <= 0:
 		return contracts.IntegrationOperation{}, invalidf("expected_revision is required")
 	}
+	if !req.AcknowledgeFailingTests {
+		if failing, err := s.failingTests(ctx, ideaID, id, req.CandidateSHA); err != nil {
+			return contracts.IntegrationOperation{}, err
+		} else if len(failing) > 0 {
+			return contracts.IntegrationOperation{}, conflictf("the tests %s failed on the candidate: integrating it leaves %s with failing tests; create a correction unit instead, or acknowledge_failing_tests to integrate anyway",
+				strings.Join(failing, ", "), "the target")
+		}
+	}
 	author := strings.TrimSpace(req.Author)
 	var (
 		prev    db.IntegrationOperation
@@ -841,4 +850,26 @@ func (s *Service) undoOverride(ctx context.Context, prev db.IntegrationOperation
 	if err != nil {
 		s.log.Warn("the override of an integration that could not be applied is still recorded", "operation", prev.ID, "error", err)
 	}
+}
+
+// failingTests lists the checks of tests (unit, system or mutation) that
+// failed on the candidate of the integration operation id; none when the
+// operation or its task cannot be read (the override then reports why).
+func (s *Service) failingTests(ctx context.Context, ideaID, id, candidate string) ([]string, error) {
+	op, err := s.q().GetIntegrationOperation(ctx, id)
+	if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	branch, err := s.q().GetIdeaBranch(ctx, op.IdeaBranchID)
+	if err != nil || branch.TaskID == "" {
+		return nil, nil
+	}
+	view, err := s.tasks.Get(ctx, branch.TaskID)
+	if err != nil {
+		return nil, nil
+	}
+	return workflow.FailedTests(view.Checks, workflow.ScopeIntegration, candidate), nil
 }

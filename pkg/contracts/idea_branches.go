@@ -266,6 +266,10 @@ type OverrideIntegrationRequest struct {
 	ExpectedRevision int    `json:"expected_revision"`
 	Reason           string `json:"reason"`
 	Author           string `json:"author,omitempty"`
+	// AcknowledgeFailingTests is required when tests (unit, system or
+	// mutation) failed on the candidate: integrating it leaves the target
+	// with failing tests, and a correction unit is the better answer.
+	AcknowledgeFailingTests bool `json:"acknowledge_failing_tests,omitempty"`
 }
 
 // Kinds of comment on an integration operation.

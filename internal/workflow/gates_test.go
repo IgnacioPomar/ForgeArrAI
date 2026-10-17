@@ -406,3 +406,18 @@ func TestIntegrationKeepsTheReviewsOfTheSameChange(t *testing.T) {
 		assert.Equal(t, none, workflow.KeepGateReviews(none, demand, merge, "idea-tip", true, hashes, at))
 	})
 }
+
+// Failed tests are the failed checks of unit, system or mutation tests on
+// the commit and scope asked; a failed review, a pass or another commit are not.
+func TestFailedTests(t *testing.T) {
+	checks := []contracts.CheckEvidence{
+		{CheckID: "unit-tests", Type: workflow.CheckUnit, Scope: workflow.ScopeIntegration, Status: contracts.CheckFailed, Commit: "m1"},
+		{CheckID: "system", Type: workflow.CheckSystem, Scope: workflow.ScopeIntegration, Status: contracts.CheckPassed, Commit: "m1"},
+		{CheckID: "review", Type: workflow.CheckReview, Scope: workflow.ScopeIntegration, Status: contracts.CheckFailed, Commit: "m1"},
+		{CheckID: "mutation", Type: workflow.CheckMutation, Scope: workflow.ScopeIntegration, Status: contracts.CheckFailed, Commit: "m1"},
+		{CheckID: "old", Type: workflow.CheckUnit, Scope: workflow.ScopeIntegration, Status: contracts.CheckFailed, Commit: "m0"},
+		{CheckID: "unit-final", Type: workflow.CheckUnit, Scope: workflow.ScopeFinal, Status: contracts.CheckFailed, Commit: "m1"},
+	}
+	assert.Equal(t, []string{"unit-tests", "mutation"}, workflow.FailedTests(checks, workflow.ScopeIntegration, "m1"))
+	assert.Empty(t, workflow.FailedTests(checks, workflow.ScopeIntegration, "m9"))
+}

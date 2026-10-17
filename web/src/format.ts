@@ -131,6 +131,9 @@ export const eventKindLabel: Record<string, string> = {
   result_rejected: 'resultado rechazado',
   integration: 'integración',
   gate: 'punto de control',
+  correction: 'corrección',
+  publication: 'publicación',
+  finalization: 'cierre de la idea',
 }
 
 export const integrationPhaseLabel: Record<string, string> = {

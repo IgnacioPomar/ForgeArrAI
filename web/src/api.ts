@@ -1,5 +1,7 @@
 import type {
+  CorrectionRequest,
   IntegrationComment,
+  TaskSync,
   AbsorbRunnerResponse,
   AnswerInput,
   FlowDetail,
@@ -169,13 +171,16 @@ export const api = {
       idem(key),
     ),
   // Integrates the candidate of a failed operation although its checks failed (they stay failed in the report).
-  overrideIntegration: (ideaId: string, op: { operation_id: string; candidate?: string }, revision: number, reason: string, key: string) =>
+  overrideIntegration: (ideaId: string, op: { operation_id: string; candidate?: string }, revision: number, reason: string, key: string, acknowledgeFailingTests = false) =>
     request<IntegrationOperation>(
       'POST',
       `/api/v1/ideas/${ideaId}/integrations/${op.operation_id}/override`,
-      { candidate_sha: op.candidate, expected_revision: revision, reason },
+      { candidate_sha: op.candidate, expected_revision: revision, reason, acknowledge_failing_tests: acknowledgeFailingTests || undefined },
       idem(key),
     ),
+  // Appends a correction unit to the idea once the target has been merged into its branch.
+  createCorrection: (ideaId: string, opId: string, req: CorrectionRequest) =>
+    request<TaskSync>('POST', `/api/v1/ideas/${ideaId}/integrations/${opId}/correction`, req),
   cancelIntegration: (ideaId: string, opId: string) =>
     request<IntegrationOperation>('POST', `/api/v1/ideas/${ideaId}/integrations/${opId}/cancel`),
   respondIntegration: (ideaId: string, opId: string, resp: IntegrationResponse) =>

@@ -509,3 +509,19 @@ func GateSkipped(l Ledger, d GateDemand, c Candidate) bool {
 		return ok && skippedOn(e, c.Commit)
 	})
 }
+
+// FailedTests lists the ids of the checks of tests (unit, system or
+// mutation) that failed in scope on commit. A review, an architecture check
+// or evidence of another commit does not count.
+func FailedTests(checks []contracts.CheckEvidence, scope, commit string) []string {
+	var out []string
+	for _, e := range checks {
+		if e.Scope != scope || e.Status != contracts.CheckFailed || e.Commit != commit {
+			continue
+		}
+		if e.Type == CheckUnit || e.Type == CheckSystem || e.Type == CheckMutation {
+			out = append(out, e.CheckID)
+		}
+	}
+	return out
+}
