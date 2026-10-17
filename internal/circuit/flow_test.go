@@ -299,6 +299,21 @@ func TestFlowFeedbackLimitBlocks(t *testing.T) {
 	assert.Equal(t, 2, got.Flow.Steps[2].Feedbacks)
 	_, err = q.Claim(ctx, "r1")
 	assert.ErrorIs(t, err, work.ErrNoWork)
+
+	// A retry keeps the pinned correction prompt and diagnostics, and adds
+	// the person's instruction even if the template has no note variable.
+	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{
+		Decision: contracts.DecisionRetry, Note: "No legacy systems; omit that case and continue.",
+	})
+	require.NoError(t, err)
+	_, action := claimFor(t, q, "r1", caps("opus", "haiku"))
+	assert.Equal(t, "implement", action.StepID)
+	assert.True(t, action.Agent.Resume)
+	assert.Equal(t, "c3", action.Agent.TestedCommit)
+	assert.Equal(t, "implementer-fix@1", action.Agent.PromptRef)
+	assert.Contains(t, action.Agent.Prompt, "--- FAIL: TestSum")
+	assert.Contains(t, action.Agent.Prompt, "Instruction from the person on retry\n\nNo legacy systems; omit that case and continue.")
+	assert.Empty(t, action.Agent.HumanReply)
 }
 
 // A tool with retries runs again in the same round with an item of its own;

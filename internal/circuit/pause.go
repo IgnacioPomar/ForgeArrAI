@@ -200,6 +200,7 @@ func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p con
 			}
 			return c.sendFeedback(ctx, t, step, p.FeedbackTo, maxFeedbacks(step), feedback{
 				testedCommit: p.TestedCommit, diagnostics: p.Diagnostics, findings: p.Findings,
+				humanNote: resp.Note,
 			})
 		}
 		// A step out of attempts (failed) runs again with all of them; one

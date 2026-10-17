@@ -465,6 +465,16 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 		extra.feedbackFrom = fb.from
 	}
 	t.renderPrompt(step, spec, fb)
+	if fb != nil && fb.humanNote != "" {
+		note := "\n\n## Instruction from the person on retry\n\n" + fb.humanNote
+		if spec.Prompt != "" {
+			spec.Prompt += note
+		} else {
+			// The runner builds the correction prompt from Diagnostics when
+			// there is no pinned resume template.
+			spec.Diagnostics += note
+		}
+	}
 	extra.promptRef, extra.promptSha256 = spec.PromptRef, spec.PromptSha256
 	action := contracts.RunnerAction{Agent: spec}
 	return c.enqueue(ctx, t, step.ID, "agent", input, affinity, agentSchema, action, extra)

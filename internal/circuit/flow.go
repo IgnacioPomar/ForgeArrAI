@@ -43,6 +43,7 @@ type feedback struct {
 	testedCommit string
 	diagnostics  string
 	findings     string
+	humanNote    string // instruction supplied when retrying a correction limit
 	// answers or decision resume the session of an agent that stopped
 	// with needs_human (from is then "human").
 	answers  string
