@@ -162,3 +162,19 @@ func TestIntegrationOverrideOfAFailureThatWasNotACheck(t *testing.T) {
 	assert.Empty(t, view.IdeaIntegration.Override.Checks, "no check failed")
 	assert.Contains(t, view.IdeaIntegration.Override.Failure, "held by another operation")
 }
+
+// The reviewer of a candidate is told which checks already passed on that
+// exact commit, so that it does not run the whole suite again; nothing is
+// said of a check that failed or of the review itself.
+func TestIntegrationReviewerIsToldWhatAlreadyPassed(t *testing.T) {
+	c, q, _, _, id := readyTask(t, true)
+	prepareIO1(t, c, id)
+	preparation(t, c, q, mergedAt("m4in", "t2"))
+	step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("m1", "t2") })
+	reviewer := step(t, c, q, "review", func(a contracts.RunnerAction) any { return delivered("m1", a.Agent.SessionID) })
+	require.NotNil(t, reviewer.Agent)
+	assert.Contains(t, reviewer.Agent.Prompt, "## Checks already passed on this commit")
+	assert.Contains(t, reviewer.Agent.Prompt, "unit-tests (unit)")
+	assert.Contains(t, reviewer.Agent.Prompt, "Do not run the whole test suite again")
+	assert.NotContains(t, reviewer.Agent.Prompt, "review (review)")
+}

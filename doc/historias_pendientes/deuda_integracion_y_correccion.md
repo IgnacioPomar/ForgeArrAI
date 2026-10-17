@@ -60,11 +60,13 @@ Límites conocidos del trabajo de «Ignorar e integrar», comentarios, transcrip
 
 **Aceptación.** La vista del informe lista todos los comentarios de la operación, marcando cuáles son posteriores al cierre.
 
-## D6. Review adversario de la integración mal enfocado
+## D6. Review adversario de la integración mal enfocado (parcialmente resuelto)
 
 **Problema.** El review del punto de control `integration` usa el prompt de la última unidad («revisa solo el commit de HEAD, que implementa esta unidad»), pero `HEAD` es el merge de toda la idea con el destino (123 ficheros en el caso que lo motivó). Revisarlo con un modelo pequeño aporta poco y es lo que más tarda.
 
 **Impacto.** Tiempo y coste en cada integración con el destino movido, y hallazgos que no corresponden a la unidad.
+
+**Ya resuelto.** El revisor ejecutaba otra vez `go build` y toda la suite (incluso con un subagente) aunque las pruebas ya habían pasado sobre ese mismo commit. Ahora recibe en su prompt la lista de checks superados en el candidato y la orden de no repetir la suite (`checksAlreadyPassedNote`). Es una instrucción, no un bloqueo de herramientas: sigue pudiendo ejecutar una prueba concreta.
 
 **Alcance.**
 1. Un prompt propio para el review de integración (qué trajo el destino, dónde se solapa con la idea, qué pruebas lo cubren).

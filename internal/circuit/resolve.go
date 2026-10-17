@@ -417,6 +417,24 @@ func (c *Circuit) resolutionFailed(ctx context.Context, t *task, ex *execution, 
 	c.resolveNext(ctx, t, why)
 }
 
+// checksAlreadyPassedNote tells the reviewer of the candidate which checks
+// already passed on this exact commit, so that it reads the diff instead of
+// running the whole test suite again. Empty when none did.
+func (t *task) checksAlreadyPassedNote() string {
+	in := t.view.IdeaIntegration
+	var ids []string
+	for _, e := range t.view.Checks {
+		if e.Scope == workflow.ScopeIntegration && e.Status == contracts.CheckPassed && e.Commit == in.Candidate && e.Type != workflow.CheckReview {
+			ids = append(ids, fmt.Sprintf("%s (%s)", e.CheckID, e.Type))
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return "\n\n## Checks already passed on this commit\n\nThe platform already ran these on exactly this commit and they passed: " + strings.Join(ids, ", ") +
+		". Do not run the whole test suite again; review the change itself, and run only a targeted test if a specific doubt needs it.\n"
+}
+
 // resolutionReviewNote tells the reviewer of a resolved candidate what it
 // reviews: the merge of the idea, whose conflicts an agent resolved.
 func resolutionReviewNote(in *contracts.TaskIdeaIntegration) string {
