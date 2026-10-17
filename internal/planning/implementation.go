@@ -23,6 +23,8 @@ var implementationTransitions = map[string][]string{
 	contracts.IdeaApproved:             {contracts.IdeaImplementing},
 	contracts.IdeaImplementationFailed: {contracts.IdeaImplementing}, // retry
 	contracts.IdeaImplementing:         {contracts.IdeaDelivered, contracts.IdeaReadyToIntegrate, contracts.IdeaImplementationFailed, contracts.IdeaPaused},
+	// A correction unit reopens a finalized idea.
+	contracts.IdeaReadyToIntegrate: {contracts.IdeaImplementing},
 	// The task waits for a person, then goes on or ends.
 	contracts.IdeaPaused: {contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaReadyToIntegrate, contracts.IdeaImplementationFailed},
 }
@@ -168,6 +170,9 @@ func (s *Service) syncTask(ctx context.Context, taskID string) error {
 	// The idea may have been archived by this step (delivered or integrated),
 	// or wait for it to stop to be cleaned.
 	defer s.kickCleanup(ctx, view.IdeaID)
+	if err := s.followCorrection(ctx, view); err != nil {
+		return err
+	}
 	outcome := taskOutcome(view.Status)
 	if outcome == "" {
 		return s.followPause(ctx, view)

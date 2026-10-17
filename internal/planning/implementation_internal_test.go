@@ -31,6 +31,7 @@ func TestImplementationTransitions(t *testing.T) {
 		{contracts.IdeaPaused, contracts.IdeaImplementationFailed}:       true,
 		{contracts.IdeaImplementing, contracts.IdeaPaused}:               true,
 		{contracts.IdeaImplementing, contracts.IdeaImplementationFailed}: true,
+		{contracts.IdeaReadyToIntegrate, contracts.IdeaImplementing}:     true, // a correction unit reopens it
 	}
 	for _, from := range all {
 		for _, to := range []string{contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaImplementationFailed, contracts.IdeaReadyToIntegrate} {

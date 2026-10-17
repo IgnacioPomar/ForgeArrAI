@@ -276,6 +276,9 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		ex.message = "the flow of the task is not available: result recorded, no transition"
 		return nil
 	}
+	if ex.phase == phaseSyncTarget {
+		return c.syncResult(ctx, t, ex, output)
+	}
 	if ex.operation != "" {
 		return c.integrationResult(ctx, t, ex, output)
 	}
@@ -363,6 +366,14 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 	ex.errorKind = sub.ErrorKind
 	ex.message = message
 	t.view.UpdatedAt = now
+	if ex.phase == phaseSyncTarget {
+		// The sync of a correction fails; the task, which ended, is left as it is.
+		if item.Status == work.ItemFailed {
+			ex.endedAt = &now
+			c.syncStopped(ctx, t, ex, contracts.SyncFailed, fmt.Sprintf("%s failed: %s", ex.stepID, sub.ErrorKind), message)
+		}
+		return nil
+	}
 	if ex.operation != "" {
 		// The integration of the idea fails; the task, which ended, is
 		// left as it is.
@@ -534,7 +545,7 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	case kind == contracts.KindIntegrate:
 		capability = work.Capabilities(contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked)
 	case kind == contracts.KindPublishUnit, kind == contracts.KindIntegrationPrepare, kind == contracts.KindIntegrationPublish,
-		kind == contracts.KindIntegrationCancel:
+		kind == contracts.KindIntegrationCancel, kind == contracts.KindSyncTarget:
 		capability = work.Capabilities(contracts.CapabilityIdeaBranches)
 	case kind == contracts.KindResolveConflicts:
 		// An agent in the worktree of the candidate, with the model of the
@@ -646,7 +657,13 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 			ev.Status = strings.ToLower(string(item.Status))
 			ev.RunnerID = item.RunnerID
 			ev.Attempt = item.AttemptCount
-			if ex.operation != "" {
+			if ex.phase == phaseSyncTarget {
+				if item.Status == work.ItemFailed && ex.errorKind == "" && t.awaitsSync(ex) {
+					ev.ErrorKind = "lease_expired"
+					c.syncStopped(ctx, t, ex, contracts.SyncFailed, ex.stepID+" failed: lease expired with no attempts left", "")
+					_ = c.save(ctx, t)
+				}
+			} else if ex.operation != "" {
 				// The integration of the idea fails; the task, which
 				// ended, is left as it is.
 				if item.Status == work.ItemFailed && ex.errorKind == "" && t.awaitsIntegration(ex) {
@@ -694,6 +711,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 		integration := cloneIntegration(*in)
 		view.IdeaIntegration = &integration
 	}
+	view.Sync = cloneSync(t.view.Sync)
 	if t.view.Pause != nil {
 		p := *t.view.Pause
 		view.Pause = &p

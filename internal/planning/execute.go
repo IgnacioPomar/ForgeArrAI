@@ -41,6 +41,10 @@ type Tasks interface {
 	// OverrideIntegration accepts the candidate of a failed integration
 	// operation although checks of its gate failed.
 	OverrideIntegration(ctx context.Context, id string, req circuit.IntegrationOverrideRequest) (contracts.TaskView, error)
+	// AppendCorrectionUnit starts the correction of the finished task of an
+	// idea whose integration failed: the target is merged into the branch of
+	// the idea and then the unit is appended.
+	AppendCorrectionUnit(ctx context.Context, id string, req circuit.CorrectionRequest) (contracts.TaskView, error)
 	// RespondIntegration applies the decision of a person to the paused
 	// resolution of the conflicts of an integration operation.
 	RespondIntegration(ctx context.Context, id, op string, resp contracts.IntegrationResponse) (contracts.TaskView, error)

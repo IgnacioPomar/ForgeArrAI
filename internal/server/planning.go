@@ -61,6 +61,7 @@ type PlanningService interface {
 	IntegrationOperation(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error)
 	IntegrationTranscript(ctx context.Context, ideaID, id string, after int64, limit int) (contracts.RunEventsPage, error)
 	OverrideIntegration(ctx context.Context, ideaID, id string, req contracts.OverrideIntegrationRequest, publish bool, idempotencyKey string) (contracts.IntegrationOperation, error)
+	CreateCorrection(ctx context.Context, ideaID, integrationID string, req contracts.CorrectionRequest) (contracts.TaskSync, error)
 	IntegrationComments(ctx context.Context, ideaID, id string) ([]contracts.IntegrationComment, error)
 	AddIntegrationComment(ctx context.Context, ideaID, id string, req contracts.AddIntegrationCommentRequest) (contracts.IntegrationComment, error)
 	PublishIntegration(ctx context.Context, ideaID, id string, req contracts.PublishIntegrationRequest, idempotencyKey string) (contracts.IntegrationOperation, error)
@@ -423,6 +424,18 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		op, err := a.deps.Planning.OverrideIntegration(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), req, r.URL.Query().Get("publish") != "false", r.Header.Get("Idempotency-Key"))
 		if err == nil {
 			writeJSON(w, http.StatusAccepted, op)
+		}
+		return err
+	}))
+	// Appends a correction unit to the idea after bringing the target into its branch.
+	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/correction", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.CorrectionRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		sync, err := a.deps.Planning.CreateCorrection(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), req)
+		if err == nil {
+			writeJSON(w, http.StatusAccepted, sync)
 		}
 		return err
 	}))

@@ -269,6 +269,9 @@ type TaskView struct {
 	// its target branch, once the idea is finalized. It runs apart from the
 	// development of the task, whose status it never changes.
 	IdeaIntegration *TaskIdeaIntegration `json:"idea_integration,omitempty"`
+	// Sync is the latest sync of the target into the branch of the idea that a
+	// correction unit asked for (see TaskSync).
+	Sync *TaskSync `json:"sync,omitempty"`
 	// UrgentSkipPublishChecks switches off the checks of the publish_unit
 	// gate when a unit is published; UrgentSkipBy and UrgentSkipAt record
 	// who did it and when. It never affects the checks of the unit cycle,
@@ -686,6 +689,7 @@ const (
 	EventInvalidation   = "invalidation"
 	EventResultRejected = "result_rejected"
 	EventIntegration    = "integration"
+	EventCorrection     = "correction"
 	// EventPublication: a unit was published into the branch of the idea,
 	// from OldCommit, the expected tip, to NewCommit, its squash
 	// (ReasonPublished), or it changed nothing (ReasonNoChanges).
@@ -760,6 +764,15 @@ const (
 	ReasonIdeaMoved           = "idea_moved"
 	ReasonIntegrationFail     = "integration_failed"
 	ReasonIntegrationOverride = "integration_override"
+	// Reasons of the events of a correction unit (EventCorrection): the
+	// correction was asked, the target was merged into the idea and the task
+	// reopened with the unit, or the sync stopped.
+	ReasonCorrectionAsked    = "correction_asked"
+	ReasonCorrectionReopened = "correction_reopened"
+	ReasonCorrectionStopped  = "correction_stopped"
+	// ReasonCorrection invalidates the evidence of the final stage and of the
+	// integration when a correction unit reopens the task.
+	ReasonCorrection = "correction"
 	// Reasons of the events of the resolution of the conflicts: an attempt
 	// of the resolver started, it committed a resolution (NewCommit), the
 	// resolution was rejected (by the verification of the runner or by the
