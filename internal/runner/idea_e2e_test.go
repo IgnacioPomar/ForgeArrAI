@@ -498,3 +498,64 @@ func TestPublishingIntoADirtyTargetIsHeld(t *testing.T) {
 	require.Equal(t, contracts.IntegrationOpIntegrated, done.Status, done.Reason)
 	assert.Equal(t, in.Candidate, gitOut(t, r.clone, "rev-parse", "main"))
 }
+
+// A correction unit, with real repositories and a runner: the target (which
+// moved) is merged into the branch of the idea mechanically, the unit starts
+// on the merge, is published as a squash on top of it, the final stage runs
+// again on the new tip and the idea is integrated from there, the target
+// holding both histories and the unit's change.
+func TestCorrectionUnitEndToEnd(t *testing.T) {
+	r := startIdeaRepo(t)
+	view := r.startIdea(t, nil)
+	oldTip := view.IdeaTipSHA
+	moved := r.moveTarget(t, "notes.txt", "a note\n")
+
+	_, err := r.env.tasks.AppendCorrectionUnit(context.Background(), view.ID, circuit.CorrectionRequest{SyncOperation: "SY-1", Integration: "IO-1",
+		Target: "main", Unit: contracts.TaskUnit{ID: "fix-1", Title: "Fix the merge", Spec: "Make the merge work."}})
+	require.NoError(t, err)
+
+	deadline := time.Now().Add(120 * time.Second)
+	var got contracts.TaskView
+	for time.Now().Before(deadline) {
+		got, err = r.env.tasks.Get(context.Background(), view.ID)
+		require.NoError(t, err)
+		if s := got.Sync; s != nil && s.Status != contracts.SyncRunning && !s.Reopened {
+			t.Fatalf("the sync ended %s: %s", s.Status, s.Reason)
+		}
+		if got.Sync != nil && got.Sync.Reopened && len(got.Units) == 3 && got.Units[2].Status == contracts.UnitDone &&
+			got.Finalization != nil && got.Finalization.Phase == contracts.FinalizationDone &&
+			(got.Status == contracts.TaskTestsGreen || got.Status == contracts.TaskDelivered) {
+			break
+		}
+		if got.Status == contracts.TaskBlockedFailure || got.Status == contracts.TaskBlockedCorrectionLimit || got.Status == contracts.TaskBlockedExecutionError {
+			t.Fatalf("the task blocked: %s", got.BlockedReason)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	require.NotNil(t, got.Sync)
+	require.True(t, got.Sync.Reopened, "the task did not finish again: %s %s", got.Status, got.BlockedReason)
+	require.Equal(t, contracts.UnitDone, got.Units[2].Status, got.BlockedReason)
+
+	syncTip := got.Sync.Tip
+	assert.Equal(t, []string{oldTip, moved}, parentsOf(t, r.clone, syncTip), "the idea first, the target second")
+	assert.Equal(t, moved, gitOut(t, r.clone, "rev-parse", "main"), "the target did not move")
+	assert.NotEqual(t, oldTip, got.IdeaTipSHA)
+	assert.Equal(t, []string{syncTip}, parentsOf(t, r.clone, got.IdeaTipSHA), "the unit is one squash on top of the merge")
+	assert.Equal(t, got.IdeaTipSHA, gitOut(t, r.clone, "rev-parse", "forge/the_idea"))
+	assert.Equal(t, "a note", gitOut(t, r.clone, "show", "forge/the_idea:notes.txt"))
+	assert.Contains(t, gitOut(t, r.clone, "ls-tree", "--name-only", "forge/the_idea"), "unit3.go")
+	assert.NotContains(t, strings.Join(r.worktrees(t), "\n"), "agent_", "no unit worktree is left")
+	assert.NotContains(t, strings.Join(r.branches(t), "\n"), "agent_", "no unit branch is left")
+
+	// The idea integrates from the corrected tip: a merge whose tree is the idea's.
+	r.prepare(t, view.ID, "IO-1", "main")
+	in := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed)
+	require.Equal(t, contracts.IntegrationOpReady, in.Status, in.Reason+" "+in.Diagnostics)
+	assert.Equal(t, []string{moved, got.IdeaTipSHA}, parentsOf(t, r.clone, in.Candidate))
+	r.publish(t, view.ID, in)
+	in = r.waitIntegration(t, view.ID, contracts.IntegrationOpIntegrated, contracts.IntegrationOpFailed, contracts.IntegrationOpStale)
+	require.Equal(t, contracts.IntegrationOpIntegrated, in.Status, in.Reason+" "+in.Diagnostics)
+	assert.Equal(t, in.Candidate, gitOut(t, r.clone, "rev-parse", "main"))
+	assert.Contains(t, gitOut(t, r.clone, "ls-tree", "--name-only", "main"), "unit3.go")
+	assert.Equal(t, "a note", gitOut(t, r.clone, "show", "main:notes.txt"))
+}
