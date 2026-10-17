@@ -23,6 +23,12 @@
 # FAKE_CLAUDE_MODEL_USAGE=<json> is the modelUsage of the result event.
 # FAKE_CLAUDE_COST=<usd> is the total_cost_usd of the result events.
 # FAKE_CLAUDE_MODE=crash ends with an error and no result event.
+# FAKE_CLAUDE_DIRTY=1 leaves wip.txt uncommitted before anything else (the
+# work in progress of a run cut at a limit).
+# FAKE_CLAUDE_DELEGATE="Task Read Agent" emits a tool_use event for each
+# tool named (the delegation tools launch subagents).
+# FAKE_CLAUDE_SUBAGENT_MODELS="m1 m2" emits an event of a subagent (with
+# parent_tool_use_id) answering with each model, after one of the main agent.
 # FAKE_CLAUDE_MOVE_REF=<ref> makes an implementation also point ref at the
 # commit it delivers, as an agent that touches branches it must not.
 set -euo pipefail
@@ -60,6 +66,20 @@ if [[ -n "${FAKE_CLAUDE_PROMPT_LOG:-}" ]]; then
   printf '%s\n=====\n' "$prompt" >> "$FAKE_CLAUDE_PROMPT_LOG"
 fi
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$session\",\"model\":\"fake\"}"
+if [[ "${FAKE_CLAUDE_DIRTY:-}" == "1" ]]; then
+  echo "partial work" > wip.txt
+fi
+if [[ -n "${FAKE_CLAUDE_DELEGATE:-}" ]]; then
+  for tool in $FAKE_CLAUDE_DELEGATE; do
+    echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"$tool\",\"input\":{\"description\":\"sub\"}}]}}"
+  done
+fi
+if [[ -n "${FAKE_CLAUDE_SUBAGENT_MODELS:-}" ]]; then
+  echo "{\"type\":\"assistant\",\"message\":{\"model\":\"main-model\",\"content\":[]}}"
+  for model in $FAKE_CLAUDE_SUBAGENT_MODELS; do
+    echo "{\"type\":\"assistant\",\"parent_tool_use_id\":\"toolu_1\",\"message\":{\"model\":\"$model\",\"content\":[{\"type\":\"text\",\"text\":\"sub\"}]}}"
+  done
+fi
 if [[ -n "${FAKE_CLAUDE_SLEEP:-}" ]]; then
   sleep "$FAKE_CLAUDE_SLEEP"
 fi

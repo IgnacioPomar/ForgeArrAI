@@ -69,7 +69,11 @@ type RiskRule struct {
 	RequiredChecks []string `json:"required_checks"`
 }
 
-// PolicyDelegation rules the subagents of an implementation agent.
+// PolicyDelegation rules the subagents of an implementation agent. With
+// AllowSubagents, AllowedSubagentModels are the only models its subagents may
+// use (the model of the unit too only if listed); an empty list means they
+// may only inherit the model of the unit. The models are checked after the
+// run (the CLI cannot restrict them); the ban on subagents is imposed.
 type PolicyDelegation struct {
 	AllowSubagents        bool     `json:"allow_subagents"`
 	AllowedSubagentModels []string `json:"allowed_subagent_models"`
@@ -386,4 +390,143 @@ type DecideUnitExceptionRequest struct {
 type UnitSelectionsResponse struct {
 	PlanVersion int                 `json:"plan_version"`
 	Units       []UnitSelectionView `json:"units"`
+}
+
+// Kinds of UnitBudgetEvent.
+const (
+	// BudgetThreshold: what the unit spent reached Threshold of a limit of
+	// its budget (Dimension).
+	BudgetThreshold = "threshold"
+	// BudgetPaused: the budget of the unit ran out and the task paused,
+	// before launching another invocation or because the runner stopped
+	// one at its limit.
+	BudgetPaused = "paused"
+	// BudgetExtended: a person extended the budget of the unit to resume it.
+	BudgetExtended = "extended"
+	// BudgetViolation: an invocation of the unit used models the selection
+	// does not allow (Models). It is detected afterwards, from the usage
+	// reported by the CLI; nothing prevented it.
+	BudgetViolation = "violation"
+)
+
+// Dimensions of a budget (UnitBudgetEvent.Dimension).
+const (
+	BudgetCost = "cost"
+	BudgetTime = "time"
+)
+
+// DefaultBudgetThresholds are the fractions of a limit that emit an event
+// when the snapshot fixes none.
+var DefaultBudgetThresholds = []float64{0.5, 0.8, 1.0}
+
+// UnitBudgetEvent is something that happened to the budget of a unit of a
+// task. Seq numbers the events of the task. SpentUSD and ElapsedMS are what
+// the unit had spent, LimitUSD and LimitMinutes its limits then (with the
+// extensions). The cost is the estimate reported by the CLI, not the billed
+// amount.
+type UnitBudgetEvent struct {
+	Seq          int       `json:"seq"`
+	At           time.Time `json:"at"`
+	Unit         string    `json:"unit"`
+	Kind         string    `json:"kind"`
+	Dimension    string    `json:"dimension,omitempty"`
+	Threshold    float64   `json:"threshold,omitempty"`
+	SpentUSD     float64   `json:"spent_usd"`
+	LimitUSD     float64   `json:"limit_usd,omitempty"`
+	ElapsedMS    int64     `json:"elapsed_ms"`
+	LimitMinutes int       `json:"limit_minutes,omitempty"`
+	StepID       string    `json:"step_id,omitempty"`
+	WorkItemID   string    `json:"work_item_id,omitempty"`
+	// Models are the models of a violation that the selection does not
+	// allow; Allowed the ones it does.
+	Models  []string `json:"models,omitempty"`
+	Allowed []string `json:"allowed,omitempty"`
+	// ExtraUSD and ExtraMinutes are what an extension added.
+	ExtraUSD     float64 `json:"extra_usd,omitempty"`
+	ExtraMinutes int     `json:"extra_minutes,omitempty"`
+	Author       string  `json:"author,omitempty"`
+	Reason       string  `json:"reason,omitempty"`
+}
+
+// UnitBudgetView is the consumption of a unit against its budget. Limits
+// include the extensions (ExtraUSD, ExtraMinutes); zero is no limit. Enforced
+// is a unit the circuit cuts at 100 %: a pinned selection with budget.enforce,
+// not legacy. A legacy unit only records its consumption.
+type UnitBudgetView struct {
+	SpentUSD     float64   `json:"spent_usd"`
+	ElapsedMS    int64     `json:"elapsed_ms"`
+	LimitUSD     float64   `json:"limit_usd,omitempty"`
+	LimitMinutes int       `json:"limit_minutes,omitempty"`
+	ExtraUSD     float64   `json:"extra_usd,omitempty"`
+	ExtraMinutes int       `json:"extra_minutes,omitempty"`
+	Thresholds   []float64 `json:"thresholds,omitempty"`
+	Enforced     bool      `json:"enforced"`
+	Exhausted    bool      `json:"exhausted,omitempty"`
+	Violations   int       `json:"violations,omitempty"`
+}
+
+// BudgetPause is a task paused because the budget of a unit ran out
+// (TaskPause.Budget, with the reason PauseLimit): Dimension is the limit that
+// ran out. Resuming needs an extension of that limit that leaves a balance
+// (TaskHumanResponse.Budget). Resume is the invocation the cut held back,
+// sent once a person extends the budget; nil starts the step of the pause
+// again. Failure is set when the pause comes from a run that failed for
+// another reason and left no balance: the extension then recovers that run
+// (as ResumeFailure does) instead of resuming its session as if the budget
+// had stopped it.
+type BudgetPause struct {
+	Dimension    string         `json:"dimension"`
+	SpentUSD     float64        `json:"spent_usd"`
+	LimitUSD     float64        `json:"limit_usd,omitempty"`
+	ElapsedMS    int64          `json:"elapsed_ms"`
+	LimitMinutes int            `json:"limit_minutes,omitempty"`
+	Resume       *BudgetResume  `json:"resume,omitempty"`
+	Failure      *BudgetFailure `json:"failure,omitempty"`
+}
+
+// BudgetFailure is the failed run behind a pause for budget: its work item,
+// the error kind the runner reported and its message.
+type BudgetFailure struct {
+	WorkItemID string `json:"work_item_id"`
+	ErrorKind  string `json:"error_kind"`
+	Message    string `json:"message,omitempty"`
+}
+
+// Sources of a TaskFinding.
+const (
+	// FindingSelectionPolicy: an invocation broke the selection pinned in
+	// its unit (a subagent with a model it does not allow, or a
+	// delegation it bans), detected after the run.
+	FindingSelectionPolicy = "selection_policy"
+)
+
+// TaskFinding is a finding the platform raised on a task, not an agent: it
+// names the unit, the step and the work item it comes from.
+type TaskFinding struct {
+	Finding
+	Source     string    `json:"source"`
+	Unit       string    `json:"unit,omitempty"`
+	StepID     string    `json:"step_id,omitempty"`
+	WorkItemID string    `json:"work_item_id,omitempty"`
+	At         time.Time `json:"at"`
+}
+
+// BudgetResume is an agent invocation held back by the budget: the
+// correction of From (a tool or a reviewer) or the reply that resumes the
+// session of an agent stopped at its limit (From "human"), on TestedCommit.
+type BudgetResume struct {
+	From         string `json:"from,omitempty"`
+	Max          int    `json:"max,omitempty"`
+	TestedCommit string `json:"tested_commit,omitempty"`
+	Diagnostics  string `json:"diagnostics,omitempty"`
+	Findings     string `json:"findings,omitempty"`
+	Reply        string `json:"reply,omitempty"`
+}
+
+// BudgetExtension extends the budget of the unit of a budget pause: what it
+// adds to each limit. Author is set by the server.
+type BudgetExtension struct {
+	ExtraUSD     float64 `json:"extra_usd,omitempty"`
+	ExtraMinutes int     `json:"extra_minutes,omitempty"`
+	Author       string  `json:"author,omitempty"`
 }

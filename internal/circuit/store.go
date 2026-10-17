@@ -18,8 +18,11 @@ type Record struct {
 	Req        json.RawMessage
 	View       json.RawMessage
 	Executions json.RawMessage
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// BudgetEvents are the budget events of the task not yet saved: a store
+	// that indexes them (unit_budget_events) adds them with the task.
+	BudgetEvents []contracts.UnitBudgetEvent
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Store persists tasks so that the circuit survives a restart.
@@ -110,7 +113,12 @@ func (c *Circuit) save(ctx context.Context, t *task) error {
 	if err != nil {
 		return err
 	}
-	return c.store.Save(ctx, rec)
+	rec.BudgetEvents = t.view.BudgetEvents[min(t.budgetSaved, len(t.view.BudgetEvents)):]
+	if err := c.store.Save(ctx, rec); err != nil {
+		return err
+	}
+	t.budgetSaved = len(t.view.BudgetEvents)
+	return nil
 }
 
 // Restore attaches store and loads the tasks it holds. Call it once, before
@@ -141,6 +149,7 @@ func (c *Circuit) Restore(ctx context.Context, store Store) error {
 			t.executions = append(t.executions, e)
 			c.byItem[e.itemID] = t.view.ID
 		}
+		t.budgetSaved = len(t.view.BudgetEvents)
 		c.restoreFlow(t)
 		c.tasks[t.view.ID] = t
 		c.order = append(c.order, t.view.ID)

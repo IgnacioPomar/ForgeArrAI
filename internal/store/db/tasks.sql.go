@@ -11,6 +11,49 @@ import (
 	"time"
 )
 
+const insertUnitBudgetEvent = `-- name: InsertUnitBudgetEvent :exec
+INSERT INTO unit_budget_events (task_id, seq, idea_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+ON CONFLICT (task_id, seq) DO NOTHING
+`
+
+type InsertUnitBudgetEventParams struct {
+	TaskID       string
+	Seq          int32
+	IdeaID       string
+	UnitID       string
+	Kind         string
+	Dimension    string
+	Threshold    float64
+	SpentUsd     float64
+	LimitUsd     float64
+	ElapsedMs    int64
+	LimitMinutes int32
+	Author       string
+	Payload      json.RawMessage
+	CreatedAt    time.Time
+}
+
+func (q *Queries) InsertUnitBudgetEvent(ctx context.Context, arg InsertUnitBudgetEventParams) error {
+	_, err := q.db.Exec(ctx, insertUnitBudgetEvent,
+		arg.TaskID,
+		arg.Seq,
+		arg.IdeaID,
+		arg.UnitID,
+		arg.Kind,
+		arg.Dimension,
+		arg.Threshold,
+		arg.SpentUsd,
+		arg.LimitUsd,
+		arg.ElapsedMs,
+		arg.LimitMinutes,
+		arg.Author,
+		arg.Payload,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const listTasks = `-- name: ListTasks :many
 SELECT id, idea_id, req, view, executions, created_at, updated_at FROM tasks ORDER BY created_at, id
 `
@@ -32,6 +75,45 @@ func (q *Queries) ListTasks(ctx context.Context) ([]Task, error) {
 			&i.Executions,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnitBudgetEvents = `-- name: ListUnitBudgetEvents :many
+SELECT task_id, seq, idea_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at FROM unit_budget_events WHERE task_id = $1 ORDER BY seq
+`
+
+func (q *Queries) ListUnitBudgetEvents(ctx context.Context, taskID string) ([]UnitBudgetEvent, error) {
+	rows, err := q.db.Query(ctx, listUnitBudgetEvents, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnitBudgetEvent
+	for rows.Next() {
+		var i UnitBudgetEvent
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.Seq,
+			&i.IdeaID,
+			&i.UnitID,
+			&i.Kind,
+			&i.Dimension,
+			&i.Threshold,
+			&i.SpentUsd,
+			&i.LimitUsd,
+			&i.ElapsedMs,
+			&i.LimitMinutes,
+			&i.Author,
+			&i.Payload,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

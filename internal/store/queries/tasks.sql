@@ -10,3 +10,11 @@ SELECT * FROM tasks ORDER BY created_at, id;
 -- name: SetIdeaExecution :exec
 UPDATE ideas SET execution_task_id = @execution_task_id, execution_model = @execution_model, updated_at = @updated_at
 WHERE id = @id;
+
+-- name: InsertUnitBudgetEvent :exec
+INSERT INTO unit_budget_events (task_id, seq, idea_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at)
+VALUES (@task_id, @seq, @idea_id, @unit_id, @kind, @dimension, @threshold, @spent_usd, @limit_usd, @elapsed_ms, @limit_minutes, @author, @payload, @created_at)
+ON CONFLICT (task_id, seq) DO NOTHING;
+
+-- name: ListUnitBudgetEvents :many
+SELECT * FROM unit_budget_events WHERE task_id = @task_id ORDER BY seq;

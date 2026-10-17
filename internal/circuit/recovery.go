@@ -12,7 +12,9 @@ import (
 
 // ResumeFailure retries exactly one failed execution, retaining the pinned
 // action and every previous execution. The failed item is the compare-and-set
-// token: replaying an old request can never retry a later failure.
+// token: replaying an old request can never retry a later failure. A unit
+// whose budget the failed run left spent is not retried: the task waits for a
+// person to extend the budget, which then recovers the run.
 func (c *Circuit) ResumeFailure(ctx context.Context, id, failedItem string) (contracts.TaskView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -31,12 +33,49 @@ func (c *Circuit) ResumeFailure(ctx context.Context, id, failedItem string) (con
 		return contracts.TaskView{}, fmt.Errorf("%w: only a failed task with its pinned flow can resume", ErrConflict)
 	}
 	ex := t.executions[len(t.executions)-1]
-	if ex.itemID != failedItem || ex.kind != "agent" || ex.scope == workflow.ScopeIntegration || t.view.ResetTo != "" {
+	if ex.itemID != failedItem {
 		return contracts.TaskView{}, fmt.Errorf("%w: recovery requires the latest failed unit agent; integration, tools and redesign need their own recovery", ErrConflict)
 	}
-	item, err := c.queue.Get(ctx, failedItem)
+	rec, err := c.recoverable(ctx, t, ex)
 	if err != nil {
 		return contracts.TaskView{}, err
+	}
+	t.view.UpdatedAt = c.clock()
+	if t.stoppedByBudget(ex, ex.errorKind, ex.message, ex.output) {
+		// No invocation without balance: the task waits for a person to
+		// extend the budget of the unit instead.
+		if err = c.save(ctx, t); err != nil {
+			return contracts.TaskView{}, err
+		}
+		return c.viewLocked(ctx, t), nil
+	}
+	if err = c.enqueueRecovery(ctx, t, ex, rec); err != nil {
+		return contracts.TaskView{}, err
+	}
+	if err = c.save(ctx, t); err != nil {
+		return contracts.TaskView{}, err
+	}
+	return c.viewLocked(ctx, t), nil
+}
+
+// recovery is a failed agent execution that can be recovered: its work item,
+// the runner that holds its worktree and its step.
+type recovery struct {
+	item  work.WorkItem
+	owner string
+	step  workflow.Step
+}
+
+// recoverable checks that the failed agent execution ex of a unit can be
+// recovered: it failed (not cancelled) on a runner that holds its worktree,
+// and nothing else of the task is queued or running.
+func (c *Circuit) recoverable(ctx context.Context, t *task, ex *execution) (recovery, error) {
+	if ex.kind != "agent" || ex.scope == workflow.ScopeIntegration || t.view.ResetTo != "" {
+		return recovery{}, fmt.Errorf("%w: recovery requires the latest failed unit agent; integration, tools and redesign need their own recovery", ErrConflict)
+	}
+	item, err := c.queue.Get(ctx, ex.itemID)
+	if err != nil {
+		return recovery{}, err
 	}
 	owner := item.RunnerID
 	if owner == "" {
@@ -46,27 +85,33 @@ func (c *Circuit) ResumeFailure(ctx context.Context, id, failedItem string) (con
 		owner = t.view.OwnerRunner
 	}
 	if item.Status != work.ItemFailed || item.CancelRequested || owner == "" {
-		return contracts.TaskView{}, fmt.Errorf("%w: failed execution must be stopped, uncancelled and owned by a runner", ErrConflict)
+		return recovery{}, fmt.Errorf("%w: failed execution must be stopped, uncancelled and owned by a runner", ErrConflict)
 	}
 	for _, other := range t.executions {
 		it, e := c.queue.Get(ctx, other.itemID)
 		if e != nil {
-			return contracts.TaskView{}, e
+			return recovery{}, e
 		}
 		if it.Status == work.ItemReady || it.Status == work.ItemLeased {
-			return contracts.TaskView{}, fmt.Errorf("%w: task still has active work", ErrConflict)
+			return recovery{}, fmt.Errorf("%w: task still has active work", ErrConflict)
 		}
 	}
 	step, ok := t.flow.stepOK(ex.stepID)
 	if !ok || t.flowStep(step.ID) == nil {
-		return contracts.TaskView{}, fmt.Errorf("%w: failed step unavailable", ErrConflict)
+		return recovery{}, fmt.Errorf("%w: failed step unavailable", ErrConflict)
 	}
+	return recovery{item: item, owner: owner, step: step}, nil
+}
+
+// enqueueRecovery queues the recovery of the failed execution ex: its pinned
+// action again, in its worktree, as a recovery that keeps the partial work.
+func (c *Circuit) enqueueRecovery(ctx context.Context, t *task, ex *execution, rec recovery) error {
 	var action contracts.RunnerAction
-	if err = json.Unmarshal(item.Payload, &action); err != nil {
-		return contracts.TaskView{}, err
+	if err := json.Unmarshal(rec.item.Payload, &action); err != nil {
+		return err
 	}
 	if action.Agent == nil {
-		return contracts.TaskView{}, fmt.Errorf("%w: original agent context missing", ErrConflict)
+		return fmt.Errorf("%w: original agent context missing", ErrConflict)
 	}
 	action.Agent.Recovery = true
 	action.Agent.Resume = action.Agent.SessionID != ""
@@ -77,14 +122,15 @@ func (c *Circuit) ResumeFailure(ctx context.Context, id, failedItem string) (con
 	if action.Agent.Unit != nil && t.unit() != nil {
 		// The pinned action carries the limits of the failed run; the retry
 		// gets the balance that run left.
-		action.Agent.Enforcement = t.unitEnforcement(step, t.view.CurrentUnit)
+		action.Agent.Enforcement = t.unitEnforcement(rec.step, t.view.CurrentUnit)
 	}
+	marker := "recovery:" + ex.itemID
 	extra := execution{feedbackFrom: marker, promptRef: ex.promptRef, promptSha256: ex.promptSha256}
-	st := t.flowStep(step.ID)
+	st := t.flowStep(rec.step.ID)
 	st.Runs++
-	if err = c.enqueue(ctx, t, ex.stepID, ex.kind, item.InputGitCommit, owner, item.OutputSchema, action, extra); err != nil {
+	if err := c.enqueue(ctx, t, ex.stepID, ex.kind, rec.item.InputGitCommit, rec.owner, rec.item.OutputSchema, action, extra); err != nil {
 		st.Runs--
-		return contracts.TaskView{}, err
+		return err
 	}
 	st.Status = string(workflow.StepRunning)
 	t.view.Status = contracts.TaskImplementing
@@ -94,8 +140,5 @@ func (c *Circuit) ResumeFailure(ctx context.Context, id, failedItem string) (con
 	if u := t.unit(); u != nil {
 		u.Status = contracts.UnitImplementing
 	}
-	if err = c.save(ctx, t); err != nil {
-		return contracts.TaskView{}, err
-	}
-	return c.viewLocked(ctx, t), nil
+	return nil
 }

@@ -409,6 +409,10 @@ func (a *api) respondTask(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
 		return
 	}
+	if req.Budget != nil {
+		// Who extends a budget is audited as who edits the policy.
+		req.Budget.Author = a.policyAuthor(req.Budget.Author)
+	}
 	id := r.PathValue("id")
 	if d := strings.ToLower(strings.TrimSpace(req.Decision)); d == contracts.DecisionContinue || d == contracts.DecisionRestart {
 		// Accepting a redesign brings the idea back to planning, which

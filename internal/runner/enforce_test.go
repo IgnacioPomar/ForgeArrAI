@@ -354,3 +354,92 @@ func TestFailureMetricsChargeTheCapOnlyToAKilledRun(t *testing.T) {
 		assert.Positive(t, me.metrics.DurationMS)
 	})
 }
+
+// A run cut at the cost cap or the time limit leaves what the agent did not
+// commit in a WIP commit on its branch, so that the session resumes there
+// once a person extends the budget; the failure names the commit and the
+// base of the unit. Another failure commits nothing.
+func TestRunAgentCommitsTheWorkInProgressOfACutRun(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind string
+		env        map[string]string
+		enf        *contracts.AgentEnforcement
+	}{
+		{"cost cap", "budget_exhausted", map[string]string{"FAKE_CLAUDE_MODE": "over-budget"}, &contracts.AgentEnforcement{MaxBudgetUSD: 0.4}},
+		{"time limit", "time_limit", map[string]string{"FAKE_CLAUDE_SLEEP": "30"}, &contracts.AgentEnforcement{TimeoutSeconds: 1}},
+		{"crash", "agent_failed", map[string]string{"FAKE_CLAUDE_MODE": "crash", "FAKE_CLAUDE_SLEEP": "0.1"}, &contracts.AgentEnforcement{MaxBudgetUSD: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRunnerRepo(t)
+			t.Setenv("FAKE_CLAUDE_DIRTY", "1")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			w, action := agentAction(t, r, tc.enf)
+			action.Agent.Unit = &contracts.AgentUnit{ID: "a", Title: "A", Index: 1, Total: 1}
+			dir := filepath.Join(r.workdir, "tasks", "T-1", "worktree")
+			_, err := w.runAgent(context.Background(), action, nil)
+			var me *meteredError
+			require.True(t, errors.As(err, &me), "%v", err)
+			assert.Equal(t, tc.kind, me.kind)
+			if tc.kind == "agent_failed" {
+				assert.Empty(t, me.metrics.WIPCommit)
+				assert.Contains(t, mustGit(t, dir, "status", "--porcelain"), "wip.txt", "left as it was")
+				return
+			}
+			head := mustGit(t, dir, "rev-parse", "HEAD")
+			assert.Equal(t, head, me.metrics.WIPCommit)
+			assert.Empty(t, mustGit(t, dir, "status", "--porcelain"), "nothing left uncommitted")
+			assert.Contains(t, mustGit(t, dir, "log", "-1", "--format=%s"), "wip(implement)")
+			assert.Equal(t, mustGit(t, dir, "rev-parse", "HEAD~1"), me.metrics.UnitBase)
+		})
+	}
+}
+
+// The calls to the tools that launch subagents are counted from the stream,
+// in a delivery and in the metrics of a failed run: the circuit only checks
+// the models of a run that delegated.
+func TestRunAgentCountsTheDelegations(t *testing.T) {
+	t.Run("delivery", func(t *testing.T) {
+		r := newRunnerRepo(t)
+		t.Setenv("FAKE_CLAUDE_DELEGATE", "Task Read Agent Bash")
+		w, action := agentAction(t, r, &contracts.AgentEnforcement{MaxBudgetUSD: 2})
+		out, err := w.runAgent(context.Background(), action, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 2, out.Delegations)
+	})
+	t.Run("none", func(t *testing.T) {
+		r := newRunnerRepo(t)
+		t.Setenv("FAKE_CLAUDE_DELEGATE", "Read Bash")
+		w, action := agentAction(t, r, nil)
+		out, err := w.runAgent(context.Background(), action, nil)
+		require.NoError(t, err)
+		assert.Zero(t, out.Delegations)
+	})
+	t.Run("failed run", func(t *testing.T) {
+		r := newRunnerRepo(t)
+		t.Setenv("FAKE_CLAUDE_DELEGATE", "Task")
+		t.Setenv("FAKE_CLAUDE_MODE", "over-budget")
+		w, action := agentAction(t, r, &contracts.AgentEnforcement{MaxBudgetUSD: 0.4})
+		_, err := w.runAgent(context.Background(), action, nil)
+		var me *meteredError
+		require.True(t, errors.As(err, &me), "%v", err)
+		assert.Equal(t, 1, me.metrics.Delegations)
+	})
+}
+
+// The models of the subagents are read from the events of the stream that
+// belong to a delegation: not the main agent, not the synthetic messages of
+// the CLI, nor the auxiliary models that only appear in modelUsage.
+func TestRunAgentReportsTheModelsOfTheSubagents(t *testing.T) {
+	r := newRunnerRepo(t)
+	t.Setenv("FAKE_CLAUDE_DELEGATE", "Task")
+	t.Setenv("FAKE_CLAUDE_SUBAGENT_MODELS", "claude-sonnet-5-5 <synthetic> claude-opus-5-5 claude-sonnet-5-5")
+	t.Setenv("FAKE_CLAUDE_MODEL_USAGE", `{"claude-sonnet-5-5":{},"claude-opus-5-5":{},"claude-haiku-5-5":{}}`)
+	w, action := agentAction(t, r, nil)
+	out, err := w.runAgent(context.Background(), action, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, out.Delegations)
+	assert.Equal(t, []string{"claude-opus-5-5", "claude-sonnet-5-5"}, out.SubagentModels)
+	assert.Equal(t, []string{"claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"}, out.ModelsUsed, "the whole run, with the auxiliary model")
+}

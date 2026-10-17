@@ -568,6 +568,23 @@ type UnitBranch struct {
 	UpdatedAt    time.Time
 }
 
+type UnitBudgetEvent struct {
+	TaskID       string
+	Seq          int32
+	IdeaID       string
+	UnitID       string
+	Kind         string
+	Dimension    string
+	Threshold    float64
+	SpentUsd     float64
+	LimitUsd     float64
+	ElapsedMs    int64
+	LimitMinutes int32
+	Author       string
+	Payload      json.RawMessage
+	CreatedAt    time.Time
+}
+
 type UnitSelection struct {
 	IdeaID          string
 	PlanVersion     int32

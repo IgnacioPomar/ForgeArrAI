@@ -91,6 +91,8 @@ type task struct {
 	// flow is derived from req; its progress lives in view.Flow. nil only
 	// for a restored task whose flow cannot be rebuilt.
 	flow *flowRun
+	// budgetSaved counts the budget events of the view the store has.
+	budgetSaved int
 }
 
 // Circuit holds tasks in memory. Each transition happens under one mutex,
@@ -309,6 +311,7 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 			return err
 		}
 		ex.outcome = out.Outcome
+		t.budgetSpent(step, ex, now)
 		return c.agentDone(ctx, t, step, ex, item.RunnerID, out)
 
 	case "tool":
@@ -381,8 +384,18 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 		}
 		return nil
 	}
+	if len(sub.Metrics) > 0 && ex.kind == "agent" && t.flow != nil {
+		if step, ok := t.flow.step(ex.stepID); ok {
+			t.budgetSpent(step, ex, now)
+		}
+	}
 	if item.Status == work.ItemFailed {
 		ex.endedAt = &now
+		if t.stoppedByBudget(ex, sub.ErrorKind, message, sub.Metrics) {
+			// The budget of the unit ran out: the task waits for a
+			// person to extend it instead of failing.
+			return nil
+		}
 		t.view.Status = contracts.TaskBlockedFailure
 		t.view.BlockedReason = fmt.Sprintf("%s failed: %s", ex.stepID, sub.ErrorKind)
 		if st := t.flowStep(t.ownerStep(ex)); st != nil {
@@ -448,6 +461,9 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 		input = t.view.LastCommit
 		affinity = t.view.OwnerRunner
 	}
+	if t.holdForBudget(step, fb) {
+		return nil
+	}
 	if u := t.unit(); u != nil {
 		// Each unit runs with its own model and effort in a session of its
 		// own, from the second one on on top of the commit of the previous
@@ -470,7 +486,11 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 		spec.TestedCommit = fb.testedCommit
 		spec.Diagnostics = fb.diagnostics
 		spec.HumanReply = fb.reply()
-		input = fb.testedCommit
+		if fb.testedCommit != "" {
+			// Empty only for the session of an agent stopped by its
+			// budget before anything was committed.
+			input = fb.testedCommit
+		}
 		affinity = t.view.OwnerRunner // the session lives on this runner
 		extra.feedbackFrom = fb.from
 	}
@@ -683,6 +703,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 			sel := *t.req.Units[i].Selection
 			view.Units[i].Selection, view.Units[i].Legacy = &sel, sel.Legacy
 		}
+		view.Units[i].Budget = t.budgetOf(i).view()
 	}
 	if f := t.view.FinalUnit; f != nil {
 		unit := *f
@@ -710,6 +731,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 		view.IntegrationState = &in
 	}
 	view.Checks, view.CheckAttempts, view.Events = slices.Clone(t.view.Checks), slices.Clone(t.view.CheckAttempts), slices.Clone(t.view.Events)
+	view.BudgetEvents, view.Findings = slices.Clone(t.view.BudgetEvents), slices.Clone(t.view.Findings)
 	if t.view.Flow != nil {
 		f := *t.view.Flow
 		f.Steps = slices.Clone(f.Steps)
@@ -1007,10 +1029,10 @@ func (t *task) unitChoice(i int) (model, effort string) {
 // i: those of its pinned selection, nil for a legacy unit and for a step whose
 // model the flow fixes (it is not governed by the selection, see
 // selectionCapabilities). The invocation gets the balance of the budget of the
-// unit that earlier invocations left (see unitSpent); a spent balance still
-// yields the minimum cap and limit of EnforcementFor. Refusing to launch
-// without balance, pausing and the thresholds belong to the budget cut of the
-// circuit.
+// unit that earlier invocations left, with the extensions people granted (see
+// budgetOf); a spent balance still yields the minimum cap and limit of
+// EnforcementFor. Refusing to launch without balance and pausing belong to
+// the budget cut of the circuit (holdForBudget).
 func (t *task) unitEnforcement(step workflow.Step, i int) *contracts.AgentEnforcement {
 	if i >= len(t.req.Units) || t.req.Units[i].Selection == nil {
 		return nil
@@ -1019,8 +1041,9 @@ func (t *task) unitEnforcement(step workflow.Step, i int) *contracts.AgentEnforc
 		return nil
 	}
 	sel := t.req.Units[i].Selection
-	usd, spent := t.unitSpent(t.view.Units[i].ID)
-	return contracts.EnforcementFor(sel, sel.Budget.MaxCostUSD-usd, time.Duration(sel.Budget.MaxMinutes)*time.Minute-spent)
+	b := t.budgetOf(i)
+	return contracts.EnforcementFor(sel, sel.Budget.MaxCostUSD+b.extraUSD-b.spentUSD,
+		time.Duration(sel.Budget.MaxMinutes+b.extraMinutes)*time.Minute-b.elapsed)
 }
 
 // unitSpent is what the agent executions of the unit have spent so far: the

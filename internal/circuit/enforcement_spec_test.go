@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"dor/internal/circuit"
 	"dor/internal/work"
 	"dor/pkg/contracts"
 )
@@ -73,7 +74,9 @@ func TestFailureMetricsAreKeptWithTheFailedExecution(t *testing.T) {
 // The metrics of a failed run, stored by FailureRecorded, reduce the limits
 // of the agent that retries it: the retry gets the balance, not the budget
 // the failed run was launched with. A crash without a cost leaves the cost
-// untouched; a run killed at the limit costs its cap.
+// untouched; a run killed at the limit costs its cap, which leaves no balance:
+// the task then waits for a person to extend the budget instead of retrying
+// without one.
 func TestRecoveryAfterAFailedRunGetsTheBalanceItLeft(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -82,7 +85,7 @@ func TestRecoveryAfterAFailedRunGetsTheBalanceItLeft(t *testing.T) {
 		wantSec int
 	}{
 		{"reported cost", contracts.FailureMetrics{CostUSD: ptr(1.0), DurationMS: 600000}, 2, 1800},
-		{"killed at the limit", contracts.FailureMetrics{CostCapUSD: 3, DurationMS: 120000}, 0.01, 2280},
+		{"killed at the limit", contracts.FailureMetrics{CostCapUSD: 3, DurationMS: 120000}, 0, 0},
 		{"crash without cost", contracts.FailureMetrics{DurationMS: 60000}, 3, 2340},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -107,6 +110,25 @@ func TestRecoveryAfterAFailedRunGetsTheBalanceItLeft(t *testing.T) {
 			sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: "r1", Attempt: lease.Attempt, ErrorKind: "agent_failed", Metrics: metrics}
 			require.NoError(t, q.Fail(ctx, sub))
 			require.NoError(t, c.FailureRecorded(ctx, sub, "failed"))
+			if tc.wantUSD == 0 {
+				got, err := c.Get(ctx, task.ID)
+				require.NoError(t, err)
+				assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+				require.NotNil(t, got.Pause)
+				require.NotNil(t, got.Pause.Budget)
+				assert.Equal(t, contracts.BudgetCost, got.Pause.Budget.Dimension)
+				require.NotNil(t, got.Pause.Budget.Failure, "the real error of the run is kept")
+				assert.Equal(t, "agent_failed", got.Pause.Budget.Failure.ErrorKind)
+				_, err = c.ResumeFailure(ctx, task.ID, lease.WorkItemID)
+				assert.ErrorIs(t, err, circuit.ErrConflict, "nothing to recover: the task waits for an extension")
+				// The extension recovers the run with the new balance.
+				_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 1}})
+				require.NoError(t, err)
+				_, retry := claimFor(t, q, "r1", all)
+				require.True(t, retry.Agent.Recovery)
+				assert.InDelta(t, 1.0, retry.Agent.Enforcement.MaxBudgetUSD, 1e-9)
+				return
+			}
 			_, err = c.ResumeFailure(ctx, task.ID, lease.WorkItemID)
 			require.NoError(t, err)
 

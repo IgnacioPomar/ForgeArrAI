@@ -77,6 +77,15 @@ func (c *Circuit) Respond(ctx context.Context, id string, resp contracts.TaskHum
 	if err := checkResponse(p, &resp); err != nil {
 		return contracts.TaskView{}, err
 	}
+	if err := t.checkBudgetResponse(p, resp); err != nil {
+		return contracts.TaskView{}, err
+	}
+	if p.Budget != nil && p.Budget.Failure != nil && resp.Decision == contracts.DecisionRetry {
+		// The extension recovers the failed run: it must still be recoverable.
+		if _, _, err := c.budgetRecovery(ctx, t, p); err != nil {
+			return contracts.TaskView{}, err
+		}
+	}
 	step, ok := t.flow.stepOK(p.StepID)
 	if !ok {
 		return contracts.TaskView{}, fmt.Errorf("%w: step %q is not in the flow of the task", ErrConflict, p.StepID)
@@ -190,6 +199,10 @@ func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p con
 		t.stepDone(step)
 		return c.advance(ctx, t)
 	case contracts.PauseLimit:
+		if p.Budget != nil {
+			// The budget of the unit was extended: what it held back runs.
+			return c.resumeBudget(ctx, t, step, p, resp)
+		}
 		if p.FeedbackTo != "" {
 			// A new budget of corrections (and passes) for the unit (or
 			// the final stage), and the correction that was not sent.

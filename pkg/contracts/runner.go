@@ -807,6 +807,17 @@ type AgentOutput struct {
 	// subagents. The circuit checks them against the selection.
 	ModelUsage json.RawMessage `json:"model_usage,omitempty"`
 	ModelsUsed []string        `json:"models_used,omitempty"`
+	// Delegations counts the calls of the agent to the tools that launch
+	// subagents (DelegationTools). Models outside the selection count as a
+	// violation only when it delegated: without delegation they are the
+	// auxiliary models the CLI uses on its own (titles, summaries).
+	Delegations int `json:"delegations,omitempty"`
+	// SubagentModels are the models of the subagents, read from the events
+	// of the stream that belong to a delegation (parent_tool_use_id), sorted:
+	// unlike ModelsUsed, they leave out the auxiliary models of the CLI. The
+	// circuit checks them against the selection; ModelsUsed is only the
+	// fallback of a run that delegated but streamed no subagent event.
+	SubagentModels []string `json:"subagent_models,omitempty"`
 	// UnitBase is the commit the unit started from (see AgentSpec.UnitBase).
 	UnitBase string `json:"unit_base,omitempty"`
 	// Findings of an agent whose step outputs findings (an adversary).
@@ -916,6 +927,16 @@ type FailureMetrics struct {
 	NumTurns   *int            `json:"num_turns,omitempty"`
 	ModelUsage json.RawMessage `json:"model_usage,omitempty"`
 	ModelsUsed []string        `json:"models_used,omitempty"`
+	// Delegations and SubagentModels: see AgentOutput.
+	Delegations    int      `json:"delegations,omitempty"`
+	SubagentModels []string `json:"subagent_models,omitempty"`
+	// WIPCommit is the commit the worktree was left at after an invocation
+	// stopped at its cost cap or time limit (budget_exhausted, time_limit):
+	// the runner commits what the agent left uncommitted as work in
+	// progress, so that the session resumes there once a person extends the
+	// budget. UnitBase is the base of the unit (see AgentOutput.UnitBase).
+	WIPCommit string `json:"wip_commit,omitempty"`
+	UnitBase  string `json:"unit_base,omitempty"`
 }
 
 // ErrorResponse is the body of every non-2xx API response.

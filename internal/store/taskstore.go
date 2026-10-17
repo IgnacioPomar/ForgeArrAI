@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -18,10 +19,31 @@ func NewTaskStore(pool *pgxpool.Pool) *TaskStore { return &TaskStore{pool: pool}
 
 var _ circuit.Store = (*TaskStore)(nil)
 
+// Save upserts the task and adds its new budget events to
+// unit_budget_events, in one transaction: the table never holds an event the
+// task does not.
 func (s *TaskStore) Save(ctx context.Context, rec circuit.Record) error {
-	return db.New(s.pool).UpsertTask(ctx, db.UpsertTaskParams{
-		ID: rec.ID, IdeaID: rec.IdeaID, Req: rec.Req, View: rec.View, Executions: rec.Executions,
-		CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
+	return InTx(ctx, s.pool, func(q *db.Queries) error {
+		if err := q.UpsertTask(ctx, db.UpsertTaskParams{
+			ID: rec.ID, IdeaID: rec.IdeaID, Req: rec.Req, View: rec.View, Executions: rec.Executions,
+			CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
+		}); err != nil {
+			return err
+		}
+		for _, e := range rec.BudgetEvents {
+			payload, err := json.Marshal(e)
+			if err != nil {
+				return err
+			}
+			if err := q.InsertUnitBudgetEvent(ctx, db.InsertUnitBudgetEventParams{
+				TaskID: rec.ID, Seq: int32(e.Seq), IdeaID: rec.IdeaID, UnitID: e.Unit, Kind: e.Kind, Dimension: e.Dimension,
+				Threshold: e.Threshold, SpentUsd: e.SpentUSD, LimitUsd: e.LimitUSD, ElapsedMs: e.ElapsedMS, LimitMinutes: int32(e.LimitMinutes),
+				Author: e.Author, Payload: payload, CreatedAt: e.At,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

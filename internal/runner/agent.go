@@ -276,6 +276,15 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		}
 		var de *deliveryError
 		if errors.As(err, &de) {
+			if de.kind == "budget_exhausted" || de.kind == "time_limit" {
+				// The task pauses until a person extends the budget: what
+				// the agent left is committed, so that its session resumes
+				// there.
+				stream.wipCommit = w.commitWIP(ctx, dir, action.StepID, de.kind)
+				if spec.Unit != nil {
+					stream.unitBase = unitBase
+				}
+			}
 			return contracts.AgentOutput{}, de
 		}
 		if temporaryUsageLimit(err.Error()) {
@@ -313,7 +322,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		}
 		if stream.done {
 			out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
-			out.ModelUsage, out.ModelsUsed = stream.modelUsage, stream.models
+			out.ModelUsage, out.ModelsUsed, out.Delegations, out.SubagentModels = stream.modelUsage, stream.models, stream.delegations, stream.subagentModels
 		}
 		return out, nil
 	}
@@ -363,7 +372,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 	if stream.done {
 		out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
-		out.ModelUsage, out.ModelsUsed = stream.modelUsage, stream.models
+		out.ModelUsage, out.ModelsUsed, out.Delegations, out.SubagentModels = stream.modelUsage, stream.models, stream.delegations, stream.subagentModels
 	}
 	return out, nil
 }
@@ -468,6 +477,14 @@ type claudeStream struct {
 	subtype    string
 	modelUsage json.RawMessage
 	models     []string
+	// wipCommit is where the worktree was left after a run cut at a limit
+	// (see commitWIP) and unitBase the base of its unit.
+	wipCommit string
+	unitBase  string
+	// delegations counts the calls to the tools that launch subagents.
+	delegations int
+	// subagentModels are the models of the events of the subagents, sorted.
+	subagentModels []string
 }
 
 type claudeEvent struct {
@@ -481,7 +498,11 @@ type claudeEvent struct {
 	CostUSD    float64         `json:"total_cost_usd"`
 	DurationMS int64           `json:"duration_ms"`
 	ModelUsage json.RawMessage `json:"modelUsage"`
-	Message    struct {
+	// ParentToolUseID marks the events of a subagent: the call of the
+	// delegation tool that launched it.
+	ParentToolUseID string `json:"parent_tool_use_id"`
+	Message         struct {
+		Model   string `json:"model"`
 		Content []struct {
 			Type    string          `json:"type"`
 			Text    string          `json:"text"`
@@ -507,6 +528,11 @@ func (s *claudeStream) render(line string) (string, bool) {
 			parts = append(parts, fmt.Sprintf("· sesión %s · modelo %s", ev.SessionID, ev.Model))
 		}
 	case "assistant":
+		if ev.ParentToolUseID != "" && ev.Message.Model != "" && !strings.HasPrefix(ev.Message.Model, "<") && !slices.Contains(s.subagentModels, ev.Message.Model) {
+			// A subagent answered (not the synthetic messages of the CLI).
+			s.subagentModels = append(s.subagentModels, ev.Message.Model)
+			slices.Sort(s.subagentModels)
+		}
 		for _, c := range ev.Message.Content {
 			switch c.Type {
 			case "text":
@@ -514,6 +540,9 @@ func (s *claudeStream) render(line string) (string, bool) {
 					parts = append(parts, t)
 				}
 			case "tool_use":
+				if slices.Contains(contracts.DelegationTools, c.Name) {
+					s.delegations++
+				}
 				parts = append(parts, "▶ "+c.Name+" "+toolSummary(c.Input))
 			}
 		}
@@ -767,15 +796,39 @@ func (s *claudeStream) spent() string {
 // before reporting one.
 func (s *claudeStream) failureMetrics() *contracts.FailureMetrics {
 	if s.done {
-		return &contracts.FailureMetrics{CostUSD: &s.costUSD, CostCapUSD: s.capUSD, DurationMS: s.durationMS, NumTurns: &s.numTurns, ModelUsage: s.modelUsage, ModelsUsed: s.models}
+		return &contracts.FailureMetrics{CostUSD: &s.costUSD, CostCapUSD: s.capUSD, DurationMS: s.durationMS, NumTurns: &s.numTurns, ModelUsage: s.modelUsage, ModelsUsed: s.models,
+			WIPCommit: s.wipCommit, UnitBase: s.unitBase, Delegations: s.delegations, SubagentModels: s.subagentModels}
 	}
 	if s.elapsedMS == 0 {
 		return nil
 	}
-	m := &contracts.FailureMetrics{DurationMS: s.elapsedMS}
+	m := &contracts.FailureMetrics{DurationMS: s.elapsedMS, WIPCommit: s.wipCommit, UnitBase: s.unitBase, Delegations: s.delegations, SubagentModels: s.subagentModels}
 	if s.killed {
 		// Killed before it reported a cost: the circuit counts the cap.
 		m.CostCapUSD = s.capUSD
 	}
 	return m
+}
+
+// commitWIP commits what an agent cut at a limit of its budget left in the
+// worktree, as work in progress on its branch, and returns the commit the
+// worktree is left at ("" if git fails). The squash of the unit, or its
+// publication, folds the WIP commit into the delivery.
+func (w *Worker) commitWIP(ctx context.Context, dir, stepID, kind string) string {
+	if dirty, err := dirtyFiles(ctx, dir); err == nil && dirty != "" {
+		_, err = git(ctx, dir, "add", "-A")
+		if err == nil {
+			_, err = git(ctx, dir, "commit", "--quiet", "--no-verify", "-m", fmt.Sprintf("wip(%s): stopped by the budget of the unit (%s)", stepID, kind))
+		}
+		if err != nil {
+			w.hub.Line(PanelAgent, "✖ commit WIP: "+err.Error())
+		} else {
+			w.hub.Line(PanelAgent, "⏸ trabajo en curso guardado en un commit WIP")
+		}
+	}
+	head, err := headCommit(ctx, dir)
+	if err != nil {
+		return ""
+	}
+	return head
 }
