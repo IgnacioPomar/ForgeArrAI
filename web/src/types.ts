@@ -941,3 +941,123 @@ export interface MergeReport {
   created_at: string
   finalized_at?: string
 }
+
+// Selection policy (mirrors pkg/contracts/selection.go).
+export interface UnitBudget {
+  max_cost_usd: number
+  max_minutes: number
+}
+
+export interface PolicyBand {
+  min: number
+  max: number
+  model: string
+  effort: string
+  budget: UnitBudget
+  warn?: string
+}
+
+export interface PolicyExceptions {
+  models: string[]
+  efforts: string[]
+  require_approval: boolean
+}
+
+export interface RiskRule {
+  required_checks: string[]
+}
+
+export interface PolicyDelegation {
+  allow_subagents: boolean
+  allowed_subagent_models: string[]
+  shared_budget: boolean
+}
+
+export interface PolicyBudget {
+  enforce: boolean
+  thresholds: number[]
+}
+
+export interface SelectionPolicy {
+  bands: PolicyBand[]
+  exceptions: PolicyExceptions
+  risk?: Record<string, RiskRule>
+  delegation: PolicyDelegation
+  budget: PolicyBudget
+  legacy: string
+}
+
+export interface SelectionPolicyVersionView {
+  version: number
+  status: string
+  policy: SelectionPolicy
+  created_by?: string
+  created_at: string
+  published_by?: string
+  published_at?: string
+  problems?: string[]
+}
+
+export interface FactorScore {
+  points: number | null
+  reason: string
+}
+
+export interface UnitScores {
+  uncertainty: FactorScore
+  coupling: FactorScore
+  coordination: FactorScore
+  verification: FactorScore
+}
+
+export interface UnitRisk {
+  level: string
+  reason: string
+  environment?: string
+  permissions?: string
+  data_class?: string
+  reversibility?: string
+  impact_scope?: string
+}
+
+export interface ExceptionRequest {
+  model: string
+  effort: string
+  problem: string
+  why_high_insufficient: string
+  expected_result: string
+  extra_budget_usd?: number
+}
+
+export interface UnitAssessment {
+  outcome: string
+  acceptance_criteria: string[]
+  in_scope: string[]
+  out_of_scope: string[]
+  entry_points: string[]
+  fixed_decisions: string[]
+  open_questions: string[]
+  scores: UnitScores
+  risk: UnitRisk
+  exception_request: ExceptionRequest | null
+}
+
+export interface UnitSelection {
+  policy_version: number
+  scores: UnitScores
+  total: number
+  band?: PolicyBand
+  model?: string
+  effort?: string
+  budget: UnitBudget
+  delegation: PolicyDelegation
+  risk: UnitRisk
+  required_checks?: string[]
+  status: string
+  problems?: string[]
+}
+
+export interface SelectionPolicyPreviewResponse {
+  selection: UnitSelection
+  complexity?: string
+}

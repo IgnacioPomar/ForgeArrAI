@@ -37,6 +37,10 @@ import type {
   TaskHumanResponse,
   TaskView,
   ValidateFlowResponse,
+  SelectionPolicy,
+  SelectionPolicyPreviewResponse,
+  SelectionPolicyVersionView,
+  UnitAssessment,
 } from './types'
 
 const TOKEN_KEY = 'forgearrai.token'
@@ -65,6 +69,8 @@ export class ApiError extends Error {
     message: string,
     // Issues of a flow that does not validate (422 invalid_flow).
     public issues: FlowIssue[] = [],
+    // Problems of a selection policy that cannot be published (422 invalid_policy).
+    public problems: string[] = [],
   ) {
     super(message)
   }
@@ -92,15 +98,17 @@ async function request<T>(method: string, path: string, body?: unknown, headers:
     let code = 'http_' + res.status
     let message = res.statusText
     let issues: FlowIssue[] = []
+    let problems: string[] = []
     try {
       const e = await res.json()
       code = e.code ?? code
       message = e.message || e.code || message
       issues = e.issues ?? []
+      problems = e.problems ?? []
     } catch {
       // not a JSON error body
     }
-    throw new ApiError(res.status, code, message, issues)
+    throw new ApiError(res.status, code, message, issues, problems)
   }
   if (res.status === 204) return undefined as T
   const text = await res.text()
@@ -288,4 +296,17 @@ export const flowsApi = {
   setSpaceFlow: (id: string, flowId: string | null) => request<ResolvedFlow>('PUT', `/api/v1/spaces/${id}/flow`, { flow_id: flowId }),
   ideaFlow: (id: string) => request<ResolvedFlow>('GET', `/api/v1/ideas/${id}/flow`),
   setIdeaFlow: (id: string, flowId: string | null) => request<ResolvedFlow>('PUT', `/api/v1/ideas/${id}/flow`, { flow_id: flowId }),
+}
+
+// Selection policy: one global policy, a draft and immutable published versions.
+export const policyApi = {
+  active: () => request<SelectionPolicyVersionView>('GET', '/api/v1/selection-policy'),
+  versions: () => request<SelectionPolicyVersionView[]>('GET', '/api/v1/selection-policy/versions'),
+  draft: () => request<SelectionPolicyVersionView>('GET', '/api/v1/selection-policy/draft'),
+  saveDraft: (policy: SelectionPolicy, author?: string) =>
+    request<SelectionPolicyVersionView>('PUT', '/api/v1/selection-policy/draft', { policy, author }),
+  discardDraft: () => request<void>('DELETE', '/api/v1/selection-policy/draft'),
+  publish: (author?: string) => request<SelectionPolicyVersionView>('POST', '/api/v1/selection-policy/publish', { author }),
+  preview: (assessment: UnitAssessment, policy?: SelectionPolicy) =>
+    request<SelectionPolicyPreviewResponse>('POST', '/api/v1/selection-policy/preview', { policy, assessment }),
 }
