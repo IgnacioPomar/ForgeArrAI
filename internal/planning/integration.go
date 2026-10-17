@@ -580,3 +580,61 @@ func (s *Service) UpdateTask(ctx context.Context, taskID string, req contracts.U
 	}
 	return view, nil
 }
+
+// IntegrationTranscript returns the transcript lines of the integration
+// operation id of an idea after the cursor: those of the work items the
+// operation ran (the preparation, the checks of its gate, the resolver, the
+// publication or the cancellation), in order. They are stored in the run of
+// the task (or the one that owned the step), so a failed or ended operation keeps them. The page is done
+// when the operation ended and nothing is left after the cursor.
+func (s *Service) IntegrationTranscript(ctx context.Context, ideaID, id string, after int64, limit int) (contracts.RunEventsPage, error) {
+	if s.tasks == nil {
+		return contracts.RunEventsPage{}, conflictf("task execution is not enabled")
+	}
+	q := s.q()
+	op, err := q.GetIntegrationOperation(ctx, id)
+	if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+		return contracts.RunEventsPage{}, ErrNotFound
+	}
+	if err != nil {
+		return contracts.RunEventsPage{}, err
+	}
+	branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
+	if err != nil {
+		return contracts.RunEventsPage{}, err
+	}
+	empty := contracts.RunEventsPage{Events: []contracts.RunEventView{}, Next: after}
+	if branch.TaskID == "" {
+		empty.Done = !integrationInFlight(op.Status)
+		return empty, nil
+	}
+	view, err := s.tasks.Get(ctx, branch.TaskID)
+	if err != nil {
+		return contracts.RunEventsPage{}, err
+	}
+	var items []string
+	for _, ex := range view.Executions {
+		if ex.Operation == id {
+			items = append(items, ex.WorkItemID)
+		}
+	}
+	if len(items) == 0 {
+		empty.Done = !integrationInFlight(op.Status)
+		return empty, nil
+	}
+	if limit <= 0 || limit > 2000 {
+		limit = 500
+	}
+	rows, err := q.ListRunEventsOfItems(ctx, db.ListRunEventsOfItemsParams{WorkItemIds: items, After: after, MaxRows: int32(limit)})
+	if err != nil {
+		return contracts.RunEventsPage{}, err
+	}
+	page := empty
+	for _, e := range rows {
+		page.Events = append(page.Events, contracts.RunEventView{ID: e.ID, Attempt: int(e.Attempt), Seq: int(e.Seq), Time: e.Ts, Stream: e.Stream, Line: e.Line, WorkItemID: e.WorkItemID})
+		page.Next = e.ID
+	}
+	page.Done = len(rows) < limit && !integrationInFlight(op.Status)
+	return page, nil
+}
+

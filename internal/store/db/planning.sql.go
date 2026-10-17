@@ -1516,6 +1516,45 @@ func (q *Queries) ListRunEvents(ctx context.Context, arg ListRunEventsParams) ([
 	return items, nil
 }
 
+const listRunEventsOfItems = `-- name: ListRunEventsOfItems :many
+SELECT run_id, attempt, seq, ts, stream, line, id, work_item_id FROM run_events WHERE work_item_id = ANY($1::text[]) AND id > $2 ORDER BY id LIMIT $3
+`
+
+type ListRunEventsOfItemsParams struct {
+	WorkItemIds []string
+	After       int64
+	MaxRows     int32
+}
+
+func (q *Queries) ListRunEventsOfItems(ctx context.Context, arg ListRunEventsOfItemsParams) ([]RunEvent, error) {
+	rows, err := q.db.Query(ctx, listRunEventsOfItems, arg.WorkItemIds, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RunEvent
+	for rows.Next() {
+		var i RunEvent
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Attempt,
+			&i.Seq,
+			&i.Ts,
+			&i.Stream,
+			&i.Line,
+			&i.ID,
+			&i.WorkItemID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunsByIdea = `-- name: ListRunsByIdea :many
 SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, task_id FROM runs WHERE idea_id = $1 ORDER BY created_at, id
 `

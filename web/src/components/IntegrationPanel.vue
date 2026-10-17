@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { integrationStatusLabel, shortSha } from '../format'
 import type { IdeaView, TaskView } from '../types'
+import Transcript from './Transcript.vue'
 
 // Integration of an idea into its target branch, as two explicit steps:
 // prepare creates the candidate (merge --no-ff, checked, conflicts resolved
@@ -119,6 +120,10 @@ const respond = (decision: 'retry' | 'approve') =>
       <button v-if="canCancel" class="danger" :disabled="acting" @click="cancel">Cancelar integración</button>
     </div>
     <div v-if="error" class="alert bad">{{ error }}</div>
+    <details v-if="op" class="transcript" :open="inFlight || op.status === 'failed'">
+      <summary class="small">Transcripción de la integración</summary>
+      <Transcript :key="op.operation_id" :integration="{ ideaId: idea.id, operationId: op.operation_id }" />
+    </details>
   </section>
 </template>
 

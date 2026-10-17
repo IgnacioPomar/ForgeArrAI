@@ -457,6 +457,7 @@ export interface TaskUnit {
 
 // One step (work item) of a task with its latest attempt.
 export interface TaskExecution {
+  operation?: string
   work_item_id: string
   step_id: string
   unit?: string // id of the unit of development

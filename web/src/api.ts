@@ -188,6 +188,8 @@ export const api = {
     request<void>('POST', `/api/v1/findings/${findingId}/triage`, { decision, note }),
   run: (id: string) => request<RunDetail>('GET', `/api/v1/runs/${id}`),
   runEvents: (id: string, cursor: number, limit = 500) => request<RunEventsPage>('GET', `/api/v1/runs/${id}/transcript?cursor=${cursor}&limit=${limit}`),
+  integrationTranscript: (ideaId: string, operationId: string, cursor: number, limit = 500) =>
+    request<RunEventsPage>('GET', `/api/v1/ideas/${ideaId}/integrations/${operationId}/transcript?cursor=${cursor}&limit=${limit}`),
   cancelRun: (id: string) => request<void>('POST', `/api/v1/runs/${id}/cancel`),
   cancelIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/cancel`),
   deleteIdea: (id: string) => request<void>('DELETE', `/api/v1/ideas/${id}`),

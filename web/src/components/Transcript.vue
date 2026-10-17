@@ -4,7 +4,8 @@ import { api } from '../api'
 import type { RunEvent } from '../types'
 import { matchesTranscriptFilters, originOf, stepHeader, unitOf, type Origin } from '../transcript'
 
-const props = defineProps<{ runId: string }>()
+// The transcript of a run, or (integration) the one of an integration operation of an idea.
+const props = defineProps<{ runId?: string; integration?: { ideaId: string; operationId: string } }>()
 // activity carries the time of the newest line, e.g. for "última actividad".
 const emit = defineEmits<{ done: []; activity: [ts: string] }>()
 
@@ -26,7 +27,9 @@ let timer: number | undefined
 async function poll() {
   try {
     for (;;) {
-      const page = await api.runEvents(props.runId, cursor, 1000)
+      const page = props.integration
+        ? await api.integrationTranscript(props.integration.ideaId, props.integration.operationId, cursor, 1000)
+        : await api.runEvents(props.runId!, cursor, 1000)
       events.value.push(...page.events)
       if (page.events.length) emit('activity', page.events[page.events.length - 1].ts)
       cursor = page.next

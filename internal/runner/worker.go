@@ -285,7 +285,10 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		})
 	case action.Kind == contracts.KindIntegrationPrepare && action.IntegrationPrepare != nil:
 		var out contracts.IntegrationPrepareOutput
+		sink := newSink()
 		out, err = w.runIntegrationPrepare(execCtx, action, log)
+		transcribePrepare(sink, action.IntegrationPrepare, out, err)
+		sink.Close()
 		output = out
 		w.hub.UpdateStatus(func(s *Status) {
 			if err != nil {
@@ -296,7 +299,10 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		})
 	case action.Kind == contracts.KindIntegrationPublish && action.IntegrationPublish != nil:
 		var out contracts.IntegrationPublishOutput
+		sink := newSink()
 		out, err = w.runIntegrationPublish(execCtx, action, log)
+		transcribePublish(sink, action.IntegrationPublish, out, err)
+		sink.Close()
 		output = out
 		w.hub.UpdateStatus(func(s *Status) {
 			if err != nil {
@@ -318,7 +324,10 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		})
 	case action.Kind == contracts.KindIntegrationCancel && action.IntegrationCancel != nil:
 		var out contracts.IntegrationCancelOutput
+		sink := newSink()
 		out, err = w.runIntegrationCancel(execCtx, action, log)
+		transcribeCancel(sink, action.IntegrationCancel, out, err)
+		sink.Close()
 		output = out
 		w.hub.UpdateStatus(func(s *Status) {
 			if err != nil {

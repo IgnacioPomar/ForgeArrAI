@@ -304,9 +304,12 @@ type TaskReplan struct {
 // ExecutionView is one work item of a task with its latest attempt. Earlier
 // executions are never overwritten.
 type ExecutionView struct {
-	WorkItemID   string          `json:"work_item_id"`
-	StepID       string          `json:"step_id"`
-	Unit         string          `json:"unit,omitempty"` // id of the unit of development
+	WorkItemID string `json:"work_item_id"`
+	StepID     string `json:"step_id"`
+	Unit       string `json:"unit,omitempty"` // id of the unit of development
+	// Operation is the integration operation of the idea the execution
+	// belongs to (empty for the steps of the unit cycle).
+	Operation    string          `json:"operation,omitempty"`
 	Kind         string          `json:"kind"`
 	Round        int             `json:"round"`
 	Status       string          `json:"status"`

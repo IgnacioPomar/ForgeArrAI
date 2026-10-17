@@ -59,6 +59,7 @@ type PlanningService interface {
 
 	PrepareIntegration(ctx context.Context, ideaID, idempotencyKey string) (contracts.IntegrationOperation, error)
 	IntegrationOperation(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error)
+	IntegrationTranscript(ctx context.Context, ideaID, id string, after int64, limit int) (contracts.RunEventsPage, error)
 	PublishIntegration(ctx context.Context, ideaID, id string, req contracts.PublishIntegrationRequest, idempotencyKey string) (contracts.IntegrationOperation, error)
 	CancelIntegration(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error)
 	RespondIntegration(ctx context.Context, ideaID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error)
@@ -369,6 +370,15 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		op, err := a.deps.Planning.IntegrationOperation(r.Context(), r.PathValue("id"), r.PathValue("integration_id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, op)
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /api/v1/ideas/{id}/integrations/{integration_id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		cursor, _ := strconv.ParseInt(r.URL.Query().Get("cursor"), 10, 64)
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		page, err := a.deps.Planning.IntegrationTranscript(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), cursor, limit)
+		if err == nil {
+			writeJSON(w, http.StatusOK, page)
 		}
 		return err
 	}))

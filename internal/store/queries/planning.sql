@@ -235,3 +235,6 @@ DELETE FROM ideas WHERE id = @id;
 
 -- name: SetIdeaSpace :exec
 UPDATE ideas SET space_id = @space_id, updated_at = @updated_at WHERE id = @id;
+
+-- name: ListRunEventsOfItems :many
+SELECT * FROM run_events WHERE work_item_id = ANY(@work_item_ids::text[]) AND id > @after ORDER BY id LIMIT @max_rows;

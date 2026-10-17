@@ -628,6 +628,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 			WorkItemID:   ex.itemID,
 			StepID:       ex.stepID,
 			Unit:         ex.unit,
+			Operation:    ex.operation,
 			Kind:         ex.kind,
 			Round:        ex.round,
 			TargetCommit: ex.targetCommit,
