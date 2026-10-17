@@ -486,9 +486,7 @@ func (s *Service) selectionSnapshots(ctx context.Context, q *db.Queries, plan db
 		snap := &contracts.SelectionSnapshot{UnitSelection: sel, AssessedPolicyVersion: assessed, ProposedIgnored: row.ProposedIgnored}
 		switch sel.Status {
 		case contracts.SelectionReady:
-			snap.BudgetEnforce = pol.Budget.Enforce
-			snap.Thresholds = slices.Clone(pol.Budget.Thresholds)
-			snap.Complexity = policy.DeriveComplexity(sel.Total)
+			snap = PinSelection(sel, pol, assessed, row.ProposedIgnored)
 			u.Model, u.Effort, u.Complexity = sel.Model, sel.Effort, snap.Complexity
 		case contracts.SelectionLegacy:
 			snap.Legacy = true
@@ -503,6 +501,23 @@ func (s *Service) selectionSnapshots(ctx context.Context, q *db.Queries, plan db
 		return nil, nil, conflictf("units of plan v%d without a runnable selection under the active selection policy v%d: %s; %s", plan.Version, version, blocked, unblockHint)
 	}
 	return snaps, warnings, nil
+}
+
+// PinSelection is the snapshot a task pins for a unit whose selection is ready
+// under the policy pol: the selection, the budget switches and thresholds of
+// the policy, the complexity derived from the points, the version the plan
+// was assessed with (0 when it was assessed with the active one) and the
+// model the planner proposed and was ignored (nil when none). The task
+// copies it when it is created, and the planner builds it the same way.
+func PinSelection(sel contracts.UnitSelection, pol contracts.SelectionPolicy, assessed int, proposed json.RawMessage) *contracts.SelectionSnapshot {
+	return &contracts.SelectionSnapshot{
+		UnitSelection:         sel,
+		AssessedPolicyVersion: assessed,
+		ProposedIgnored:       proposed,
+		BudgetEnforce:         pol.Budget.Enforce,
+		Thresholds:            slices.Clone(pol.Budget.Thresholds),
+		Complexity:            policy.DeriveComplexity(sel.Total),
+	}
 }
 
 // unblockHint names what unblocks the units of a plan, approved or not:

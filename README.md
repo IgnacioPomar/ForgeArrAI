@@ -135,6 +135,14 @@ En la web, el panel de integración (preparar, integrar, cancelar, responder al 
 Los tests de extremo a extremo con repositorios git reales (`internal/runner/idea_e2e_test.go`) recorren una idea desde sus unidades hasta la copia local limpia, con fallos inyectados: destino movido, destino con cambios locales, candidata obsoleta, cancelación, conflicto con el resolutor y urgencia. Diseño y decisiones: [doc/handoffs/ramas_idea_integracion_explicita.md](doc/handoffs/ramas_idea_integracion_explicita.md).
 
 
+## Puntuación de unidades y selección de modelos
+
+El modelo, el esfuerzo y el presupuesto de cada unidad los decide una **política de selección** global, versionada (borrador → publicada, inmutable) y configurable en la vista «Política de selección». El planificador solo puntúa cada unidad (cuatro factores de 0 a 2 puntos, con motivo), evalúa su riesgo R0–R3 y, si hace falta, pide una excepción. El servidor calcula la banda, el modelo y el esfuerzo; una excepción queda pendiente hasta que una persona la aprueba o la rechaza. Una persona también puede corregir las puntuaciones antes de ejecutar (motivo obligatorio, auditado).
+
+Al crear la tarea se fija en cada unidad la selección efectiva (versión de la política, puntuaciones, banda, modelo, esfuerzo, presupuesto, excepción y salvaguardas). Publicar una política nueva no cambia las tareas existentes. El presupuesto por unidad se impone en la CLI (`--max-budget-usd`, tiempo máximo) y en el circuito (umbrales al 50, 80 y 100 %; al 100 % la tarea pausa con commit WIP y solo se reanuda con una ampliación explícita). Las tareas anteriores a la política se muestran como `legacy` y no se cortan por presupuesto.
+
+Lo que realmente imponen el runner y el circuito, y lo que no (por ejemplo, los modelos de los subagentes solo se detectan después), está en [doc/puntuacion_tareas_y_seleccion_modelos.md](doc/puntuacion_tareas_y_seleccion_modelos.md). Ese documento describe también la validación de la política, las tablas, la compatibilidad y la API.
+
 ## Circuito implementación → tests → corrección
 
 El diagrama describe el ciclo **heredado** (`legacy_integrate`), con integración automática. En el ciclo `idea_branch_v1` el paso `[integrate]` no existe: la tarea termina con `finalize_idea` y la integración es una operación aparte.
