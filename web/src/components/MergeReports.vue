@@ -91,6 +91,10 @@ async function download(r: MergeReport) {
         <div v-if="r.content.cleaned?.length" class="small"><strong>Eliminado</strong><ul><li v-for="c in r.content.cleaned" :key="c" class="mono">{{ c }}</li></ul></div>
         <div v-if="r.content.kept?.length" class="small"><strong>Conservado</strong><ul><li v-for="c in r.content.kept" :key="c" class="mono">{{ c }}</li></ul></div>
         <ul v-if="r.content.warnings?.length" class="small"><li v-for="w in r.content.warnings" :key="w">{{ w }}</li></ul>
+        <div v-if="r.content.comments?.length" class="small">
+          <strong>Comentarios</strong>
+          <ul><li v-for="m in r.content.comments" :key="m.id"><span class="muted">{{ m.author || 'una persona' }} · {{ dateTime(m.created_at) }}<template v-if="m.kind === 'override_reason'"> · motivo para ignorar las comprobaciones</template>:</span> {{ m.body }}</li></ul>
+        </div>
         <div v-if="r.narrative" class="small">
           <strong>Narrativa del agente (no verificada)</strong>
           <Markdown :source="r.narrative" />

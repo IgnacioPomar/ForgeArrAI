@@ -60,6 +60,8 @@ type PlanningService interface {
 	PrepareIntegration(ctx context.Context, ideaID, idempotencyKey string) (contracts.IntegrationOperation, error)
 	IntegrationOperation(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error)
 	IntegrationTranscript(ctx context.Context, ideaID, id string, after int64, limit int) (contracts.RunEventsPage, error)
+	IntegrationComments(ctx context.Context, ideaID, id string) ([]contracts.IntegrationComment, error)
+	AddIntegrationComment(ctx context.Context, ideaID, id string, req contracts.AddIntegrationCommentRequest) (contracts.IntegrationComment, error)
 	PublishIntegration(ctx context.Context, ideaID, id string, req contracts.PublishIntegrationRequest, idempotencyKey string) (contracts.IntegrationOperation, error)
 	CancelIntegration(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error)
 	RespondIntegration(ctx context.Context, ideaID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error)
@@ -379,6 +381,24 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		page, err := a.deps.Planning.IntegrationTranscript(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), cursor, limit)
 		if err == nil {
 			writeJSON(w, http.StatusOK, page)
+		}
+		return err
+	}))
+	mux.HandleFunc("GET /api/v1/ideas/{id}/integrations/{integration_id}/comments", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		comments, err := a.deps.Planning.IntegrationComments(r.Context(), r.PathValue("id"), r.PathValue("integration_id"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, comments)
+		}
+		return err
+	}))
+	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/comments", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.AddIntegrationCommentRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		comment, err := a.deps.Planning.AddIntegrationComment(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), req)
+		if err == nil {
+			writeJSON(w, http.StatusCreated, comment)
 		}
 		return err
 	}))

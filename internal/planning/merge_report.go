@@ -82,6 +82,13 @@ func (s *Service) recordMergeReport(ctx context.Context, q *db.Queries, in merge
 		return "", fmt.Errorf("the merge report of %s %s belongs to no idea", c.Operation, c.OperationID)
 	}
 	c.Version, c.IdeaID, c.TaskID = contracts.MergeReportVersion, in.IdeaID, in.TaskID
+	if c.Operation == contracts.MergeOpIntegration {
+		comments, err := s.integrationComments(ctx, q, c.OperationID)
+		if err != nil {
+			return "", err
+		}
+		c.Comments = comments
+	}
 
 	existing, err := q.GetMergeReportByOperation(ctx, db.GetMergeReportByOperationParams{Operation: c.Operation, OperationID: c.OperationID})
 	if err != nil && !store.IsNoRows(err) {
@@ -454,6 +461,21 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 			fmt.Fprintf(&b, " el %s", u.At.UTC().Format(time.RFC3339))
 		}
 		b.WriteString(". Solo afecta a las pruebas de publicación de unidades.\n")
+	}
+
+	if len(c.Comments) > 0 {
+		b.WriteString("\n## Comentarios\n\n")
+		for _, m := range c.Comments {
+			author := m.Author
+			if author == "" {
+				author = "una persona"
+			}
+			label := ""
+			if m.Kind == contracts.CommentKindOverrideReason {
+				label = " (motivo para ignorar las comprobaciones)"
+			}
+			fmt.Fprintf(&b, "- %s, %s%s: %s\n", author, m.CreatedAt.UTC().Format(time.RFC3339), label, strings.ReplaceAll(strings.TrimSpace(m.Body), "\n", "\n  "))
+		}
 	}
 
 	if strings.TrimSpace(narrative) != "" {

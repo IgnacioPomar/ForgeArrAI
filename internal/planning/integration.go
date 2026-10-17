@@ -541,12 +541,13 @@ func (s *Service) IntegrationOperation(ctx context.Context, ideaID, id string) (
 }
 
 func integrationOperationView(op db.IntegrationOperation) contracts.IntegrationOperation {
-	return contracts.IntegrationOperation{
+	v := contracts.IntegrationOperation{
 		ID: op.ID, IdeaID: op.IdeaID, IdeaBranchID: op.IdeaBranchID, Strategy: op.Strategy, Target: op.Target, IdeaTip: op.IdeaTip,
 		TargetTip: op.TargetTip, CandidateRef: op.CandidateRef, CandidateSHA: op.CandidateSha, ResultSHA: op.ResultSha, Status: op.Status,
 		Checkpoint: op.Checkpoint, Revision: int(op.Revision), IdempotencyKey: op.IdempotencyKey, Reason: op.Reason,
 		PublishKey: op.PublishKey, MergeReportID: op.MergeReportID, CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt, CompletedAt: op.CompletedAt,
 	}
+	return v
 }
 
 // UpdateTask switches the urgent skip of the publish_unit checks of a task
@@ -638,3 +639,58 @@ func (s *Service) IntegrationTranscript(ctx context.Context, ideaID, id string, 
 	return page, nil
 }
 
+// maxIntegrationComment bounds the text of a comment on an operation.
+const maxIntegrationComment = 8000
+
+func commentView(c db.IntegrationComment) contracts.IntegrationComment {
+	return contracts.IntegrationComment{ID: c.ID, Author: c.Author, Body: c.Body, Kind: c.Kind, CreatedAt: c.CreatedAt}
+}
+
+func (s *Service) integrationComments(ctx context.Context, q *db.Queries, op string) ([]contracts.IntegrationComment, error) {
+	rows, err := q.ListIntegrationComments(ctx, op)
+	if err != nil {
+		return nil, err
+	}
+	var out []contracts.IntegrationComment
+	for _, r := range rows {
+		out = append(out, commentView(r))
+	}
+	return out, nil
+}
+
+// IntegrationComments lists what people said about the integration
+// operation id of an idea, oldest first.
+func (s *Service) IntegrationComments(ctx context.Context, ideaID, id string) ([]contracts.IntegrationComment, error) {
+	if _, err := s.IntegrationOperation(ctx, ideaID, id); err != nil {
+		return nil, err
+	}
+	out, err := s.integrationComments(ctx, s.q(), id)
+	if out == nil {
+		out = []contracts.IntegrationComment{}
+	}
+	return out, err
+}
+
+// AddIntegrationComment records a comment of a person on the operation, in
+// any status. Credentials in it are masked. The final merge report of the
+// operation copies the comments made until then; the API keeps listing
+// them live afterwards.
+func (s *Service) AddIntegrationComment(ctx context.Context, ideaID, id string, req contracts.AddIntegrationCommentRequest) (contracts.IntegrationComment, error) {
+	body := strings.TrimSpace(redactSecrets(req.Body))
+	if body == "" {
+		return contracts.IntegrationComment{}, invalidf("the comment is empty")
+	}
+	if len(body) > maxIntegrationComment {
+		return contracts.IntegrationComment{}, invalidf("the comment is longer than %d characters", maxIntegrationComment)
+	}
+	if _, err := s.IntegrationOperation(ctx, ideaID, id); err != nil {
+		return contracts.IntegrationComment{}, err
+	}
+	row, err := s.q().InsertIntegrationComment(ctx, db.InsertIntegrationCommentParams{
+		OperationID: id, Author: strings.TrimSpace(req.Author), Body: body, Kind: contracts.CommentKindComment, CreatedAt: s.now(),
+	})
+	if err != nil {
+		return contracts.IntegrationComment{}, err
+	}
+	return commentView(row), nil
+}

@@ -544,6 +544,40 @@ func (q *Queries) InsertIdeaBranch(ctx context.Context, arg InsertIdeaBranchPara
 	return err
 }
 
+const insertIntegrationComment = `-- name: InsertIntegrationComment :one
+INSERT INTO integration_comments (operation_id, author, body, kind, created_at)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, operation_id, author, body, kind, created_at
+`
+
+type InsertIntegrationCommentParams struct {
+	OperationID string
+	Author      string
+	Body        string
+	Kind        string
+	CreatedAt   time.Time
+}
+
+func (q *Queries) InsertIntegrationComment(ctx context.Context, arg InsertIntegrationCommentParams) (IntegrationComment, error) {
+	row := q.db.QueryRow(ctx, insertIntegrationComment,
+		arg.OperationID,
+		arg.Author,
+		arg.Body,
+		arg.Kind,
+		arg.CreatedAt,
+	)
+	var i IntegrationComment
+	err := row.Scan(
+		&i.ID,
+		&i.OperationID,
+		&i.Author,
+		&i.Body,
+		&i.Kind,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertIntegrationOperation = `-- name: InsertIntegrationOperation :exec
 INSERT INTO integration_operations (id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip,
     status, idempotency_key, created_at, updated_at)
@@ -755,6 +789,37 @@ func (q *Queries) ListIdeaTaskIDs(ctx context.Context, ideaID string) ([]string,
 			return nil, err
 		}
 		items = append(items, task_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIntegrationComments = `-- name: ListIntegrationComments :many
+SELECT id, operation_id, author, body, kind, created_at FROM integration_comments WHERE operation_id = $1 ORDER BY id
+`
+
+func (q *Queries) ListIntegrationComments(ctx context.Context, operationID string) ([]IntegrationComment, error) {
+	rows, err := q.db.Query(ctx, listIntegrationComments, operationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IntegrationComment
+	for rows.Next() {
+		var i IntegrationComment
+		if err := rows.Scan(
+			&i.ID,
+			&i.OperationID,
+			&i.Author,
+			&i.Body,
+			&i.Kind,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

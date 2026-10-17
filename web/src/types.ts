@@ -919,6 +919,16 @@ export interface MergeReportContent {
   cleaned?: string[]
   kept?: string[]
   warnings?: string[]
+  comments?: IntegrationComment[]
+}
+
+// Mirrors pkg/contracts IntegrationComment: what a person said about an integration operation.
+export interface IntegrationComment {
+  id: number
+  author?: string
+  body: string
+  kind: 'comment' | 'override_reason'
+  created_at: string
 }
 
 export interface MergeReport {

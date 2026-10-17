@@ -289,6 +289,15 @@ type ImplementationReport struct {
 	CreatedAt time.Time
 }
 
+type IntegrationComment struct {
+	ID          int64
+	OperationID string
+	Author      string
+	Body        string
+	Kind        string
+	CreatedAt   time.Time
+}
+
 type IntegrationOperation struct {
 	ID             string
 	IdeaID         string

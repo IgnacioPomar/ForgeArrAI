@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
-import { integrationStatusLabel, shortSha } from '../format'
-import type { IdeaView, TaskView } from '../types'
+import { dateTime, integrationStatusLabel, shortSha } from '../format'
+import type { IdeaView, IntegrationComment, TaskView } from '../types'
 import Transcript from './Transcript.vue'
 
 // Integration of an idea into its target branch, as two explicit steps:
@@ -28,6 +28,24 @@ const canPublish = computed(() => op.value?.status === 'ready' && !!op.value.can
 const canCancel = computed(() => ['preparing', 'resolving', 'ready'].includes(op.value?.status ?? ''))
 const pause = computed(() => (op.value?.status === 'resolving' ? op.value.resolution?.pause : undefined))
 const visible = computed(() => props.task.lifecycle === 'idea_branch_v1' && (ready.value || !!op.value || ['INTEGRATING', 'INTEGRATED'].includes(props.idea.status)))
+
+// What people said about the operation (any status); they are also copied into its merge report.
+const comments = ref<IntegrationComment[]>([])
+const commentText = ref('')
+async function loadComments() {
+  if (!op.value) {
+    comments.value = []
+    return
+  }
+  comments.value = await api.integrationComments(props.idea.id, op.value.operation_id).catch(() => [])
+}
+watch(() => [op.value?.operation_id, op.value?.status], loadComments, { immediate: true })
+const addComment = () =>
+  act(async () => {
+    await api.addIntegrationComment(props.idea.id, op.value!.operation_id, commentText.value)
+    commentText.value = ''
+    await loadComments()
+  })
 
 async function act(fn: () => Promise<unknown>) {
   error.value = ''
@@ -120,6 +138,16 @@ const respond = (decision: 'retry' | 'approve') =>
       <button v-if="canCancel" class="danger" :disabled="acting" @click="cancel">Cancelar integración</button>
     </div>
     <div v-if="error" class="alert bad">{{ error }}</div>
+    <div v-if="op" class="stack">
+      <strong class="small">Comentarios</strong>
+      <ul v-if="comments.length" class="small">
+        <li v-for="m in comments" :key="m.id"><span class="muted">{{ m.author || 'una persona' }} · {{ dateTime(m.created_at) }}<template v-if="m.kind === 'override_reason'"> · motivo para ignorar las comprobaciones</template>:</span> {{ m.body }}</li>
+      </ul>
+      <div class="row">
+        <input v-model="commentText" placeholder="Añade un comentario sobre esta integración" style="flex: 1" @keyup.enter="commentText.trim() && addComment()" />
+        <button :disabled="acting || !commentText.trim()" @click="addComment">Comentar</button>
+      </div>
+    </div>
     <details v-if="op" class="transcript" :open="inFlight || op.status === 'failed'">
       <summary class="small">Transcripción de la integración</summary>
       <Transcript :key="op.operation_id" :integration="{ ideaId: idea.id, operationId: op.operation_id }" />

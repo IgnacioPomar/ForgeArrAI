@@ -233,6 +233,32 @@ type MergeReportContent struct {
 	Cleaned  []string `json:"cleaned,omitempty"`
 	Kept     []string `json:"kept,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
+	// Comments are what people said about the operation until the report
+	// was finalized.
+	Comments []IntegrationComment `json:"comments,omitempty"`
+}
+
+// Kinds of comment on an integration operation.
+const (
+	CommentKindComment        = "comment"
+	CommentKindOverrideReason = "override_reason"
+)
+
+// IntegrationComment is something a person said about an integration
+// operation. It is never edited.
+type IntegrationComment struct {
+	ID        int64     `json:"id"`
+	Author    string    `json:"author,omitempty"`
+	Body      string    `json:"body"`
+	Kind      string    `json:"kind"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// AddIntegrationCommentRequest adds a comment to an integration
+// operation, in any status.
+type AddIntegrationCommentRequest struct {
+	Author string `json:"author,omitempty"`
+	Body   string `json:"body"`
 }
 
 // MergeReportUnit is the unit a publication or repair is about.

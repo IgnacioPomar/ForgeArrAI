@@ -221,3 +221,11 @@ GROUP BY task_id ORDER BY min(created_at), task_id;
 -- planning checkout lives there.
 SELECT runner_id FROM runs WHERE idea_id = @idea_id AND kind IN ('plan', 'review') AND runner_id <> ''
 ORDER BY created_at DESC, id DESC LIMIT 1;
+
+-- name: InsertIntegrationComment :one
+INSERT INTO integration_comments (operation_id, author, body, kind, created_at)
+VALUES (@operation_id, @author, @body, @kind, @created_at)
+RETURNING *;
+
+-- name: ListIntegrationComments :many
+SELECT * FROM integration_comments WHERE operation_id = @operation_id ORDER BY id;
