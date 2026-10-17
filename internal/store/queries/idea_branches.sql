@@ -229,3 +229,25 @@ RETURNING *;
 
 -- name: ListIntegrationComments :many
 SELECT * FROM integration_comments WHERE operation_id = @operation_id ORDER BY id;
+
+-- name: OverrideIntegrationOperation :execrows
+-- A person accepts the candidate of an operation that failed its checks: it
+-- goes back to ready (to be published), at the revision the caller saw and
+-- with the candidate it named. Only a failed operation with a checked-out
+-- candidate can be overridden.
+UPDATE integration_operations SET status = 'ready', checkpoint = 'checked', reason = '', completed_at = NULL,
+    override_by = @override_by, override_at = @override_at, override_reason = @override_reason,
+    revision = revision + 1, updated_at = @updated_at
+WHERE id = @id AND status = 'failed' AND revision = @expected_revision AND candidate_sha = @candidate_sha AND candidate_sha <> '';
+
+-- name: UndoIntegrationOverride :execrows
+-- The circuit could not apply the override: the operation is failed again.
+UPDATE integration_operations SET status = 'failed', checkpoint = @checkpoint, reason = @reason, completed_at = @completed_at,
+    override_by = '', override_at = NULL, override_reason = '', revision = revision + 1, updated_at = @updated_at
+WHERE id = @id AND status = 'ready' AND override_by <> '';
+
+-- name: ReopenIntegrationReport :execrows
+-- The report of a failed operation that a person overrode is provisional
+-- again until the operation ends; its content keeps the failure.
+UPDATE merge_reports SET status = 'provisional', finalized_at = NULL
+WHERE operation = 'integration' AND operation_id = @operation_id AND status = 'final' AND outcome = 'failed';

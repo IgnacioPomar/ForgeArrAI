@@ -1,0 +1,174 @@
+package planning_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"dor/internal/planning"
+	"dor/pkg/contracts"
+)
+
+// A person comments an operation in any status; the comments are listed in
+// order, credentials are masked, and the final report keeps those made
+// before it was closed.
+func TestCommentsOnAnIntegration(t *testing.T) {
+	e := setupImpl(t)
+	idea, _, op := e.readyCandidate()
+
+	first, err := e.svc.AddIntegrationComment(e.ctx, idea.ID, op.ID, contracts.AddIntegrationCommentRequest{Author: " ana ", Body: "  Revisado a mano  "})
+	require.NoError(t, err)
+	assert.Equal(t, contracts.IntegrationComment{ID: first.ID, Author: "ana", Body: "Revisado a mano", Kind: contracts.CommentKindComment, CreatedAt: first.CreatedAt}, first)
+	_, err = e.svc.AddIntegrationComment(e.ctx, idea.ID, op.ID, contracts.AddIntegrationCommentRequest{Body: "token ghp_abcdefghijklmnopqrstuvwxyz0123456789"})
+	require.NoError(t, err)
+	_, err = e.svc.AddIntegrationComment(e.ctx, idea.ID, op.ID, contracts.AddIntegrationCommentRequest{Body: "   "})
+	assert.ErrorIs(t, err, planning.ErrInvalid)
+	_, err = e.svc.AddIntegrationComment(e.ctx, "I-other", op.ID, contracts.AddIntegrationCommentRequest{Body: "x"})
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+
+	list, err := e.svc.IntegrationComments(e.ctx, idea.ID, op.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	assert.Equal(t, "Revisado a mano", list[0].Body)
+	assert.NotContains(t, list[1].Body, "ghp_abcdefghijklmnopqrstuvwxyz0123456789")
+
+	_, err = e.svc.CancelIntegration(e.ctx, idea.ID, op.ID)
+	require.NoError(t, err)
+	lease, _ := e.claimIntegration(contracts.KindIntegrationCancel)
+	e.complete(lease, contracts.IntegrationCancelOutput{Outcome: contracts.OutcomeCancelled})
+	report, err := e.svc.MergeReport(e.ctx, "MR-"+op.ID)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.MergeReportFinal, report.Status)
+	assert.Equal(t, 2, commentsIn(t, report))
+	assert.Contains(t, report.ContentMD, "## Comentarios")
+	assert.Contains(t, report.ContentMD, "Revisado a mano")
+
+	// After the report closed the API still takes comments, but the report is immutable.
+	_, err = e.svc.AddIntegrationComment(e.ctx, idea.ID, op.ID, contracts.AddIntegrationCommentRequest{Body: "tarde"})
+	require.NoError(t, err)
+	list, err = e.svc.IntegrationComments(e.ctx, idea.ID, op.ID)
+	require.NoError(t, err)
+	assert.Len(t, list, 3)
+	report, err = e.svc.MergeReport(e.ctx, "MR-"+op.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, commentsIn(t, report))
+}
+
+// commentsIn counts the comments a merge report carries.
+func commentsIn(t *testing.T, r contracts.MergeReport) int {
+	t.Helper()
+	var c contracts.MergeReportContent
+	require.NoError(t, json.Unmarshal(r.Content, &c))
+	return len(c.Comments)
+}
+
+// Only a failed operation whose candidate and revision the person saw can be
+// integrated despite its checks, and it needs a reason; anything else leaves
+// the operation as it was.
+func TestOverrideNeedsAFailedOperation(t *testing.T) {
+	e := setupImpl(t)
+	idea, _, op := e.readyCandidate()
+	req := contracts.OverrideIntegrationRequest{CandidateSHA: candidateSHA, ExpectedRevision: op.Revision, Reason: "ya lo he revisado"}
+
+	_, err := e.svc.OverrideIntegration(e.ctx, idea.ID, op.ID, req, true, "")
+	assert.ErrorIs(t, err, planning.ErrConflict, "a ready operation has nothing to override")
+	bad := req
+	bad.Reason = "  "
+	_, err = e.svc.OverrideIntegration(e.ctx, idea.ID, op.ID, bad, true, "")
+	assert.ErrorIs(t, err, planning.ErrInvalid)
+	bad = req
+	bad.ExpectedRevision = 0
+	_, err = e.svc.OverrideIntegration(e.ctx, idea.ID, op.ID, bad, true, "")
+	assert.ErrorIs(t, err, planning.ErrInvalid)
+	_, err = e.svc.OverrideIntegration(e.ctx, "I-other", op.ID, req, true, "")
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+
+	got := e.operation(idea.ID, op.ID)
+	assert.Equal(t, contracts.IntegrationOpReady, got.Status)
+	assert.Nil(t, got.Override)
+	assert.Equal(t, op.Revision, got.Revision)
+	list, err := e.svc.IntegrationComments(e.ctx, idea.ID, op.ID)
+	require.NoError(t, err)
+	assert.Empty(t, list, "a refused override leaves no comment")
+}
+
+// The lines the runner publishes for the work items of an operation are its
+// transcript, in order, until the operation ends.
+func TestIntegrationTranscript(t *testing.T) {
+	e := setupImpl(t)
+	idea, _ := e.readyIdea()
+	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "key-1")
+	require.NoError(t, err)
+
+	page, err := e.svc.IntegrationTranscript(e.ctx, idea.ID, op.ID, 0, 0)
+	require.NoError(t, err)
+	assert.Empty(t, page.Events)
+	assert.False(t, page.Done, "the operation is in flight")
+
+	lease, spec := e.claimPrepare()
+	require.NoError(t, e.svc.AppendEvents(e.ctx, lease.WorkItemID, lease.Attempt, []contracts.RunEvent{
+		{Seq: 1, Time: time.Now(), Stream: "runner", Line: "integration_prepare " + op.ID},
+		{Seq: 2, Time: time.Now(), Stream: "runner", Line: "✔ candidata m3rge0000001"},
+	}))
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomePrepared, CandidateRef: spec.CandidateRef, Candidate: candidateSHA,
+		CandidateTree: "7ree", IdeaTip: "abc123def456", IdeaTree: "7ree", TargetTip: "0123456789ab", MergeBase: "0123456789ab", FastForward: true})
+
+	page, err = e.svc.IntegrationTranscript(e.ctx, idea.ID, op.ID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Events, 2)
+	assert.True(t, strings.HasPrefix(page.Events[0].Line, "integration_prepare"))
+	assert.Equal(t, lease.WorkItemID, page.Events[0].WorkItemID)
+	assert.False(t, page.Done, "ready: it still waits to be published")
+	rest, err := e.svc.IntegrationTranscript(e.ctx, idea.ID, op.ID, page.Next, 0)
+	require.NoError(t, err)
+	assert.Empty(t, rest.Events, "after the cursor nothing is left")
+
+	_, err = e.svc.CancelIntegration(e.ctx, idea.ID, op.ID)
+	require.NoError(t, err)
+	page, err = e.svc.IntegrationTranscript(e.ctx, idea.ID, op.ID, 0, 0)
+	require.NoError(t, err)
+	assert.True(t, page.Done, "the operation ended")
+	_, err = e.svc.IntegrationTranscript(e.ctx, "I-other", op.ID, 0, 0)
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+}
+
+// When the circuit cannot apply the override of a failed operation, the
+// platform undoes what it recorded: the operation is failed again, with its
+// candidate and checkpoint, and the idea is ready to integrate. (Here the
+// circuit still holds the operation ready, so it refuses: nothing failed.)
+func TestOverrideThatTheCircuitRefusesIsUndone(t *testing.T) {
+	e := setupImpl(t)
+	idea, _, op := e.readyCandidate()
+	_, err := e.pool.Exec(e.ctx, `UPDATE integration_operations SET status = 'failed', checkpoint = 'candidate_created', reason = 'check review has findings',
+		completed_at = now(), revision = revision + 1 WHERE id = $1`, op.ID)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(e.ctx, `UPDATE ideas SET status = 'READY_TO_INTEGRATE' WHERE id = $1`, idea.ID)
+	require.NoError(t, err)
+	failed := e.operation(idea.ID, op.ID)
+	require.Equal(t, contracts.IntegrationOpFailed, failed.Status)
+
+	_, err = e.svc.OverrideIntegration(e.ctx, idea.ID, op.ID,
+		contracts.OverrideIntegrationRequest{CandidateSHA: candidateSHA, ExpectedRevision: failed.Revision, Reason: "ya lo he revisado", Author: "ana"}, true, "")
+	assert.ErrorIs(t, err, planning.ErrConflict)
+
+	got := e.operation(idea.ID, op.ID)
+	assert.Equal(t, contracts.IntegrationOpFailed, got.Status)
+	assert.Equal(t, contracts.CheckpointCandidateCreated, got.Checkpoint)
+	assert.Equal(t, "check review has findings", got.Reason)
+	assert.Equal(t, candidateSHA, got.CandidateSHA)
+	assert.Nil(t, got.Override, "nothing stays recorded")
+	assert.NotNil(t, got.CompletedAt)
+	assert.Equal(t, contracts.IdeaReadyToIntegrate, e.get(idea.ID).Status)
+
+	// A stale view of the operation is refused before anything changes.
+	_, err = e.svc.OverrideIntegration(e.ctx, idea.ID, op.ID,
+		contracts.OverrideIntegrationRequest{CandidateSHA: candidateSHA, ExpectedRevision: failed.Revision - 1, Reason: "x"}, true, "")
+	assert.ErrorIs(t, err, planning.ErrConflict)
+	_, err = e.svc.OverrideIntegration(e.ctx, idea.ID, op.ID,
+		contracts.OverrideIntegrationRequest{CandidateSHA: "other", ExpectedRevision: got.Revision, Reason: "x"}, true, "")
+	assert.ErrorIs(t, err, planning.ErrConflict)
+}

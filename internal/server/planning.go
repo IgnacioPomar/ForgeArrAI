@@ -60,6 +60,7 @@ type PlanningService interface {
 	PrepareIntegration(ctx context.Context, ideaID, idempotencyKey string) (contracts.IntegrationOperation, error)
 	IntegrationOperation(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error)
 	IntegrationTranscript(ctx context.Context, ideaID, id string, after int64, limit int) (contracts.RunEventsPage, error)
+	OverrideIntegration(ctx context.Context, ideaID, id string, req contracts.OverrideIntegrationRequest, publish bool, idempotencyKey string) (contracts.IntegrationOperation, error)
 	IntegrationComments(ctx context.Context, ideaID, id string) ([]contracts.IntegrationComment, error)
 	AddIntegrationComment(ctx context.Context, ideaID, id string, req contracts.AddIntegrationCommentRequest) (contracts.IntegrationComment, error)
 	PublishIntegration(ctx context.Context, ideaID, id string, req contracts.PublishIntegrationRequest, idempotencyKey string) (contracts.IntegrationOperation, error)
@@ -408,6 +409,18 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 			return badRequest(err)
 		}
 		op, err := a.deps.Planning.PublishIntegration(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), req, r.Header.Get("Idempotency-Key"))
+		if err == nil {
+			writeJSON(w, http.StatusAccepted, op)
+		}
+		return err
+	}))
+	// Integrates the candidate of a failed operation although its checks failed; ?publish=false only accepts it.
+	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/override", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.OverrideIntegrationRequest
+		if err := decode(r, &req); err != nil {
+			return badRequest(err)
+		}
+		op, err := a.deps.Planning.OverrideIntegration(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), req, r.URL.Query().Get("publish") != "false", r.Header.Get("Idempotency-Key"))
 		if err == nil {
 			writeJSON(w, http.StatusAccepted, op)
 		}

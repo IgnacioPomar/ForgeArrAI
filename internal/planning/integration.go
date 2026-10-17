@@ -547,6 +547,9 @@ func integrationOperationView(op db.IntegrationOperation) contracts.IntegrationO
 		Checkpoint: op.Checkpoint, Revision: int(op.Revision), IdempotencyKey: op.IdempotencyKey, Reason: op.Reason,
 		PublishKey: op.PublishKey, MergeReportID: op.MergeReportID, CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt, CompletedAt: op.CompletedAt,
 	}
+	if v.Override = nil; op.OverrideAt != nil {
+		v.Override = &contracts.IntegrationOverride{By: op.OverrideBy, At: *op.OverrideAt, Reason: op.OverrideReason}
+	}
 	return v
 }
 
@@ -693,4 +696,149 @@ func (s *Service) AddIntegrationComment(ctx context.Context, ideaID, id string, 
 		return contracts.IntegrationComment{}, err
 	}
 	return commentView(row), nil
+}
+
+// OverrideIntegration accepts the candidate of the failed integration
+// operation id of an idea although checks of its gate failed ("ignorar e
+// integrar"): the person states the candidate and the revision they saw and
+// the reason, which is recorded as a comment of the operation and in its
+// merge report, with the checks that failed. The operation is ready to be
+// published again and, when asked to publish, the candidate is published
+// through the same path as any other (compare-and-swap, lease): nothing the
+// person did not see is integrated. The failed checks stay failed. It fails
+// with a conflict when the operation did not fail on its checks, its
+// candidate or revision are not the ones the caller saw, or the idea is not
+// ready to integrate (another operation is in flight). When the publication
+// cannot start, the candidate stays ready, ready to be published by hand.
+func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, req contracts.OverrideIntegrationRequest, publish bool, idempotencyKey string) (contracts.IntegrationOperation, error) {
+	reason := strings.TrimSpace(redactSecrets(req.Reason))
+	switch {
+	case s.tasks == nil:
+		return contracts.IntegrationOperation{}, conflictf("task execution is not enabled")
+	case reason == "":
+		return contracts.IntegrationOperation{}, invalidf("a reason to integrate despite failed checks is required")
+	case len(reason) > maxIntegrationComment:
+		return contracts.IntegrationOperation{}, invalidf("the reason is longer than %d characters", maxIntegrationComment)
+	case strings.TrimSpace(req.CandidateSHA) == "":
+		return contracts.IntegrationOperation{}, invalidf("candidate_sha is required")
+	case req.ExpectedRevision <= 0:
+		return contracts.IntegrationOperation{}, invalidf("expected_revision is required")
+	}
+	author := strings.TrimSpace(req.Author)
+	var (
+		prev    db.IntegrationOperation
+		taskID  string
+		applied bool
+	)
+	err := s.tx(ctx, func(q *db.Queries) error {
+		op, err := q.GetIntegrationOperationForUpdate(ctx, id)
+		if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		prev = op
+		applied = false
+		if op.OverrideBy != "" || op.OverrideReason != "" {
+			// Asked again: the platform recorded it already. The circuit
+			// applies it if a crash left it half done, or answers as it is.
+			branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
+			taskID = branch.TaskID
+			return err
+		}
+		switch {
+		case op.Status != contracts.IntegrationOpFailed:
+			return conflictf("the integration %s is %s: only a failed one can be integrated despite its checks", op.ID, op.Status)
+		case op.CandidateSha == "" || op.CandidateSha != req.CandidateSHA:
+			return conflictf("the candidate of the integration %s is %q, not %s", op.ID, op.CandidateSha, req.CandidateSHA)
+		case int(op.Revision) != req.ExpectedRevision:
+			return conflictf("the integration %s changed: it is at revision %d, not %d", op.ID, op.Revision, req.ExpectedRevision)
+		}
+		idea, err := lockIdea(ctx, q, ideaID)
+		if err != nil {
+			return err
+		}
+		if idea.Status != contracts.IdeaReadyToIntegrate {
+			return conflictf("the idea is %s: only an idea ready to integrate can integrate a candidate despite its checks", idea.Status)
+		}
+		if other, err := q.GetInFlightIntegrationOperation(ctx, ideaID); err == nil {
+			return conflictf("the integration %s of the idea is %s", other.ID, other.Status)
+		} else if !store.IsNoRows(err) {
+			return err
+		}
+		branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
+		if err != nil {
+			return err
+		}
+		if branch.Status != contracts.IdeaBranchReady {
+			return conflictf("the branch %s of the idea is not ready to integrate (%s)", branch.Name, branch.Status)
+		}
+		taskID = branch.TaskID
+		now := s.now()
+		by := author
+		if by == "" {
+			by = "una persona"
+		}
+		rows, err := q.OverrideIntegrationOperation(ctx, db.OverrideIntegrationOperationParams{ID: op.ID, OverrideBy: by, OverrideReason: reason,
+			OverrideAt: &now, UpdatedAt: now, ExpectedRevision: op.Revision, CandidateSha: op.CandidateSha})
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return conflictf("the integration %s changed meanwhile", op.ID)
+		}
+		p := ideaParams(idea)
+		if err := transitionIntegration(&p, contracts.IdeaIntegrating, "", now); err != nil {
+			return err
+		}
+		if err := q.UpdateIdea(ctx, p); err != nil {
+			return err
+		}
+		if _, err := q.InsertIntegrationComment(ctx, db.InsertIntegrationCommentParams{OperationID: op.ID, Author: author, Body: reason,
+			Kind: contracts.CommentKindOverrideReason, CreatedAt: now}); err != nil {
+			return err
+		}
+		applied = true
+		_, err = q.ReopenIntegrationReport(ctx, op.ID)
+		return err
+	})
+	if err != nil {
+		return contracts.IntegrationOperation{}, err
+	}
+	// Outside the transaction: the circuit records the steps itself.
+	if _, err := s.tasks.OverrideIntegration(ctx, taskID, circuit.IntegrationOverrideRequest{OperationID: id, Candidate: req.CandidateSHA, By: orDefault(author, "una persona"), Reason: reason}); err != nil {
+		if applied {
+			s.undoOverride(ctx, prev)
+		}
+		return contracts.IntegrationOperation{}, integrationTaskError(err, taskID)
+	}
+	op, err := s.IntegrationOperation(ctx, ideaID, id)
+	if err != nil || !publish || op.Status != contracts.IntegrationOpReady {
+		return op, err
+	}
+	return s.PublishIntegration(ctx, ideaID, id, contracts.PublishIntegrationRequest{CandidateSHA: op.CandidateSHA, ExpectedRevision: op.Revision}, idempotencyKey)
+}
+
+// undoOverride leaves the operation failed again when the circuit could not
+// apply its override, and the idea ready to integrate.
+func (s *Service) undoOverride(ctx context.Context, prev db.IntegrationOperation) {
+	err := s.tx(ctx, func(q *db.Queries) error {
+		now := s.now()
+		if _, err := q.UndoIntegrationOverride(ctx, db.UndoIntegrationOverrideParams{ID: prev.ID, Checkpoint: prev.Checkpoint, Reason: prev.Reason, CompletedAt: &now, UpdatedAt: now}); err != nil {
+			return err
+		}
+		idea, err := lockIdea(ctx, q, prev.IdeaID)
+		if err != nil || idea.Status != contracts.IdeaIntegrating {
+			return err
+		}
+		p := ideaParams(idea)
+		if err := transitionIntegration(&p, contracts.IdeaReadyToIntegrate, "the override of the integration "+prev.ID+" could not be applied", now); err != nil {
+			return err
+		}
+		return q.UpdateIdea(ctx, p)
+	})
+	if err != nil {
+		s.log.Warn("the override of an integration that could not be applied is still recorded", "operation", prev.ID, "error", err)
+	}
 }

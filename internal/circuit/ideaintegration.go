@@ -607,6 +607,11 @@ func (c *Circuit) recordIntegration(ctx context.Context, t *task) error {
 func cloneIntegration(in contracts.TaskIdeaIntegration) contracts.TaskIdeaIntegration {
 	in.Conflicts, in.Cleaned, in.Warnings = slices.Clone(in.Conflicts), slices.Clone(in.Cleaned), slices.Clone(in.Warnings)
 	in.Resolution = cloneResolution(in.Resolution)
+	if in.Override != nil {
+		copied := *in.Override
+		copied.Checks = slices.Clone(copied.Checks)
+		in.Override = &copied
+	}
 	return in
 }
 
@@ -1042,4 +1047,85 @@ func (c *Circuit) reconcileIntegration(ctx context.Context, t *task) (bool, erro
 		}
 	}
 	return changed, nil
+}
+
+// IntegrationOverrideRequest asks the circuit to accept Candidate, the
+// candidate of the failed integration operation OperationID, although a check
+// of its gate failed: By says who decides and Reason why.
+type IntegrationOverrideRequest struct {
+	OperationID string
+	Candidate   string
+	By          string
+	Reason      string
+}
+
+// OverrideIntegration accepts the candidate of the failed integration
+// operation req.OperationID of the idea of the task id: a person decided to
+// integrate it although checks of its gate failed. The operation is ready to
+// be published again, and publishing it goes through the same path as any
+// other (compare-and-swap, lease). The checks stay failed in the evidence,
+// and the merge report says who overrode them, when, why and what had
+// failed; it is never presented as a pass. Only a failed operation whose
+// candidate exists and has a failed check can be overridden; one that is
+// already overridden is returned as it is. It fails with ErrConflict
+// otherwise.
+func (c *Circuit) OverrideIntegration(ctx context.Context, id string, req IntegrationOverrideRequest) (contracts.TaskView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[id]
+	if !ok {
+		return contracts.TaskView{}, ErrNotFound
+	}
+	in, err := t.currentIntegration(req.OperationID)
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	if req.Candidate == "" || req.Candidate != in.Candidate {
+		return contracts.TaskView{}, fmt.Errorf("%w: the candidate of the integration %s is %q, not %q", ErrConflict, in.OperationID, in.Candidate, req.Candidate)
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		return contracts.TaskView{}, fmt.Errorf("%w: a reason to integrate despite failed checks is required", ErrConflict)
+	}
+	switch in.Status {
+	case contracts.IntegrationOpReady, contracts.IntegrationOpPublishing, contracts.IntegrationOpIntegrated:
+		if in.Override != nil {
+			return c.viewLocked(ctx, t), nil
+		}
+		return contracts.TaskView{}, fmt.Errorf("%w: the integration %s is %s: nothing to override", ErrConflict, in.OperationID, in.Status)
+	case contracts.IntegrationOpFailed:
+	default:
+		return contracts.TaskView{}, fmt.Errorf("%w: the integration %s is %s: only a failed one can be overridden", ErrConflict, in.OperationID, in.Status)
+	}
+	failed := t.failedIntegrationChecks()
+	if in.Checkpoint != contracts.CheckpointCandidateCreated || len(failed) == 0 {
+		return contracts.TaskView{}, fmt.Errorf("%w: the integration %s did not fail on its checks: there is nothing to accept", ErrConflict, in.OperationID)
+	}
+	prev := cloneIntegration(*in)
+	failure := strings.TrimSpace(strings.TrimSpace(in.Reason) + "\n\n" + strings.TrimSpace(in.Diagnostics))
+	in.Override = &contracts.IntegrationOverride{By: req.By, At: c.clock(), Reason: strings.TrimSpace(req.Reason), Checks: failed, Failure: failure}
+	in.Status, in.Checkpoint, in.Reason, in.Diagnostics, in.ReportFinal = contracts.IntegrationOpReady, contracts.CheckpointChecked, "", "", false
+	if err := c.recordIntegration(ctx, t); err != nil {
+		*in = prev
+		return contracts.TaskView{}, fmt.Errorf("the override of the integration %s could not be recorded: %w", in.OperationID, err)
+	}
+	c.integrationEvent(t, contracts.ReasonIntegrationOverride, in.TargetTip, in.Candidate)
+	c.reportIntegration(ctx, t)
+	t.view.UpdatedAt = c.clock()
+	if err := c.save(ctx, t); err != nil {
+		return contracts.TaskView{}, err
+	}
+	return c.viewLocked(ctx, t), nil
+}
+
+// failedIntegrationChecks lists the ids of the checks of the integration
+// gate that failed on the candidate.
+func (t *task) failedIntegrationChecks() []string {
+	var out []string
+	cand := t.integrationCandidate()
+	for _, r := range t.integrationDemand().Checks {
+		if m := t.settledCheck(r, cand); m.Status == contracts.CheckFailed {
+			out = append(out, m.ID)
+		}
+	}
+	return out
 }

@@ -828,6 +828,7 @@ export interface TaskIdeaIntegration {
   merge_report_id?: string
   report_final?: boolean
   resolution?: IntegrationResolution
+  override?: IntegrationOverride
 }
 
 // Mirrors pkg/contracts/idea_branches.go IntegrationOperation.
@@ -920,6 +921,16 @@ export interface MergeReportContent {
   kept?: string[]
   warnings?: string[]
   comments?: IntegrationComment[]
+  override?: IntegrationOverride
+}
+
+// Mirrors pkg/contracts IntegrationOverride: a person integrated despite failed checks.
+export interface IntegrationOverride {
+  by?: string
+  at: string
+  reason: string
+  checks?: string[]
+  failure?: string
 }
 
 // Mirrors pkg/contracts IntegrationComment: what a person said about an integration operation.

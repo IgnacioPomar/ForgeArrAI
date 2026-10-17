@@ -95,26 +95,28 @@ const (
 // exactly that candidate. Revision grows with every change, so a publish
 // states the one it saw.
 type IntegrationOperation struct {
-	ID             string     `json:"id"`
-	IdeaID         string     `json:"idea_id"`
-	IdeaBranchID   string     `json:"idea_branch_id"`
-	Strategy       string     `json:"strategy"`
-	Target         string     `json:"target"`
-	IdeaTip        string     `json:"idea_tip"`
-	TargetTip      string     `json:"target_tip"`
-	CandidateRef   string     `json:"candidate_ref,omitempty"`
-	CandidateSHA   string     `json:"candidate_sha,omitempty"`
-	ResultSHA      string     `json:"result_sha,omitempty"` // the candidate, once the target holds it
-	Status         string     `json:"status"`
-	Checkpoint     string     `json:"checkpoint,omitempty"`
-	Revision       int        `json:"revision"`
-	IdempotencyKey string     `json:"idempotency_key,omitempty"`
-	PublishKey     string     `json:"publish_key,omitempty"` // idempotency key of the request that publishes the candidate
-	Reason         string     `json:"reason,omitempty"`
-	MergeReportID  string     `json:"merge_report_id,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+	ID             string `json:"id"`
+	IdeaID         string `json:"idea_id"`
+	IdeaBranchID   string `json:"idea_branch_id"`
+	Strategy       string `json:"strategy"`
+	Target         string `json:"target"`
+	IdeaTip        string `json:"idea_tip"`
+	TargetTip      string `json:"target_tip"`
+	CandidateRef   string `json:"candidate_ref,omitempty"`
+	CandidateSHA   string `json:"candidate_sha,omitempty"`
+	ResultSHA      string `json:"result_sha,omitempty"` // the candidate, once the target holds it
+	Status         string `json:"status"`
+	Checkpoint     string `json:"checkpoint,omitempty"`
+	Revision       int    `json:"revision"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	PublishKey     string `json:"publish_key,omitempty"` // idempotency key of the request that publishes the candidate
+	Reason         string `json:"reason,omitempty"`
+	MergeReportID  string `json:"merge_report_id,omitempty"`
+	// Override is set when a person integrated despite failed checks.
+	Override    *IntegrationOverride `json:"override,omitempty"`
+	CreatedAt   time.Time            `json:"created_at"`
+	UpdatedAt   time.Time            `json:"updated_at"`
+	CompletedAt *time.Time           `json:"completed_at,omitempty"`
 }
 
 // PublishIntegrationRequest asks to publish the checked candidate of an
@@ -236,6 +238,31 @@ type MergeReportContent struct {
 	// Comments are what people said about the operation until the report
 	// was finalized.
 	Comments []IntegrationComment `json:"comments,omitempty"`
+	// Override is set when a person integrated despite failed checks.
+	Override *IntegrationOverride `json:"override,omitempty"`
+}
+
+// IntegrationOverride is the decision of a person to integrate the candidate
+// of an operation although checks of its gate failed ("ignorar e integrar").
+// The checks stay failed in the evidence and in the merge report: this only
+// says who decided, when and why, which checks and what the operation
+// reported when it failed.
+type IntegrationOverride struct {
+	By      string    `json:"by,omitempty"`
+	At      time.Time `json:"at"`
+	Reason  string    `json:"reason"`
+	Checks  []string  `json:"checks,omitempty"`
+	Failure string    `json:"failure,omitempty"`
+}
+
+// OverrideIntegrationRequest asks to integrate the candidate of a failed
+// operation: CandidateSHA must be its candidate and ExpectedRevision the
+// revision the caller saw. Reason is required.
+type OverrideIntegrationRequest struct {
+	CandidateSHA     string `json:"candidate_sha"`
+	ExpectedRevision int    `json:"expected_revision"`
+	Reason           string `json:"reason"`
+	Author           string `json:"author,omitempty"`
 }
 
 // Kinds of comment on an integration operation.

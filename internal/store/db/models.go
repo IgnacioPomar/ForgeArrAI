@@ -319,6 +319,9 @@ type IntegrationOperation struct {
 	UpdatedAt      time.Time
 	CompletedAt    *time.Time
 	PublishKey     string
+	OverrideBy     string
+	OverrideAt     *time.Time
+	OverrideReason string
 }
 
 type MergeReport struct {

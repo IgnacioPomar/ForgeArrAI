@@ -14,6 +14,7 @@ const props = defineProps<{ idea: IdeaView; task: TaskView }>()
 const emit = defineEmits<{ changed: [] }>()
 const prepareKey = useIdempotencyKey()
 const publishKey = useIdempotencyKey()
+const overrideKey = useIdempotencyKey()
 
 const acting = ref(false)
 const error = ref('')
@@ -26,6 +27,9 @@ const ready = computed(() => props.idea.status === 'READY_TO_INTEGRATE')
 const canPrepare = computed(() => ready.value && !inFlight.value)
 const canPublish = computed(() => op.value?.status === 'ready' && !!op.value.candidate)
 const canCancel = computed(() => ['preparing', 'resolving', 'ready'].includes(op.value?.status ?? ''))
+// A failed operation whose candidate exists can be integrated anyway: the person says why, and the checks stay failed in the report.
+const canOverride = computed(() => op.value?.status === 'failed' && !!op.value.candidate && op.value.checkpoint === 'candidate_created')
+const overrideReason = ref('')
 const pause = computed(() => (op.value?.status === 'resolving' ? op.value.resolution?.pause : undefined))
 const visible = computed(() => props.task.lifecycle === 'idea_branch_v1' && (ready.value || !!op.value || ['INTEGRATING', 'INTEGRATED'].includes(props.idea.status)))
 
@@ -75,6 +79,16 @@ const publish = () => {
     await publishKey.refresh()
   })
 }
+const override = () => {
+  if (!overrideReason.value.trim()) return
+  if (!confirm(`¿Ignorar las comprobaciones fallidas e integrar en ${target.value}? Quedará registrado con tu motivo y las comprobaciones seguirán constando como fallidas.`)) return
+  act(async () => {
+    const current = await api.integration(props.idea.id, op.value!.operation_id)
+    await api.overrideIntegration(props.idea.id, op.value!, current.revision, overrideReason.value.trim(), await overrideKey.ensure())
+    await overrideKey.refresh()
+    overrideReason.value = ''
+  })
+}
 const cancel = () => {
   if (confirm('¿Cancelar la integración? Se borra el candidato; la rama de la idea y el destino no cambian.')) act(() => api.cancelIntegration(props.idea.id, op.value!.operation_id))
 }
@@ -106,6 +120,14 @@ const respond = (decision: 'retry' | 'approve') =>
     <div v-if="op?.reason" class="alert" :class="op.status === 'failed' || op.status === 'stale' ? 'bad' : 'warn'">{{ op.reason }}</div>
     <div v-if="op?.status === 'stale'" class="alert warn">El destino o la idea se movieron: prepara la integración otra vez.</div>
     <div v-if="op?.diagnostics" class="small mono diag">{{ op.diagnostics }}</div>
+    <div v-if="op?.override" class="alert warn small">
+      Se integra ignorando comprobaciones fallidas (<span class="mono">{{ (op.override.checks ?? []).join(', ') }}</span>) por decisión de {{ op.override.by || 'una persona' }}: {{ op.override.reason }}
+    </div>
+    <div v-if="canOverride" class="alert warn stack">
+      <div class="small">Las comprobaciones del candidato fallaron. Puedes integrarlo igualmente: el informe seguirá mostrando que fallaron y tu motivo.</div>
+      <input v-model="overrideReason" placeholder="Motivo para ignorar las comprobaciones (obligatorio)" />
+      <div class="row"><button class="danger" :disabled="acting || !overrideReason.trim()" @click="override">Ignorar e integrar en {{ target }}</button></div>
+    </div>
 
     <div v-if="op?.conflicts?.length">
       <strong class="small">Conflictos</strong>

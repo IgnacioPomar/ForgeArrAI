@@ -285,7 +285,7 @@ func (q *Queries) GetIdeaCleanupForUpdate(ctx context.Context, ideaID string) (I
 }
 
 const getInFlightIntegrationOperation = `-- name: GetInFlightIntegrationOperation :one
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key, override_by, override_at, override_reason FROM integration_operations
 WHERE idea_id = $1 AND status IN ('preparing', 'resolving', 'ready', 'publishing')
 `
 
@@ -313,12 +313,15 @@ func (q *Queries) GetInFlightIntegrationOperation(ctx context.Context, ideaID st
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.PublishKey,
+		&i.OverrideBy,
+		&i.OverrideAt,
+		&i.OverrideReason,
 	)
 	return i, err
 }
 
 const getIntegrationOperation = `-- name: GetIntegrationOperation :one
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations WHERE id = $1
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key, override_by, override_at, override_reason FROM integration_operations WHERE id = $1
 `
 
 func (q *Queries) GetIntegrationOperation(ctx context.Context, id string) (IntegrationOperation, error) {
@@ -345,12 +348,15 @@ func (q *Queries) GetIntegrationOperation(ctx context.Context, id string) (Integ
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.PublishKey,
+		&i.OverrideBy,
+		&i.OverrideAt,
+		&i.OverrideReason,
 	)
 	return i, err
 }
 
 const getIntegrationOperationByKey = `-- name: GetIntegrationOperationByKey :one
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations WHERE idea_id = $1 AND idempotency_key = $2
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key, override_by, override_at, override_reason FROM integration_operations WHERE idea_id = $1 AND idempotency_key = $2
 `
 
 type GetIntegrationOperationByKeyParams struct {
@@ -382,12 +388,15 @@ func (q *Queries) GetIntegrationOperationByKey(ctx context.Context, arg GetInteg
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.PublishKey,
+		&i.OverrideBy,
+		&i.OverrideAt,
+		&i.OverrideReason,
 	)
 	return i, err
 }
 
 const getIntegrationOperationForUpdate = `-- name: GetIntegrationOperationForUpdate :one
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations WHERE id = $1 FOR UPDATE
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key, override_by, override_at, override_reason FROM integration_operations WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetIntegrationOperationForUpdate(ctx context.Context, id string) (IntegrationOperation, error) {
@@ -414,6 +423,9 @@ func (q *Queries) GetIntegrationOperationForUpdate(ctx context.Context, id strin
 		&i.UpdatedAt,
 		&i.CompletedAt,
 		&i.PublishKey,
+		&i.OverrideBy,
+		&i.OverrideAt,
+		&i.OverrideReason,
 	)
 	return i, err
 }
@@ -828,7 +840,7 @@ func (q *Queries) ListIntegrationComments(ctx context.Context, operationID strin
 }
 
 const listIntegrationOperations = `-- name: ListIntegrationOperations :many
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations WHERE idea_id = $1 ORDER BY created_at DESC, id DESC
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key, override_by, override_at, override_reason FROM integration_operations WHERE idea_id = $1 ORDER BY created_at DESC, id DESC
 `
 
 // Operations of an idea, newest first.
@@ -862,6 +874,9 @@ func (q *Queries) ListIntegrationOperations(ctx context.Context, ideaID string) 
 			&i.UpdatedAt,
 			&i.CompletedAt,
 			&i.PublishKey,
+			&i.OverrideBy,
+			&i.OverrideAt,
+			&i.OverrideReason,
 		); err != nil {
 			return nil, err
 		}
@@ -874,7 +889,7 @@ func (q *Queries) ListIntegrationOperations(ctx context.Context, ideaID string) 
 }
 
 const listIntegrationOperationsInFlight = `-- name: ListIntegrationOperationsInFlight :many
-SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key FROM integration_operations
+SELECT id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, candidate_ref, candidate_sha, result_sha, status, checkpoint, revision, idempotency_key, reason, merge_report_id, created_at, updated_at, completed_at, publish_key, override_by, override_at, override_reason FROM integration_operations
 WHERE status IN ('preparing', 'resolving', 'ready', 'publishing') ORDER BY created_at, id
 `
 
@@ -909,6 +924,9 @@ func (q *Queries) ListIntegrationOperationsInFlight(ctx context.Context) ([]Inte
 			&i.UpdatedAt,
 			&i.CompletedAt,
 			&i.PublishKey,
+			&i.OverrideBy,
+			&i.OverrideAt,
+			&i.OverrideReason,
 		); err != nil {
 			return nil, err
 		}
@@ -1098,6 +1116,43 @@ func (q *Queries) ListUnitBranches(ctx context.Context, ideaBranchID string) ([]
 	return items, nil
 }
 
+const overrideIntegrationOperation = `-- name: OverrideIntegrationOperation :execrows
+UPDATE integration_operations SET status = 'ready', checkpoint = 'checked', reason = '', completed_at = NULL,
+    override_by = $1, override_at = $2, override_reason = $3,
+    revision = revision + 1, updated_at = $4
+WHERE id = $5 AND status = 'failed' AND revision = $6 AND candidate_sha = $7 AND candidate_sha <> ''
+`
+
+type OverrideIntegrationOperationParams struct {
+	OverrideBy       string
+	OverrideAt       *time.Time
+	OverrideReason   string
+	UpdatedAt        time.Time
+	ID               string
+	ExpectedRevision int32
+	CandidateSha     string
+}
+
+// A person accepts the candidate of an operation that failed its checks: it
+// goes back to ready (to be published), at the revision the caller saw and
+// with the candidate it named. Only a failed operation with a checked-out
+// candidate can be overridden.
+func (q *Queries) OverrideIntegrationOperation(ctx context.Context, arg OverrideIntegrationOperationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, overrideIntegrationOperation,
+		arg.OverrideBy,
+		arg.OverrideAt,
+		arg.OverrideReason,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.ExpectedRevision,
+		arg.CandidateSha,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const publishUnitBranch = `-- name: PublishUnitBranch :exec
 UPDATE unit_branches SET status = $1, tip_sha = $2, squash_commit = $3,
     private_ref = $4, updated_at = $5
@@ -1171,6 +1226,21 @@ type ReleaseIdeaBranchLeaseParams struct {
 func (q *Queries) ReleaseIdeaBranchLease(ctx context.Context, arg ReleaseIdeaBranchLeaseParams) error {
 	_, err := q.db.Exec(ctx, releaseIdeaBranchLease, arg.Now, arg.ID, arg.Owner)
 	return err
+}
+
+const reopenIntegrationReport = `-- name: ReopenIntegrationReport :execrows
+UPDATE merge_reports SET status = 'provisional', finalized_at = NULL
+WHERE operation = 'integration' AND operation_id = $1 AND status = 'final' AND outcome = 'failed'
+`
+
+// The report of a failed operation that a person overrode is provisional
+// again until the operation ends; its content keeps the failure.
+func (q *Queries) ReopenIntegrationReport(ctx context.Context, operationID string) (int64, error) {
+	result, err := q.db.Exec(ctx, reopenIntegrationReport, operationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const requestIdeaCleanup = `-- name: RequestIdeaCleanup :exec
@@ -1303,6 +1373,35 @@ func (q *Queries) StartIntegrationPublish(ctx context.Context, arg StartIntegrat
 		arg.ID,
 		arg.ExpectedRevision,
 		arg.CandidateSha,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const undoIntegrationOverride = `-- name: UndoIntegrationOverride :execrows
+UPDATE integration_operations SET status = 'failed', checkpoint = $1, reason = $2, completed_at = $3,
+    override_by = '', override_at = NULL, override_reason = '', revision = revision + 1, updated_at = $4
+WHERE id = $5 AND status = 'ready' AND override_by <> ''
+`
+
+type UndoIntegrationOverrideParams struct {
+	Checkpoint  string
+	Reason      string
+	CompletedAt *time.Time
+	UpdatedAt   time.Time
+	ID          string
+}
+
+// The circuit could not apply the override: the operation is failed again.
+func (q *Queries) UndoIntegrationOverride(ctx context.Context, arg UndoIntegrationOverrideParams) (int64, error) {
+	result, err := q.db.Exec(ctx, undoIntegrationOverride,
+		arg.Checkpoint,
+		arg.Reason,
+		arg.CompletedAt,
+		arg.UpdatedAt,
+		arg.ID,
 	)
 	if err != nil {
 		return 0, err

@@ -146,6 +146,11 @@ func (t *task) integrationReport(outcome string, final bool) PublicationReport {
 		Cleaned:    slices.Clone(in.Cleaned),
 		Warnings:   slices.Clone(in.Warnings),
 	}
+	if o := in.Override; o != nil {
+		copied := *o
+		copied.Checks = slices.Clone(o.Checks)
+		c.Override = &copied
+	}
 	if !final {
 		c.Phase = in.Status
 	} else {

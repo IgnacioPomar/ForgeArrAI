@@ -25,7 +25,9 @@ watch(() => [props.idea.id, props.reloadKey], load, { immediate: true })
 
 // A report with checks skipped by urgency is never green.
 const skipped = (r: MergeReport) => !!r.content.checks?.some((c) => c.mode === 'skipped_urgent')
-const tone = (r: MergeReport) => (skipped(r) ? 'warn' : ['published', 'integrated', 'cleaned'].includes(r.outcome ?? '') ? 'ok' : ['failed', 'stale'].includes(r.outcome ?? '') ? 'bad' : '')
+// Integrated despite failed checks: never green either.
+const overridden = (r: MergeReport) => !!r.content.override
+const tone = (r: MergeReport) => (skipped(r) || overridden(r) ? 'warn' : ['published', 'integrated', 'cleaned'].includes(r.outcome ?? '') ? 'ok' : ['failed', 'stale'].includes(r.outcome ?? '') ? 'bad' : '')
 
 async function download(r: MergeReport) {
   try {
@@ -61,6 +63,7 @@ async function download(r: MergeReport) {
           <span class="badge" :class="tone(r)" style="margin-left: 6px">{{ mergeOutcomeLabel[r.outcome ?? ''] ?? r.outcome }}</span>
           <span v-if="r.status === 'provisional'" class="badge">provisional</span>
           <span v-if="skipped(r)" class="badge warn">pruebas omitidas por urgencia</span>
+          <span v-if="overridden(r)" class="badge warn">integrada ignorando comprobaciones fallidas</span>
         </div>
         <div class="row small">
           <span class="muted">{{ dateTime(r.created_at) }}</span>
@@ -87,6 +90,11 @@ async function download(r: MergeReport) {
             </tr>
           </tbody>
         </table>
+        <div v-if="r.content.override" class="alert warn small stack">
+          <div><strong>{{ r.content.override.by || 'Una persona' }}</strong> integró el candidato el {{ dateTime(r.content.override.at) }} aunque fallaron: <span class="mono">{{ (r.content.override.checks ?? []).join(', ') }}</span>. Siguen fallidas; no cuentan como superadas.</div>
+          <div>Motivo: {{ r.content.override.reason }}</div>
+          <pre v-if="r.content.override.failure" class="mono" style="white-space: pre-wrap">{{ r.content.override.failure }}</pre>
+        </div>
         <div v-if="r.content.urgency?.enabled" class="alert warn small">Urgencia activa<template v-if="r.content.urgency.by"> · {{ r.content.urgency.by }}</template><template v-if="r.content.urgency.at"> · {{ dateTime(r.content.urgency.at) }}</template></div>
         <div v-if="r.content.cleaned?.length" class="small"><strong>Eliminado</strong><ul><li v-for="c in r.content.cleaned" :key="c" class="mono">{{ c }}</li></ul></div>
         <div v-if="r.content.kept?.length" class="small"><strong>Conservado</strong><ul><li v-for="c in r.content.kept" :key="c" class="mono">{{ c }}</li></ul></div>

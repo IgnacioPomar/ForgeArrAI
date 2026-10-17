@@ -497,6 +497,9 @@ type TaskIdeaIntegration struct {
 	// Resolution is the resolution of the Conflicts by the conflict
 	// resolver, from its first attempt on.
 	Resolution *IntegrationResolution `json:"resolution,omitempty"`
+	// Override says that a person integrated the candidate although its
+	// checks had failed.
+	Override *IntegrationOverride `json:"override,omitempty"`
 }
 
 // IntegrationResolution is the resolution of the conflicts of an integration
@@ -751,11 +754,12 @@ const (
 	// conflicts, the gate holds on the candidate, the idea moved before it
 	// was prepared, or it could not be prepared or checked (ReasonNoChanges
 	// when it adds nothing to the target).
-	ReasonCandidateCreated = "candidate_created"
-	ReasonConflicts        = "conflicts"
-	ReasonCandidateChecked = "candidate_checked"
-	ReasonIdeaMoved        = "idea_moved"
-	ReasonIntegrationFail  = "integration_failed"
+	ReasonCandidateCreated    = "candidate_created"
+	ReasonConflicts           = "conflicts"
+	ReasonCandidateChecked    = "candidate_checked"
+	ReasonIdeaMoved           = "idea_moved"
+	ReasonIntegrationFail     = "integration_failed"
+	ReasonIntegrationOverride = "integration_override"
 	// Reasons of the events of the resolution of the conflicts: an attempt
 	// of the resolver started, it committed a resolution (NewCommit), the
 	// resolution was rejected (by the verification of the runner or by the

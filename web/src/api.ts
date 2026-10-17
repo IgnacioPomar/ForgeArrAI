@@ -168,6 +168,14 @@ export const api = {
       { candidate_sha: op.candidate_sha, expected_revision: op.revision },
       idem(key),
     ),
+  // Integrates the candidate of a failed operation although its checks failed (they stay failed in the report).
+  overrideIntegration: (ideaId: string, op: { operation_id: string; candidate?: string }, revision: number, reason: string, key: string) =>
+    request<IntegrationOperation>(
+      'POST',
+      `/api/v1/ideas/${ideaId}/integrations/${op.operation_id}/override`,
+      { candidate_sha: op.candidate, expected_revision: revision, reason },
+      idem(key),
+    ),
   cancelIntegration: (ideaId: string, opId: string) =>
     request<IntegrationOperation>('POST', `/api/v1/ideas/${ideaId}/integrations/${opId}/cancel`),
   respondIntegration: (ideaId: string, opId: string, resp: IntegrationResponse) =>
