@@ -29,6 +29,13 @@ Estado: implementado (17 unidades). Sustituye la integración automática (rebas
 | API HTTP | `internal/server/planning.go` |
 | Web | `IntegrationPanel.vue`, `MergeReports.vue`, `flows/` (editor de gates), conmutador de urgencia, estado de limpieza, distintivo heredado |
 
+### Ignorar e integrar, comentarios y transcripción
+
+- **Ignorar e integrar** (`Circuit.OverrideIntegration`, `planning.Service.OverrideIntegration`, migración `00020`): `failed → ready` con `Override{By,At,Reason,Checks,Failure}` en `TaskIdeaIntegration`, solo si el fallo fue de un check con candidata (`checkpoint candidate_created`) y la persona vio el `candidate_sha` y la `revision`. Primero la plataforma lo registra en una transacción (operación, idea a `INTEGRATING`, comentario `override_reason`, informe de nuevo provisional) y después lo aplica el circuito; si el circuito lo rechaza, `undoOverride` deja la operación `failed` y la idea lista para integrar. La publicación posterior es la de siempre. Los checks no se tocan en el libro: siguen `failed`, así que no se reutilizan ni se muestran en verde.
+- **Comentarios** (`integration_comments`, migración `00019`): solo se añaden; `recordMergeReport` copia los existentes al informe de una integración antes de cerrarlo.
+- **Transcripción**: el runner abre un sink en `integration_prepare/publish/cancel` (`internal/runner/integration_transcript.go`); `ExecutionView.Operation` identifica las ejecuciones de la operación y `Service.IntegrationTranscript` lee las líneas por `work_item_id` (`ListRunEventsOfItems`), porque los eventos viven en el run de la tarea o en el que poseía el paso.
+- **Review solo con conflictos**: sin código nuevo; es un `gates.integration.check_types` sin `review`. `integrationDemand` añade el review (`WithReviews`) a toda candidata resuelta por el resolutor.
+
 ## Invariantes que conviene no romper
 
 - Git y SQL no son atómicos: cada operación guarda checkpoints, avanza las referencias con compare-and-swap y se reconcilia tras una caída (`ReconcileIntegrations`, reconciliación de la limpieza). Una publicación repetida o una caída después de `ref_advanced` no publican dos veces.
@@ -37,6 +44,7 @@ Estado: implementado (17 unidades). Sustituye la integración automática (rebas
 - La urgencia nunca presenta un check como verde (`skipped`, `urgent_skip`) y no afecta a las pruebas de la unidad, de `finalize_idea` ni de la integración.
 - La limpieza valida la pertenencia contra las tablas y nunca toca el destino ni lo ajeno; un destino abierto con cambios locales bloquea la publicación.
 - Un flujo v4 no puede volver a la integración automática (`integrate_removed`).
+- Ignorar e integrar nunca cambia el estado de un check a superado; el informe de una operación solo se reabre por esa vía.
 
 ## Verificación
 
