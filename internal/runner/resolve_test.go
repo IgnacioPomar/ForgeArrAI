@@ -117,7 +117,6 @@ func TestTheRunnerRejectsAResolutionThatDoesNotHold(t *testing.T) {
 		{"unstaged", "the resolution is not all staged"},
 		{"markers", "conflict markers are left in a.txt"},
 		{"commit", "the resolver must not commit"},
-		{"outside", "changed paths outside the conflicts without justifying them: extra.txt"},
 		{"silent", "the handoff does not explain the resolution of a.txt"},
 		{"move", "the resolver touched refs it must not touch"},
 	}
@@ -145,6 +144,19 @@ func TestTheRunnerRejectsAResolutionThatDoesNotHold(t *testing.T) {
 			assert.Equal(t, again.Candidate+" "+prep.TargetTip+" "+prep.IdeaTip, mustGit(t, i.r.clone, "rev-list", "--parents", "-n", "1", again.Candidate))
 		})
 	}
+}
+
+// A change outside the conflicts that the resolver does not justify does not
+// reject a resolution that holds: it is reported (the gate tests it and an
+// adversary reviews it).
+func TestAnUnjustifiedChangeOutsideTheConflictsIsOnlyReported(t *testing.T) {
+	i, prep := conflictedIdea(t)
+	out := runResolve(t, i, resolveSpec(i, prep, 1), "outside")
+	require.Equal(t, contracts.OutcomeResolved, out.Outcome, out.Reason)
+	assert.Equal(t, []string{"extra.txt"}, out.OutsidePaths)
+	assert.Empty(t, out.OutsideChanges)
+	assert.Equal(t, []string{"el resolutor cambió, sin justificarlo, rutas fuera de los conflictos: extra.txt"}, out.Warnings)
+	assert.Equal(t, "extra", mustGit(t, i.r.clone, "show", out.Candidate+":extra.txt"))
 }
 
 // A change outside the conflicts is accepted when the resolver justifies it,

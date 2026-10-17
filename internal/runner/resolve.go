@@ -308,10 +308,10 @@ func (r resolution) commit(ctx context.Context, out contracts.ResolveConflictsOu
 	if missing := unexplained(out.Conflicted, out.Resolutions); len(missing) > 0 {
 		return r.reject(out, "the handoff does not explain the resolution of "+strings.Join(missing, ", ")+` ("resolutions": path, decision, justification)`, "")
 	}
-	if missing := unexplained(out.OutsidePaths, out.OutsideChanges); len(missing) > 0 {
-		return r.reject(out, "the resolution changed paths outside the conflicts without justifying them: "+strings.Join(missing, ", ")+
-			` (justify them in "outside_changes", or leave them as the merge did)`, "")
-	}
+	// A change outside the conflicts is not a reason to refuse a resolution that
+	// builds: the gate runs its tests and an adversary reviews it, with these
+	// paths. One the agent did not justify is only reported.
+	unjustified := unexplained(out.OutsidePaths, out.OutsideChanges)
 	if targetTree, err := treeOf(ctx, r.repo, spec.TargetTip); err == nil && targetTree == tree {
 		return r.reject(out, fmt.Sprintf("the resolution leaves the tree of %s as it was: it drops everything the idea adds", spec.Target), "")
 	}
@@ -333,6 +333,9 @@ func (r resolution) commit(ctx context.Context, out contracts.ResolveConflictsOu
 	}
 	out.Outcome, out.Candidate, out.CandidateTree = contracts.OutcomeResolved, candidate, prepared.CandidateTree
 	out.Cleaned, out.Warnings = prepared.Cleaned, prepared.Warnings
+	if len(unjustified) > 0 {
+		out.Warnings = append(out.Warnings, "el resolutor cambió, sin justificarlo, rutas fuera de los conflictos: "+strings.Join(unjustified, ", "))
+	}
 	return out
 }
 
