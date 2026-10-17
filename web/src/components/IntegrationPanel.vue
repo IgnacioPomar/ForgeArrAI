@@ -121,10 +121,10 @@ const respond = (decision: 'retry' | 'approve') =>
     <div v-if="op?.status === 'stale'" class="alert warn">El destino o la idea se movieron: prepara la integración otra vez.</div>
     <div v-if="op?.diagnostics" class="small mono diag">{{ op.diagnostics }}</div>
     <div v-if="op?.override" class="alert warn small">
-      Se integra ignorando comprobaciones fallidas (<span class="mono">{{ (op.override.checks ?? []).join(', ') }}</span>) por decisión de {{ op.override.by || 'una persona' }}: {{ op.override.reason }}
+      Se integra aunque la operación falló<template v-if="op.override.checks?.length"> (comprobaciones: <span class="mono">{{ op.override.checks.join(', ') }}</span>)</template> por decisión de {{ op.override.by || 'una persona' }}: {{ op.override.reason }}
     </div>
     <div v-if="canOverride" class="alert warn stack">
-      <div class="small">Las comprobaciones del candidato fallaron. Puedes integrarlo igualmente: el informe seguirá mostrando que fallaron y tu motivo.</div>
+      <div class="small">La operación falló, pero el candidato existe. Puedes integrarlo igualmente: el informe seguirá mostrando el fallo y tu motivo.</div>
       <input v-model="overrideReason" placeholder="Motivo para ignorar las comprobaciones (obligatorio)" />
       <div class="row"><button class="danger" :disabled="acting || !overrideReason.trim()" @click="override">Ignorar e integrar en {{ target }}</button></div>
     </div>

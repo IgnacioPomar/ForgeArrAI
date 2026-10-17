@@ -465,7 +465,11 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 
 	if o := c.Override; o != nil {
 		b.WriteString("\n## Integrado ignorando comprobaciones fallidas\n\n")
-		fmt.Fprintf(&b, "%s decidió integrar el candidato el %s aunque fallaron estas comprobaciones: %s. Siguen fallidas; esto no las convierte en superadas.\n", orDefault(o.By, "una persona"), o.At.UTC().Format(time.RFC3339), strings.Join(o.Checks, ", "))
+		fmt.Fprintf(&b, "%s decidió integrar el candidato el %s aunque la operación había fallado.", orDefault(o.By, "una persona"), o.At.UTC().Format(time.RFC3339))
+		if len(o.Checks) > 0 {
+			fmt.Fprintf(&b, " Comprobaciones fallidas: %s. Siguen fallidas; esto no las convierte en superadas.", strings.Join(o.Checks, ", "))
+		}
+		b.WriteString("\n")
 		fmt.Fprintf(&b, "\nMotivo: %s\n", strings.ReplaceAll(strings.TrimSpace(o.Reason), "\n", "\n  "))
 		if f := strings.TrimSpace(o.Failure); f != "" {
 			b.WriteString("\nLo que informó la operación al fallar:\n\n```\n" + f + "\n```\n")

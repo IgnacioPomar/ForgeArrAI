@@ -141,3 +141,24 @@ func TestIntegrationGateWithoutReviewSkipsItOnACleanMerge(t *testing.T) {
 	assert.Equal(t, contracts.IntegrationOpReady, in.Status, in.Reason)
 	noWork(t, q)
 }
+
+// A candidate that exists can be integrated whatever made the operation fail,
+// not only a failed check: here the branch of the idea was held by another
+// operation when the gate was about to run.
+func TestIntegrationOverrideOfAFailureThatWasNotACheck(t *testing.T) {
+	c, q, pubs, _, id := readyTask(t, true)
+	prepareIO1(t, c, id)
+	pubs.other = true
+	preparation(t, c, q, mergedAt("m4in", "t2"))
+	in := get(t, c, id).IdeaIntegration
+	require.Equal(t, contracts.IntegrationOpFailed, in.Status)
+	require.Contains(t, in.Reason, "held by another operation")
+
+	pubs.other = false
+	view, err := override(c, id, "m1", "el otro proceso ya terminó")
+	require.NoError(t, err)
+	assert.Equal(t, contracts.IntegrationOpReady, view.IdeaIntegration.Status)
+	require.NotNil(t, view.IdeaIntegration.Override)
+	assert.Empty(t, view.IdeaIntegration.Override.Checks, "no check failed")
+	assert.Contains(t, view.IdeaIntegration.Override.Failure, "held by another operation")
+}

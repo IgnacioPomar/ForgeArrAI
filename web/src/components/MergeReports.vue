@@ -91,7 +91,7 @@ async function download(r: MergeReport) {
           </tbody>
         </table>
         <div v-if="r.content.override" class="alert warn small stack">
-          <div><strong>{{ r.content.override.by || 'Una persona' }}</strong> integró el candidato el {{ dateTime(r.content.override.at) }} aunque fallaron: <span class="mono">{{ (r.content.override.checks ?? []).join(', ') }}</span>. Siguen fallidas; no cuentan como superadas.</div>
+          <div><strong>{{ r.content.override.by || 'Una persona' }}</strong> integró el candidato el {{ dateTime(r.content.override.at) }} aunque la operación había fallado<template v-if="r.content.override.checks?.length">: <span class="mono">{{ r.content.override.checks.join(', ') }}</span>. Siguen fallidas; no cuentan como superadas</template>.</div>
           <div>Motivo: {{ r.content.override.reason }}</div>
           <pre v-if="r.content.override.failure" class="mono" style="white-space: pre-wrap">{{ r.content.override.failure }}</pre>
         </div>

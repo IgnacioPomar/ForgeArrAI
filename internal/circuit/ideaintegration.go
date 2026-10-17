@@ -1066,7 +1066,7 @@ type IntegrationOverrideRequest struct {
 // other (compare-and-swap, lease). The checks stay failed in the evidence,
 // and the merge report says who overrode them, when, why and what had
 // failed; it is never presented as a pass. Only a failed operation whose
-// candidate exists and has a failed check can be overridden; one that is
+// candidate exists can be overridden, whatever made it fail; one that is
 // already overridden is returned as it is. It fails with ErrConflict
 // otherwise.
 func (c *Circuit) OverrideIntegration(ctx context.Context, id string, req IntegrationOverrideRequest) (contracts.TaskView, error) {
@@ -1097,8 +1097,8 @@ func (c *Circuit) OverrideIntegration(ctx context.Context, id string, req Integr
 		return contracts.TaskView{}, fmt.Errorf("%w: the integration %s is %s: only a failed one can be overridden", ErrConflict, in.OperationID, in.Status)
 	}
 	failed := t.failedIntegrationChecks()
-	if in.Checkpoint != contracts.CheckpointCandidateCreated || len(failed) == 0 {
-		return contracts.TaskView{}, fmt.Errorf("%w: the integration %s did not fail on its checks: there is nothing to accept", ErrConflict, in.OperationID)
+	if in.Checkpoint != contracts.CheckpointCandidateCreated {
+		return contracts.TaskView{}, fmt.Errorf("%w: the integration %s failed before its candidate existed: there is nothing to accept", ErrConflict, in.OperationID)
 	}
 	prev := cloneIntegration(*in)
 	failure := strings.TrimSpace(strings.TrimSpace(in.Reason) + "\n\n" + strings.TrimSpace(in.Diagnostics))
