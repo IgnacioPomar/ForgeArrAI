@@ -157,6 +157,7 @@ export const mergeOperationLabel: Record<string, string> = {
   repair: 'Reparación',
   integration: 'Integración',
   cleanup: 'Limpieza',
+  sync_target: 'Sincronización con el destino',
 }
 
 export const mergeOutcomeLabel: Record<string, string> = {
@@ -167,6 +168,8 @@ export const mergeOutcomeLabel: Record<string, string> = {
   no_changes: 'sin cambios',
   cancelled: 'cancelada',
   superseded: 'sustituida',
+  synced: 'sincronizada',
+  conflicts: 'con conflictos',
   stale: 'obsoleta',
   failed: 'fallida',
   cleaned: 'limpia',

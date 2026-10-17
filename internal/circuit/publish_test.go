@@ -45,6 +45,18 @@ type fakePublications struct {
 	failReport         error
 	finalized          []circuit.FinalizedIdea
 	failFinalize       error
+	synced             []circuit.SyncedIdea
+	failSync           error
+}
+
+// RecordIdeaSynced keeps every sync it is given; failSync fails the next one.
+func (f *fakePublications) RecordIdeaSynced(_ context.Context, s circuit.SyncedIdea) error {
+	if err := f.failSync; err != nil {
+		f.failSync = nil
+		return err
+	}
+	f.synced = append(f.synced, s)
+	return nil
 }
 
 func (f *fakePublications) AcquireIdeaBranchLease(_ context.Context, ideaBranchID, owner string) (bool, error) {

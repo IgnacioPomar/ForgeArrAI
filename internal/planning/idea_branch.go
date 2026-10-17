@@ -204,3 +204,27 @@ func (s *Service) RecordIdeaFinalized(ctx context.Context, f circuit.FinalizedId
 		return q.SetIdeaBranchStatus(ctx, db.SetIdeaBranchStatusParams{ID: b.ID, Status: contracts.IdeaBranchReady, UpdatedAt: now})
 	})
 }
+
+// RecordIdeaSynced records that the target branch was merged into the branch
+// of an idea (circuit.Publications): the tip moves from the expected one to
+// the merge commit with compare-and-swap. Recording it again is harmless; a
+// branch recorded at another tip is refused.
+func (s *Service) RecordIdeaSynced(ctx context.Context, y circuit.SyncedIdea) error {
+	return s.tx(ctx, func(q *db.Queries) error {
+		b, err := q.GetIdeaBranchForUpdate(ctx, y.IdeaBranchID)
+		if err != nil {
+			return fmt.Errorf("the branch of the idea %s: %w", y.IdeaBranchID, err)
+		}
+		if b.TipSha == y.Tip {
+			return nil
+		}
+		rows, err := q.AdvanceIdeaBranchTip(ctx, db.AdvanceIdeaBranchTipParams{ID: b.ID, NewTip: y.Tip, ExpectedTip: y.ExpectedTip, UpdatedAt: s.now()})
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return fmt.Errorf("the branch %s of the idea is recorded at %s, not at %s where the target was merged into it", b.Name, b.TipSha, y.ExpectedTip)
+		}
+		return nil
+	})
+}

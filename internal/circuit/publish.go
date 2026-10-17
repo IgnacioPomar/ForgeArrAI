@@ -81,6 +81,19 @@ type Publications interface {
 	// task worked on the branch of the idea itself. Recording it again is
 	// harmless.
 	RecordIdeaFinalized(ctx context.Context, f FinalizedIdea) error
+	// RecordIdeaSynced records that the target was merged into the branch of
+	// the idea: the tip moves from the expected one to the merge commit with
+	// compare-and-swap. Recording it again is harmless.
+	RecordIdeaSynced(ctx context.Context, s SyncedIdea) error
+}
+
+// SyncedIdea says that the branch IdeaBranchID of TaskID moved from
+// ExpectedTip to Tip, a merge of the target into it.
+type SyncedIdea struct {
+	IdeaBranchID string
+	TaskID       string
+	ExpectedTip  string
+	Tip          string
 }
 
 // SetPublications sets where the publications of units are serialized and

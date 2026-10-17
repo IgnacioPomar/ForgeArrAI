@@ -898,7 +898,7 @@ export interface MergeReportSHAs {
   commit?: string
 }
 
-export type MergeOperation = 'publish_unit' | 'repair' | 'integration' | 'cleanup'
+export type MergeOperation = 'publish_unit' | 'repair' | 'integration' | 'cleanup' | 'sync_target'
 
 export interface MergeReportContent {
   version: string

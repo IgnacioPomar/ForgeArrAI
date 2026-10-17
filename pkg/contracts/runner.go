@@ -39,6 +39,8 @@ type RunnerAction struct {
 	Integrate *IntegrateSpec `json:"integrate,omitempty"`
 	// PublishUnit is set on KindPublishUnit actions.
 	PublishUnit *PublishUnitSpec `json:"publish_unit,omitempty"`
+	// SyncTarget is set on KindSyncTarget actions.
+	SyncTarget *SyncTargetSpec `json:"sync_target,omitempty"`
 	// IntegrationPrepare is set on KindIntegrationPrepare actions.
 	IntegrationPrepare *IntegrationPrepareSpec `json:"integration_prepare,omitempty"`
 	// IntegrationPublish is set on KindIntegrationPublish actions.
@@ -146,6 +148,9 @@ const (
 	// KindPublishUnit squashes the approved branch of a unit into one
 	// commit on the branch of the idea.
 	KindPublishUnit = "publish_unit"
+	// KindSyncTarget merges the target branch into the branch of the idea
+	// before a correction unit starts.
+	KindSyncTarget = "sync_target"
 	// KindIntegrationPrepare creates the candidate of the merge --no-ff of
 	// the idea into its target branch, without moving the target.
 	KindIntegrationPrepare = "integration_prepare"
@@ -232,6 +237,45 @@ type PublishUnitOutput struct {
 	Reason        string   `json:"reason,omitempty"`
 	Cleaned       []string `json:"cleaned,omitempty"`
 	Warnings      []string `json:"warnings,omitempty"`
+}
+
+// SyncTargetSpec asks the runner holding the branches of a task to bring the
+// target branch into the branch of the idea: a merge commit on the idea,
+// first parent ExpectedTip (the published tip of the idea), second parent the
+// current tip of the local branch Target, with the trailers Forge-Idea,
+// Forge-Operation, Forge-Sync-Target and Forge-Target-Tip. It is mechanical
+// (no AI): the merge is computed with git merge-tree, the idea moves with
+// compare-and-swap, the target does not move and nothing is pushed. The
+// author and the dates are those of the tip of the idea, so the same tips
+// always give the same commit. A merge in conflict touches nothing.
+// Repeating it finds the idea already synced by the same operation.
+type SyncTargetSpec struct {
+	OperationID string `json:"operation_id"`
+	IdeaID      string `json:"idea_id,omitempty"`
+	IdeaBranch  string `json:"idea_branch"`
+	ExpectedTip string `json:"expected_tip"`
+	Target      string `json:"target"`
+}
+
+// Outcomes of a sync_target action: OutcomeSynced, the idea is at the merge
+// commit (Candidate); OutcomeNoChanges, the idea already contains the target;
+// OutcomeConflicts, the merge stops on Conflicts and nothing moved;
+// OutcomeIdeaMoved and OutcomeBlocked as in publish_unit.
+const OutcomeSynced = "synced"
+
+// SyncTargetOutput is the result of a sync_target action. Candidate is the
+// merge commit and CandidateTree its tree; IdeaTip the tip of the idea after
+// the action and TargetTip the tip of the target that was merged.
+type SyncTargetOutput struct {
+	Outcome       string                `json:"outcome"`
+	Candidate     string                `json:"candidate,omitempty"`
+	CandidateTree string                `json:"candidate_tree,omitempty"`
+	IdeaTip       string                `json:"idea_tip,omitempty"`
+	IdeaTree      string                `json:"idea_tree,omitempty"`
+	TargetTip     string                `json:"target_tip,omitempty"`
+	Conflicts     []IntegrationConflict `json:"conflicts,omitempty"`
+	Reason        string                `json:"reason,omitempty"`
+	Warnings      []string              `json:"warnings,omitempty"`
 }
 
 // IntegrationPrepareSpec asks the runner holding the branch of an idea to

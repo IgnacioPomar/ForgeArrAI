@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"dor/internal/circuit"
 	"dor/internal/planning"
 	"dor/pkg/contracts"
 )
@@ -171,4 +172,29 @@ func TestOverrideThatTheCircuitRefusesIsUndone(t *testing.T) {
 	_, err = e.svc.OverrideIntegration(e.ctx, idea.ID, op.ID,
 		contracts.OverrideIntegrationRequest{CandidateSHA: "other", ExpectedRevision: got.Revision, Reason: "x"}, true, "")
 	assert.ErrorIs(t, err, planning.ErrConflict)
+}
+
+// The sync of the target into the branch of an idea moves its tip with
+// compare-and-swap, and has a merge report of its own.
+func TestRecordIdeaSynced(t *testing.T) {
+	e := setupImpl(t)
+	idea, task := e.readyIdea()
+	synced := circuit.SyncedIdea{IdeaBranchID: task.IdeaBranchID, TaskID: task.ID, ExpectedTip: "abc123def456", Tip: "5ync00000001"}
+
+	require.NoError(t, e.svc.RecordIdeaSynced(e.ctx, synced))
+	assert.Equal(t, "5ync00000001", e.ideaBranches(idea.ID)[0].TipSha)
+	require.NoError(t, e.svc.RecordIdeaSynced(e.ctx, synced), "recording it again is harmless")
+	stale := synced
+	stale.Tip, stale.ExpectedTip = "5ync00000002", "abc123def456"
+	assert.Error(t, e.svc.RecordIdeaSynced(e.ctx, stale), "the branch is not where the caller saw it")
+	assert.Equal(t, "5ync00000001", e.ideaBranches(idea.ID)[0].TipSha)
+
+	id, err := e.svc.RecordMergeReport(e.ctx, circuit.PublicationReport{IdeaBranchID: task.IdeaBranchID, IdeaID: idea.ID, TaskID: task.ID, OperationID: "SY-1", Final: true,
+		Content: contracts.MergeReportContent{Operation: contracts.MergeOpSyncTarget, OperationID: "SY-1", Outcome: contracts.MergeOutcomeSynced, LocalOnly: true,
+			SHAs: contracts.MergeReportSHAs{IdeaTipBefore: "abc123def456", IdeaTipAfter: "5ync00000001"}}})
+	require.NoError(t, err)
+	report, err := e.svc.MergeReport(e.ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.MergeOpSyncTarget, report.Operation)
+	assert.Contains(t, report.ContentMD, "sincronización con el destino")
 }

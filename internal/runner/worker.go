@@ -181,6 +181,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			s.AgentState = "trabajando"
 		} else if action.Integrate != nil {
 			s.State = "integrando en " + action.Integrate.TargetBranch
+		} else if action.SyncTarget != nil {
+			s.State = "trayendo " + action.SyncTarget.Target + " a " + action.SyncTarget.IdeaBranch
 		} else if action.PublishUnit != nil {
 			s.State = "publicando la unidad en " + action.PublishUnit.IdeaBranch
 		} else if action.IntegrationPrepare != nil {
@@ -281,6 +283,20 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "publicación de la unidad fallida"
 			} else {
 				s.State = "unidad: " + out.Outcome
+			}
+		})
+	case action.Kind == contracts.KindSyncTarget && action.SyncTarget != nil:
+		sink := newSink()
+		var out contracts.SyncTargetOutput
+		out, err = w.runSyncTarget(execCtx, action, log)
+		transcribeSync(sink, action.SyncTarget, out, err)
+		sink.Close()
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "sincronización fallida"
+			} else {
+				s.State = "sincronización: " + out.Outcome
 			}
 		})
 	case action.Kind == contracts.KindIntegrationPrepare && action.IntegrationPrepare != nil:

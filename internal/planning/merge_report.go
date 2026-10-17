@@ -207,6 +207,7 @@ var operationLabels = map[string]string{
 	contracts.MergeOpRepair:      "reparación",
 	contracts.MergeOpIntegration: "integración",
 	contracts.MergeOpCleanup:     "limpieza",
+	contracts.MergeOpSyncTarget:  "sincronización con el destino",
 }
 
 var outcomeLabels = map[string]string{

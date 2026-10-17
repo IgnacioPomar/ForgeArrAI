@@ -72,3 +72,21 @@ func transcribeTail(sink *eventSink, diagnostics string, cleaned, warnings []str
 		sink.Add("runner", "  aviso: "+w)
 	}
 }
+
+func transcribeSync(sink *eventSink, spec *contracts.SyncTargetSpec, out contracts.SyncTargetOutput, err error) {
+	sink.Add("runner", fmt.Sprintf("sync_target %s: merge de %s en %s", spec.OperationID, spec.Target, spec.IdeaBranch))
+	if err != nil {
+		sink.Add("runner", "✖ la sincronización falló: "+err.Error())
+	} else {
+		sink.Add("runner", syncLine(spec, out))
+	}
+	for _, d := range []struct{ name, value string }{{"idea", out.IdeaTip}, {"destino", out.TargetTip}, {"árbol", out.CandidateTree}} {
+		if d.value != "" {
+			sink.Add("runner", fmt.Sprintf("  %s: %s", d.name, short(d.value)))
+		}
+	}
+	for _, c := range out.Conflicts {
+		sink.Add("runner", fmt.Sprintf("  conflicto: %s (%s)", c.Path, c.Kind))
+	}
+	transcribeTail(sink, "", nil, out.Warnings)
+}

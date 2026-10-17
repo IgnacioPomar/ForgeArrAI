@@ -134,6 +134,7 @@ const (
 	MergeOpRepair      = "repair"
 	MergeOpIntegration = "integration"
 	MergeOpCleanup     = "cleanup"
+	MergeOpSyncTarget  = "sync_target" // the target brought into the idea before a correction unit
 )
 
 // Statuses of a merge report: provisional while the operation runs, final
@@ -184,7 +185,9 @@ const (
 	MergeOutcomeSuperseded = "superseded" // a redesign replaced the work
 	MergeOutcomeStale      = "stale"      // a tip moved: the candidate was not published
 	MergeOutcomeFailed     = "failed"
-	MergeOutcomeCleaned    = "cleaned" // the cleanup of the local copy went through
+	MergeOutcomeSynced     = "synced"    // the target was merged into the branch of the idea
+	MergeOutcomeConflicts  = "conflicts" // the merge stopped on conflicts: nothing moved
+	MergeOutcomeCleaned    = "cleaned"   // the cleanup of the local copy went through
 )
 
 // How a check of the gate of an operation was settled
