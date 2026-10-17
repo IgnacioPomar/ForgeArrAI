@@ -41,7 +41,13 @@ import type {
   SelectionPolicyPreviewResponse,
   SelectionPolicyVersionView,
   UnitAssessment,
+  UnitSelectionsResponse,
+  UnitSelectionView,
+  EditUnitScoresRequest,
+  DecideUnitExceptionRequest,
 } from './types'
+
+import { selectionRoutes } from './selectionRoutes'
 
 const TOKEN_KEY = 'forgearrai.token'
 
@@ -309,4 +315,20 @@ export const policyApi = {
   publish: (author?: string) => request<SelectionPolicyVersionView>('POST', '/api/v1/selection-policy/publish', { author }),
   preview: (assessment: UnitAssessment, policy?: SelectionPolicy) =>
     request<SelectionPolicyPreviewResponse>('POST', '/api/v1/selection-policy/preview', { policy, assessment }),
+}
+
+// Selection of the units of a plan: scores, corrections and exceptions.
+export const selectionApi = {
+  units: (ideaId: string, version: number) => {
+    const r = selectionRoutes.units(ideaId, version)
+    return request<UnitSelectionsResponse>(r.method, r.path)
+  },
+  editScores: (ideaId: string, version: number, unit: string, req: EditUnitScoresRequest) => {
+    const r = selectionRoutes.editScores(ideaId, version, unit, req)
+    return request<UnitSelectionView>(r.method, r.path, r.body)
+  },
+  decideException: (ideaId: string, version: number, unit: string, req: DecideUnitExceptionRequest) => {
+    const r = selectionRoutes.decideException(ideaId, version, unit, req)
+    return request<UnitSelectionView>(r.method, r.path, r.body)
+  },
 }
