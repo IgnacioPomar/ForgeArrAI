@@ -301,8 +301,8 @@ func (c *Circuit) RespondIntegration(ctx context.Context, id, op string, resp co
 			return contracts.TaskView{}, fmt.Errorf("%w: a retry of a resolution paused for %s needs a note or answers that say how to resolve it", ErrInvalid, pause.Reason)
 		}
 	case contracts.ResolutionApprove:
-		if pause.Reason != contracts.ResolutionPauseNoReview || !t.resolvedCandidate() {
-			return contracts.TaskView{}, fmt.Errorf("%w: only a committed resolution the flow cannot review is approved by a person", ErrInvalid)
+		if (pause.Reason != contracts.ResolutionPauseNoReview && pause.Reason != contracts.ResolutionPauseFindings) || !t.resolvedCandidate() {
+			return contracts.TaskView{}, fmt.Errorf("%w: only a committed resolution that the flow cannot review, or whose review has findings, is approved by a person", ErrInvalid)
 		}
 	default:
 		return contracts.TaskView{}, fmt.Errorf("%w: unknown decision %q (want %s or %s; cancel the integration to give up)", ErrInvalid, resp.Decision,

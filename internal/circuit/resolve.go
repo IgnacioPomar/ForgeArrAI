@@ -378,6 +378,12 @@ func (c *Circuit) checkResolution(ctx context.Context, t *task) error {
 	return c.checkIntegration(ctx, t)
 }
 
+// budgetSpent reports whether the resolver has no attempt or time left.
+func budgetSpent(r *contracts.IntegrationResolution) bool {
+	attempts, spent := budgetUsed(r)
+	return attempts >= r.MaxAttempts || spent >= time.Duration(r.BudgetSeconds)*time.Second
+}
+
 // resolutionRejected sends a resolved candidate the gate rejected back to
 // the resolver, with why: the next attempt corrects that resolution.
 func (c *Circuit) resolutionRejected(ctx context.Context, t *task, reason, diagnostics string) {

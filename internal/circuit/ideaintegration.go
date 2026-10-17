@@ -401,6 +401,10 @@ func (t *task) integrationDemand() workflow.GateDemand {
 	if t.resolvedCandidate() && !t.view.IdeaIntegration.Resolution.ReviewApproved {
 		// An adversary reviews the conflicts an agent resolved.
 		d, _ = workflow.WithReviews(t.flow.def, d)
+	} else if t.resolvedCandidate() {
+		// A person accepted the resolution without the review (the flow has
+		// none, or the adversary's findings were weighed): its other checks stay.
+		d.Checks = slices.DeleteFunc(d.Checks, func(r workflow.CheckView) bool { return r.Type == workflow.CheckReview })
 	}
 	d.Checks = slices.DeleteFunc(d.Checks, func(r workflow.CheckView) bool {
 		st := t.flowStep(r.StepID)
@@ -525,6 +529,13 @@ func (c *Circuit) integrationChecked(ctx context.Context, t *task, step workflow
 	case changed != "":
 		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("%s changed the candidate %s of the integration", step.ID, shortSHA(in.Candidate)),
 			fmt.Sprintf("A check of the candidate must not change it: %s committed %s on it.", step.ID, changed))
+		return nil
+	case !passed && t.resolvedCandidate() && check.Type == workflow.CheckReview && budgetSpent(in.Resolution):
+		// The resolution merges and its tests pass; only the adversary objects
+		// and the resolver has no attempt left: keep the candidate and let a
+		// person decide, instead of throwing it away.
+		c.pauseResolution(ctx, t, contracts.ResolutionPauseFindings, fmt.Sprintf("the adversary has findings on the resolution %s, which merges and passes its other checks, and the resolver has no attempt left: a person accepts it, asks for it again or cancels the integration\n\n%s",
+			shortSHA(in.Candidate), tail(strings.TrimSpace(diag), 2000)), nil)
 		return nil
 	case !passed && t.resolvedCandidate():
 		// The resolution of the conflicts does not hold: the resolver

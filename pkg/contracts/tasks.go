@@ -564,6 +564,11 @@ const (
 	ResolutionPauseAmbiguous = "ambiguous"          // the agent asks (Questions)
 	ResolutionPauseBudget    = "budget_exhausted"   // no attempt or time left
 	ResolutionPauseNoReview  = "review_unavailable" // the flow has no review to check the resolution
+	// ResolutionPauseFindings: the adversary has findings on a resolution that
+	// otherwise holds (it merges, builds and passes its tests) and the resolver has
+	// no attempt left: the candidate is kept and a person accepts it, asks again or
+	// cancels.
+	ResolutionPauseFindings = "review_findings"
 )
 
 // IntegrationPause is a resolution stopped for a person since CreatedAt.

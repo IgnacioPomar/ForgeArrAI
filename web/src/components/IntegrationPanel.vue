@@ -219,16 +219,17 @@ const respond = (decision: 'retry' | 'approve') =>
       <template v-if="op.resolution.resolved"> · resuelto<template v-if="op.resolution.review_approved"> y revisado</template></template>
       <div v-if="op.resolution.summary" class="muted">Resumen del agente (no verificado): {{ op.resolution.summary }}</div>
       <div v-if="op.resolution.outside_paths?.length" class="alert warn">
-        Cambios fuera de los archivos en conflicto: <span v-for="p in op.resolution.outside_paths" :key="p" class="mono">{{ p }} </span>
+        Cambios fuera de los archivos en conflicto: <span v-for="p in op.resolution.outside_paths" :key="p" class="mono" style="display: block">{{ p }}</span>
       </div>
     </div>
-    <div v-if="pause" class="alert warn stack">
+    <div v-if="pause" class="alert warn stack" style="white-space: pre-wrap">
       <div>{{ pause.message }}</div>
       <ul v-if="pause.questions?.length" class="small"><li v-for="q in pause.questions" :key="q">{{ q }}</li></ul>
       <input v-model="note" placeholder="Nota o decisión para el resolutor (opcional)" />
       <div class="row">
         <button :disabled="acting" @click="respond('retry')">Reintentar la resolución</button>
         <button v-if="pause.reason === 'review_unavailable'" :disabled="acting" @click="respond('approve')">Aceptar sin revisión</button>
+        <button v-else-if="pause.reason === 'review_findings'" class="primary" :disabled="acting" @click="respond('approve')">Aceptar la resolución pese a los hallazgos</button>
       </div>
     </div>
     <ul v-if="op?.warnings?.length" class="small"><li v-for="w in op.warnings" :key="w">{{ w }}</li></ul>

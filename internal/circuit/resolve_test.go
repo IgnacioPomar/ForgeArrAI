@@ -418,3 +418,65 @@ func TestTheResolverHasABudgetOfTime(t *testing.T) {
 	assert.Len(t, in.Resolution.Attempts, 1)
 	noWorkFor(t, q)
 }
+
+// A resolution that merges and passes its tests but that the adversary objects
+// to is corrected while the resolver has attempts; when it has none the
+// candidate is kept and a person decides: accepts it (the other checks of the
+// gate still run, the failed review stays failed in the evidence), asks for it
+// again with a new budget, or cancels.
+func TestAResolutionWithFindingsAndNoAttemptsLeftIsKeptForAPerson(t *testing.T) {
+	ctx := context.Background()
+	c, q, _, _, id := conflictsTask(t, integrationFlow(true))
+	objects := func(a contracts.RunnerAction) any {
+		out := delivered(a.Workspace.Integration.Candidate, a.Agent.SessionID)
+		out.Findings = []contracts.Finding{{Severity: "blocker", Title: "adds code that neither parent has"}}
+		return out
+	}
+	for n, cand := range []string{"r1c", "r2c", "r3c"} {
+		resolverRun(t, c, q, resolvedAt(cand, "t"+string(rune('3'+n))))
+		step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree(cand, "t"+string(rune('3'+n))) })
+		step(t, c, q, "review", objects)
+	}
+	in := get(t, c, id).IdeaIntegration
+	assert.Equal(t, contracts.IntegrationOpResolving, in.Status)
+	require.NotNil(t, in.Resolution.Pause)
+	assert.Equal(t, contracts.ResolutionPauseFindings, in.Resolution.Pause.Reason)
+	assert.Contains(t, in.Resolution.Pause.Message, "adds code that neither parent has")
+	assert.Equal(t, "r3c", in.Candidate, "the resolution is kept for the person")
+	assert.True(t, in.Resolution.Resolved)
+	noWorkFor(t, q)
+
+	view, err := c.RespondIntegration(ctx, id, "IO-1", contracts.IntegrationResponse{Decision: contracts.ResolutionApprove, By: "ana", Note: "el hallazgo es alcance, no un fallo"})
+	require.NoError(t, err)
+	in = view.IdeaIntegration
+	assert.True(t, in.Resolution.ReviewApproved)
+	assert.Equal(t, "r3c", in.Candidate)
+	require.NotEmpty(t, in.Resolution.Decisions)
+	assert.Equal(t, contracts.ResolutionPauseFindings, in.Resolution.Decisions[len(in.Resolution.Decisions)-1].Reason)
+	step(t, c, q, "system_tests", func(a contracts.RunnerAction) any { return passedTree("r3c", "t5") })
+	view = get(t, c, id)
+	assert.Equal(t, contracts.IntegrationOpReady, view.IdeaIntegration.Status, view.IdeaIntegration.Reason)
+	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "review", workflow.ScopeIntegration, "").Status, "the review stays failed in the evidence")
+	noWorkFor(t, q)
+}
+
+// A person can also ask for the resolution again, with a new budget.
+func TestAResolutionWithFindingsCanBeAskedAgain(t *testing.T) {
+	ctx := context.Background()
+	c, q, _, _, id := conflictsTask(t, integrationFlow(true))
+	for n, cand := range []string{"r1c", "r2c", "r3c"} {
+		resolverRun(t, c, q, resolvedAt(cand, "t"+string(rune('3'+n))))
+		step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree(cand, "t"+string(rune('3'+n))) })
+		step(t, c, q, "review", func(a contracts.RunnerAction) any {
+			out := delivered(cand, a.Agent.SessionID)
+			out.Findings = []contracts.Finding{{Severity: "blocker", Title: "scope"}}
+			return out
+		})
+	}
+	require.Equal(t, contracts.ResolutionPauseFindings, get(t, c, id).IdeaIntegration.Resolution.Pause.Reason)
+	_, err := c.RespondIntegration(ctx, id, "IO-1", contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "no añadas nada que no sea del merge"})
+	require.NoError(t, err)
+	again := resolverRun(t, c, q, rejected("x"))
+	assert.Equal(t, "r3c", again.ResolveConflicts.PreviousCandidate)
+	assert.Equal(t, 1, again.ResolveConflicts.Attempt, "a new budget")
+}
