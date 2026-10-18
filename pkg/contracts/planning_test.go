@@ -48,3 +48,26 @@ func TestEnforcementFor(t *testing.T) {
 	sel.Delegation.AllowSubagents, sel.BudgetEnforce = true, false
 	assert.Equal(t, &AgentEnforcement{}, EnforcementFor(sel, 1, time.Minute))
 }
+
+// A legacy snapshot that enforces a budget with a limit (the correction unit
+// of an installation without a policy) is bound by the cost cap and the time
+// limit, and by nothing else: no ban on delegating, no effort capability.
+func TestEnforcementOfALegacyBudget(t *testing.T) {
+	sel := &SelectionSnapshot{Legacy: true, BudgetEnforce: true, UnitSelection: UnitSelection{Effort: "medium", Budget: UnitBudget{MaxCostUSD: 5, MaxMinutes: 60}}}
+	assert.True(t, sel.BoundLegacy())
+	assert.Equal(t, []string{CapabilityBudgetCap}, RequiredCapabilities(sel))
+	assert.Equal(t, &AgentEnforcement{MaxBudgetUSD: 2, TimeoutSeconds: 600}, EnforcementFor(sel, 2, 10*time.Minute))
+
+	for name, s := range map[string]*SelectionSnapshot{
+		"nil":                    nil,
+		"not enforced":           {Legacy: true, UnitSelection: UnitSelection{Budget: UnitBudget{MaxCostUSD: 5}}},
+		"enforced without limit": {Legacy: true, BudgetEnforce: true},
+		"not legacy":             {BudgetEnforce: true, UnitSelection: UnitSelection{Budget: UnitBudget{MaxCostUSD: 5}}},
+	} {
+		assert.False(t, s.BoundLegacy(), name)
+	}
+	onlyTime := &SelectionSnapshot{Legacy: true, BudgetEnforce: true, UnitSelection: UnitSelection{Budget: UnitBudget{MaxMinutes: 30}}}
+	assert.True(t, onlyTime.BoundLegacy())
+	assert.Empty(t, RequiredCapabilities(onlyTime), "no cost cap to impose")
+	assert.Equal(t, &AgentEnforcement{TimeoutSeconds: 300}, EnforcementFor(onlyTime, 0, 5*time.Minute))
+}

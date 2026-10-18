@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { dateTime, integrationStatusLabel, shortSha } from '../format'
+import { BAND_EFFORTS, FABLE } from '../policyEdit'
+import { useSession } from '../stores/session'
 import type { IdeaView, IntegrationComment, TaskView } from '../types'
 import Transcript from './Transcript.vue'
 
@@ -45,8 +47,13 @@ const correctionHint = computed(() => (ready.value && op.value?.status === 'read
 const showCorrection = ref(false)
 const corrTitle = ref('')
 const corrSpec = ref('')
-const corrModel = ref('')
-const corrEffort = ref('')
+// The model and the effort of a correction are the person's choice; sonnet and medium by default, never Fable or an effort above high (the server refuses them).
+const DEFAULT_CORRECTION_MODEL = 'claude-sonnet-5-5'
+const DEFAULT_CORRECTION_EFFORT = 'medium'
+const cfg = useSession().config
+const correctionModels = computed(() => (cfg?.plan_models ?? [DEFAULT_CORRECTION_MODEL]).filter((m) => m !== FABLE))
+const corrModel = ref(DEFAULT_CORRECTION_MODEL)
+const corrEffort = ref(DEFAULT_CORRECTION_EFFORT)
 function openCorrection() {
   const checks = failingTests.value.length ? failingTests.value.join(', ') : (op.value?.reason ?? 'la integración')
   corrTitle.value = failingTests.value.length ? 'Corregir: fallan las pruebas ' + checks + ' tras integrar ' + target.value : 'Corregir el fallo de la integración en ' + target.value
@@ -61,6 +68,8 @@ function openCorrection() {
     'Arréglalo sin cambiar el alcance de la idea y deja las pruebas en verde.',
   ]
   corrSpec.value = lines.filter((l, i) => l !== '' || lines[i - 1] !== '').join('\n')
+  corrModel.value = correctionModels.value.includes(DEFAULT_CORRECTION_MODEL) ? DEFAULT_CORRECTION_MODEL : (correctionModels.value[0] ?? '')
+  corrEffort.value = DEFAULT_CORRECTION_EFFORT
   showCorrection.value = true
 }
 const createCorrection = () =>
@@ -68,8 +77,8 @@ const createCorrection = () =>
     await api.createCorrection(props.idea.id, op.value!.operation_id, {
       title: corrTitle.value.trim(),
       spec: corrSpec.value.trim(),
-      model: corrModel.value.trim() || undefined,
-      effort: corrEffort.value.trim() || undefined,
+      model: corrModel.value || undefined,
+      effort: corrEffort.value || undefined,
     })
     showCorrection.value = false
   })
@@ -188,11 +197,12 @@ const respond = (decision: 'retry' | 'approve') =>
         <input v-model="corrTitle" placeholder="Título de la unidad" />
         <textarea v-model="corrSpec" rows="10" placeholder="Qué hay que corregir"></textarea>
         <div class="row">
-          <input v-model="corrModel" placeholder="Modelo (opcional)" />
-          <input v-model="corrEffort" placeholder="Esfuerzo (opcional)" />
+          <label class="field">Modelo<select v-model="corrModel"><option v-for="m in correctionModels" :key="m" :value="m" :disabled="!cfg?.implement_models_available.includes(m)">{{ m }}{{ cfg?.implement_models_available.includes(m) ? '' : ' (sin runner)' }}</option></select></label>
+          <label class="field">Esfuerzo<select v-model="corrEffort"><option v-for="e in BAND_EFFORTS" :key="e" :value="e">{{ e }}</option></select></label>
         </div>
+        <div class="small muted">La unidad se ejecuta con el presupuesto de la banda de la política para ese modelo y esfuerzo; si lo agota, se detiene hasta que alguien lo amplíe.</div>
         <div class="row">
-          <button class="primary" :disabled="acting || !corrTitle.trim() || !corrSpec.trim()" @click="createCorrection">Crear y empezar</button>
+          <button class="primary" :disabled="acting || !corrTitle.trim() || !corrSpec.trim() || !corrModel" @click="createCorrection">Crear y empezar</button>
           <button :disabled="acting" @click="showCorrection = false">Cancelar</button>
         </div>
       </div>

@@ -2,6 +2,7 @@ package circuit_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -300,4 +301,150 @@ func TestCorrectionSupersedesASyncWhoseResultWasLost(t *testing.T) {
 	lease2, _ := claimSync(t, q)
 	complete(t, c, q, lease2, synced("y1", "ty", "t2"))
 	assert.Equal(t, contracts.TaskImplementing, get(t, c, id).Status)
+}
+
+// fixWith is the correction unit fix-1 with a selection snapshot.
+func fixWith(sel *contracts.SelectionSnapshot) contracts.TaskUnit {
+	u := fixUnit("1")
+	u.Model, u.Effort, u.Selection = "opus", "high", sel
+	return u
+}
+
+// correctWith asks for the correction fixWith(sel) and completes its sync.
+func correctWith(t *testing.T, c *circuit.Circuit, q *work.Queue, id string, sel *contracts.SelectionSnapshot) (contracts.TaskView, error) {
+	t.Helper()
+	_, err := c.AppendCorrectionUnit(context.Background(), id, circuit.CorrectionRequest{SyncOperation: "SY-1", Integration: "IO-1", Target: "main", Unit: fixWith(sel)})
+	if err != nil {
+		return contracts.TaskView{}, err
+	}
+	lease, _ := claimSync(t, q)
+	complete(t, c, q, lease, synced("y1", "ty", "t2"))
+	return get(t, c, id), nil
+}
+
+// The selection of a correction unit is pinned when the unit is appended, as
+// for the units of a plan: the model and the effort of the snapshot win
+// over the ones the unit was asked with, and the agent runs bound by its
+// budget. (Scenario P1.default.)
+func TestCorrectionUnitIsPinnedToItsSelection(t *testing.T) {
+	c, q, _, _, id := readyTask(t, false)
+	sel := readySnapshot("haiku", "medium", "medium")
+	sel.Budget = contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}
+	view, err := correctWith(t, c, q, id, sel)
+	require.NoError(t, err)
+
+	require.Len(t, view.Units, 2)
+	u := view.Units[1]
+	assert.Equal(t, "haiku", u.Model)
+	assert.Equal(t, "medium", u.Effort)
+	require.NotNil(t, u.Selection)
+	assert.False(t, u.Legacy)
+	assert.Equal(t, contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}, u.Selection.Budget)
+	require.NotNil(t, u.Budget)
+	assert.True(t, u.Budget.Enforced)
+	assert.Equal(t, 3.0, u.Budget.LimitUSD)
+	assert.Equal(t, 40, u.Budget.LimitMinutes)
+
+	lease, action := claimFor(t, q, "r1", append(caps("opus", "haiku"), enforcingCaps...))
+	require.Equal(t, "agent", lease.Kind)
+	assert.Equal(t, "haiku", action.Agent.Model)
+	assert.Equal(t, "medium", action.Agent.Effort)
+	require.NotNil(t, action.Agent.Enforcement)
+	assert.InDelta(t, 3.0, action.Agent.Enforcement.MaxBudgetUSD, 1e-9)
+	assert.Equal(t, 2400, action.Agent.Enforcement.TimeoutSeconds)
+	assert.Equal(t, []string{"Task", "Agent"}, action.Agent.Enforcement.DisallowedTools)
+}
+
+// A selection that cannot run is refused before the sync is queued: the task
+// is left as it was. (Scenario P1.default.)
+func TestCorrectionWithASelectionThatCannotRunIsRefused(t *testing.T) {
+	for name, edit := range map[string]func(s *contracts.SelectionSnapshot){
+		"unscored":  func(s *contracts.SelectionSnapshot) { s.Status = contracts.SelectionUnscored },
+		"exception": func(s *contracts.SelectionSnapshot) { s.Status = contracts.SelectionExceptionPending },
+		"no model":  func(s *contracts.SelectionSnapshot) { s.Model = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, q, pubs, _, id := readyTask(t, false)
+			sel := readySnapshot("haiku", "medium", "medium")
+			edit(sel)
+			_, err := correctWith(t, c, q, id, sel)
+			assert.ErrorIs(t, err, circuit.ErrInvalid)
+			assert.Nil(t, get(t, c, id).Sync)
+			assert.Empty(t, pubs.acquired, "the branch was not taken")
+			noWork(t, q)
+		})
+	}
+}
+
+// A correction without a selection keeps the model and effort it was asked
+// with, as before the policy. (Scenario P1.legacy.)
+func TestCorrectionWithoutASelectionKeepsItsModelAndEffort(t *testing.T) {
+	c, q, _, _, id := readyTask(t, false)
+	view, err := correctWith(t, c, q, id, nil)
+	require.NoError(t, err)
+	u := view.Units[1]
+	assert.Equal(t, "opus", u.Model)
+	assert.Equal(t, "high", u.Effort)
+	assert.Nil(t, u.Selection)
+	assert.True(t, u.Legacy)
+	assert.False(t, u.Budget.Enforced)
+}
+
+// readyTaskWithFeedback is readyTask for a flow whose failed unit tests go
+// back to the implementation.
+func readyTaskWithFeedback(t *testing.T) (*circuit.Circuit, *work.Queue, string) {
+	t.Helper()
+	c, q := setup(t)
+	c.SetPublications(&fakePublications{})
+	c.SetIntegrations(&fakeIntegrations{})
+	flow := strings.Replace(finalizeFlow(false, ""), `"after": ["implement"], "check": "unit-tests"`,
+		`"after": ["implement"], "check": "unit-tests", "on_fail": {"feedback_to": "implement", "max_attempts": 2}`, 1)
+	task, err := c.Create(context.Background(), finalizeTask(flow))
+	require.NoError(t, err)
+	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se"))
+	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t1"))
+	systemTests(t, c, q, "s1", nil)
+	require.Equal(t, contracts.TaskDelivered, get(t, c, task.ID).Status)
+	return c, q, task.ID
+}
+
+// The correction that spends its budget is cut: no invocation is launched
+// without balance and the task waits for a person who extends it. It holds
+// for the policy's snapshot and for the legacy one of an installation
+// without a policy. (Scenarios P1.cut, P1.nopolicy.)
+func TestCorrectionThatSpendsItsBudgetIsCut(t *testing.T) {
+	policySnap := readySnapshot("haiku", "medium", "medium")
+	legacySnap := &contracts.SelectionSnapshot{
+		UnitSelection: contracts.UnitSelection{Model: "haiku", Effort: "medium", Budget: contracts.UnitBudget{MaxCostUSD: 1, MaxMinutes: 20}, Status: contracts.SelectionLegacy},
+		BudgetEnforce: true, Legacy: true,
+	}
+	for name, sel := range map[string]*contracts.SelectionSnapshot{"policy": policySnap, "legacy with a budget": legacySnap} {
+		t.Run(name, func(t *testing.T) {
+			c, q, id := readyTaskWithFeedback(t)
+			_, err := correctWith(t, c, q, id, sel)
+			require.NoError(t, err)
+			all := append(caps("opus", "haiku"), contracts.CapabilityBudgetCap, contracts.CapabilityEffort, contracts.CapabilityDisallowTools)
+
+			lease, action := claimFor(t, q, "r1", all)
+			require.NotNil(t, action.Agent)
+			require.NotNil(t, action.Agent.Enforcement)
+			assert.InDelta(t, 1.0, action.Agent.Enforcement.MaxBudgetUSD, 1e-9)
+			complete(t, c, q, lease, spending("c2", action.Agent.SessionID, 1.2, "haiku"))
+			lease, _ = claimFor(t, q, "r1", all)
+			complete(t, c, q, lease, tested(contracts.OutcomeTestsFailed, "c2"))
+
+			view := get(t, c, id)
+			assert.Equal(t, contracts.TaskWaitingHuman, view.Status, view.BlockedReason)
+			require.NotNil(t, view.Pause)
+			assert.Equal(t, contracts.PauseLimit, view.Pause.Reason)
+			require.NotNil(t, view.Pause.Budget, view.BlockedReason)
+			assert.Equal(t, contracts.BudgetCost, view.Pause.Budget.Dimension)
+			assert.True(t, view.Units[1].Budget.Enforced)
+			assert.True(t, view.Units[1].Budget.Exhausted)
+			assert.Equal(t, "fix-1", view.Pause.Unit)
+			_, err = q.ClaimFor(context.Background(), "r1", all)
+			assert.ErrorIs(t, err, work.ErrNoWork, "no invocation without balance")
+		})
+	}
 }

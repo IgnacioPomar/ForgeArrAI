@@ -15,20 +15,20 @@ Límites conocidos del trabajo de «Ignorar e integrar», comentarios, transcrip
 
 **Aceptación.** Test que mata el circuito tras `q.Complete` y antes de `ResultAccepted`, lo restaura y comprueba que la unidad se añade o que el sync queda `failed` con el lease liberado.
 
-## D2. La política de selección de modelos no se aplica a las unidades de corrección
+## D2. La política de selección de modelos no se aplica a las unidades de corrección (resuelta)
 
-**Problema.** La unidad `fix-N` usa el modelo de ejecución de la idea (o el que la persona escriba en el diálogo) y el esfuerzo que se indique, sin puntuación ni complejidad. La rama `forge/unit_scoring_selection_policy`, aún sin integrar, fija modelo y esfuerzo de cada unidad con una política configurable y deja la selección registrada con su versión.
+**Problema original.** La unidad `fix-N` usaba el modelo de ejecución de la idea (o el que la persona escribiera) y el esfuerzo que se indicara, sin selección registrada ni presupuesto, así que las correcciones esquivaban la política.
 
-**Impacto.** Al integrar esa rama, las correcciones eludirán la política: el modelo lo elige la persona o el modelo de ejecución, sin registro de selección, sin `PinSelection` y sin presupuesto.
+**Resolución.** Quien crea la corrección elige modelo y esfuerzo; si no elige, se usa `claude-sonnet-5-5` / `medium`.
+- `CreateCorrection` rechaza Fable y los esfuerzos fuera de `low|medium|high` (las mismas reglas que `checkDirectTask` y `clampLegacyUnits`) y fija en la unidad una `SelectionSnapshot` (`correctionSelection`).
+- Con política publicada: selección `ready` con el modelo y el esfuerzo elegidos, el presupuesto de la banda (la del mismo modelo y esfuerzo; si no hay, la sonnet/medium; si tampoco, la de mayor presupuesto del modelo; sin banda alguna se rechaza con conflicto), la delegación de la política, riesgo R1 con sus comprobaciones y `Total = band.Min`. Se fija con `PinSelection`.
+- Sin política: snapshot `Legacy` con 5 USD / 60 min y `BudgetEnforce`, que el circuito hace cumplir (`SelectionSnapshot.BoundLegacy`): tope de coste, límite de tiempo y corte por presupuesto; sin prohibición de delegar.
+- El circuito fija la selección al añadir la unidad (`pinSelection`, el mismo helper de `pinSelections`) y `canCorrect` rechaza un snapshot no legacy que no esté `ready` o no tenga modelo. Una `PendingUnit` sin `Selection` conserva el comportamiento anterior.
+- La interfaz ofrece selects de modelo (sin Fable) y de esfuerzo, preseleccionados sonnet/medium.
 
-**Alcance.**
-1. Decidir cómo se puntúa una corrección (¿la persona da los puntos en el diálogo? ¿puntuación fija media y editable?).
-2. Que `CreateCorrection` fije la selección con la política vigente y la guarde en la unidad.
-3. Que el límite de 3 correcciones y el presupuesto agregado de la tarea convivan.
+**Límite que queda.** El límite de 3 correcciones convive con el presupuesto por unidad, pero no hay presupuesto agregado de la tarea.
 
-**Dependencia.** Integrar antes `forge/unit_scoring_selection_policy`.
-
-**Aceptación.** Una corrección creada con la política activa lleva su `SelectionSnapshot`, y un modelo fuera de política se rechaza o pide excepción como cualquier otra unidad.
+**Cobertura.** Escenarios P1.* de `doc/verificacion_flujo_integracion.md`.
 
 ## D3. Un runner antiguo recibe `sync_target` sin entenderlo
 

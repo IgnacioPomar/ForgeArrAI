@@ -25,8 +25,9 @@ const (
 
 // unitBudget is what the agent invocations of a unit spent against its
 // budget. sel is nil for a unit outside the policy (no snapshot or legacy),
-// which only records its consumption. Limits include the extensions granted
-// by people; zero is no limit.
+// which only records its consumption, unless the legacy snapshot enforces a
+// limit (a correction when there is no policy). Limits include the extensions
+// granted by people; zero is no limit.
 type unitBudget struct {
 	sel          *contracts.SelectionSnapshot
 	spentUSD     float64
@@ -55,7 +56,10 @@ func (t *task) budgetOf(i int) unitBudget {
 			b.violations++
 		}
 	}
-	if i >= len(t.req.Units) || t.req.Units[i].Selection == nil || t.req.Units[i].Selection.Legacy {
+	if i >= len(t.req.Units) || t.req.Units[i].Selection == nil {
+		return b
+	}
+	if sel := t.req.Units[i].Selection; sel.Legacy && !sel.BoundLegacy() {
 		return b
 	}
 	b.sel = t.req.Units[i].Selection
@@ -69,8 +73,9 @@ func (t *task) budgetOf(i int) unitBudget {
 }
 
 // enforced reports whether the circuit cuts the unit when its budget runs
-// out: a selection of the policy with budget.enforce. A legacy unit is never
-// cut.
+// out: a selection of the policy with budget.enforce, or a legacy one that
+// asks for it with a limit (a correction when there is no policy). Any other
+// legacy unit is never cut.
 func (b unitBudget) enforced() bool { return b.sel != nil && b.sel.BudgetEnforce }
 
 func (b unitBudget) remainingUSD() float64 { return b.limitUSD - b.spentUSD }
@@ -234,8 +239,8 @@ func (t *task) selectionViolation(i int, sel *contracts.SelectionSnapshot, outpu
 		Delegations    int      `json:"delegations"`
 		SubagentModels []string `json:"subagent_models"`
 	}
-	if json.Unmarshal(output, &out) != nil || out.Delegations == 0 {
-		return nil
+	if sel.Legacy || json.Unmarshal(output, &out) != nil || out.Delegations == 0 {
+		return nil // a legacy unit has no delegation rules to break
 	}
 	m, _ := t.unitChoice(i)
 	if m == "" {

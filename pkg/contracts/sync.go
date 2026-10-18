@@ -41,8 +41,8 @@ type TaskSync struct {
 // CorrectionRequest asks to append a correction unit to the finished task
 // of an idea whose integration Integration failed (POST
 // /ideas/{id}/integrations/{op}/correction). Title and Spec describe the
-// unit; Model and Effort are optional (the model of the execution of the
-// idea by default).
+// unit; Model and Effort are the person's choice and optional: claude-sonnet-5-5
+// and medium by default. Fable and the efforts above high are refused.
 type CorrectionRequest struct {
 	Title  string `json:"title"`
 	Spec   string `json:"spec"`
