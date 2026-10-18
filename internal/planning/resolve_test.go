@@ -87,17 +87,24 @@ func TestTheConflictResolverOfAnIntegration(t *testing.T) {
 	assert.Equal(t, contracts.IdeaReadyToIntegrate, e.get(idea.ID).Status)
 }
 
-// With flows, the resolver of a task with a branch per idea runs the seeded
-// prompt conflict-resolver@1, pinned when the task is created.
+// With flows, the resolver of a task with a branch per idea runs the latest
+// published prompt conflict-resolver@2, pinned when the task is created.
+// P3.prompt: @1 stays published for the tasks that pinned it.
 func TestTheConflictResolverPromptIsPinned(t *testing.T) {
 	e := setupImpl(t)
 	flowSvc := flows.New(e.pool, nil, time.Now, nil)
 	p, err := flowSvc.PinPrompt(e.ctx, registry.ConflictResolver.Prompt)
 	require.NoError(t, err)
-	assert.Equal(t, "conflict-resolver@1", p.Ref)
+	assert.Equal(t, "conflict-resolver@2", p.Ref)
 	assert.Equal(t, flows.Hash(p.Content), p.Sha256)
 	assert.Contains(t, p.Content, "{{merge_context}}")
 	assert.Contains(t, p.Content, "Do NOT commit")
+	assert.Contains(t, p.Content, "the build and the tests of the packages you touched only")
+	assert.Contains(t, p.Content, "the gate of the integration runs the full suite")
+	old, err := flowSvc.PinPrompt(e.ctx, "conflict-resolver@1")
+	require.NoError(t, err)
+	assert.Equal(t, "conflict-resolver@1", old.Ref)
+	assert.NotEqual(t, old.Sha256, p.Sha256, "the v2 text differs from the v1 text")
 	assert.Empty(t, flows.UnknownVariables(p.Content), "the seeded prompt only uses known variables")
 	detail, err := flowSvc.GetPrompt(e.ctx, "conflict-resolver")
 	require.NoError(t, err)
