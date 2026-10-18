@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { dateTime, shortSha } from '../format'
 import type { TaskExecution, TaskPause, TaskView } from '../types'
+import { STATUS_LABEL, isLegacyUnit, snapshotSummary, violationEvents } from '../unitSelection'
+import BudgetBar from './BudgetBar.vue'
 
 const props = defineProps<{ task: TaskView }>()
 
@@ -31,6 +33,7 @@ const groups = computed(() => {
 })
 
 const history = computed<TaskPause[]>(() => (props.task.pause_history ?? []).filter((p) => p.responded_at))
+const violations = computed(() => violationEvents(props.task.budget_events))
 function respText(p: TaskPause): string {
   const r = p.response
   if (!r) return '—'
@@ -52,6 +55,12 @@ function stepClass(s: TaskExecution): string {
       <span v-if="g.unit?.unit_branch" class="small muted mono"> · rama {{ g.unit.unit_branch }}</span>
       <span v-if="g.unit?.squash_commit" class="small muted mono"> · squash {{ shortSha(g.unit.squash_commit) }}</span>
       <span v-if="g.unit?.merge_report_id" class="small muted mono"> · informe {{ g.unit.merge_report_id }}</span>
+      <span v-if="isLegacyUnit(g.unit)" class="badge accent" title="Se ejecuta fuera de la política: solo se registra el consumo">{{ STATUS_LABEL.legacy }}</span>
+      <div v-if="snapshotSummary(g.unit)" class="small snapshot">
+        {{ snapshotSummary(g.unit) }}
+        <div v-for="o in g.unit?.selection?.step_overrides ?? []" :key="o.step" class="muted">el paso {{ o.step }} sobrescribe el modelo con {{ o.model }} (flujo publicado)</div>
+      </div>
+      <BudgetBar v-if="g.unit?.budget" :budget="g.unit.budget" />
     </div>
     <div class="table-wrap">
       <table>
@@ -69,6 +78,16 @@ function stepClass(s: TaskExecution): string {
       </table>
     </div>
   </div>
+  <template v-if="violations.length">
+    <h3>Violaciones detectadas</h3>
+    <ul class="small">
+      <li v-for="v in violations" :key="v.seq">
+        {{ dateTime(v.at) }} · unidad {{ v.unit }}<template v-if="v.step_id"> · paso {{ v.step_id }}</template>:
+        modelos no permitidos {{ (v.models ?? []).join(', ') || '—' }} (permitidos: {{ (v.allowed ?? []).join(', ') || 'ninguno' }}).
+        Detectado después de la ejecución.
+      </li>
+    </ul>
+  </template>
   <template v-if="history.length">
     <h3>Pausas anteriores</h3>
     <ul class="small">
@@ -90,4 +109,5 @@ function stepClass(s: TaskExecution): string {
 
 <style scoped>
 .steps-head { padding: 10px 14px; }
+.snapshot { margin-top: 4px; }
 </style>

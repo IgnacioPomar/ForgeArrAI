@@ -20,6 +20,7 @@ import (
 	"dor/internal/circuit"
 	"dor/internal/flows"
 	"dor/internal/planning"
+	"dor/internal/policy"
 	"dor/internal/registry"
 	"dor/internal/server"
 	"dor/internal/space"
@@ -89,12 +90,17 @@ func main() {
 		cfg.AuthRequired = *apiToken != ""
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
+		deps.Selection = plans
 		deps.Spaces = space.New(pool, time.Now, logger)
 		flowSvc = flows.New(pool, nil, time.Now, logger)
 		deps.Flows = flowSvc
+		deps.Policy = policy.New(pool, cfg.PlanModels, time.Now, logger)
+		deps.Calibration = policy.CalibrationService{Views: store.NewTaskStore(pool).Views}
 		deps.Registry = registry.New(pool, registry.Config{HeartbeatInterval: *runnerHeartbeat}, time.Now, logger)
 	}
 	deps.Queue = queue
+	// Tasks created through the API name only the models of the planner.
+	deps.TaskModels = splitList(*planModels)
 	tasks := circuit.New(queue, time.Now)
 	// Tasks created before their conflict resolver was fixed in them.
 	tasks.SetConflictResolver(*registry.ConflictResolver.Pin(*resolverModel, nil))

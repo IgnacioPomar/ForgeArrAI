@@ -48,6 +48,8 @@ type State struct {
 	// empty.
 	Risk       string
 	Complexity string
+	// UnitRisk (R0-R3) is the risk evaluation of the unit being run.
+	UnitRisk string
 	// ChangedFiles are the paths changed by the unit, relative to the
 	// repository. nil means unknown; an empty non-nil slice means no
 	// changes, so "changed_files_match:" is false rather than not evaluable.
@@ -212,6 +214,11 @@ func (st State) holds(s Step, failed func(string) bool) (holds, known bool) {
 			return false, false
 		}
 		return st.Risk == arg, true
+	case predUnitRisk:
+		if st.UnitRisk == "" {
+			return false, false
+		}
+		return st.UnitRisk == arg, true
 	case predComplexity:
 		if st.Complexity == "" {
 			return false, false

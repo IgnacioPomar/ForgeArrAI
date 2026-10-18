@@ -25,17 +25,73 @@ func (l Ledger) clone() Ledger {
 // Requirements returns the checks of scope that are required for a task of
 // risk and a unit of complexity, ordered by id. A required_when that depends
 // on an empty value is required: an unknown risk is not a low one.
-func Requirements(def Definition, scope, risk, complexity string) []CheckView {
+//
+// unit, when given, is the risk evaluation of the unit: it resolves
+// "unit_risk:" conditions (an unknown level is required, like an unknown
+// risk) and its Safeguards make required the unit checks they name. The
+// unit risk changes nothing else.
+func Requirements(def Definition, scope, risk, complexity string, unit ...UnitSafety) []CheckView {
+	var u UnitSafety
+	if len(unit) > 0 {
+		u = unit[0]
+	}
 	var out []CheckView
 	for _, c := range def.CheckViews() {
-		if c.Scope == scope && c.Required && requiredNow(c.RequiredWhen, risk, complexity) {
+		if c.Scope != scope {
+			continue
+		}
+		if c.Required && requiredNow(c.RequiredWhen, risk, complexity, u.Risk) || u.safeguards(c) {
+			c.Required = true
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
-func requiredNow(when Predicate, risk, complexity string) bool {
+// UnitSafety is the risk evaluation of a plan unit: its level (R0-R3, empty
+// when unknown) and the checks the policy requires at that level, named by
+// check id or check type.
+type UnitSafety struct {
+	Risk       string
+	Safeguards []string
+}
+
+// SafeguardTypes maps the safeguard names of the selection policy to the
+// check types that satisfy them. A name that is not here is matched against
+// check ids and types as it is.
+var SafeguardTypes = map[string][]string{
+	"independent_review": {CheckReview},
+	"negative_tests":     {CheckMutation},
+	"failure_recovery":   {CheckArchitecture},
+}
+
+// safeguards tells whether the policy requires c for the unit.
+func (u UnitSafety) safeguards(c CheckView) bool {
+	if c.Scope != ScopeUnit {
+		return false
+	}
+	for _, name := range u.Safeguards {
+		if name == c.ID || name == c.Type || slices.Contains(SafeguardTypes[name], c.Type) {
+			return true
+		}
+	}
+	return false
+}
+
+// UnmatchedSafeguards are the names of safeguards that no unit check of def
+// satisfies: with this flow they demand nothing. Callers can warn about them.
+func UnmatchedSafeguards(def Definition, names []string) []string {
+	var out []string
+	for _, n := range names {
+		u := UnitSafety{Safeguards: []string{n}}
+		if !slices.ContainsFunc(def.CheckViews(), u.safeguards) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func requiredNow(when Predicate, risk, complexity, unitRisk string) bool {
 	if when == "" {
 		return true
 	}
@@ -45,6 +101,8 @@ func requiredNow(when Predicate, risk, complexity string) bool {
 		return true
 	case name == predRisk:
 		return risk == "" || risk == arg
+	case name == predUnitRisk:
+		return unitRisk == "" || unitRisk == arg
 	case name == predComplexity:
 		return complexity == "" || complexity == arg
 	}
@@ -65,13 +123,13 @@ func Hashes(def Definition, prompts map[string]string) map[string]string {
 // requires, in the integration scope: every check required in the final
 // scope, or in the unit scope for one of complexities (those of the units;
 // [""] without units).
-func IntegrationRequirements(def Definition, risk string, complexities []string) []CheckView {
+func IntegrationRequirements(def Definition, risk string, complexities []string, units ...UnitSafety) []CheckView {
 	required := map[string]CheckView{}
 	for _, r := range Requirements(def, ScopeFinal, risk, "") {
 		required[r.ID] = r
 	}
-	for _, complexity := range complexities {
-		for _, r := range Requirements(def, ScopeUnit, risk, complexity) {
+	for i, complexity := range complexities {
+		for _, r := range Requirements(def, ScopeUnit, risk, complexity, safetyAt(units, i)...) {
 			required[r.ID] = r
 		}
 	}
@@ -191,11 +249,11 @@ func TestFacts(reqs []CheckView, evidence []contracts.CheckEvidence, unit, head 
 // pending when it is required for risk and complexity, not_required
 // otherwise. Existing evidence only has its Required flag (and a
 // not_required status) brought up to date.
-func Seed(l Ledger, def Definition, scope, unit, risk, complexity string, at time.Time) Ledger {
+func Seed(l Ledger, def Definition, scope, unit, risk, complexity string, at time.Time, safety ...UnitSafety) Ledger {
 	l = l.clone()
 	unit = scopeUnit(scope, unit)
 	required := map[string]bool{}
-	for _, r := range Requirements(def, scope, risk, complexity) {
+	for _, r := range Requirements(def, scope, risk, complexity, safety...) {
 		required[r.ID] = true
 	}
 	for _, c := range def.CheckViews() {
@@ -524,4 +582,12 @@ func FailedTests(checks []contracts.CheckEvidence, scope, commit string) []strin
 		}
 	}
 	return out
+}
+
+// safetyAt is the safety of the i-th unit, none when units has no such one.
+func safetyAt(units []UnitSafety, i int) []UnitSafety {
+	if i < len(units) {
+		return units[i : i+1]
+	}
+	return nil
 }

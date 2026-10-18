@@ -37,7 +37,9 @@ type ideaRepo struct {
 	origin string
 }
 
-func startIdeaRepo(t *testing.T) ideaRepo {
+// agents are what the runner announces; a selection policy needs the CLI to
+// enforce its limits (the features), none by default.
+func startIdeaRepo(t *testing.T, agents ...contracts.AgentInfo) ideaRepo {
 	t.Helper()
 	root := t.TempDir()
 	clone := filepath.Join(root, "clone")
@@ -45,7 +47,7 @@ func startIdeaRepo(t *testing.T) ideaRepo {
 	fake, err := filepath.Abs("testdata/fake-claude-idea.sh")
 	require.NoError(t, err)
 	r.env = startWith(t, startOpts{config: func(c *runner.Config) {
-		c.RepoRoot, c.ClaudeBin, r.work = clone, fake, c.Workdir
+		c.RepoRoot, c.ClaudeBin, r.work, c.Agents = clone, fake, c.Workdir, agents
 	}})
 	gitOut(t, root, "clone", "-q", "--bare", r.env.repo, r.origin)
 	gitOut(t, root, "clone", "-q", r.origin, clone)

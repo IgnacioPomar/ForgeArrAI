@@ -52,3 +52,42 @@ func TestRespondTaskRoutesRedesignDecisions(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
 	assert.Equal(t, contracts.TaskImplementing, view.Status)
 }
+
+// The author of a budget extension is the authenticated caller; the declared
+// name is only a label.
+func TestRespondTaskAuditsWhoExtendsTheBudget(t *testing.T) {
+	ctx := context.Background()
+	q := work.New(work.NewMemStore(), time.Now, time.Minute)
+	tasks := circuit.New(q, time.Now)
+	sel := &contracts.SelectionSnapshot{
+		UnitSelection: contracts.UnitSelection{Model: "m", Budget: contracts.UnitBudget{MaxCostUSD: 1}, Delegation: contracts.PolicyDelegation{AllowSubagents: true}, Status: contracts.SelectionReady},
+		BudgetEnforce: true,
+	}
+	task, err := tasks.Create(ctx, contracts.CreateTaskRequest{RepoPath: "/repo", Spec: "the plan", Model: "m",
+		Units: []contracts.TaskUnit{{ID: "a", Title: "A", Spec: "a", Model: "m", Selection: sel}}})
+	require.NoError(t, err)
+	lease, err := q.ClaimFor(ctx, "r1", []string{contracts.ModelCapability(contracts.CapabilityImplement, "m"), contracts.CapabilityBudgetCap})
+	require.NoError(t, err)
+	metrics, err := json.Marshal(contracts.FailureMetrics{CostUSD: ptrTo(1.0), DurationMS: 10, WIPCommit: "wip"})
+	require.NoError(t, err)
+	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: "r1", Attempt: lease.Attempt, ErrorKind: "budget_exhausted", Metrics: metrics}
+	require.NoError(t, q.Fail(ctx, sub))
+	require.NoError(t, tasks.FailureRecorded(ctx, sub, "cap"))
+
+	h := server.NewHandler(server.Deps{Tasks: tasks, APIToken: "tok", NewRequestID: func() string { return "req-1" }})
+	path := "/api/v1/tasks/" + task.ID + "/respond"
+	auth := map[string]string{"Authorization": "Bearer tok"}
+	rec := do(t, h, http.MethodPost, path, `{"decision":"retry"}`, auth)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "a retry of a budget pause needs an extension")
+	rec = do(t, h, http.MethodPost, path, `{"decision":"retry","note":"go","budget":{"extra_usd":2,"author":"ana"}}`, auth)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var view contracts.TaskView
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
+	require.Len(t, view.BudgetEvents, 5, "three thresholds, the pause and the extension")
+	ext := view.BudgetEvents[4]
+	assert.Equal(t, contracts.BudgetExtended, ext.Kind)
+	assert.Equal(t, server.TokenAuthor+" (declared: ana)", ext.Author)
+	assert.Equal(t, 3.0, ext.LimitUSD)
+}
+
+func ptrTo[T any](v T) *T { return &v }

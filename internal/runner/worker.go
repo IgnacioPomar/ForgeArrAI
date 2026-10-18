@@ -94,6 +94,7 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityImplement)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityImplement, cfg.Agents, "claude")...)
+			cfg.Capabilities = append(cfg.Capabilities, featureCapabilities(cfg.Agents, "claude")...)
 		}
 		if cfg.CodexBin != "" {
 			if _, err := exec.LookPath(cfg.CodexBin); err == nil {
@@ -372,7 +373,7 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	case <-cancelled:
 		log.Info("action cancelled by the server")
 		status = "cancelled"
-		w.publishFailure(action, "cancelled", false, "cancelled by the user", log)
+		w.publishFailure(action, "cancelled", false, "cancelled by the user", log, nil)
 		w.hub.UpdateStatus(func(s *Status) { s.State = "cancelado"; s.AgentState = "cancelado" })
 		return
 	default:
@@ -390,13 +391,18 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	case errors.As(err, &dErr):
 		status = "failed: " + dErr.kind
 		log.Error("action failed", "error_kind", dErr.kind, "error", dErr.msg)
-		w.publishFailure(action, dErr.kind, false, dErr.msg, log)
+		var metrics *contracts.FailureMetrics
+		var mErr *meteredError
+		if errors.As(err, &mErr) {
+			metrics = mErr.metrics
+		}
+		w.publishFailure(action, dErr.kind, false, dErr.msg, log, metrics)
 	case ctx.Err() != nil:
 		status = "interrupted"
 		// The worker is stopping: the attempt can be retried later.
-		w.publishFailure(action, "cancelled", true, "runner stopped", log)
+		w.publishFailure(action, "cancelled", true, "runner stopped", log, nil)
 	default:
-		w.publishFailure(action, "runner_error", true, err.Error(), log)
+		w.publishFailure(action, "runner_error", true, err.Error(), log, nil)
 	}
 	w.hub.UpdateStatus(func(s *Status) { s.State = "esperando trabajo" })
 }
@@ -460,8 +466,8 @@ func (w *Worker) publishResult(action *contracts.RunnerAction, output json.RawMe
 	}
 }
 
-func (w *Worker) publishFailure(action *contracts.RunnerAction, kind string, retryable bool, msg string, log *slog.Logger) {
-	req := contracts.FailureRequest{RunnerID: w.cfg.RunnerID, WorkItemID: action.ID, Attempt: action.Attempt, ErrorKind: kind, Retryable: retryable, Message: tail(msg, 8192)}
+func (w *Worker) publishFailure(action *contracts.RunnerAction, kind string, retryable bool, msg string, log *slog.Logger, metrics *contracts.FailureMetrics) {
+	req := contracts.FailureRequest{RunnerID: w.cfg.RunnerID, WorkItemID: action.ID, Attempt: action.Attempt, ErrorKind: kind, Retryable: retryable, Message: tail(msg, 8192), Metrics: metrics}
 	if err := retry(func(ctx context.Context) error { return w.api.Failure(ctx, req) }); err != nil {
 		log.Error("failure not published", "error", err)
 	}
@@ -537,4 +543,16 @@ func actionLabel(a *contracts.RunnerAction) string {
 	default:
 		return a.ID
 	}
+}
+
+// featureCapabilities returns the enforcement capabilities the agent cli
+// verified. Codex has no equivalent controls and is never asked.
+func featureCapabilities(agents []contracts.AgentInfo, cli string) []string {
+	var out []string
+	for _, a := range agents {
+		if a.CLI == cli {
+			out = append(out, a.Features...)
+		}
+	}
+	return out
 }

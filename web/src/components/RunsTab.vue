@@ -4,6 +4,8 @@ import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { dateTime, duration, money, runTitle, shortSha } from '../format'
 import type { IdeaView, TaskView } from '../types'
+import { STATUS_LABEL, isLegacyUnit } from '../unitSelection'
+import BudgetBar from './BudgetBar.vue'
 import StatusBadge from './StatusBadge.vue'
 
 const props = defineProps<{ idea: IdeaView }>()
@@ -55,7 +57,12 @@ const done = computed(() => units.value.filter((u) => u.status === 'done').lengt
             <tbody>
               <tr v-for="(u, i) in units" :key="u.id">
                 <td class="small muted">{{ i + 1 }}</td>
-                <td>{{ u.title }}</td>
+                <td>
+                  {{ u.title }}
+                  <span v-if="isLegacyUnit(u)" class="badge accent">{{ STATUS_LABEL.legacy }}</span>
+                  <div v-if="u.selection && !isLegacyUnit(u)" class="small muted">política v{{ u.selection.policy_version }} · total {{ u.selection.total }}</div>
+                  <BudgetBar v-if="u.budget" :budget="u.budget" />
+                </td>
                 <td>
                   <span class="badge" :class="unitClass[u.status]">{{ unitStatus[u.status] ?? u.status }}</span>
                   <span v-if="u.round" class="small muted"> · {{ u.round }} corr.</span>

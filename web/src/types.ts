@@ -116,6 +116,9 @@ export interface PlanUnit {
   complexity_reason: string
   model: string
   effort: EffortLevel
+  // Scores of the planner; the server assigns model and effort from them
+  // with the selection policy. Absent in plans that predate the policy.
+  assessment?: Record<string, unknown> | null
 }
 
 // A part of the idea unrelated to the rest, proposed as a separate idea.
@@ -182,6 +185,9 @@ export interface Review {
   plan_version: number
   run_id: string
   run_status: RunStatus
+  // policy: findings of the selection policy on the units of a plan, not a
+  // review run.
+  source?: 'policy'
   model?: string
   summary?: string
   created_at: string
@@ -339,6 +345,8 @@ export interface TaskView {
   // Set while the task is WAITING_HUMAN; earlier pauses with their responses.
   pause?: TaskPause
   pause_history?: TaskPause[] | null
+  // Thresholds, pauses, extensions and violations of the unit budgets.
+  budget_events?: UnitBudgetEvent[] | null
   // After an accepted redesign: the choice (continue | restart), each new
   // plan the task continued with and the task that replaced it.
   redesign_mode?: PauseDecision
@@ -426,6 +434,8 @@ export interface TaskPause {
   tested_commit?: string
   diagnostics?: string
   findings?: string
+  // Set when the budget of the unit ran out: a retry needs an extension.
+  budget?: BudgetPause
   created_at: string
   response?: TaskHumanResponse
   responded_at?: string
@@ -436,6 +446,7 @@ export interface TaskHumanResponse {
   answers?: string[]
   decision?: PauseDecision
   note?: string
+  budget?: BudgetExtension
 }
 
 export type UnitStatus = 'pending' | 'implementing' | 'testing' | 'correcting' | 'publishing' | 'waiting' | 'done' | 'failed'
@@ -455,6 +466,10 @@ export interface TaskUnit {
   unit_branch?: string
   squash_commit?: string
   merge_report_id?: string
+  // Selection pinned at creation; absent in tasks that predate the policy.
+  selection?: SelectionSnapshot
+  legacy?: boolean
+  budget?: UnitBudgetView
 }
 
 // One step (work item) of a task with its latest attempt.
@@ -983,4 +998,237 @@ export interface MergeReport {
   narrative?: string
   created_at: string
   finalized_at?: string
+}
+
+// Selection policy (mirrors pkg/contracts/selection.go).
+export interface UnitBudget {
+  max_cost_usd: number
+  max_minutes: number
+}
+
+export interface PolicyBand {
+  min: number
+  max: number
+  model: string
+  effort: string
+  budget: UnitBudget
+  warn?: string
+}
+
+export interface PolicyExceptions {
+  models: string[]
+  efforts: string[]
+  require_approval: boolean
+}
+
+export interface RiskRule {
+  required_checks: string[]
+}
+
+export interface PolicyDelegation {
+  allow_subagents: boolean
+  allowed_subagent_models: string[]
+  shared_budget: boolean
+}
+
+export interface PolicyBudget {
+  enforce: boolean
+  thresholds: number[]
+}
+
+export interface SelectionPolicy {
+  bands: PolicyBand[]
+  exceptions: PolicyExceptions
+  risk?: Record<string, RiskRule>
+  delegation: PolicyDelegation
+  budget: PolicyBudget
+  legacy: string
+}
+
+export interface SelectionPolicyVersionView {
+  version: number
+  status: string
+  policy: SelectionPolicy
+  created_by?: string
+  created_at: string
+  published_by?: string
+  published_at?: string
+  problems?: string[]
+}
+
+export interface FactorScore {
+  points: number | null
+  reason: string
+}
+
+export interface UnitScores {
+  uncertainty: FactorScore
+  coupling: FactorScore
+  coordination: FactorScore
+  verification: FactorScore
+}
+
+export interface UnitRisk {
+  level: string
+  reason: string
+  environment?: string
+  permissions?: string
+  data_class?: string
+  reversibility?: string
+  impact_scope?: string
+}
+
+export interface ExceptionRequest {
+  model: string
+  effort: string
+  problem: string
+  why_high_insufficient: string
+  expected_result: string
+  extra_budget_usd?: number
+}
+
+export interface UnitAssessment {
+  outcome: string
+  acceptance_criteria: string[]
+  in_scope: string[]
+  out_of_scope: string[]
+  entry_points: string[]
+  fixed_decisions: string[]
+  open_questions: string[]
+  scores: UnitScores
+  risk: UnitRisk
+  exception_request: ExceptionRequest | null
+}
+
+export interface ScoreEdit {
+  factor: string
+  points: number
+  reason: string
+  author: string
+}
+
+export interface SelectionException {
+  request: ExceptionRequest
+  decision?: { approved: boolean; approver: string; reason: string }
+}
+
+export interface UnitSelection {
+  policy_version: number
+  scores: UnitScores
+  edits?: ScoreEdit[]
+  exception?: SelectionException
+  total: number
+  band?: PolicyBand
+  model?: string
+  effort?: string
+  budget: UnitBudget
+  delegation: PolicyDelegation
+  risk: UnitRisk
+  required_checks?: string[]
+  status: string
+  problems?: string[]
+}
+
+export interface SelectionPolicyPreviewResponse {
+  selection: UnitSelection
+  complexity?: string
+}
+
+export interface ProposedSelection {
+  model?: string
+  effort?: string
+}
+
+// A unit of a plan version with the selection the active policy gives it.
+export interface UnitSelectionView {
+  unit_id: string
+  plan_version: number
+  position: number
+  assessment?: UnitAssessment
+  selection: UnitSelection
+  assessed_policy_version?: number
+  proposed_ignored?: ProposedSelection
+  updated_at: string
+}
+
+export interface UnitSelectionsResponse {
+  plan_version: number
+  units: UnitSelectionView[]
+}
+
+export interface EditUnitScoresRequest {
+  scores: { factor: string; points: number }[]
+  risk?: UnitRisk
+  withdraw_exception?: boolean
+  reason: string
+  author?: string
+}
+
+export interface DecideUnitExceptionRequest {
+  approved: boolean
+  reason: string
+  author?: string
+}
+
+export interface StepModelOverride {
+  step: string
+  model: string
+}
+
+// Selection pinned in a unit when the task was created.
+export interface SelectionSnapshot extends UnitSelection {
+  assessed_policy_version?: number
+  budget_enforce: boolean
+  thresholds?: number[]
+  complexity?: string
+  legacy?: boolean
+  step_overrides?: StepModelOverride[]
+}
+
+// Consumption of a unit against its budget; the cost is the estimate of the
+// provider, not the amount billed.
+export interface UnitBudgetView {
+  spent_usd: number
+  elapsed_ms: number
+  limit_usd?: number
+  limit_minutes?: number
+  extra_usd?: number
+  extra_minutes?: number
+  thresholds?: number[]
+  enforced: boolean
+  exhausted?: boolean
+  violations?: number
+}
+
+export interface UnitBudgetEvent {
+  seq: number
+  at: string
+  unit: string
+  kind: 'threshold' | 'paused' | 'extended' | 'violation'
+  dimension?: 'cost' | 'time'
+  threshold?: number
+  spent_usd: number
+  limit_usd?: number
+  elapsed_ms: number
+  limit_minutes?: number
+  step_id?: string
+  models?: string[]
+  allowed?: string[]
+  extra_usd?: number
+  extra_minutes?: number
+  author?: string
+  reason?: string
+}
+
+export interface BudgetPause {
+  dimension: 'cost' | 'time'
+  spent_usd: number
+  limit_usd?: number
+  elapsed_ms: number
+  limit_minutes?: number
+}
+
+export interface BudgetExtension {
+  extra_usd?: number
+  extra_minutes?: number
 }

@@ -214,3 +214,19 @@ func TestEvaluateIsPure(t *testing.T) {
 	}
 	assert.Len(t, st.Steps, 3, "the state is not modified")
 }
+
+func TestEvaluateUnitRisk(t *testing.T) {
+	def := workflow.Definition{SchemaVersion: 2, Unit: []workflow.Step{
+		{ID: "impl", Kind: workflow.KindAgent, Prompt: "i@1"},
+		{ID: "audit", Kind: workflow.KindHuman, After: []string{"impl"}, When: "unit_risk:R3"},
+	}}
+	assert.NoError(t, workflow.Validate(def))
+	done := steps("impl", workflow.StepDone)
+	assert.Equal(t, []string{"audit"}, workflow.Evaluate(def, workflow.State{Steps: done, UnitRisk: "R3"}).Ready)
+	got := workflow.Evaluate(def, workflow.State{Steps: done, UnitRisk: "R1"})
+	assert.Equal(t, []string{"audit"}, got.Satisfied)
+	got = workflow.Evaluate(def, workflow.State{Steps: done})
+	assert.Empty(t, got.Satisfied, "an unknown unit risk never skips")
+	_, _, err := workflow.ParsePredicate("unit_risk:R9")
+	assert.Error(t, err)
+}

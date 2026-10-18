@@ -224,7 +224,7 @@ func TestValidateAcceptsTransitiveFeedbackTarget(t *testing.T) {
 func TestValidateAcceptsEveryPredicate(t *testing.T) {
 	for _, when := range []workflow.Predicate{
 		"", "blocking_questions_open", "questions_answered", "dependencies_done", "required_tests_green",
-		"required_tests_failed", "previous_failed", "risk:low", "risk:high", "complexity:medium",
+		"required_tests_failed", "previous_failed", "risk:low", "risk:high", "complexity:medium", "unit_risk:R0", "unit_risk:R3",
 		"changed_files_match:*.go", "changed_files_match:web/src/*.vue",
 	} {
 		def := v2Base()
@@ -232,7 +232,7 @@ func TestValidateAcceptsEveryPredicate(t *testing.T) {
 		assert.NoError(t, workflow.Validate(def), string(when))
 	}
 	for _, when := range []workflow.Predicate{
-		"risk:", "risk:extreme", "complexity:huge", "changed_files_match:", "changed_files_match:[", "os.exit(1)", "RISK:high", "risk",
+		"risk:", "risk:extreme", "complexity:huge", "unit_risk:", "unit_risk:R4", "unit_risk:low", "changed_files_match:", "changed_files_match:[", "os.exit(1)", "RISK:high", "risk",
 	} {
 		def := v2Base()
 		def.Unit[0].When = when
@@ -298,9 +298,31 @@ func TestModelFor(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, tc.step.ModelFor("plan-model", tc.complexity))
+			m, fixed := tc.step.FixedModel(tc.complexity)
+			assert.Equal(t, tc.want != "plan-model", fixed)
+			if fixed {
+				assert.Equal(t, tc.want, m)
+			}
 		})
 	}
 	assert.Equal(t, "", workflow.Step{}.ModelFor("", "low"))
+}
+
+// The agent steps of the unit stage that fix their model override the
+// selection of the unit; tool steps and the final stage do not count.
+func TestUnitModelOverrides(t *testing.T) {
+	def := workflow.Definition{
+		Unit: []workflow.Step{
+			{ID: "implement", Kind: workflow.KindAgent, Model: workflow.ModelUnit},
+			{ID: "tests", Kind: workflow.KindTool, Tool: "tests"},
+			{ID: "review", Kind: workflow.KindAgent, Model: "claude-opus-5-5"},
+			{ID: "style", Kind: workflow.KindAgent, ModelByComplexity: map[string]string{"low": "claude-haiku-5-5", "high": "unit"}},
+		},
+		Final: []workflow.Step{{ID: "final_review", Kind: workflow.KindAgent, Model: "claude-opus-5-5"}},
+	}
+	assert.Equal(t, []contracts.StepModelOverride{{Step: "review", Model: "claude-opus-5-5"}, {Step: "style", Model: "claude-haiku-5-5"}}, def.UnitModelOverrides("low"))
+	assert.Equal(t, []contracts.StepModelOverride{{Step: "review", Model: "claude-opus-5-5"}}, def.UnitModelOverrides("high"))
+	assert.Nil(t, workflow.Definition{Unit: def.Unit[:2]}.UnitModelOverrides("low"))
 }
 
 func TestDefaults(t *testing.T) {

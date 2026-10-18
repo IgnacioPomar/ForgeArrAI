@@ -37,11 +37,16 @@ type env struct {
 	pool  *pgxpool.Pool
 }
 
-func setup(t *testing.T) *env {
+// setup gives a service on a new schema; models replace the allowed plan
+// models (opus and haiku by default).
+func setup(t *testing.T, models ...string) *env {
+	if len(models) == 0 {
+		models = []string{"claude-opus-5-5", "claude-haiku-5-5"}
+	}
 	pool := storetest.New(t)
 	queue := work.New(store.NewWorkStore(pool), time.Now, time.Minute)
 	e := &env{t: t, ctx: context.Background(), queue: queue, now: time.Now(), pool: pool}
-	e.svc = planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}, ReviewModels: []string{"", "gpt-x"}}, func() time.Time { return e.now }, nil)
+	e.svc = planning.New(pool, queue, planning.Config{PlanModels: models, ReviewModels: []string{"", "gpt-x"}}, func() time.Time { return e.now }, nil)
 	e.svc.RunnerSeen(e.ctx, "runner-1", testCaps, nil)
 	return e
 }
@@ -99,7 +104,7 @@ func planOutput(session, status string, questions ...contracts.PlanQuestion) con
 	}
 	return contracts.PlanOutput{
 		Outcome: contracts.OutcomePlanned, SessionID: session, ModeUsed: contracts.RoundModeResume,
-		Result:    contracts.PlanResult{Status: status, Summary: "s", PlanMarkdown: "# Plan " + status, Questions: questions, Assumptions: []string{}},
+		Result:    contracts.PlanResult{Status: status, Summary: "s", PlanMarkdown: "# Plan " + status, Questions: questions, Assumptions: []string{}, Units: planning.ScoredUnits("main")},
 		Metrics:   contracts.RunMetrics{CostUSD: 1.5, NumTurns: 3, ModelsUsed: []string{"claude-opus-5-5", "claude-haiku-5-5"}},
 		Subagents: []contracts.SubagentUse{{ToolUseID: "t1", SubagentType: "Explore", Model: "claude-haiku-5-5"}},
 	}
@@ -552,7 +557,7 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "not-allowed"})
 	require.ErrorIs(t, err, planning.ErrInvalid)
 
-	e.svc.RunnerSeen(e.ctx, "runner-1", append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, testCaps...), nil)
+	e.svc.RunnerSeen(e.ctx, "runner-1", implementCaps, nil)
 	cfg, err := e.svc.Config(e.ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"claude-haiku-5-5"}, cfg.ImplementModelsAvailable)
@@ -566,7 +571,7 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	assert.Equal(t, "claude-haiku-5-5", view.ExecutionModel)
 
 	// The runner receives the approved plan as the spec.
-	claimed, err := e.queue.ClaimFor(e.ctx, "runner-1", []string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"})
+	claimed, err := e.queue.ClaimFor(e.ctx, "runner-1", implementCaps)
 	require.NoError(t, err)
 	var action contracts.RunnerAction
 	require.NoError(t, json.Unmarshal(claimed.Payload, &action))
@@ -606,6 +611,10 @@ func TestIdeasBelongToANotebook(t *testing.T) {
 func ptrTo(s string) *string { return &s }
 
 // approvedIdea creates an idea in the notebook and approves its first plan.
+// approvedIdea approves a plan without units of development. Only plans that
+// predate the selection policy run that way (the whole plan as one implicit
+// unit with the model of the execution), so the plan is marked as such: the
+// tests built on it exercise that legacy execution.
 func (e *env) approvedIdea(spaceID string) contracts.IdeaView {
 	e.t.Helper()
 	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add a Sub function.", SpaceID: spaceID, MaxRounds: 5})
@@ -613,7 +622,10 @@ func (e *env) approvedIdea(spaceID string) contracts.IdeaView {
 	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
 	require.NoError(e.t, err)
 	lease, _ := e.claim(contracts.KindPlan)
-	e.publish(lease, planOutput("s1", contracts.PlanReady))
+	out := planOutput("s1", contracts.PlanReady)
+	out.Result.Units = nil
+	e.publish(lease, out)
+	e.predatePolicy(idea.ID, 1)
 	require.NoError(e.t, e.svc.Approve(e.ctx, idea.ID, 1))
 	return idea
 }
@@ -621,7 +633,7 @@ func (e *env) approvedIdea(spaceID string) contracts.IdeaView {
 func TestExecuteUsesThePrimarySourceOfTheNotebook(t *testing.T) {
 	e := setup(t)
 	e.svc.SetTasks(circuit.New(e.queue, func() time.Time { return e.now }))
-	caps := append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, testCaps...)
+	caps := implementCaps
 	e.svc.RunnerSeen(e.ctx, "runner-1", caps, nil)
 	spaces := space.New(e.pool, time.Now, nil)
 	parent, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "product", Name: "Plataforma"})
@@ -772,4 +784,24 @@ func TestNotes(t *testing.T) {
 	assert.NotContains(t, action.Plan.Prompt, "Use Cobra")
 	assert.Contains(t, action.Plan.Prompt, "without new input")
 	assert.Contains(t, action.Plan.StatelessPrompt, "Use Cobra")
+}
+
+func TestRunnableAllRequiresEnforcementCapabilities(t *testing.T) {
+	e := setup(t)
+	models := []string{"claude-haiku-5-5"}
+	required := []string{contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort}
+
+	// No requirement: nothing to check.
+	require.NoError(t, e.svc.CheckRunnableAll(e.ctx, contracts.CapabilityImplement, models, nil))
+
+	// A runner without the capabilities (Codex-like or an old CLI) is not enough.
+	e.svc.RunnerSeen(e.ctx, "runner-1", append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, testCaps...), nil)
+	err := e.svc.CheckRunnableAll(e.ctx, contracts.CapabilityImplement, models, required)
+	require.ErrorIs(t, err, planning.ErrConflict)
+	assert.Contains(t, err.Error(), "budget_cap")
+
+	// One that announces them all is.
+	caps := append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, required...)
+	e.svc.RunnerSeen(e.ctx, "runner-1", append(caps, testCaps...), nil)
+	require.NoError(t, e.svc.CheckRunnableAll(e.ctx, contracts.CapabilityImplement, models, required))
 }

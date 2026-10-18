@@ -73,7 +73,7 @@ func (s *Service) CreateCorrection(ctx context.Context, ideaID, integrationID st
 	if err := s.checkModel(model); err != nil {
 		return contracts.TaskSync{}, err
 	}
-	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, []string{model}); err != nil {
+	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, []string{model}, nil); err != nil {
 		return contracts.TaskSync{}, err
 	}
 	view, err := s.tasks.Get(ctx, branch.TaskID)

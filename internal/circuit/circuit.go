@@ -91,6 +91,8 @@ type task struct {
 	// flow is derived from req; its progress lives in view.Flow. nil only
 	// for a restored task whose flow cannot be rebuilt.
 	flow *flowRun
+	// budgetSaved counts the budget events of the view the store has.
+	budgetSaved int
 }
 
 // Circuit holds tasks in memory. Each transition happens under one mutex,
@@ -175,6 +177,9 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		// their sum, so it only matters when the request lowers it.
 		maxCorrections = flow.feedbackBudget()
 	}
+	if req.Units, err = pinSelections(req.Units, flow.def); err != nil {
+		return contracts.TaskView{}, err
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -203,6 +208,7 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}}
+	t.view.Events = append(t.view.Events, unmetSafeguards(req.Units, flow.def, now)...)
 	if req.UrgentSkipPublishChecks {
 		t.view.UrgentSkipPublishChecks, t.view.UrgentSkipBy, t.view.UrgentSkipAt = true, req.UrgentSkipBy, &now
 	}
@@ -308,6 +314,7 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 			return err
 		}
 		ex.outcome = out.Outcome
+		t.budgetSpent(step, ex, now)
 		return c.agentDone(ctx, t, step, ex, item.RunnerID, out)
 
 	case "tool":
@@ -365,6 +372,11 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 	}
 	ex.errorKind = sub.ErrorKind
 	ex.message = message
+	if len(sub.Metrics) > 0 {
+		// The metrics of a failed invocation (contracts.FailureMetrics) are
+		// kept as the output of the execution, as those of a delivery are.
+		ex.output = sub.Metrics
+	}
 	t.view.UpdatedAt = now
 	if ex.phase == phaseSyncTarget {
 		// The sync of a correction fails; the task, which ended, is left as it is.
@@ -383,8 +395,18 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 		}
 		return nil
 	}
+	if len(sub.Metrics) > 0 && ex.kind == "agent" && t.flow != nil {
+		if step, ok := t.flow.step(ex.stepID); ok {
+			t.budgetSpent(step, ex, now)
+		}
+	}
 	if item.Status == work.ItemFailed {
 		ex.endedAt = &now
+		if t.stoppedByBudget(ex, sub.ErrorKind, message, sub.Metrics) {
+			// The budget of the unit ran out: the task waits for a
+			// person to extend it instead of failing.
+			return nil
+		}
 		t.view.Status = contracts.TaskBlockedFailure
 		t.view.BlockedReason = fmt.Sprintf("%s failed: %s", ex.stepID, sub.ErrorKind)
 		if st := t.flowStep(t.ownerStep(ex)); st != nil {
@@ -450,11 +472,15 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 		input = t.view.LastCommit
 		affinity = t.view.OwnerRunner
 	}
+	if t.holdForBudget(step, fb) {
+		return nil
+	}
 	if u := t.unit(); u != nil {
 		// Each unit runs with its own model and effort in a session of its
 		// own, from the second one on on top of the commit of the previous
 		// unit (of the published tip of the idea, with a branch per idea).
-		spec.Effort = u.Effort
+		_, spec.Effort = t.unitChoice(t.view.CurrentUnit)
+		spec.Enforcement = t.unitEnforcement(step, t.view.CurrentUnit)
 		spec.Unit = &contracts.AgentUnit{ID: u.ID, Title: u.Title, Index: t.view.CurrentUnit + 1, Total: len(t.view.Units), Spec: t.req.Units[t.view.CurrentUnit].Spec}
 		spec.UnitBase = u.BaseCommit
 		spec.PreviousUnits = previousUnits(t, t.view.CurrentUnit)
@@ -471,7 +497,11 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 		spec.TestedCommit = fb.testedCommit
 		spec.Diagnostics = fb.diagnostics
 		spec.HumanReply = fb.reply()
-		input = fb.testedCommit
+		if fb.testedCommit != "" {
+			// Empty only for the session of an agent stopped by its
+			// budget before anything was committed.
+			input = fb.testedCommit
+		}
 		affinity = t.view.OwnerRunner // the session lives on this runner
 		extra.feedbackFrom = fb.from
 	}
@@ -539,9 +569,9 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 		// The first agent item picks the runner that will own the
 		// worktree, where every later unit runs: it must run every model
 		// of the task.
-		capability = implementCapability(t.models()...)
+		capability = work.Capabilities(implementCapability(t.models()...), t.enforcementCapabilities(step, true))
 	case kind == "agent":
-		capability = implementCapability(action.Agent.Model)
+		capability = work.Capabilities(implementCapability(action.Agent.Model), t.enforcementCapabilities(step, false))
 	case kind == contracts.KindIntegrate:
 		capability = work.Capabilities(contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked)
 	case kind == contracts.KindPublishUnit, kind == contracts.KindIntegrationPrepare, kind == contracts.KindIntegrationPublish,
@@ -694,6 +724,14 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 			pub := *p
 			view.Units[i].Publication = &pub
 		}
+		// The snapshot lives in the request; a unit without one predates
+		// the selection policy.
+		view.Units[i].Selection, view.Units[i].Legacy = nil, true
+		if i < len(t.req.Units) && t.req.Units[i].Selection != nil {
+			sel := *t.req.Units[i].Selection
+			view.Units[i].Selection, view.Units[i].Legacy = &sel, sel.Legacy
+		}
+		view.Units[i].Budget = t.budgetOf(i).view()
 	}
 	if f := t.view.FinalUnit; f != nil {
 		unit := *f
@@ -722,6 +760,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 		view.IntegrationState = &in
 	}
 	view.Checks, view.CheckAttempts, view.Events = slices.Clone(t.view.Checks), slices.Clone(t.view.CheckAttempts), slices.Clone(t.view.Events)
+	view.BudgetEvents, view.Findings = slices.Clone(t.view.BudgetEvents), slices.Clone(t.view.Findings)
 	if t.view.Flow != nil {
 		f := *t.view.Flow
 		f.Steps = slices.Clone(f.Steps)
@@ -882,6 +921,9 @@ func (t *task) models() []string {
 	}
 	for i, u := range units {
 		unitModel, complexity := u.Model, ""
+		if i < len(t.view.Units) {
+			unitModel, _ = t.unitChoice(i)
+		}
 		if unitModel == "" {
 			unitModel = t.req.Model
 		}
@@ -917,6 +959,45 @@ func implementCapability(models ...string) string {
 	return work.Capabilities(caps...)
 }
 
+// enforcementCapabilities are the capabilities a runner must announce to run
+// the selections pinned in the units. They bind only the agent steps of the
+// unit stage that take the model of the unit selection (model: unit): steps
+// with a model fixed by the flow, the final stage and agents outside the
+// units are not governed by the selection. The first agent item needs those
+// of every unit (the runner owns the worktree of all); the others, those of
+// the unit the step runs as (see unitIndexFor). Legacy units require none.
+func (t *task) enforcementCapabilities(stepID string, first bool) string {
+	var caps []string
+	if first {
+		for _, s := range t.flow.def.Unit {
+			if s.Kind == workflow.KindAgent {
+				for i := range t.req.Units {
+					caps = append(caps, t.selectionCapabilities(s, i)...)
+				}
+			}
+		}
+		return work.Capabilities(caps...)
+	}
+	if s, stage, ok := t.flow.def.Step(stepID); ok && stage == workflow.StageUnit && s.Kind == workflow.KindAgent {
+		if i, ok := t.unitIndexFor(s); ok {
+			caps = t.selectionCapabilities(s, i)
+		}
+	}
+	return work.Capabilities(caps...)
+}
+
+// selectionCapabilities are the capabilities the selection of unit i
+// requires when the step takes its model from it.
+func (t *task) selectionCapabilities(s workflow.Step, i int) []string {
+	if i >= len(t.req.Units) {
+		return nil
+	}
+	if _, fixed := s.FixedModel(t.req.Units[i].Complexity); fixed {
+		return nil
+	}
+	return contracts.RequiredCapabilities(t.req.Units[i].Selection)
+}
+
 // unitPrefix names the current unit in a blocked reason ("" without units).
 func unitPrefix(t *task) string {
 	u := t.unit()
@@ -924,6 +1005,97 @@ func unitPrefix(t *task) string {
 		return ""
 	}
 	return fmt.Sprintf("unit %d/%d (%s): ", t.view.CurrentUnit+1, len(t.view.Units), u.Title)
+}
+
+// pinSelections makes the selection snapshot of each unit the reference of
+// what it runs with: a unit of the policy takes the model, the effort and the
+// complexity of its snapshot, whatever the rest of the request carries, and
+// cannot be created unless its selection is ready. The snapshot records the
+// agent steps of the unit stage whose model the flow fixes, which override
+// the selection. Units without a snapshot (tasks that predate the policy)
+// and legacy snapshots (plans run as planned) keep their model and effort.
+// The snapshot is never changed afterwards: publishing another policy
+// version does not touch a task already created.
+func pinSelections(units []contracts.TaskUnit, def workflow.Definition) ([]contracts.TaskUnit, error) {
+	out := slices.Clone(units)
+	for i := range out {
+		u := &out[i]
+		if u.Selection == nil {
+			continue
+		}
+		sel := *u.Selection
+		if !sel.Legacy {
+			if sel.Status != contracts.SelectionReady {
+				return nil, fmt.Errorf("%w: unit %d (%s): its selection is %s and cannot run", ErrInvalid, i+1, u.ID, sel.Status)
+			}
+			if sel.Model == "" {
+				return nil, fmt.Errorf("%w: unit %d (%s): its selection assigns no model", ErrInvalid, i+1, u.ID)
+			}
+			u.Model, u.Effort = sel.Model, sel.Effort
+			if sel.Complexity != "" {
+				u.Complexity = sel.Complexity
+			}
+		}
+		sel.StepOverrides = def.UnitModelOverrides(u.Complexity)
+		u.Selection = &sel
+	}
+	return out, nil
+}
+
+// unitChoice is the model and the effort unit i runs with: those of its
+// pinned selection, or the ones planned for a legacy unit ("" model: the
+// model of the task).
+func (t *task) unitChoice(i int) (model, effort string) {
+	if i < len(t.req.Units) {
+		if sel := t.req.Units[i].Selection; sel != nil && !sel.Legacy {
+			return sel.Model, sel.Effort
+		}
+	}
+	return t.view.Units[i].Model, t.view.Units[i].Effort
+}
+
+// unitEnforcement are the limits the runner imposes on an agent step of unit
+// i: those of its pinned selection, nil for a legacy unit and for a step whose
+// model the flow fixes (it is not governed by the selection, see
+// selectionCapabilities). The invocation gets the balance of the budget of the
+// unit that earlier invocations left, with the extensions people granted (see
+// budgetOf); a spent balance still yields the minimum cap and limit of
+// EnforcementFor. Refusing to launch without balance and pausing belong to
+// the budget cut of the circuit (holdForBudget).
+func (t *task) unitEnforcement(step workflow.Step, i int) *contracts.AgentEnforcement {
+	if i >= len(t.req.Units) || t.req.Units[i].Selection == nil {
+		return nil
+	}
+	if _, fixed := step.FixedModel(t.req.Units[i].Complexity); fixed {
+		return nil
+	}
+	sel := t.req.Units[i].Selection
+	b := t.budgetOf(i)
+	return contracts.EnforcementFor(sel, sel.Budget.MaxCostUSD+b.extraUSD-b.spentUSD,
+		time.Duration(sel.Budget.MaxMinutes+b.extraMinutes)*time.Minute-b.elapsed)
+}
+
+// unitSpent is what the agent executions of the unit have spent so far: the
+// cost and the time of their outputs (a delivery or the metrics of a failed
+// run). A run that reported no cost because it was killed counts the cost cap
+// it ran with.
+func (t *task) unitSpent(unitID string) (usd float64, elapsed time.Duration) {
+	for _, ex := range t.executions {
+		if ex.unit != unitID || ex.kind != "agent" || len(ex.output) == 0 {
+			continue
+		}
+		var m contracts.FailureMetrics // the fields of AgentOutput have the same names
+		if json.Unmarshal(ex.output, &m) != nil {
+			continue
+		}
+		if m.CostUSD != nil {
+			usd += *m.CostUSD
+		} else {
+			usd += m.CostCapUSD
+		}
+		elapsed += time.Duration(m.DurationMS) * time.Millisecond
+	}
+	return usd, elapsed
 }
 
 func unitViews(units []contracts.TaskUnit) []contracts.TaskUnitView {

@@ -341,20 +341,21 @@ type MergeReport struct {
 }
 
 type PlanVersion struct {
-	IdeaID           string
-	Version          int32
-	RunID            string
-	Status           string
-	ForcedReady      bool
-	Summary          string
-	PlanMd           string
-	Assumptions      json.RawMessage
-	CreatedAt        time.Time
-	ProposedTitle    string
-	ProposedBranch   string
-	Units            json.RawMessage
-	SplitSuggestions json.RawMessage
-	ProposedRisk     string
+	IdeaID                 string
+	Version                int32
+	RunID                  string
+	Status                 string
+	ForcedReady            bool
+	Summary                string
+	PlanMd                 string
+	Assumptions            json.RawMessage
+	CreatedAt              time.Time
+	ProposedTitle          string
+	ProposedBranch         string
+	Units                  json.RawMessage
+	SplitSuggestions       json.RawMessage
+	ProposedRisk           string
+	SelectionPolicyVersion *int32
 }
 
 type PromptBlob struct {
@@ -491,6 +492,22 @@ type RunnerProcess struct {
 	EndedAt         *time.Time
 }
 
+type SelectionPolicy struct {
+	ID        string
+	CreatedAt time.Time
+}
+
+type SelectionPolicyVersion struct {
+	PolicyID    string
+	Version     int32
+	Status      string
+	PolicyJson  json.RawMessage
+	CreatedBy   string
+	CreatedAt   time.Time
+	PublishedBy string
+	PublishedAt *time.Time
+}
+
 type Space struct {
 	ID            string
 	ParentID      *string
@@ -561,6 +578,49 @@ type UnitBranch struct {
 	Status       string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+}
+
+type UnitBudgetEvent struct {
+	TaskID       string
+	Seq          int32
+	IdeaID       string
+	UnitID       string
+	Kind         string
+	Dimension    string
+	Threshold    float64
+	SpentUsd     float64
+	LimitUsd     float64
+	ElapsedMs    int64
+	LimitMinutes int32
+	Author       string
+	Payload      json.RawMessage
+	CreatedAt    time.Time
+}
+
+type UnitSelection struct {
+	IdeaID          string
+	PlanVersion     int32
+	UnitID          string
+	Position        int32
+	Assessment      json.RawMessage
+	Selection       json.RawMessage
+	Status          string
+	PolicyVersion   int32
+	ProposedIgnored json.RawMessage
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type UnitSelectionEvent struct {
+	ID          int64
+	IdeaID      string
+	PlanVersion int32
+	UnitID      string
+	Kind        string
+	Author      string
+	Reason      string
+	Payload     json.RawMessage
+	CreatedAt   time.Time
 }
 
 type WorkItem struct {

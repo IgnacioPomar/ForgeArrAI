@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"dor/pkg/contracts"
 )
 
 // Evaluators of a tool run; they are the ones the runner implements.
@@ -116,16 +118,42 @@ var modelRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$`)
 // the unit in the plan and complexity its complexity. An empty result means
 // "the default of the CLI".
 func (s Step) ModelFor(unitModel, complexity string) string {
+	if m, ok := s.FixedModel(complexity); ok {
+		return m
+	}
+	return unitModel
+}
+
+// FixedModel is the model the step fixes for a unit of this complexity
+// (model, or model_by_complexity for it); ok is false when the step takes
+// the model of the unit (no model, or model: unit). A fixed model is
+// configuration published by people: it overrides the model the selection
+// policy assigned to the unit, and the snapshot of the unit records it.
+func (s Step) FixedModel(complexity string) (string, bool) {
 	choice := s.Model
-	if len(s.ModelByComplexity) > 0 {
-		if m, ok := s.ModelByComplexity[complexity]; ok {
-			choice = m
-		}
+	if m, ok := s.ModelByComplexity[complexity]; ok {
+		choice = m
 	}
 	if choice == "" || choice == ModelUnit {
-		return unitModel
+		return "", false
 	}
-	return choice
+	return choice, true
+}
+
+// UnitModelOverrides are the agent steps of the unit stage that fix their
+// own model for a unit of this complexity, in declaration order: in them
+// the model of the unit selection does not apply.
+func (d Definition) UnitModelOverrides(complexity string) []contracts.StepModelOverride {
+	var out []contracts.StepModelOverride
+	for _, s := range d.Unit {
+		if s.Kind != KindAgent {
+			continue
+		}
+		if m, ok := s.FixedModel(complexity); ok {
+			out = append(out, contracts.StepModelOverride{Step: s.ID, Model: m})
+		}
+	}
+	return out
 }
 
 // SessionOrDefault is the session policy, new when none is set.

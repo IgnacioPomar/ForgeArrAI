@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -138,4 +139,80 @@ func writeUnitPrompt(b *strings.Builder, spec *contracts.AgentSpec, ownBranch bo
 	} else {
 		b.WriteString("Deliver it as one commit (the platform squashes several commits of the unit into one); never merge.\n\n")
 	}
+}
+
+// claudeFeatures reads the enforcement capabilities from `claude --help`:
+// the cost cap and the tool ban need their flag; the effort also goes
+// through --settings, so it only needs one of the two.
+func claudeFeatures(help string) []string {
+	var out []string
+	if strings.Contains(help, "--max-budget-usd") {
+		out = append(out, contracts.CapabilityBudgetCap)
+	}
+	if strings.Contains(help, "--disallowedTools") || strings.Contains(help, "--disallowed-tools") {
+		out = append(out, contracts.CapabilityDisallowTools)
+	}
+	if strings.Contains(help, "--effort") || strings.Contains(help, "--settings") {
+		out = append(out, contracts.CapabilityEffort)
+	}
+	return out
+}
+
+// ProbeClaudeFeatures runs `claude --help` and returns the enforcement
+// capabilities the installed CLI offers; nil when it cannot be read.
+func ProbeClaudeFeatures(ctx context.Context, bin string) []string {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "--help").CombinedOutput()
+	if err != nil {
+		return nil
+	}
+	return claudeFeatures(string(out))
+}
+
+// disallowedToolsFlag is the spelling of the flag that bans tools in the
+// installed CLI, empty when it has none.
+func disallowedToolsFlag(help string) string {
+	switch {
+	case strings.Contains(help, "--disallowedTools"):
+		return "--disallowedTools"
+	case strings.Contains(help, "--disallowed-tools"):
+		return "--disallowed-tools"
+	}
+	return ""
+}
+
+// checkEnforcement refuses what the CLI cannot impose: a control that is set
+// but has no flag in the installed CLI must not be silently skipped.
+func checkEnforcement(help string, enf *contracts.AgentEnforcement) error {
+	if enf == nil {
+		return nil
+	}
+	var missing []string
+	if enf.MaxBudgetUSD > 0 && !strings.Contains(help, "--max-budget-usd") {
+		missing = append(missing, contracts.CapabilityBudgetCap)
+	}
+	if len(enf.DisallowedTools) > 0 && disallowedToolsFlag(help) == "" {
+		missing = append(missing, contracts.CapabilityDisallowTools)
+	}
+	if len(missing) > 0 {
+		return &deliveryError{"capability_missing", "the installed CLI cannot impose " + strings.Join(missing, ", ") + ", which the selection of the unit requires"}
+	}
+	return nil
+}
+
+// enforcementArgs are the flags that impose the cost cap and the tool ban.
+// The tool ban is variadic: it goes last, so that it does not swallow other
+// arguments.
+func enforcementArgs(help string, enf *contracts.AgentEnforcement) (budget, tools []string) {
+	if enf == nil {
+		return nil, nil
+	}
+	if enf.MaxBudgetUSD > 0 {
+		budget = []string{"--max-budget-usd", strconv.FormatFloat(enf.MaxBudgetUSD, 'f', -1, 64)}
+	}
+	if len(enf.DisallowedTools) > 0 {
+		tools = []string{disallowedToolsFlag(help), strings.Join(enf.DisallowedTools, ",")}
+	}
+	return budget, tools
 }

@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -420,4 +421,70 @@ func TestFailedTests(t *testing.T) {
 	}
 	assert.Equal(t, []string{"unit-tests", "mutation"}, workflow.FailedTests(checks, workflow.ScopeIntegration, "m1"))
 	assert.Empty(t, workflow.FailedTests(checks, workflow.ScopeIntegration, "m9"))
+}
+
+// The risk of a unit adds the checks the policy names to the demand of the
+// gates, and resolves unit_risk conditions; it changes nothing else.
+func TestUnitRiskSafeguards(t *testing.T) {
+	def := v4System()
+	def.Checks["mut"] = workflow.CheckDef{Type: "mutation", Scope: "unit", Required: yes(), RequiredWhen: "unit_risk:R3"}
+	def.Tools["mut"] = workflow.ToolDef{Command: "make mut"}
+	def.Unit = append(def.Unit[:1], append([]workflow.Step{{ID: "mut", Kind: workflow.KindTool, Tool: "mut", After: []string{"implement"}, Check: "mut"}}, def.Unit[1:]...)...)
+	def.Unit[len(def.Unit)-1].After = []string{"review", "mut"}
+	def.Gates = &workflow.Gates{PublishUnit: &workflow.Gate{CheckTypes: []string{"unit", "mutation"}}}
+	require.NoError(t, workflow.Validate(def))
+
+	r0 := workflow.UnitSafety{Risk: "R0"}
+	r3 := workflow.UnitSafety{Risk: "R3"}
+	assert.Equal(t, []string{"review", "unit-tests"}, ids(workflow.Requirements(def, workflow.ScopeUnit, "low", "low", r0)))
+	assert.Equal(t, []string{"mut", "review", "unit-tests"}, ids(workflow.Requirements(def, workflow.ScopeUnit, "low", "low", r3)))
+	assert.Contains(t, ids(workflow.Requirements(def, workflow.ScopeUnit, "low", "low")), "mut", "an unknown unit risk is not a low one")
+
+	safe := workflow.UnitSafety{Risk: "R0", Safeguards: []string{"mutation"}}
+	assert.Equal(t, []string{"mut", "review", "unit-tests"}, ids(workflow.Requirements(def, workflow.ScopeUnit, "low", "low", safe)), "a safeguard names a check by type")
+	assert.Equal(t, []string{"review", "unit-tests"}, ids(workflow.Requirements(def, workflow.ScopeUnit, "low", "low", workflow.UnitSafety{Risk: "R0", Safeguards: []string{"nope"}})))
+
+	d := workflow.GateRequirements(def, workflow.GatePublishUnit, "low", []string{"low"}, false, safe)
+	assert.Contains(t, ids(d.Checks), "mut")
+	d = workflow.GateRequirements(def, workflow.GatePublishUnit, "low", []string{"low", "low"}, false, r0, r3)
+	assert.Contains(t, ids(d.Checks), "mut")
+	d = workflow.GateRequirements(def, workflow.GatePublishUnit, "low", []string{"low", "low"}, false, r0, r0)
+	assert.NotContains(t, ids(d.Checks), "mut")
+}
+
+// The check names of the selection policy are satisfied by check types.
+func TestPolicySafeguardNames(t *testing.T) {
+	def := v4System()
+	got := workflow.Requirements(def, workflow.ScopeUnit, "low", "low", workflow.UnitSafety{Risk: "R2", Safeguards: []string{"independent_review", "negative_tests"}})
+	assert.Contains(t, ids(got), "review")
+	assert.Equal(t, []string{"negative_tests"}, workflow.UnmatchedSafeguards(def, []string{"independent_review", "negative_tests"}), "v4Def has no mutation check")
+	assert.Equal(t, []string{"failure_recovery", "nope"}, workflow.UnmatchedSafeguards(def, []string{"failure_recovery", "unit", "nope"}))
+
+	def.Checks["mut"] = workflow.CheckDef{Type: "mutation", Scope: "unit", Required: yes(), RequiredWhen: "unit_risk:R3"}
+	assert.Empty(t, workflow.UnmatchedSafeguards(def, []string{"negative_tests"}))
+}
+
+func TestSeedAndIntegrationWithSafeguards(t *testing.T) {
+	def := v4System()
+	def.Checks["mut"] = workflow.CheckDef{Type: "mutation", Scope: "unit", Required: yes(), RequiredWhen: "unit_risk:R3"}
+	def.Tools["mut"] = workflow.ToolDef{Command: "make mut"}
+	def.Unit = append(def.Unit[:1], append([]workflow.Step{{ID: "mut", Kind: workflow.KindTool, Tool: "mut", After: []string{"implement"}, Check: "mut"}}, def.Unit[1:]...)...)
+	def.Unit[len(def.Unit)-1].After = []string{"review", "mut"}
+	require.NoError(t, workflow.Validate(def))
+
+	r3 := workflow.UnitSafety{Risk: "R3"}
+	r0 := workflow.UnitSafety{Risk: "R0"}
+	req := func(l workflow.Ledger) bool {
+		for _, e := range l.Checks {
+			if e.CheckID == "mut" {
+				return e.Required
+			}
+		}
+		return false
+	}
+	assert.True(t, req(workflow.Seed(workflow.Ledger{}, def, workflow.ScopeUnit, "u1", "low", "low", time.Now(), r3)))
+	assert.False(t, req(workflow.Seed(workflow.Ledger{}, def, workflow.ScopeUnit, "u1", "low", "low", time.Now(), r0)))
+
+	assert.Contains(t, ids(workflow.IntegrationRequirements(def, "low", []string{"low", "low"}, r0, r3)), "mut")
+	assert.NotContains(t, ids(workflow.IntegrationRequirements(def, "low", []string{"low", "low"}, r0, r0)), "mut")
 }

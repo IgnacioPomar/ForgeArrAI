@@ -101,7 +101,7 @@ func (w *Worker) runResolveConflicts(ctx context.Context, action *contracts.Runn
 		"model": spec.Model, "prompt_ref": spec.PromptRef, "dir": r.m.dir, "conflicts": len(conflicts)})
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	// A retried work item continues the session it already created.
-	stream, runErr := w.runClaude(runCtx, r.m.dir, spec.SessionID, spec.Model, "", action.Attempt > 1, prompt, handoffPath, logFile, sink)
+	stream, runErr := w.runClaude(runCtx, r.m.dir, spec.SessionID, spec.Model, "", action.Attempt > 1, prompt, handoffPath, logFile, sink, nil)
 	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 	cancel()
 	if stream != nil && stream.sessionID != "" {

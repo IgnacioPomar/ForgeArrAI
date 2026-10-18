@@ -17,7 +17,11 @@ import (
 	"dor/pkg/contracts"
 )
 
-var implementCaps = append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, testCaps...)
+// enforceCaps are the enforcement capabilities the selection snapshot of a
+// unit of the (seeded) policy requires from the runner that implements it.
+var enforceCaps = []string{contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort}
+
+var implementCaps = append(append([]string{contracts.CapabilityImplement, "implement:claude/claude-haiku-5-5"}, enforceCaps...), testCaps...)
 
 // implEnv is env with the circuit attached, as the server wires them.
 type implEnv struct {
@@ -25,8 +29,8 @@ type implEnv struct {
 	tasks *circuit.Circuit
 }
 
-func setupImpl(t *testing.T) *implEnv {
-	e := setup(t)
+func setupImpl(t *testing.T, models ...string) *implEnv {
+	e := setup(t, models...)
 	tasks := circuit.New(e.queue, func() time.Time { return e.now })
 	e.svc.SetTasks(tasks)
 	tasks.SetBranchTaken(e.svc.IdeaBranchTaken)

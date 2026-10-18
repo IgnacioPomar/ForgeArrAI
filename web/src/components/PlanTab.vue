@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { api } from '../api'
+import { api, selectionApi } from '../api'
 import { dateTime } from '../format'
-import type { IdeaView, SplitSuggestion } from '../types'
+import type { IdeaView, SplitSuggestion, UnitSelectionView } from '../types'
+import { STATUS_CLASS, STATUS_LABEL } from '../unitSelection'
 import DiffView from './DiffView.vue'
 import Markdown from './Markdown.vue'
+import UnitSelectionPanel from './UnitSelectionPanel.vue'
 
 const props = defineProps<{ idea: IdeaView }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -35,6 +37,29 @@ watch(selected, () => { showAllUnits.value = false })
 const visibleUnits = computed(() => (showAllUnits.value ? units.value : units.value.slice(0, UNITS_FOLD)))
 const complexityLabel: Record<string, string> = { low: 'baja', medium: 'media', high: 'alta' }
 const complexityClass: Record<string, string> = { low: 'ok', medium: 'warn', high: 'bad' }
+
+// Selection the active policy gives each unit, by unit id.
+const selections = ref<Record<string, UnitSelectionView>>({})
+watch(
+  () => [props.idea.id, selected.value, props.idea.updated_at, units.value.length] as const,
+  async ([id, version]) => {
+    if (!version || !units.value.length) {
+      selections.value = {}
+      return
+    }
+    try {
+      const r = await selectionApi.units(id, version)
+      selections.value = Object.fromEntries(r.units.map((v) => [v.unit_id, v]))
+    } catch {
+      selections.value = {}
+    }
+  },
+  { immediate: true },
+)
+function selectionUpdated(v: UnitSelectionView) {
+  selections.value = { ...selections.value, [v.unit_id]: v }
+  emit('changed')
+}
 
 // Parts unrelated to the rest become ideas only when the user creates them:
 // a DRAFT in the same notebook and repository. Each one is created once.
@@ -136,6 +161,7 @@ async function adoptTitle() {
                   <summary>{{ u.title }}</summary>
                   <p v-if="u.goal" class="small">{{ u.goal }}</p>
                   <Markdown v-if="u.scope_md" :source="u.scope_md" />
+                  <UnitSelectionPanel v-if="selections[u.id]" :idea-id="idea.id" :version="selected" :view="selections[u.id]" @updated="selectionUpdated" />
                 </details>
               </td>
               <td>
@@ -143,8 +169,11 @@ async function adoptTitle() {
                 <span v-else class="muted">—</span>
                 <div v-if="u.complexity_reason" class="small muted">{{ u.complexity_reason }}</div>
               </td>
-              <td class="small mono">{{ u.model || 'el de la ejecución' }}</td>
-              <td class="small">{{ u.effort || 'por defecto' }}</td>
+              <td class="small mono">
+                {{ selections[u.id]?.selection.model || u.model || (u.assessment ? 'sin asignar (bloqueada por la política)' : 'el de la ejecución') }}
+                <div v-if="selections[u.id]" class="badge" :class="STATUS_CLASS[selections[u.id].selection.status]">{{ STATUS_LABEL[selections[u.id].selection.status] ?? selections[u.id].selection.status }}</div>
+              </td>
+              <td class="small">{{ selections[u.id]?.selection.effort || u.effort || (u.assessment ? 'sin asignar' : 'por defecto') }}</td>
             </tr>
           </tbody>
         </table>

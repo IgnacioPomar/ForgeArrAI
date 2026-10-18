@@ -44,12 +44,20 @@ emit '{"type":"system","subtype":"task_started","tool_use_id":"toolu_agent1","su
 emit '{"type":"assistant","parent_tool_use_id":"toolu_agent1","message":{"model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"toolu_r1","name":"Read","input":{"file_path":"sum.go"}},{"type":"tool_use","id":"toolu_b1","name":"Bash","input":{"command":"git ls-files"}}]}}'
 emit '{"type":"system","subtype":"task_progress","tool_use_id":"toolu_agent1","usage":{"total_tokens":1234,"tool_uses":2}}'
 
+# assessment U C CO V: the scores of a unit; the server assigns its model.
+assessment() {
+  local f='{"points":%d,"reason":"r"}'
+  printf '{"outcome":"done","acceptance_criteria":["tests pass"],"in_scope":[],"out_of_scope":[],"entry_points":[],"fixed_decisions":[],"open_questions":[],"scores":{"uncertainty":'"$f"',"coupling":'"$f"',"coordination":'"$f"',"verification":'"$f"'},"risk":{"level":"R1","reason":"local code","environment":"repo","permissions":"none","data_class":"none","reversibility":"revert","impact_scope":"demo"},"exception_request":null}' "$@"
+}
+sub_assessment=$(assessment 0 0 0 0)
+cli_assessment=$(assessment 1 1 0 1)
+
 if [[ "$fake" == invalid-once && "$prompt" != *"rejected by the platform"* ]]; then
   output=null
 elif [[ "$prompt" == *"Answers to your questions"* || "$prompt" == *"Decisions of the user"* ]]; then
-  output='{"status":"plan_ready","summary":"Final plan","plan_markdown":"# Plan\n\n1. Add Sub.\n2. Add the CLI.","questions":[],"assumptions":["int only"],"proposed_title":"Sub y CLI","proposed_branch":"sub_y_cli","units":[{"id":"sub","title":"Add Sub","goal":"Sub(a, b int) int in package demo","scope_md":"sum.go, sub_test.go","complexity":"low","complexity_reason":"one pure function","model":"claude-haiku-5-5","effort":"low"},{"id":"calc_cli","title":"Add the calc CLI","goal":"cmd/calc prints Sum and Sub","scope_md":"cmd/calc/main.go","complexity":"medium","complexity_reason":"argument parsing and errors","model":"claude-sonnet-5-5","effort":"medium"}],"split_suggestions":[]}'
+  output='{"status":"plan_ready","summary":"Final plan","plan_markdown":"# Plan\n\n1. Add Sub.\n2. Add the CLI.","questions":[],"assumptions":["int only"],"proposed_title":"Sub y CLI","proposed_branch":"sub_y_cli","units":[{"id":"sub","title":"Add Sub","goal":"Sub(a, b int) int in package demo","scope_md":"sum.go, sub_test.go","assessment":'"$sub_assessment"'},{"id":"calc_cli","title":"Add the calc CLI","goal":"cmd/calc prints Sum and Sub","scope_md":"cmd/calc/main.go","assessment":'"$cli_assessment"'}],"split_suggestions":[]}'
 else
-  output='{"status":"needs_answers","summary":"Draft plan","plan_markdown":"# Draft\n\n1. Add Sub.","questions":[{"id":"cli-input","text":"How does the CLI read numbers?","why":"Changes the parser","options":[{"id":"args","label":"Positional args","description":""},{"id":"flags","label":"Flags","description":""}],"recommended":"args","allow_free_text":true,"multi_select":false,"blocking":true}],"assumptions":[],"proposed_title":"","proposed_branch":"sub_cli","units":[{"id":"sub","title":"Add Sub","goal":"Sub in package demo","scope_md":"sum.go","complexity":"low","complexity_reason":"one function","model":"claude-haiku-5-5","effort":"low"}],"split_suggestions":[{"title":"Web UI","body_md":"A web page for the calculator","reason":"unrelated to the CLI"}]}'
+  output='{"status":"needs_answers","summary":"Draft plan","plan_markdown":"# Draft\n\n1. Add Sub.","questions":[{"id":"cli-input","text":"How does the CLI read numbers?","why":"Changes the parser","options":[{"id":"args","label":"Positional args","description":""},{"id":"flags","label":"Flags","description":""}],"recommended":"args","allow_free_text":true,"multi_select":false,"blocking":true}],"assumptions":[],"proposed_title":"","proposed_branch":"sub_cli","units":[{"id":"sub","title":"Add Sub","goal":"Sub in package demo","scope_md":"sum.go","assessment":'"$sub_assessment"'}],"split_suggestions":[{"title":"Web UI","body_md":"A web page for the calculator","reason":"unrelated to the CLI"}]}'
 fi
 emit '{"type":"assistant","parent_tool_use_id":null,"message":{"model":"'"$model"'","content":[{"type":"tool_use","id":"toolu_so","name":"StructuredOutput","input":{}}]}}'
 emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":3,\"total_cost_usd\":0.25,\"duration_ms\":1000,\"session_id\":\"$session\",\"usage\":{\"output_tokens\":100},\"modelUsage\":{\"$model\":{\"costUSD\":0.2},\"claude-haiku-5-5\":{\"costUSD\":0.05}},\"structured_output\":$output}"

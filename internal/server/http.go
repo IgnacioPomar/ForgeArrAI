@@ -62,13 +62,19 @@ type TaskService interface {
 }
 
 type Deps struct {
-	Queue    RunnerQueue
-	Tasks    TaskService
-	Planning PlanningService
-	Spaces   SpaceService
-	Registry RegistryService
-	Flows    FlowService
-	Logger   *slog.Logger
+	Queue       RunnerQueue
+	Tasks       TaskService
+	Planning    PlanningService
+	Spaces      SpaceService
+	Registry    RegistryService
+	Flows       FlowService
+	Policy      PolicyService
+	Selection   SelectionService
+	Calibration CalibrationService
+	// TaskModels are the models a task created through the API may name
+	// (the models allowed to the planner); empty: any but claude-fable-5-1.
+	TaskModels []string
+	Logger     *slog.Logger
 	// RunnerToken and APIToken, when set, are required as bearer tokens on
 	// /runner/v1 and /api/v1 respectively.
 	RunnerToken string
@@ -109,6 +115,9 @@ func NewHandler(deps Deps) http.Handler {
 	a.spaceRoutes(mux)
 	a.registryRoutes(mux)
 	a.flowRoutes(mux)
+	a.policyRoutes(mux)
+	a.selectionRoutes(mux)
+	a.calibrationRoutes(mux)
 	if deps.Web != nil {
 		mux.Handle("GET /", deps.Web)
 	}
@@ -295,6 +304,9 @@ func (a *api) failure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sub := work.FailureSubmission{WorkItemID: req.WorkItemID, RunnerID: req.RunnerID, Attempt: req.Attempt, ErrorKind: req.ErrorKind, Retryable: req.Retryable}
+	if req.Metrics != nil {
+		sub.Metrics, _ = json.Marshal(req.Metrics)
+	}
 	if err := a.deps.Queue.Fail(r.Context(), sub); err != nil {
 		a.queueError(w, err)
 		return
@@ -339,6 +351,12 @@ func (a *api) createTask(w http.ResponseWriter, r *http.Request) {
 	var req contracts.CreateTaskRequest
 	if err := decode(r, &req); err != nil {
 		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
+		return
+	}
+	// A task created through the API runs outside the selection policy,
+	// with the restrictions of its legacy units.
+	if err := checkDirectTask(req, a.deps.TaskModels); err != nil {
+		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, err.Error(), requestID(a.deps))
 		return
 	}
 	view, err := a.deps.Tasks.Create(r.Context(), req)
@@ -392,6 +410,10 @@ func (a *api) respondTask(w http.ResponseWriter, r *http.Request) {
 	if err := decode(r, &req); err != nil {
 		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
 		return
+	}
+	if req.Budget != nil {
+		// Who extends a budget is audited as who edits the policy.
+		req.Budget.Author = a.policyAuthor(req.Budget.Author)
 	}
 	id := r.PathValue("id")
 	if d := strings.ToLower(strings.TrimSpace(req.Decision)); d == contracts.DecisionContinue || d == contracts.DecisionRestart {

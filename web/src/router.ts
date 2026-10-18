@@ -29,6 +29,7 @@ export const router = createRouter({
     { path: '/runners', component: UnassignedRunners },
     { path: '/prompts', component: PromptList },
     { path: '/prompts/:promptKey', component: () => import('./views/PromptEdit.vue'), props: true },
+    { path: '/selection-policy', component: () => import('./views/SelectionPolicy.vue') },
     { path: '/flows', component: FlowList },
     { path: '/flows/:id', component: () => import('./views/FlowEdit.vue'), props: true },
   ],

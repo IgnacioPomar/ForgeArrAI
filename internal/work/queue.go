@@ -91,6 +91,8 @@ type FailureSubmission struct {
 	Attempt    int
 	ErrorKind  string
 	Retryable  bool
+	// Metrics are those of an agent invocation that failed (contracts.FailureMetrics, JSON).
+	Metrics json.RawMessage
 }
 
 type Queue struct {

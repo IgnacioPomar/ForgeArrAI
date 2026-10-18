@@ -111,8 +111,10 @@ type GateDemand struct {
 // units have complexities ([""] when unknown; the publish_unit gate passes
 // the complexity of its unit). urgent is the urgency switch of the task: it
 // only skips the checks of a gate that allows it (publish_unit). A review is
-// never run again when a unit is published.
-func GateRequirements(def Definition, gate, risk string, complexities []string, urgent bool) GateDemand {
+// never run again when a unit is published. units, aligned with
+// complexities, hold the unit risk: its "unit_risk:" conditions and the
+// checks its safeguards add to the demand.
+func GateRequirements(def Definition, gate, risk string, complexities []string, urgent bool, units ...UnitSafety) GateDemand {
 	g, declared := def.GateOf(gate)
 	if len(complexities) == 0 {
 		complexities = []string{""}
@@ -121,8 +123,8 @@ func GateRequirements(def Definition, gate, risk string, complexities []string, 
 	for _, r := range Requirements(def, ScopeFinal, risk, "") {
 		candidates[r.ID] = r
 	}
-	for _, complexity := range complexities {
-		for _, r := range Requirements(def, ScopeUnit, risk, complexity) {
+	for i, complexity := range complexities {
+		for _, r := range Requirements(def, ScopeUnit, risk, complexity, safetyAt(units, i)...) {
 			candidates[r.ID] = r
 		}
 	}

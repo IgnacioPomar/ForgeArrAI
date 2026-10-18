@@ -52,10 +52,10 @@ func TestResumeMetricsExcludeCompletedUnitsAndOldRequestCannotRetryAgain(t *test
 	require.NoError(t, err)
 	planLease, _ := e.claim(contracts.KindPlan)
 	output := planOutput("s1", contracts.PlanReady)
-	output.Result.Units = []contracts.PlanUnit{
-		{ID: "first", Title: "First", Goal: "first change", ScopeMarkdown: "a", Complexity: "low", ComplexityReason: "small", Model: "claude-haiku-5-5", Effort: "low"},
-		{ID: "second", Title: "Second", Goal: "second change", ScopeMarkdown: "b", Complexity: "low", ComplexityReason: "small", Model: "claude-haiku-5-5", Effort: "low"},
-	}
+	firstUnit, secondUnit := planning.ScoredUnit("first", 0, 0, 0, 0, "R0"), planning.ScoredUnit("second", 0, 0, 0, 0, "R0")
+	firstUnit.Title, firstUnit.Goal, firstUnit.ScopeMarkdown = "First", "first change", "a"
+	secondUnit.Title, secondUnit.Goal, secondUnit.ScopeMarkdown = "Second", "second change", "b"
+	output.Result.Units = []contracts.PlanUnit{firstUnit, secondUnit}
 	e.publish(planLease, output)
 	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
 	task := e.execute(idea.ID)

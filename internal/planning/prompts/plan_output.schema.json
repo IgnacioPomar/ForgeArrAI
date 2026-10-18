@@ -2,6 +2,17 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["status", "summary", "plan_markdown", "questions", "assumptions", "proposed_title", "proposed_branch", "units", "split_suggestions"],
+  "$defs": {
+    "factor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["points", "reason"],
+      "properties": {
+        "points": {"anyOf": [{"type": "integer", "enum": [0, 1, 2]}, {"type": "null"}], "description": "0, 1 or 2; null only when you cannot score it (the unit stays blocked until someone does)."},
+        "reason": {"type": "string", "description": "Why the factor has those points."}
+      }
+    }
+  },
   "properties": {
     "status": {
       "type": "string",
@@ -51,20 +62,76 @@
     "proposed_risk": {"type": "string", "enum": ["", "low", "medium", "high"], "description": "Optional. Risk of the change as a whole: low, medium or high; empty when you cannot tell. Flows may require stricter checks for higher risk."},
     "units": {
       "type": "array",
-      "description": "Ordered units of development that split the plan, as many as the work needs (no maximum). Each one leaves the tree building and the tests green and is delivered as one commit.",
+      "minItems": 1,
+      "description": "Ordered units of development that split the plan, as many as the work needs (no maximum). Each one leaves the tree building and the tests green and is delivered as one commit. You score each unit; the server assigns its model, effort and budget with the selection policy.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "title", "goal", "scope_md", "complexity", "complexity_reason", "model", "effort"],
+        "required": ["id", "title", "goal", "scope_md", "assessment"],
         "properties": {
           "id": {"type": "string", "description": "Stable slug of the unit, unique in the plan."},
           "title": {"type": "string"},
           "goal": {"type": "string", "description": "What the unit achieves, in one or two sentences."},
           "scope_md": {"type": "string", "description": "Files, components and tests the unit touches, in Markdown."},
-          "complexity": {"type": "string", "enum": ["low", "medium", "high"]},
-          "complexity_reason": {"type": "string", "description": "Why the unit has that complexity."},
-          "model": {"type": "string", "description": "Implementation model for the unit, one of the allowed models."},
-          "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]}
+          "assessment": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["outcome", "acceptance_criteria", "in_scope", "out_of_scope", "entry_points", "fixed_decisions", "open_questions", "scores", "risk", "exception_request"],
+            "properties": {
+              "outcome": {"type": "string", "description": "The observable result of the unit when it is done."},
+              "acceptance_criteria": {"type": "array", "items": {"type": "string"}, "description": "Verifiable conditions that make the unit done."},
+              "in_scope": {"type": "array", "items": {"type": "string"}},
+              "out_of_scope": {"type": "array", "items": {"type": "string"}},
+              "entry_points": {"type": "array", "items": {"type": "string"}, "description": "Files, functions or endpoints where the work starts."},
+              "fixed_decisions": {"type": "array", "items": {"type": "string"}, "description": "Decisions already taken that the implementer must follow."},
+              "open_questions": {"type": "array", "items": {"type": "string"}, "description": "What is still unknown; each one raises the uncertainty."},
+              "scores": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["uncertainty", "coupling", "coordination", "verification"],
+                "properties": {
+                  "uncertainty": {"$ref": "#/$defs/factor"},
+                  "coupling": {"$ref": "#/$defs/factor"},
+                  "coordination": {"$ref": "#/$defs/factor"},
+                  "verification": {"$ref": "#/$defs/factor"}
+                }
+              },
+              "risk": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["level", "reason", "environment", "permissions", "data_class", "reversibility", "impact_scope"],
+                "description": "Risk of the unit, evaluated apart from the scores: it adds safeguards, never changes the model or the effort.",
+                "properties": {
+                  "level": {"type": "string", "enum": ["R0", "R1", "R2", "R3"]},
+                  "reason": {"type": "string"},
+                  "environment": {"type": "string", "description": "Where the change acts: local tooling, tests, staging, production…"},
+                  "permissions": {"type": "string", "description": "Permissions or credentials the change touches."},
+                  "data_class": {"type": "string", "description": "Kind of data affected: none, internal, personal, secrets…"},
+                  "reversibility": {"type": "string", "description": "How the change is undone."},
+                  "impact_scope": {"type": "string", "description": "Who or what is affected if it goes wrong."}
+                }
+              },
+              "exception_request": {
+                "description": "null unless the band of the policy cannot do the unit. A person must approve it; the unit is blocked until then.",
+                "anyOf": [
+                  {"type": "null"},
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["model", "effort", "problem", "why_high_insufficient", "expected_result", "extra_budget_usd"],
+                    "properties": {
+                      "model": {"type": "string", "description": "Model requested, one of the exception models of the policy, or empty."},
+                      "effort": {"type": "string", "description": "Effort requested, one of the exception efforts of the policy, or empty."},
+                      "problem": {"type": "string"},
+                      "why_high_insufficient": {"type": "string"},
+                      "expected_result": {"type": "string"},
+                      "extra_budget_usd": {"type": "number", "description": "Extra budget in USD over the band, 0 or more."}
+                    }
+                  }
+                ]
+              }
+            }
+          }
         }
       }
     },

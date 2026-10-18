@@ -174,7 +174,10 @@ type TaskPause struct {
 	TestedCommit string           `json:"tested_commit,omitempty"`
 	Diagnostics  string           `json:"diagnostics,omitempty"`
 	Findings     string           `json:"findings,omitempty"`
-	CreatedAt    time.Time        `json:"created_at"`
+	// Budget is set on a limit pause because the budget of the unit ran
+	// out; a retry needs an extension (TaskHumanResponse.Budget).
+	Budget    *BudgetPause `json:"budget,omitempty"`
+	CreatedAt time.Time    `json:"created_at"`
 	// Response is what the person decided, once they did.
 	Response    *TaskHumanResponse `json:"response,omitempty"`
 	RespondedAt *time.Time         `json:"responded_at,omitempty"`
@@ -186,10 +189,14 @@ type TaskPause struct {
 // the reason of a stop. A redesign takes reject, continue or restart; while
 // the task awaits the new plan, continue or restart change the choice and
 // stop ends it.
+//
+// A retry of a pause for budget (TaskPause.Budget) needs Budget, an
+// extension that leaves a balance in the limit that ran out.
 type TaskHumanResponse struct {
-	Answers  []string `json:"answers,omitempty"`
-	Decision string   `json:"decision,omitempty"`
-	Note     string   `json:"note,omitempty"`
+	Answers  []string         `json:"answers,omitempty"`
+	Decision string           `json:"decision,omitempty"`
+	Note     string           `json:"note,omitempty"`
+	Budget   *BudgetExtension `json:"budget,omitempty"`
 }
 
 type TaskView struct {
@@ -285,9 +292,15 @@ type TaskView struct {
 	Checks        []CheckEvidence `json:"checks,omitempty"`
 	CheckAttempts []CheckAttempt  `json:"check_attempts,omitempty"`
 	Events        []TaskEvent     `json:"events,omitempty"`
-	CreatedAt     time.Time       `json:"created_at"`
-	UpdatedAt     time.Time       `json:"updated_at"`
-	Executions    []ExecutionView `json:"executions"`
+	// BudgetEvents are the thresholds, pauses, extensions and violations of
+	// the budgets of the units, oldest first.
+	BudgetEvents []UnitBudgetEvent `json:"budget_events,omitempty"`
+	// Findings are raised by the platform on the task (TaskFinding), oldest
+	// first.
+	Findings   []TaskFinding   `json:"findings,omitempty"`
+	CreatedAt  time.Time       `json:"created_at"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+	Executions []ExecutionView `json:"executions"`
 }
 
 // TaskReplan is a new plan a task continued with after a redesign: it kept
@@ -382,6 +395,9 @@ type TaskUnit struct {
 	// Complexity (low|medium|high) drives "complexity:" conditions and
 	// model_by_complexity.
 	Complexity string `json:"complexity,omitempty"`
+	// Selection is the effective selection pinned when the task is created;
+	// nil on units that predate the selection policy (legacy).
+	Selection *SelectionSnapshot `json:"selection,omitempty"`
 }
 
 // Unit statuses.
@@ -420,6 +436,15 @@ type TaskUnitView struct {
 	// Publication is the publication of the unit into the branch of the
 	// idea, while it runs and once it ended.
 	Publication *UnitPublication `json:"publication,omitempty"`
+	// Selection is the selection pinned in the unit when the task was
+	// created (TaskUnit.Selection). Legacy marks a unit that runs outside
+	// the selection policy: one of a task that predates it (no snapshot)
+	// or of a plan run as planned. Both are filled in the views only.
+	Selection *SelectionSnapshot `json:"selection,omitempty"`
+	Legacy    bool               `json:"legacy,omitempty"`
+	// Budget is what the agent invocations of the unit spent against its
+	// budget; filled in the views only.
+	Budget *UnitBudgetView `json:"budget,omitempty"`
 }
 
 // FinalUnitID is the id of TaskView.FinalUnit, the unit of the final stage.
@@ -705,6 +730,13 @@ const (
 	// EventFinalization: the idea was finalized at NewCommit, its tip: its
 	// finalize_idea gate passed and it is ready to integrate.
 	EventFinalization = "finalization"
+	// EventSafeguardUnmet: a safeguard pinned in the selection of Unit
+	// (CheckID is its name) is satisfied by no unit check of the flow, so it
+	// demands nothing.
+	EventSafeguardUnmet = "safeguard_unmet"
+	// EventSelectionViolation: an invocation of Unit at StepID broke its
+	// selection (Reason names the models); see TaskView.Findings.
+	EventSelectionViolation = "selection_violation"
 )
 
 // Reasons of an invalidation or a rejected result (TaskEvent.Reason,

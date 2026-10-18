@@ -283,14 +283,17 @@ type RunDetail struct {
 }
 
 type ReviewView struct {
-	ID          string        `json:"id,omitempty"`
-	PlanVersion int           `json:"plan_version"`
-	RunID       string        `json:"run_id"`
-	RunStatus   string        `json:"run_status"`
-	Model       string        `json:"model,omitempty"`
-	Summary     string        `json:"summary,omitempty"`
-	CreatedAt   time.Time     `json:"created_at"`
-	Findings    []FindingView `json:"findings"`
+	ID          string    `json:"id,omitempty"`
+	PlanVersion int       `json:"plan_version"`
+	RunID       string    `json:"run_id"`
+	RunStatus   string    `json:"run_status"`
+	Model       string    `json:"model,omitempty"`
+	Summary     string    `json:"summary,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	// Source is "policy" for the findings of the selection policy on the
+	// units of a plan version (its run is the planner round).
+	Source   string        `json:"source,omitempty"`
+	Findings []FindingView `json:"findings"`
 }
 
 type FindingView struct {

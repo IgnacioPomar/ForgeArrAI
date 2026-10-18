@@ -212,9 +212,10 @@ func (s *Service) checkRunnable(ctx context.Context, q *db.Queries, base, model 
 
 // checkRunnableAll rejects a set of models that no single online runner can
 // run: the units of a task after the first run on the runner that owns its
-// worktree, which must offer every model of the task.
-func (s *Service) checkRunnableAll(ctx context.Context, q *db.Queries, base string, models []string) error {
-	if len(models) < 2 {
+// worktree, which must offer every model of the task and the enforcement
+// capabilities (budget_cap, disallow_tools, effort) its selections require.
+func (s *Service) checkRunnableAll(ctx context.Context, q *db.Queries, base string, models, required []string) error {
+	if len(models) < 2 && len(required) == 0 {
 		return nil
 	}
 	rows, err := q.ListRunners(ctx)
@@ -230,9 +231,15 @@ func (s *Service) checkRunnableAll(ctx context.Context, q *db.Queries, base stri
 		for _, m := range models {
 			all = all && slices.Contains(r.Capabilities, contracts.ModelCapability(base, m))
 		}
+		for _, c := range required {
+			all = all && slices.Contains(r.Capabilities, c)
+		}
 		if all {
 			return nil
 		}
+	}
+	if len(required) > 0 {
+		return conflictf("no online runner offers the models (%s: %s) with the capabilities the policy requires (%s)", base, strings.Join(models, ", "), strings.Join(required, ", "))
 	}
 	return conflictf("no online runner offers every model of the units (%s): %s", base, strings.Join(models, ", "))
 }
@@ -471,6 +478,8 @@ func (s *Service) DeleteIdea(ctx context.Context, id string) error {
 			return err
 		}
 		steps := []func() error{
+			func() error { return q.DeleteUnitSelectionEventsByIdea(ctx, id) },
+			func() error { return q.DeleteUnitSelectionsByIdea(ctx, id) },
 			func() error { return q.DeleteFindingsByIdea(ctx, id) },
 			func() error { return q.DeleteReviewsByIdea(ctx, id) },
 			func() error { return q.DeleteAnswersByIdea(ctx, id) },
@@ -702,10 +711,13 @@ func reviewViews(runs []db.Run, reviews []db.Review, findings []db.Finding) []co
 	}
 	out := []contracts.ReviewView{}
 	for _, r := range runs {
-		if r.Kind != contracts.KindReview {
+		v := contracts.ReviewView{RunID: r.ID, RunStatus: r.Status, Model: r.Model, CreatedAt: r.CreatedAt, Findings: []contracts.FindingView{}}
+		switch _, fromPolicy := byRun[r.ID]; {
+		case r.Kind == contracts.KindPlan && fromPolicy:
+			v.Source = "policy"
+		case r.Kind != contracts.KindReview:
 			continue
 		}
-		v := contracts.ReviewView{RunID: r.ID, RunStatus: r.Status, Model: r.Model, CreatedAt: r.CreatedAt, Findings: []contracts.FindingView{}}
 		if r.PlanVersion != nil {
 			v.PlanVersion = int(*r.PlanVersion)
 		}
@@ -909,4 +921,18 @@ func newUUID() string {
 	b[8] = (b[8] & 0x3f) | 0x80
 	h := hex.EncodeToString(b)
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// requiredCapabilities is the union of the enforcement capabilities the
+// selections of the units require.
+func requiredCapabilities(units []contracts.TaskUnit) []string {
+	var out []string
+	for _, u := range units {
+		for _, c := range contracts.RequiredCapabilities(u.Selection) {
+			if !slices.Contains(out, c) {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
 }

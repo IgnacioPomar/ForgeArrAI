@@ -11,10 +11,10 @@ import (
 	"dor/pkg/contracts"
 )
 
-// A plan split into units runs as one task whose units keep their model and
-// effort; the execution model fills a unit without one. Execute needs a
-// single online runner with every model, and the report has one section per
-// unit.
+// A plan split into scored units runs as one task whose units keep the model
+// and effort the selection policy assigned from their points. Execute needs
+// a single online runner with every model, and the report has one section
+// per unit.
 func TestExecuteUnitsWithSeveralModels(t *testing.T) {
 	e := setupImpl(t)
 	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Title: "Sub y CLI", Body: "Add Sub and a CLI.", MaxRounds: 5})
@@ -25,16 +25,19 @@ func TestExecuteUnitsWithSeveralModels(t *testing.T) {
 	out := planOutput("s1", contracts.PlanReady)
 	var units []contracts.PlanUnit
 	for i := range 10 {
-		units = append(units, contracts.PlanUnit{ID: "u" + string(rune('a'+i)), Title: "Unit " + string(rune('A'+i)), Goal: "goal", ScopeMarkdown: "scope", Complexity: "low", Model: "claude-haiku-5-5", Effort: "low"})
+		u := planning.ScoredUnit("u"+string(rune('a'+i)), 0, 0, 0, 0, "R0")
+		u.Title, u.Goal, u.ScopeMarkdown = "Unit "+string(rune('A'+i)), "goal", "scope"
+		units = append(units, u)
 	}
-	units[1].Model, units[1].Effort, units[1].Complexity = "claude-opus-5-5", "high", "high"
-	units[2].Model = "" // the execution model
+	// 7 points: the band of opus with high effort.
+	units[1].Assessment = planning.ScoredUnit("ub", 2, 2, 2, 1, "R1").Assessment
 	out.Result.Units = units
 	out.Result.SplitSuggestions = []contracts.SplitSuggestion{{Title: "Web UI", Body: "A page", Reason: "unrelated"}}
 	e.publish(lease, out)
 	plan := e.get(idea.ID).Plans[0]
 	require.Len(t, plan.Units, 10, "more than 8 units are kept")
 	assert.Equal(t, "claude-opus-5-5", plan.Units[1].Model)
+	assert.Equal(t, "high", plan.Units[1].Complexity, "derived from the total")
 	assert.Equal(t, []contracts.SplitSuggestion{{Title: "Web UI", Body: "A page", Reason: "unrelated"}}, plan.SplitSuggestions)
 	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
 
@@ -42,7 +45,7 @@ func TestExecuteUnitsWithSeveralModels(t *testing.T) {
 	e.svc.RunnerSeen(e.ctx, "runner-2", append([]string{"implement:claude/claude-opus-5-5"}, testCaps...), nil)
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrConflict)
-	assert.Contains(t, err.Error(), "every model")
+	assert.Contains(t, err.Error(), "claude-haiku-5-5, claude-opus-5-5")
 
 	both := append([]string{"implement:claude/claude-opus-5-5"}, implementCaps...)
 	e.svc.RunnerSeen(e.ctx, "runner-1", both, nil)
@@ -51,7 +54,6 @@ func TestExecuteUnitsWithSeveralModels(t *testing.T) {
 	assert.Equal(t, "claude-haiku-5-5", task.Units[0].Model)
 	assert.Equal(t, "claude-opus-5-5", task.Units[1].Model)
 	assert.Equal(t, "high", task.Units[1].Effort)
-	assert.Equal(t, "claude-haiku-5-5", task.Units[2].Model, "the execution model fills the gap")
 
 	for i := range 10 {
 		l, err := e.queue.ClaimFor(e.ctx, "runner-1", both)

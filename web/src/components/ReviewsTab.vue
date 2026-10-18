@@ -51,7 +51,7 @@ async function roundWithFindings() {
 
     <div v-for="r in [...idea.reviews].reverse()" :key="r.run_id" class="card stack">
       <div class="row">
-        <h3 class="grow">Revisión del plan v{{ r.plan_version }}</h3>
+        <h3 class="grow">{{ r.source === 'policy' ? 'Política de selección del plan' : 'Revisión del plan' }} v{{ r.plan_version }}</h3>
         <StatusBadge :status="r.run_status" kind="run" />
         <span class="small muted">{{ modelLabel(r.model) }} · {{ dateTime(r.created_at) }} · <router-link :to="`/runs/${r.run_id}`">ejecución</router-link></span>
       </div>

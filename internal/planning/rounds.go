@@ -228,7 +228,12 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 		RepoPath: src.RepoPath, RepoURL: src.RepoURL, Branch: src.Branch, BaseCommit: idea.BaseCommit, ContextRepos: src.Context,
 		History: answeredHistory(views, false), NewAnswers: answeredHistory(views, true), Findings: findings,
 		Notes: notes, NewNotes: newNotes,
-		Models: s.cfg.PlanModels, Completed: completed,
+		Completed: completed,
+	}
+	if pol, version, ok, err := activePolicy(ctx, q); err != nil {
+		return db.Run{}, err
+	} else if ok {
+		rc.Policy, rc.PolicyVersion = &pol, version
 	}
 	if prev != nil {
 		rc.PrevPlan = &prevPlan{Version: int(prev.Version), Status: prev.Status, Markdown: prev.PlanMd}
@@ -480,6 +485,9 @@ func (s *Service) Approve(ctx context.Context, ideaID string, version int) error
 		}
 		if n > 0 {
 			return conflictf("%d findings of plan v%d are pending or sent to the planner", n, version)
+		}
+		if _, err := checkSelectionsReady(ctx, q, ideaID, int32(version)); err != nil {
+			return err
 		}
 		now := s.now()
 		p := ideaParams(idea)

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -91,9 +90,19 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 	}
 	now := s.now()
 	assumptions, _ := json.Marshal(nonNil(out.Result.Assumptions))
-	units, splits, warnings := normalizeUnits(out.Result.Units, out.Result.SplitSuggestions, s.cfg.PlanModels)
+	units, splits, warnings := normalizeUnits(out.Result.Units, out.Result.SplitSuggestions)
 	for _, w := range warnings {
 		s.log.Warn("plan units corrected", "idea_id", idea.ID, "round", r.Round, "warning", w)
+	}
+	// The server assigns model, effort and budget with the active policy;
+	// the plan keeps the selection the policy computed when it arrived.
+	pol, polVersion, polOK, err := activePolicy(ctx, q)
+	if err != nil {
+		return err
+	}
+	sels := selectUnits(units, pol, polVersion, polOK)
+	for i := range sels {
+		units[i] = sels[i].unit
 	}
 	unitsJSON, _ := json.Marshal(units)
 	splitsJSON, _ := json.Marshal(splits)
@@ -107,6 +116,14 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 		ProposedRisk: out.Result.ProposedRisk,
 		Units:        unitsJSON, SplitSuggestions: splitsJSON, CreatedAt: now,
 	}); err != nil {
+		return err
+	}
+	// The plan version is assessed under the policy, whatever its units:
+	// it no longer follows the legacy rules of the plans that predate it.
+	if err := q.SetPlanSelectionPolicyVersion(ctx, db.SetPlanSelectionPolicyVersionParams{IdeaID: idea.ID, Version: r.Round, SelectionPolicyVersion: ptr32(polVersion)}); err != nil {
+		return err
+	}
+	if err := s.storeSelections(ctx, q, idea, r, out.Result.Status, sels, now); err != nil {
 		return err
 	}
 	for i, qq := range out.Result.Questions {
@@ -337,10 +354,10 @@ func tail(s string, n int) string {
 
 // normalizeUnits cleans the units of development and split suggestions of
 // a planner result. There is no limit on their number. A unit without a
-// title is dropped; ids become unique slugs; an unknown complexity or effort
-// is left empty, and so is a model outside models (the execution model will
-// be used). Nothing here fails the round: each correction is a warning.
-func normalizeUnits(units []contracts.PlanUnit, splits []contracts.SplitSuggestion, models []string) ([]contracts.PlanUnit, []contracts.SplitSuggestion, []string) {
+// title is dropped; ids become unique slugs. A model or effort proposed by
+// the planner is only reported here: selectUnits ignores it. Nothing here
+// fails the round: each correction is a warning.
+func normalizeUnits(units []contracts.PlanUnit, splits []contracts.SplitSuggestion) ([]contracts.PlanUnit, []contracts.SplitSuggestion, []string) {
 	var warnings []string
 	outUnits := []contracts.PlanUnit{}
 	seen := map[string]bool{}
@@ -366,20 +383,10 @@ func normalizeUnits(units []contracts.PlanUnit, splits []contracts.SplitSuggesti
 		u.Goal = strings.TrimSpace(u.Goal)
 		u.ScopeMarkdown = strings.TrimSpace(u.ScopeMarkdown)
 		u.ComplexityReason = strings.TrimSpace(u.ComplexityReason)
-		u.Complexity = strings.ToLower(strings.TrimSpace(u.Complexity))
-		if u.Complexity != "" && !slices.Contains(contracts.UnitComplexities, u.Complexity) {
-			warnings = append(warnings, fmt.Sprintf("unit %q: unknown complexity %q", id, u.Complexity))
-			u.Complexity = ""
-		}
-		u.Effort = strings.ToLower(strings.TrimSpace(u.Effort))
-		if u.Effort != "" && !slices.Contains(contracts.EffortLevels, u.Effort) {
-			warnings = append(warnings, fmt.Sprintf("unit %q: unknown effort %q", id, u.Effort))
-			u.Effort = ""
-		}
 		u.Model = strings.TrimSpace(u.Model)
-		if u.Model != "" && !slices.Contains(models, u.Model) {
-			warnings = append(warnings, fmt.Sprintf("unit %q: model %q is not allowed; the execution model will be used", id, u.Model))
-			u.Model = ""
+		u.Effort = strings.ToLower(strings.TrimSpace(u.Effort))
+		if u.Model != "" || u.Effort != "" {
+			warnings = append(warnings, fmt.Sprintf("unit %q: the proposed model %q and effort %q are ignored; the selection policy assigns them", id, u.Model, u.Effort))
 		}
 		outUnits = append(outUnits, u)
 	}
