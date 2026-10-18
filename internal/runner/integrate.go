@@ -336,7 +336,7 @@ func (in integration) baseRefs(ctx context.Context) (local, remote string, ok bo
 
 // blocked says why the base cannot move: see branchBlocked.
 func (in integration) blocked(ctx context.Context) (string, error) {
-	return branchBlocked(ctx, in.repo, in.base)
+	return branchBlocked(ctx, in.repo, in.base, "", "")
 }
 
 // advance moves the base from old to next: see advanceBranch.

@@ -28,6 +28,8 @@ const inFlight = computed(() => ['preparing', 'resolving', 'ready', 'publishing'
 const ready = computed(() => props.idea.status === 'READY_TO_INTEGRATE')
 const canPrepare = computed(() => ready.value && !inFlight.value)
 const canPublish = computed(() => op.value?.status === 'ready' && !!op.value.candidate)
+// A publication that could not be done leaves the operation ready, with the reason it was held.
+const publishBlocked = computed(() => op.value?.status === 'ready' && !!op.value.reason)
 const canCancel = computed(() => ['preparing', 'resolving', 'ready'].includes(op.value?.status ?? ''))
 // A failed operation whose candidate exists can be integrated anyway: the person says why, and the checks stay failed in the report.
 const canOverride = computed(() => op.value?.status === 'failed' && !!op.value.candidate && op.value.checkpoint === 'candidate_created')
@@ -171,7 +173,12 @@ const respond = (decision: 'retry' | 'approve') =>
       <template v-if="op.fast_forward"><dt>Destino</dt><dd>No se movió desde la base de la idea: se reutilizan las pruebas del árbol de la idea.</dd></template>
       <template v-if="op.result"><dt>Resultado</dt><dd class="mono">{{ shortSha(op.result) }}</dd></template>
     </dl>
-    <div v-if="op?.reason" class="alert" :class="op.status === 'failed' || op.status === 'stale' ? 'bad' : 'warn'">{{ op.reason }}</div>
+    <div v-if="publishBlocked" class="alert bad stack publish-blocked">
+      <strong>La última publicación no se pudo hacer</strong>
+      <span>{{ op?.reason }}</span>
+      <span class="small">El destino no se ha tocado y el candidato sigue listo: resuelve lo indicado y pulsa «Integrar» de nuevo.</span>
+    </div>
+    <div v-else-if="op?.reason" class="alert" :class="op.status === 'failed' || op.status === 'stale' ? 'bad' : 'warn'">{{ op.reason }}</div>
     <div v-if="op?.status === 'stale'" class="alert warn">El destino o la idea se movieron: prepara la integración otra vez.</div>
     <div v-if="op?.diagnostics" class="small mono diag">{{ op.diagnostics }}</div>
     <div v-if="op?.override" class="alert warn small">
@@ -269,4 +276,5 @@ const respond = (decision: 'retry' | 'approve') =>
 
 <style scoped>
 .diag { white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.publish-blocked { border-width: 2px; }
 </style>

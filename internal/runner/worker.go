@@ -319,6 +319,9 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		sink := newSink()
 		out, err = w.runIntegrationPublish(execCtx, action, log)
 		transcribePublish(sink, action.IntegrationPublish, out, err)
+		if err == nil {
+			progress.SetOutcome(out.Outcome, out.Reason)
+		}
 		sink.Close()
 		output = out
 		w.hub.UpdateStatus(func(s *Status) {
