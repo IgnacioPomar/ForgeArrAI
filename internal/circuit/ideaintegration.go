@@ -530,11 +530,11 @@ func (c *Circuit) integrationChecked(ctx context.Context, t *task, step workflow
 		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("%s changed the candidate %s of the integration", step.ID, shortSHA(in.Candidate)),
 			fmt.Sprintf("A check of the candidate must not change it: %s committed %s on it.", step.ID, changed))
 		return nil
-	case !passed && t.resolvedCandidate() && check.Type == workflow.CheckReview && budgetSpent(in.Resolution):
-		// The resolution merges and its tests pass; only the adversary objects
-		// and the resolver has no attempt left: keep the candidate and let a
-		// person decide, instead of throwing it away.
-		c.pauseResolution(ctx, t, contracts.ResolutionPauseFindings, fmt.Sprintf("the adversary has findings on the resolution %s, which merges and passes its other checks, and the resolver has no attempt left: a person accepts it, asks for it again or cancels the integration\n\n%s",
+	case !passed && t.resolvedCandidate() && check.Type == workflow.CheckReview:
+		// The resolution merges and its tests pass; only the adversary objects:
+		// keep the candidate and let a person decide (accept it, ask the
+		// resolver again or cancel), instead of looping on it or discarding it.
+		c.pauseResolution(ctx, t, contracts.ResolutionPauseFindings, fmt.Sprintf("the adversary has findings on the resolution %s, which merges and passes its other checks: a person accepts it, asks for it again or cancels the integration\n\n%s",
 			shortSHA(in.Candidate), tail(strings.TrimSpace(diag), 2000)), nil)
 		return nil
 	case !passed && t.resolvedCandidate():
