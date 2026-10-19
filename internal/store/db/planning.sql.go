@@ -1819,6 +1819,42 @@ func (q *Queries) ListStepAttemptEvents(ctx context.Context, arg ListStepAttempt
 	return items, nil
 }
 
+const listStepAttemptsOfIdea = `-- name: ListStepAttemptsOfIdea :many
+SELECT a.id, a.run_id, a.task_id, a.unit_id, a.step_id, a.operation_id, a.work_item_id, a.lease_attempt, a.number, a.started_at, a.ended_at FROM step_attempts a JOIN runs r ON r.id = a.run_id WHERE r.idea_id = $1 ORDER BY a.id
+`
+
+func (q *Queries) ListStepAttemptsOfIdea(ctx context.Context, ideaID string) ([]StepAttempt, error) {
+	rows, err := q.db.Query(ctx, listStepAttemptsOfIdea, ideaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StepAttempt
+	for rows.Next() {
+		var i StepAttempt
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.TaskID,
+			&i.UnitID,
+			&i.StepID,
+			&i.OperationID,
+			&i.WorkItemID,
+			&i.LeaseAttempt,
+			&i.Number,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStepAttemptsOfItem = `-- name: ListStepAttemptsOfItem :many
 SELECT id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 ORDER BY lease_attempt
 `
@@ -1884,6 +1920,31 @@ func (q *Queries) ListStepAttemptsOfTask(ctx context.Context, taskID string) ([]
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStepAttemptsWithEvents = `-- name: ListStepAttemptsWithEvents :many
+SELECT DISTINCT step_attempt_id FROM run_events WHERE step_attempt_id = ANY($1::bigint[])
+`
+
+// Of the given attempts, those that have at least one transcript line.
+func (q *Queries) ListStepAttemptsWithEvents(ctx context.Context, ids []int64) ([]*int64, error) {
+	rows, err := q.db.Query(ctx, listStepAttemptsWithEvents, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*int64
+	for rows.Next() {
+		var step_attempt_id *int64
+		if err := rows.Scan(&step_attempt_id); err != nil {
+			return nil, err
+		}
+		items = append(items, step_attempt_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

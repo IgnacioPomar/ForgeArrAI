@@ -25,6 +25,8 @@ type Tasks interface {
 	Get(ctx context.Context, id string) (contracts.TaskView, error)
 	// TaskOfItem returns the task that owns a work item, or "".
 	TaskOfItem(workItemID string) string
+	// PinnedFlow returns the flow pinned in a task, nil if it has none.
+	PinnedFlow(id string) (*contracts.FlowRef, error)
 	// Respond applies the response of a person to a task waiting for one.
 	Respond(ctx context.Context, id string, resp contracts.TaskHumanResponse) (contracts.TaskView, error)
 	// Replan continues a task waiting for a new plan with the approved one;

@@ -285,3 +285,28 @@ func TestStepAttemptTranscriptAPI(t *testing.T) {
 
 	assertError(t, read("T-2", first, ""), http.StatusNotFound, server.CodeNotFound)
 }
+
+// The progress of an idea is served by the idea; one that does not exist is
+// a 404, and an idea that never ran has no tasks, a list and not null.
+func TestIdeaProgressAPI(t *testing.T) {
+	h := spacesHandler(t)
+	rec := do(t, h, http.MethodGet, "/api/v1/ideas/I-nope/progress", "", nil)
+	assertError(t, rec, http.StatusNotFound, server.CodeNotFound)
+
+	rec = do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	idea := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+	rec = do(t, h, http.MethodGet, "/api/v1/ideas/"+idea.ID+"/progress", "", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	p := decodeAs[contracts.IdeaProgressView](t, rec.Body.Bytes())
+	assert.Equal(t, idea.ID, p.IdeaID)
+	assert.False(t, p.HasTasks)
+	assert.JSONEq(t, `[]`, string(mustField(t, rec.Body.Bytes(), "tasks")))
+}
+
+func mustField(t *testing.T, body []byte, name string) json.RawMessage {
+	t.Helper()
+	var m map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(body, &m))
+	return m[name]
+}

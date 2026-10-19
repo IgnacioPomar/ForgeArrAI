@@ -277,3 +277,10 @@ WHERE work_item_id = @work_item_id AND lease_attempt < @lease_attempt AND ended_
 
 -- name: EndStepAttemptsOfRun :exec
 UPDATE step_attempts SET ended_at = @ended_at WHERE run_id = @run_id AND ended_at IS NULL;
+
+-- name: ListStepAttemptsOfIdea :many
+SELECT a.* FROM step_attempts a JOIN runs r ON r.id = a.run_id WHERE r.idea_id = @idea_id ORDER BY a.id;
+
+-- name: ListStepAttemptsWithEvents :many
+-- Of the given attempts, those that have at least one transcript line.
+SELECT DISTINCT step_attempt_id FROM run_events WHERE step_attempt_id = ANY(@ids::bigint[]);
