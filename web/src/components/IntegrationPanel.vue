@@ -10,7 +10,7 @@ import Transcript from './Transcript.vue'
 // prepare creates the candidate (merge --no-ff, checked, conflicts resolved
 // if any) without touching the target; integrate publishes exactly that
 // candidate. Everything is local: nothing is pushed or deployed.
-const props = defineProps<{ idea: IdeaView; task: TaskView }>()
+const props = withDefaults(defineProps<{ idea: IdeaView; task: TaskView; transcript?: boolean }>(), { transcript: true })
 const emit = defineEmits<{ changed: [] }>()
 const prepareKey = useIdempotencyKey()
 const publishKey = useIdempotencyKey()
@@ -250,7 +250,7 @@ const respond = (decision: 'retry' | 'approve') =>
         <button :disabled="acting || !commentText.trim()" @click="addComment">Comentar</button>
       </div>
     </div>
-    <details v-if="op" class="transcript" :open="inFlight || op.status === 'failed'">
+    <details v-if="op && transcript" class="transcript" :open="inFlight || op.status === 'failed'">
       <summary class="small">Transcripción de la integración</summary>
       <Transcript :key="op.operation_id" :integration="{ ideaId: idea.id, operationId: op.operation_id }" />
     </details>

@@ -50,3 +50,54 @@ test('a manual choice on a step overrides the current point', () => {
   assert.equal(stepOpen(step, 'a', cur, { x: false }), false)
   assert.equal(stepOpen(step, 'a', undefined, { x: true }), true)
 })
+
+import { integrationStepsToOpen, showLegacyTranscript } from '../src/tasksView.ts'
+
+const istep = (id, status, n = 0) => ({ id, status, has_transcript: true, attempts: Array.from({ length: n }, (_, i) => ({ id: i + 1 })) })
+
+test('integrationStepsToOpen abre los pasos que cambian a un estado de atención y respeta el resto', () => {
+  const seen = {}
+  assert.deepEqual(integrationStepsToOpen(seen, [istep('a', 'done'), istep('b', 'running'), istep('c', 'pending')]), ['b'])
+  // Sin cambios no se vuelve a abrir (la persona pudo cerrarlo).
+  assert.deepEqual(integrationStepsToOpen(seen, [istep('a', 'done'), istep('b', 'running'), istep('c', 'pending')]), [])
+  // Un paso que empieza o falla después se abre.
+  assert.deepEqual(integrationStepsToOpen(seen, [istep('a', 'done'), istep('b', 'done'), istep('c', 'failed')]), ['c'])
+  assert.deepEqual(integrationStepsToOpen({}, []), [])
+})
+
+test('showLegacyTranscript solo sin intentos y con operación', () => {
+  assert.equal(showLegacyTranscript(true, []), true)
+  assert.equal(showLegacyTranscript(true, [istep('a', 'done', 0)]), true)
+  assert.equal(showLegacyTranscript(true, [istep('a', 'done', 1)]), false)
+  assert.equal(showLegacyTranscript(false, []), false)
+})
+
+import { seedIntegration, isStaleLoad } from '../src/tasksView.ts'
+
+test('seedIntegration reinicia al cambiar de operación y reabre el paso fallido', () => {
+  const state = { key: '', seen: {} }
+  const openSteps = {}
+  const openAttempts = {}
+  seedIntegration(state, 'i1', 'op1', [istep('a', 'failed')], openSteps, openAttempts)
+  assert.deepEqual(openSteps, { '': { a: true } })
+  // La persona lo cierra y una nueva carga no lo reabre.
+  openSteps[''].a = false
+  openAttempts[5] = true
+  seedIntegration(state, 'i1', 'op1', [istep('a', 'failed')], openSteps, openAttempts)
+  assert.equal(openSteps[''].a, false)
+  // Otra operación: se limpia todo y el paso fallido vuelve a abrirse.
+  seedIntegration(state, 'i1', 'op2', [istep('a', 'failed')], openSteps, openAttempts)
+  assert.deepEqual(openSteps, { '': { a: true } })
+  assert.deepEqual(openAttempts, {})
+  // Otra historia con la misma operación también reinicia.
+  openSteps[''].a = false
+  seedIntegration(state, 'i2', 'op2', [istep('a', 'failed')], openSteps, openAttempts)
+  assert.equal(openSteps[''].a, true)
+})
+
+test('isStaleLoad descarta respuestas de componentes desmontados, antiguas o de otra historia', () => {
+  assert.equal(isStaleLoad(false, 2, 2, 'i1', 'i1'), false)
+  assert.equal(isStaleLoad(true, 2, 2, 'i1', 'i1'), true)
+  assert.equal(isStaleLoad(false, 1, 2, 'i1', 'i1'), true)
+  assert.equal(isStaleLoad(false, 2, 2, 'i1', 'i2'), true)
+})

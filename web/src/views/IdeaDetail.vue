@@ -5,8 +5,7 @@ import { api, spacesApi } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import FlowSelect from '../components/FlowSelect.vue'
 import IdeaTab from '../components/IdeaTab.vue'
-import IntegrationPanel from '../components/IntegrationPanel.vue'
-import MergeReports from '../components/MergeReports.vue'
+import IntegrationReportTab from '../components/IntegrationReportTab.vue'
 import UrgentSwitch from '../components/UrgentSwitch.vue'
 import PlanTab from '../components/PlanTab.vue'
 import QuestionsTab from '../components/QuestionsTab.vue'
@@ -328,11 +327,7 @@ const saveSettings = () => act(async () => {
       <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
       <p v-else class="muted">Todavía no hay informe de implementación.</p>
     </template>
-    <template v-else>
-      <IntegrationPanel v-if="task" :idea="idea" :task="task" @changed="load" />
-      <MergeReports v-if="task?.lifecycle === 'idea_branch_v1'" :idea="idea" :reload-key="`${idea.status}:${idea.updated_at}:${idea.cleanup?.state ?? ''}`" />
-      <p v-if="!task" class="muted">Todavía no hay integración.</p>
-    </template>
+    <IntegrationReportTab v-else :idea="idea" :task="task" @changed="load" />
   </template>
 </template>
 
