@@ -42,6 +42,16 @@ Toda operación con un merge resuelto (padres exactamente `target_tip` e `idea_t
 - Aviso previo a «Integrar» mediante una acción nueva del runner.
 - Reutilizar resoluciones tras `stale`: el e2e de F4.stale comprueba que el resolutor vuelve a resolver sobre la nueva punta.
 
-## Pendiente de la revisión de cobertura
+## Revisión de cobertura
 
-La columna «Estado» refleja que cada fila tiene tests; la revisión de cobertura (`coverage_review`) la cierra contra `go test -coverprofile` y la lectura del código, y anota aquí lo que quede como deuda.
+`go test -coverprofile` de `internal/circuit` (89,0 %), `internal/planning` (82,0 %) e `internal/runner` (84,3 %). Las ramas de decisión nuevas de `planning/correction.go` (modelo y esfuerzo por defecto, Fable, esfuerzo, bandas, sin política), `circuit/correction.go` (`canCorrect` con selección no ready o sin modelo), `circuit/budget.go` (`BudgetEnforce`), `runner/advance.go` (colisión con archivos sin seguimiento, archivo↔directorio) y `circuit/ideaintegration.go` y `resolve.go` (aceptar, adoptar, `record_failed`) están cubiertas por los tests de la matriz. Lo que queda sin cubrir en esos archivos son ramas de error de git o de la base de datos que ya existían (`advance.go`, `reconcileIntegration`, `ideaTreeAt`), sin relación con los escenarios.
+
+Revisión del código contra la matriz:
+
+- Los constructores de `TaskUnit` pasan por la selección: `CreateCorrection` fija la de la corrección y `execute.go` la del plan. El `TaskUnit{Model: model}` de `execute.go` solo calcula modelos para comprobar capacidades, y el `replan` de `redesign.go` es una unidad marcador que no se ejecuta.
+- Los cuatro usos de `advanceBranch` (publicación del destino, publicación de la unidad, sincronización de la corrección y base de `integrate`) tratan `why` y devuelven el motivo con los archivos.
+- Encontrado y corregido: `budgetSpent(*IntegrationResolution)` de `circuit/resolve.go` era código muerto (0 %) y se elimina.
+
+## Estado final
+
+Todas las filas están cubiertas. Fuera de alcance: diagnóstico de la culpa por un agente y umbral de conflictos masivos (`split_suggestions`). Deuda: ninguna nueva de esta revisión.
