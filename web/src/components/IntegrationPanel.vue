@@ -152,6 +152,57 @@ const cancel = () => {
 const acceptables = computed(() => (op.value?.resolution?.attempts ?? []).filter((a) => a.candidate && a.candidate_tree))
 const chosenAttempt = ref<number | undefined>()
 const acceptable = computed(() => acceptables.value.find((a) => a.n === chosenAttempt.value) ?? acceptables.value[acceptables.value.length - 1])
+// Resolving by hand: the person merges the idea into the target in their own copy, pushes it and gives the sha and the branch.
+const manualCommit = ref('')
+const manualBranch = ref('')
+const manualCommand = computed(() => `git switch --detach ${shortSha(op.value?.target_tip)} && git merge --no-ff ${shortSha(op.value?.idea_tip)}`)
+const canAdopt = computed(() => !!manualCommit.value.trim() && !!manualBranch.value.trim())
+const adopt = () =>
+  act(async () => {
+    await api.respondIntegration(props.idea.id, op.value!.operation_id, {
+      decision: 'adopt_manual',
+      note: note.value || undefined,
+      commit: manualCommit.value.trim(),
+      branch: manualBranch.value.trim(),
+    })
+    note.value = ''
+    manualCommit.value = ''
+    manualBranch.value = ''
+  })
+
+// What the person can do next, per state of the operation: every state has an action but the ones that end it.
+const nextSteps = computed(() => {
+  const o = op.value
+  if (!o) return ready.value ? 'Pulsa «Preparar integración»: se crea el candidato sin tocar el destino.' : ''
+  switch (o.status) {
+    case 'preparing':
+      return 'La plataforma está preparando el candidato; no hace falta hacer nada. Puedes cancelar.'
+    case 'resolving':
+      return pause.value
+        ? 'La resolución espera una decisión tuya: reintentar, aceptar un intento o resolver los conflictos a mano (más abajo).'
+        : 'El resolutor o la puerta de integración están trabajando; no hace falta hacer nada. Puedes cancelar.'
+    case 'ready':
+      return publishBlocked.value
+        ? 'Resuelve lo indicado arriba y pulsa «Integrar» de nuevo.'
+        : 'El candidato está comprobado: pulsa «Integrar» para publicarlo, o cancela.'
+    case 'publishing':
+      return 'Se está publicando el candidato; no hace falta hacer nada.'
+    case 'failed': {
+      const options = [
+        canCorrect.value ? 'crea una unidad de corrección' : '',
+        canOverride.value ? 'ignora las comprobaciones e integra el candidato con un motivo' : '',
+        canPrepare.value ? 'prepara la integración de nuevo' : '',
+      ].filter(Boolean)
+      return options.length ? 'La integración falló: ' + options.join(', o ') + '.' : 'La integración falló; la idea no está lista para integrar, así que no hay acción disponible ahora.'
+    }
+    case 'stale':
+      return canPrepare.value ? 'El destino o la idea se movieron: pulsa «Preparar de nuevo».' : 'El destino o la idea se movieron; la idea debe volver a estar lista para integrar antes de preparar de nuevo.'
+    case 'cancelled':
+      return canPrepare.value ? 'La integración se canceló: puedes prepararla de nuevo.' : 'La integración se canceló.'
+    default:
+      return ''
+  }
+})
 const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
   act(async () => {
     await api.respondIntegration(props.idea.id, op.value!.operation_id, {
@@ -187,7 +238,7 @@ const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
       <span class="small">El destino no se ha tocado y el candidato sigue listo: resuelve lo indicado y pulsa «Integrar» de nuevo.</span>
     </div>
     <div v-else-if="op?.reason" class="alert" :class="op.status === 'failed' || op.status === 'stale' ? 'bad' : 'warn'">{{ op.reason }}</div>
-    <div v-if="op?.status === 'stale'" class="alert warn">El destino o la idea se movieron: prepara la integración otra vez.</div>
+    <div v-if="nextSteps" class="alert stack how-to-continue"><strong>Cómo seguir</strong><span>{{ nextSteps }}</span></div>
     <div v-if="op?.diagnostics" class="small mono diag">{{ op.diagnostics }}</div>
     <div v-if="op?.override" class="alert warn small">
       Se integra aunque la operación falló<template v-if="op.override.checks?.length"> (comprobaciones: <span class="mono">{{ op.override.checks.join(', ') }}</span>)</template> por decisión de {{ op.override.by || 'una persona' }}: {{ op.override.reason }}
@@ -265,11 +316,27 @@ const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
       <div v-if="acceptable" class="small muted">
         Aceptar el intento lo toma como candidato: la plataforma lo comprueba con la puerta de integración completa y, si una comprobación falla, podrás integrarlo igualmente con un motivo.
       </div>
+      <details class="manual">
+        <summary class="small">Resolver manualmente</summary>
+        <div class="stack">
+          <div class="small">En tu copia, resuelve los conflictos y empuja el merge:</div>
+          <pre class="small mono">{{ manualCommand }}
+# resuelve, git add, git commit, git push origin &lt;rama&gt;</pre>
+          <div class="small">
+            Padres esperados, en este orden: <span class="mono">{{ op?.target_tip }}</span> (destino) y <span class="mono">{{ op?.idea_tip }}</span> (idea).
+            Se rechaza un commit con otros padres, con marcadores de conflicto o que descarte la idea.
+          </div>
+          <input v-model="manualBranch" placeholder="Rama que empujaste" />
+          <input v-model="manualCommit" placeholder="Sha del merge resuelto" class="mono" />
+          <div class="row"><button class="primary" :disabled="acting || !canAdopt" @click="adopt">Adoptar la resolución manual</button></div>
+          <div class="small muted">La plataforma solo la verifica y la pasa por la puerta de integración completa; queda registrada con tu nombre.</div>
+        </div>
+      </details>
     </div>
     <ul v-if="op?.warnings?.length" class="small"><li v-for="w in op.warnings" :key="w">{{ w }}</li></ul>
 
     <div class="row">
-      <button v-if="canPrepare" class="primary" :disabled="acting" @click="prepare">Preparar integración en {{ target }}</button>
+      <button v-if="canPrepare" class="primary" :disabled="acting" @click="prepare">{{ op?.status === 'stale' ? 'Preparar de nuevo' : 'Preparar integración' }} en {{ target }}</button>
       <button v-if="canPublish" class="primary" :disabled="acting" @click="publish">Integrar en {{ target }}</button>
       <button v-if="canCancel" class="danger" :disabled="acting" @click="cancel">Cancelar integración</button>
     </div>

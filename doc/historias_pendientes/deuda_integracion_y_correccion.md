@@ -97,7 +97,7 @@ Límites conocidos del trabajo de «Ignorar e integrar», comentarios, transcrip
 
 **Nota sobre el gate de un intento anterior.** Las comprobaciones del gate corren en un worktree desacoplado en la candidata aceptada; `ensureIntegrationCheckWorktree` ya no exige que la rama candidata esté en ella, sino en la candidata o en otro estado de la operación (la punta del destino u otro merge de las mismas puntas, `ownStateOf`). El guardián de refs deja la rama donde estaba y la publicación la mueve (`repoint_candidate_ref`). Lo cubre `TestAcceptingAnEarlierAttemptRunsTheGateAndPublishesItEndToEnd` (arnés real: pausa, rama apartada, aceptar, gate real, `main` en la candidata). El panel deja elegir entre los intentos con commit.
 
-## D9. Adoptar una resolución manual (backend resuelto; falta el formulario del panel)
+## D9. Adoptar una resolución manual (resuelta)
 
 **Qué hay.** En cualquier pausa de la resolución la persona puede resolver los conflictos en su copia y responder `adopt_manual` (`POST …/integrations/{id}/respond`, campos `commit` y `branch`; el autor, en `by`). La persona hace `git merge --no-ff <punta de la idea>` sobre la punta del destino, resuelve, confirma y empuja la rama.
 - El circuito encola una acción `integration_adopt` (capacidad `idea-branches`, en el runner que tiene las ramas, con la rama de la idea arrendada). Mientras el runner la verifica la resolución no está en pausa (`resolution.adopting` guarda la pausa que se respondió).
@@ -106,4 +106,8 @@ Límites conocidos del trabajo de «Ignorar e integrar», comentarios, transcrip
 - Si el runner lo rechaza (o no pudo ejecutarlo), la resolución vuelve a la **misma pausa**, con las mismas preguntas y el motivo en el mensaje, y la persona empuja otro commit o elige otra acción. El invariante queda: una operación con conflictos siempre tiene una acción humana.
 - El informe de mergeado marca la resolución como manual y el commit y la rama de la decisión.
 
-**Pendiente.** El formulario «Resolver manualmente» del panel, con la orden `git merge` y los padres esperados, va en `human_integration_ui`. Un commit empujado que contiene a propósito una línea que empieza por `<<<<<<< ` (por ejemplo un fixture) se rechaza igualmente: hay que cambiarla antes.
+**Panel.** `IntegrationPanel.vue` ofrece «Resolver manualmente» en toda pausa de la resolución: la orden `git merge --no-ff`, los padres esperados (destino e idea, en ese orden) y los campos de rama y sha. Cada estado de la operación muestra un bloque «Cómo seguir», y `stale` (y `cancelled`) ofrece «Preparar de nuevo».
+
+**Invariante.** Toda operación con un merge resuelto (padres exactamente `target_tip` e `idea_tip`, sin marcadores ni rutas sin fusionar) tiene una acción humana hacia `integrated`: aceptar el intento, adoptar una resolución manual, integrar con override (motivo y `acknowledge_failing_tests`) o reintentar la publicación bloqueada. La única excepción es `stale`, cuya acción es preparar de nuevo.
+
+**Límite.** Un commit empujado que contiene a propósito una línea que empieza por `<<<<<<< ` (por ejemplo un fixture) se rechaza igualmente: hay que cambiarla antes.
