@@ -16,6 +16,7 @@ import TaskPausePanel from '../components/TaskPausePanel.vue'
 import RunsTab from '../components/RunsTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { defaultTab, effectiveTab, phaseKey, type StoryTab, type TabChoice } from '../ideaPhase'
 import { cleanupLabel, lifecycleLabel, money, modelLabel, shortSha, since } from '../format'
 import { useSession } from '../stores/session'
 import type { IdeaView, RoundMode, SpaceRef, TaskView } from '../types'
@@ -31,7 +32,7 @@ const idea = ref<IdeaView | null>(null)
 const error = ref('')
 const actionError = ref('')
 const acting = ref(false)
-const tab = ref<'plan' | 'questions' | 'reviews' | 'idea' | 'runs'>('plan')
+const choice = ref<TabChoice | null>(null)
 const roundModel = ref('')
 const roundMode = ref<RoundMode | ''>('')
 const reviewModel = ref('')
@@ -52,9 +53,12 @@ watch(
 
 async function load() {
   try {
-    idea.value = await api.idea(props.id)
-    const taskId = idea.value.execution_task_id
-    task.value = taskId ? await api.task(taskId).catch(() => null) : null
+    // Both are assigned together so the phase is never computed from a half-loaded pair.
+    const loaded = await api.idea(props.id)
+    const taskId = loaded.execution_task_id
+    const loadedTask = taskId ? await api.task(taskId).catch(() => null) : null
+    task.value = loadedTask
+    idea.value = loaded
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
@@ -75,8 +79,13 @@ watch(idea, (v) => {
   execModel.value = v.execution_model || cfg.implement_models_available[0] || v.model
   roundMode.value = v.round_mode
   reviewModel.value = v.review_model ?? ''
-  if (v.questions.some((q) => q.status === 'open') && v.status === 'AWAITING_ANSWERS') tab.value = 'questions'
 })
+
+const phaseInput = computed(() => ({ status: idea.value?.status ?? 'DRAFT', plans: idea.value?.plans.length ?? 0, hasIntegration: !!task.value?.idea_integration }))
+// The choice is scoped to the story too: the component is reused across ids.
+const phase = computed(() => `${props.id}:${phaseKey(phaseInput.value)}`)
+const tab = computed(() => effectiveTab(phase.value, defaultTab(phaseInput.value), choice.value))
+const selectTab = (t: StoryTab) => { choice.value = { key: phase.value, tab: t } }
 
 const latest = computed(() => idea.value?.plans.at(-1))
 const nextRound = computed(() => (latest.value?.version ?? 0) + 1)
@@ -135,7 +144,7 @@ const toggleArchived = () => act(() => (idea.value!.archived ? api.unarchiveIdea
 const review = () => act(async () => {
   await api.startReview(props.id, await reviewKey.ensure(), latest.value!.version, reviewModel.value)
   await reviewKey.refresh()
-  tab.value = 'reviews'
+  selectTab('reviews')
 })
 const cancel = () => act(() => api.cancelRun(active.value!.id))
 const cancelIdea = () => {
@@ -291,31 +300,45 @@ const saveSettings = () => act(async () => {
       </div>
       <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
     </div>
-    <IntegrationPanel v-if="task" :idea="idea" :task="task" @changed="load" />
     <div v-if="idea.archived && idea.cleanup" class="small muted" style="margin-top: 8px">
       Limpieza de la copia local: {{ cleanupLabel[idea.cleanup.state] ?? idea.cleanup.state }}<template v-if="idea.cleanup.error"> — {{ idea.cleanup.error }}</template>
     </div>
-    <MergeReports v-if="task?.lifecycle === 'idea_branch_v1'" :idea="idea" :reload-key="`${idea.status}:${idea.updated_at}:${idea.cleanup?.state ?? ''}`" />
-    <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
-
+    <div v-if="openQuestions && tab !== 'questions'" class="alert warn row spread" style="margin-top: 12px">
+      <span>Hay {{ openQuestions }} pregunta{{ openQuestions === 1 ? '' : 's' }} pendiente{{ openQuestions === 1 ? '' : 's' }} de respuesta.</span>
+      <button @click="selectTab('questions')">Ver preguntas</button>
+    </div>
     <nav class="tabs" style="margin-top: 20px">
-      <button :class="{ active: tab === 'plan' }" @click="tab = 'plan'">Plan</button>
-      <button :class="{ active: tab === 'questions' }" @click="tab = 'questions'">Preguntas<template v-if="openQuestions"> ({{ openQuestions }})</template></button>
-      <button :class="{ active: tab === 'reviews' }" @click="tab = 'reviews'">Revisiones<template v-if="pendingFindings"> ({{ pendingFindings }})</template></button>
-      <button :class="{ active: tab === 'idea' }" @click="tab = 'idea'">Historia (v{{ idea.current_version }})</button>
-      <button :class="{ active: tab === 'runs' }" @click="tab = 'runs'">Ejecuciones de agentes ({{ idea.runs.length }})</button>
+      <button :class="{ active: tab === 'idea' }" @click="selectTab('idea')">Historia (v{{ idea.current_version }})</button>
+      <button :class="{ active: tab === 'plan' }" @click="selectTab('plan')">Plan</button>
+      <button :class="{ active: tab === 'questions', pending: openQuestions }" :title="openQuestions ? 'Hay preguntas pendientes de respuesta' : ''" @click="selectTab('questions')">Preguntas<template v-if="openQuestions"> ({{ openQuestions }})</template></button>
+      <button :class="{ active: tab === 'reviews' }" @click="selectTab('reviews')">Revisiones<template v-if="pendingFindings"> ({{ pendingFindings }})</template></button>
+      <button :class="{ active: tab === 'tasks' }" @click="selectTab('tasks')">Tasks</button>
+      <button :class="{ active: tab === 'impl_report' }" @click="selectTab('impl_report')">Informe de implementación</button>
+      <button :class="{ active: tab === 'integration_report' }" @click="selectTab('integration_report')">Informe de integración</button>
+      <button :class="{ active: tab === 'runs' }" @click="selectTab('runs')">Ejecuciones de agentes ({{ idea.runs.length }})</button>
     </nav>
     <PlanTab v-if="tab === 'plan'" :idea="idea" @changed="load" />
     <QuestionsTab v-else-if="tab === 'questions'" :idea="idea" :busy="!!active" @changed="load" />
     <ReviewsTab v-else-if="tab === 'reviews'" :idea="idea" :busy="!!active" @changed="load" />
     <IdeaTab v-else-if="tab === 'idea'" :idea="idea" @changed="load" />
-    <RunsTab v-else :idea="idea" />
+    <!-- Provisional: the Tasks tab shows the run history until its own component exists. -->
+    <RunsTab v-else-if="tab === 'tasks' || tab === 'runs'" :idea="idea" />
+    <template v-else-if="tab === 'impl_report'">
+      <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
+      <p v-else class="muted">Todavía no hay informe de implementación.</p>
+    </template>
+    <template v-else>
+      <IntegrationPanel v-if="task" :idea="idea" :task="task" @changed="load" />
+      <MergeReports v-if="task?.lifecycle === 'idea_branch_v1'" :idea="idea" :reload-key="`${idea.status}:${idea.updated_at}:${idea.cleanup?.state ?? ''}`" />
+      <p v-if="!task" class="muted">Todavía no hay integración.</p>
+    </template>
   </template>
 </template>
 
 <style scoped>
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .action { gap: 4px; }
+.tabs button.pending { color: var(--warn, #b45309); font-weight: 600; }
 .active { border-color: var(--accent); }
 .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
