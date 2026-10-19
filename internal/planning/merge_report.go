@@ -236,6 +236,8 @@ var resolutionPauseLabels = map[string]string{
 	contracts.ResolutionPauseAmbiguous: "el agente considera ambigua la resolución y pregunta",
 	contracts.ResolutionPauseBudget:    "presupuesto de intentos o de tiempo agotado",
 	contracts.ResolutionPauseNoReview:  "el flujo no tiene revisión con la que comprobar la resolución",
+	contracts.ResolutionPauseFindings:  "la revisión adversaria tiene hallazgos sobre una resolución que compila y pasa sus pruebas",
+	contracts.ResolutionPauseRecord:    "la plataforma no pudo registrar una resolución que se sostiene",
 }
 
 var resolutionOutcomeLabels = map[string]string{
@@ -274,6 +276,9 @@ func renderResolution(b *strings.Builder, r *contracts.IntegrationResolution) {
 			review = "aprobada por una persona sin revisión adversaria (el flujo no tiene revisión)"
 		}
 		fmt.Fprintf(b, "- **Candidata resuelta:** la comprueba el punto de control de integración, %s.\n", review)
+		if r.AcceptedAttempt != 0 {
+			fmt.Fprintf(b, "- **Aceptada por una persona:** el intento %d; si falla una comprobación no vuelve al resolutor.\n", r.AcceptedAttempt)
+		}
 	}
 	if len(r.Attempts) > 0 {
 		b.WriteString("\n| Intento | Resultado | Modelo | Prompt | Sesión | Commit | Motivo |\n|---|---|---|---|---|---|---|\n")

@@ -316,3 +316,61 @@ func readFile(t *testing.T, path string) string {
 	require.NoError(t, err)
 	return string(b)
 }
+
+// F3.pause (accept an earlier attempt): a person accepted a resolution whose
+// attempt is not the one the candidate branch holds. The publication moves
+// the branch to the accepted candidate (compare-and-swap, only from a state
+// of the operation: the target tip or another merge of the same tips) and
+// publishes it; without the flag, or from anywhere else, nothing moves.
+func TestPublishOfAnAcceptedResolutionRepointsTheCandidateBranch(t *testing.T) {
+	const ref = "refs/heads/forge/integrations/IO-1"
+	accepted := func(i readyIdea, prep contracts.IntegrationPrepareOutput) contracts.IntegrationPublishSpec {
+		spec := i.publishSpec("IO-1", prep)
+		spec.RepointCandidateRef = true
+		return spec
+	}
+	t.Run("the branch stands at the target tip", func(t *testing.T) {
+		r := newRunnerRepo(t)
+		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedIdea(t, i)
+		mustGit(t, r.clone, "update-ref", ref, prep.TargetTip) // a later attempt started from the target tip
+
+		out := publishIdea(t, i, accepted(i, prep))
+		assert.Equal(t, contracts.OutcomeIntegrated, out.Outcome, out.Reason)
+		assert.Equal(t, prep.Candidate, mustGit(t, r.clone, "rev-parse", "main"))
+		assert.NotEmpty(t, out.Warnings)
+	})
+	t.Run("the branch holds another resolution of the same tips", func(t *testing.T) {
+		r := newRunnerRepo(t)
+		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedIdea(t, i)
+		other := mustGit(t, r.clone, "commit-tree", prep.CandidateTree, "-p", prep.TargetTip, "-p", prep.IdeaTip, "-m", "another attempt")
+		require.NotEqual(t, prep.Candidate, other)
+		mustGit(t, r.clone, "update-ref", ref, other)
+
+		out := publishIdea(t, i, accepted(i, prep))
+		assert.Equal(t, contracts.OutcomeIntegrated, out.Outcome, out.Reason)
+		assert.Equal(t, prep.Candidate, mustGit(t, r.clone, "rev-parse", "main"))
+	})
+	t.Run("without the flag the branch must hold the candidate", func(t *testing.T) {
+		r := newRunnerRepo(t)
+		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedIdea(t, i)
+		mustGit(t, r.clone, "update-ref", ref, prep.TargetTip)
+
+		out := publishIdea(t, i, i.publishSpec("IO-1", prep))
+		assert.Equal(t, contracts.OutcomeStale, out.Outcome)
+		assert.Equal(t, prep.TargetTip, mustGit(t, r.clone, "rev-parse", "main"))
+	})
+	t.Run("a branch moved to anything else is still stale", func(t *testing.T) {
+		r := newRunnerRepo(t)
+		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedIdea(t, i)
+		mustGit(t, r.clone, "update-ref", ref, prep.IdeaTip) // not a state of the operation
+
+		out := publishIdea(t, i, accepted(i, prep))
+		assert.Equal(t, contracts.OutcomeStale, out.Outcome)
+		assert.Contains(t, out.Reason, "la rama candidata forge/integrations/IO-1 está en")
+		assert.Equal(t, prep.TargetTip, mustGit(t, r.clone, "rev-parse", "main"))
+	})
+}

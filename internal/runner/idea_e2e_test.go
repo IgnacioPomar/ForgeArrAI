@@ -561,3 +561,83 @@ func TestCorrectionUnitEndToEnd(t *testing.T) {
 	assert.Contains(t, gitOut(t, r.clone, "ls-tree", "--name-only", "main"), "unit3.go")
 	assert.Equal(t, "a note", gitOut(t, r.clone, "show", "main:notes.txt"))
 }
+
+// F3.pause / F3.accept: the flow has no review to check a resolution, so each
+// resolution waits for a person. A person asks again: a second real attempt
+// commits another resolution and the candidate branch moves to it. They then
+// accept attempt 1, not the latest: the real gate runs its tests on that
+// commit with the branch elsewhere, the publication moves the branch to it
+// (repoint_candidate_ref) and the target ends up exactly at that commit.
+func TestAcceptingAnEarlierAttemptRunsTheGateAndPublishesItEndToEnd(t *testing.T) {
+	t.Setenv("FAKE_RESOLVE", "theirs")
+	t.Setenv("FAKE_EXPLAIN", "sum.go") // the second attempt starts from the staged resolution: nothing is unmerged to explain
+	r := startIdeaRepo(t)
+	view := r.startIdea(t, nil)
+	require.NoError(t, os.WriteFile(filepath.Join(r.clone, "sum.go"), []byte("package demo\n\nfunc Sum(a, b int) int { return b + a }\n"), 0o644))
+	gitOut(t, r.clone, "commit", "-q", "-am", "target: commutes Sum")
+
+	// pausedWith waits for the resolution to wait for a person after n attempts.
+	pausedWith := func(n int) contracts.TaskIdeaIntegration {
+		t.Helper()
+		var in contracts.TaskIdeaIntegration
+		ok := assert.Eventually(t, func() bool {
+			v, err := r.env.tasks.Get(context.Background(), view.ID)
+			if err != nil || v.IdeaIntegration == nil {
+				return false
+			}
+			in = *v.IdeaIntegration
+			return in.Status == contracts.IntegrationOpFailed || (in.Resolution != nil && in.Resolution.Pause != nil && len(in.Resolution.Attempts) == n)
+		}, 20*time.Second, 50*time.Millisecond)
+		if !ok {
+			raw, _ := json.MarshalIndent(in, "", " ")
+			t.Log(string(raw))
+			t.FailNow()
+		}
+		require.Equal(t, contracts.IntegrationOpResolving, in.Status, in.Reason+" "+in.Diagnostics)
+		require.Equal(t, contracts.ResolutionPauseNoReview, in.Resolution.Pause.Reason)
+		return in
+	}
+	r.prepare(t, view.ID, "IO-1", "main")
+	one := pausedWith(1)
+	first := one.Resolution.Attempts[0].Candidate
+	require.NotEmpty(t, first)
+
+	time.Sleep(1100 * time.Millisecond) // the second merge commit gets another timestamp, so another sha
+	_, err := r.env.tasks.RespondIntegration(context.Background(), view.ID, "IO-1", contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, By: "ana"})
+	require.NoError(t, err)
+	two := pausedWith(2)
+	second := two.Resolution.Attempts[1].Candidate
+	require.NotEmpty(t, second)
+	require.NotEqual(t, first, second, "two attempts, two resolutions")
+	const ref = "refs/heads/forge/integrations/IO-1"
+	require.Equal(t, second, gitOut(t, r.clone, "rev-parse", ref), "the branch holds the latest attempt")
+
+	runs := r.testRuns(t)
+	_, err = r.env.tasks.RespondIntegration(context.Background(), view.ID, "IO-1",
+		contracts.IntegrationResponse{Decision: contracts.ResolutionAcceptAttempt, Attempt: 1, By: "ana"})
+	require.NoError(t, err)
+	in := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed)
+	require.Equal(t, contracts.IntegrationOpReady, in.Status, in.Reason+" "+in.Diagnostics)
+	assert.Equal(t, first, in.Candidate)
+	assert.Equal(t, 1, in.Resolution.AcceptedAttempt)
+	after, err := r.env.tasks.Get(context.Background(), view.ID)
+	require.NoError(t, err)
+	gated := 0
+	for _, e := range after.Checks {
+		if e.Scope == "integration" && e.Commit == first {
+			assert.Equal(t, contracts.CheckPassed, e.Status, e.CheckID)
+			gated++
+		}
+	}
+	assert.NotZero(t, gated, "the integration gate has evidence on the accepted commit")
+	// The resolution has the tree of the idea, whose tests already passed: the gate reuses
+	// that evidence (tree_identical) and does not run them again.
+	assert.Equal(t, runs, r.testRuns(t), "the tests of the idea tree were reused, not run again")
+	assert.Equal(t, second, gitOut(t, r.clone, "rev-parse", ref), "the branch is still apart until the publication")
+
+	r.publish(t, view.ID, in)
+	done := r.waitIntegration(t, view.ID, contracts.IntegrationOpIntegrated, contracts.IntegrationOpFailed, contracts.IntegrationOpStale)
+	require.Equal(t, contracts.IntegrationOpIntegrated, done.Status, done.Reason)
+	assert.Equal(t, first, gitOut(t, r.clone, "rev-parse", "main"), "the target is exactly at the accepted attempt")
+	assert.NotEqual(t, second, gitOut(t, r.clone, "rev-parse", "main"))
+}

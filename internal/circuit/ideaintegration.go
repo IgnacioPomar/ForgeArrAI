@@ -537,6 +537,13 @@ func (c *Circuit) integrationChecked(ctx context.Context, t *task, step workflow
 		c.pauseResolution(ctx, t, contracts.ResolutionPauseFindings, fmt.Sprintf("the adversary has findings on the resolution %s, which merges and passes its other checks: a person accepts it, asks for it again or cancels the integration\n\n%s",
 			shortSHA(in.Candidate), tail(strings.TrimSpace(diag), 2000)), nil)
 		return nil
+	case !passed && t.resolvedCandidate() && in.Resolution.AcceptedAttempt != 0:
+		// A person took this resolution: it does not go back to the resolver. The
+		// operation fails with its candidate, which the person can still integrate
+		// with a reason (or replace with a correction).
+		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("check %s %s on the resolution %s that a person accepted (merge of %s into %s at %s)",
+			check.ID, whyNotPassing, shortSHA(in.Candidate), t.view.Branch, in.Target, shortSHA(in.TargetTip)), diag)
+		return nil
 	case !passed && t.resolvedCandidate():
 		// The resolution of the conflicts does not hold: the resolver
 		// corrects it while its budget lasts.
@@ -557,6 +564,11 @@ func (c *Circuit) integrationReady(ctx context.Context, t *task) error {
 	in.Status, in.Checkpoint, in.Reason, in.Diagnostics = contracts.IntegrationOpReady, contracts.CheckpointChecked, "", ""
 	if err := c.recordIntegration(ctx, t); err != nil {
 		in.Checkpoint = contracts.CheckpointCandidateCreated
+		if t.resolvedCandidate() {
+			// The resolution passed its gate: a person records it again by accepting it.
+			c.pauseRecord(ctx, t, fmt.Sprintf("the resolution %s passed its gate, but the platform could not record it", shortSHA(in.Candidate)), err)
+			return nil
+		}
 		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("the candidate %s passed its gate, but the platform could not record it", shortSHA(in.Candidate)), err.Error())
 		return nil
 	}
@@ -769,7 +781,8 @@ func (t *task) currentIntegration(op string) (*contracts.TaskIdeaIntegration, er
 func (c *Circuit) enqueueIntegrationPublish(ctx context.Context, t *task) error {
 	in := t.view.IdeaIntegration
 	spec := contracts.IntegrationPublishSpec{OperationID: in.OperationID, IdeaID: t.req.IdeaID, IdeaBranch: t.view.Branch, IdeaTip: in.IdeaTip,
-		Target: in.Target, TargetTip: in.TargetTip, CandidateRef: in.CandidateRef, Candidate: in.Candidate}
+		Target: in.Target, TargetTip: in.TargetTip, CandidateRef: in.CandidateRef, Candidate: in.Candidate,
+		RepointCandidateRef: in.Resolution != nil && in.Resolution.AcceptedAttempt != 0}
 	return c.enqueue(ctx, t, stepIntegrationPublish, contracts.KindIntegrationPublish, in.Candidate, t.view.OwnerRunner, integrationPublishSchema,
 		contracts.RunnerAction{IntegrationPublish: &spec}, execution{operation: in.OperationID})
 }

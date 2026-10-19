@@ -563,6 +563,11 @@ type IntegrationResolution struct {
 	Resolutions    []ConflictResolution  `json:"resolutions,omitempty"`
 	OutsideChanges []ConflictResolution  `json:"outside_changes,omitempty"`
 	Summary        string                `json:"summary,omitempty"`
+	// AcceptedAttempt is the attempt (ResolutionAttempt.N) whose resolution a
+	// person accepted as the candidate (ResolutionAcceptAttempt): its gate
+	// failing does not send it back to the resolver, the operation fails with
+	// the candidate so that the person can integrate it with a reason.
+	AcceptedAttempt int `json:"accepted_attempt,omitempty"`
 }
 
 // ResolutionAttempt is one run of the conflict resolver: its work item, the
@@ -581,6 +586,9 @@ type ResolutionAttempt struct {
 	Outcome      string     `json:"outcome,omitempty"`
 	Reason       string     `json:"reason,omitempty"`
 	Candidate    string     `json:"candidate,omitempty"`
+	// CandidateTree is the tree of Candidate, so that a person can accept the
+	// attempt later.
+	CandidateTree string `json:"candidate_tree,omitempty"`
 }
 
 // Why a resolution waits for a person (IntegrationPause.Reason).
@@ -594,6 +602,10 @@ const (
 	// no attempt left: the candidate is kept and a person accepts it, asks again or
 	// cancels.
 	ResolutionPauseFindings = "review_findings"
+	// ResolutionPauseRecord: the resolution holds (the runner verified it, or
+	// its gate passed) but the platform could not record it; accepting the
+	// attempt records it again.
+	ResolutionPauseRecord = "record_failed"
 )
 
 // IntegrationPause is a resolution stopped for a person since CreatedAt.
@@ -608,10 +620,14 @@ type IntegrationPause struct {
 // runs the resolver again with a new budget, with the note and the answers
 // as decisions it must follow; approve accepts a committed resolution
 // without the adversarial review the flow cannot run
-// (ResolutionPauseNoReview). Giving up is cancelling the integration.
+// (ResolutionPauseNoReview). accept_attempt takes the resolution an attempt
+// committed (IntegrationResponse.Attempt) as the candidate on any pause: the
+// gate checks it again and, if it fails, the person can still integrate it
+// with a reason. Giving up is cancelling the integration.
 const (
-	ResolutionRetry   = "retry"
-	ResolutionApprove = "approve"
+	ResolutionRetry         = "retry"
+	ResolutionApprove       = "approve"
+	ResolutionAcceptAttempt = "accept_attempt"
 )
 
 // IntegrationResponse is the response of a person to a paused resolution.
@@ -620,6 +636,9 @@ type IntegrationResponse struct {
 	Note     string   `json:"note,omitempty"`
 	Answers  []string `json:"answers,omitempty"`
 	By       string   `json:"by,omitempty"`
+	// Attempt is the attempt (ResolutionAttempt.N) that accept_attempt takes;
+	// zero is the latest attempt that committed a resolution.
+	Attempt int `json:"attempt,omitempty"`
 }
 
 // IntegrationDecision is a response recorded on a resolution, to the pause
@@ -818,6 +837,9 @@ const (
 	ReasonConflictsResolved  = "conflicts_resolved"
 	ReasonResolutionRejected = "resolution_rejected"
 	ReasonResolutionPaused   = "resolution_paused"
+	// ReasonResolutionAccepted: a person took the resolution of an attempt as
+	// the candidate (NewCommit).
+	ReasonResolutionAccepted = "resolution_accepted_by_person"
 	// Reasons of the events of the publication of the candidate: the target
 	// reached it (OldCommit the tip the candidate was merged on, NewCommit
 	// the candidate); it did not advance and the candidate is ready to be

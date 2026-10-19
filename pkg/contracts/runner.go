@@ -388,6 +388,13 @@ type IntegrationPublishSpec struct {
 	TargetTip    string `json:"target_tip"`
 	CandidateRef string `json:"candidate_ref"`
 	Candidate    string `json:"candidate"`
+	// RepointCandidateRef is set when a person accepted a resolution of the
+	// conflict resolver (IntegrationResolution.AcceptedAttempt): the candidate
+	// branch may stand at another state of the operation (the target tip, or the
+	// resolution of another attempt), and the runner moves it to Candidate with
+	// compare-and-swap, after verifying that Candidate merges exactly TargetTip
+	// and IdeaTip. Without it a branch that is not at Candidate makes it stale.
+	RepointCandidateRef bool `json:"repoint_candidate_ref,omitempty"`
 }
 
 // Outcomes of an integration_publish action besides OutcomeIntegrated (the

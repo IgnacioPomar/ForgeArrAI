@@ -148,9 +148,17 @@ const override = () => {
 const cancel = () => {
   if (confirm('¿Cancelar la integración? Se borra el candidato; la rama de la idea y el destino no cambian.')) act(() => api.cancelIntegration(props.idea.id, op.value!.operation_id))
 }
-const respond = (decision: 'retry' | 'approve') =>
+// Every attempt that committed a resolution can be accepted (the publication moves the candidate branch to it); the latest one is the default.
+const acceptables = computed(() => (op.value?.resolution?.attempts ?? []).filter((a) => a.candidate && a.candidate_tree))
+const chosenAttempt = ref<number | undefined>()
+const acceptable = computed(() => acceptables.value.find((a) => a.n === chosenAttempt.value) ?? acceptables.value[acceptables.value.length - 1])
+const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
   act(async () => {
-    await api.respondIntegration(props.idea.id, op.value!.operation_id, { decision, note: note.value || undefined })
+    await api.respondIntegration(props.idea.id, op.value!.operation_id, {
+      decision,
+      note: note.value || undefined,
+      attempt: decision === 'accept_attempt' ? acceptable.value?.n : undefined,
+    })
     note.value = ''
   })
 </script>
@@ -247,6 +255,15 @@ const respond = (decision: 'retry' | 'approve') =>
         <button :disabled="acting" @click="respond('retry')">Reintentar la resolución</button>
         <button v-if="pause.reason === 'review_unavailable'" :disabled="acting" @click="respond('approve')">Aceptar sin revisión</button>
         <button v-else-if="pause.reason === 'review_findings'" class="primary" :disabled="acting" @click="respond('approve')">Aceptar la resolución pese a los hallazgos</button>
+        <select v-if="acceptables.length > 1" v-model="chosenAttempt" aria-label="Intento que se acepta">
+          <option v-for="a in acceptables" :key="a.n" :value="a.n">Intento {{ a.n }} · {{ shortSha(a.candidate) }}</option>
+        </select>
+        <button v-if="acceptable" :class="{ primary: pause.reason === 'record_failed' }" :disabled="acting" @click="respond('accept_attempt')">
+          {{ pause.reason === 'record_failed' ? 'Registrar la resolución de nuevo' : 'Aceptar el intento ' + acceptable.n + ' (' + shortSha(acceptable.candidate) + ')' }}
+        </button>
+      </div>
+      <div v-if="acceptable" class="small muted">
+        Aceptar el intento lo toma como candidato: la plataforma lo comprueba con la puerta de integración completa y, si una comprobación falla, podrás integrarlo igualmente con un motivo.
       </div>
     </div>
     <ul v-if="op?.warnings?.length" class="small"><li v-for="w in op.warnings" :key="w">{{ w }}</li></ul>

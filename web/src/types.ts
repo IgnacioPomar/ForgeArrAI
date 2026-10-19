@@ -801,6 +801,7 @@ export interface ResolutionAttempt {
   outcome?: string
   reason?: string
   candidate?: string
+  candidate_tree?: string
 }
 
 export interface IntegrationResolution {
@@ -812,6 +813,7 @@ export interface IntegrationResolution {
   pause?: { reason: string; message: string; questions?: string[]; created_at: string }
   resolved?: boolean
   review_approved?: boolean
+  accepted_attempt?: number
   changed_paths?: string[]
   outside_paths?: string[]
   resolutions?: ConflictResolution[]
@@ -871,9 +873,11 @@ export interface IntegrationOperation {
 }
 
 export interface IntegrationResponse {
-  decision: 'retry' | 'approve'
+  decision: 'retry' | 'approve' | 'accept_attempt'
   note?: string
   answers?: string[]
+  // The attempt accept_attempt takes; absent is the latest.
+  attempt?: number
 }
 
 export interface CleanupState {

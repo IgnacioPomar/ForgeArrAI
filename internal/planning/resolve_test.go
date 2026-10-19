@@ -60,6 +60,8 @@ func TestTheConflictResolverOfAnIntegration(t *testing.T) {
 
 	_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry})
 	assert.ErrorIs(t, err, planning.ErrInvalid, "it says which version wins")
+	_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionAcceptAttempt, By: "ana"})
+	assert.ErrorIs(t, err, planning.ErrInvalid, "no attempt committed a resolution to accept")
 	_, err = e.svc.RespondIntegration(e.ctx, "I-other", op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "x"})
 	assert.ErrorIs(t, err, planning.ErrNotFound)
 	got, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry,

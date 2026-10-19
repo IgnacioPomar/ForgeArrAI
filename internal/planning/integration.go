@@ -370,7 +370,8 @@ func (s *Service) CancelIntegration(ctx context.Context, ideaID, id string) (con
 // the conflicts of the integration operation id of an idea, paused for one
 // (see circuit.RespondIntegration): retry runs the conflict resolver again
 // with a new budget and the decision as its guide; approve accepts a
-// resolution the flow cannot review. To give up, the operation is
+// resolution the flow cannot review; accept_attempt takes the resolution of
+// an attempt as the candidate. To give up, the operation is
 // cancelled. An operation that is not resolving, or whose resolution does
 // not wait for a person, is a conflict.
 func (s *Service) RespondIntegration(ctx context.Context, ideaID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error) {
