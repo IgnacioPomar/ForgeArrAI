@@ -108,11 +108,14 @@ func (s *Service) endForRedesign(ctx context.Context, q *db.Queries, view contra
 	}
 	cost, turns := agentMetrics(view)
 	now := s.now()
-	return q.FinishRun(ctx, db.FinishRunParams{
+	if err := q.FinishRun(ctx, db.FinishRunParams{
 		ID: r.ID, Status: contracts.RunCancelled, SessionID: view.SessionID, BranchHead: view.LastCommit, CostUsd: cost,
 		NumTurns: turns, ModelsUsed: taskModels(view), Output: output, ErrorKind: "redesign",
 		Message: fmt.Sprintf("redesign accepted (%s): the task waits for the new plan", decision), EndedAt: &now,
-	})
+	}); err != nil {
+		return err
+	}
+	return q.EndStepAttemptsOfRun(ctx, db.EndStepAttemptsOfRunParams{RunID: r.ID, EndedAt: &now})
 }
 
 // redesignNote is the note of the planner round that follows an accepted

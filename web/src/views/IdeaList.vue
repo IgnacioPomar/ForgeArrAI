@@ -81,26 +81,26 @@ watch([showCancelled, status, includeDescendants, () => spaces.activeId], load)
 <template>
   <SpaceBreadcrumb v-if="spaces.activePath.length" :path="spaces.activePath" />
   <div class="row spread" style="margin-bottom: 16px">
-    <h1>Ideas</h1>
+    <h1>Historias</h1>
     <label class="small muted"><input v-model="includeDescendants" type="checkbox" /> Incluir subcuadernos</label>
     <label class="small muted"><input v-model="showCancelled" type="checkbox" /> Mostrar canceladas</label>
     <select v-model="status" class="small" title="Filtrar por estado">
       <option value="">Todos los estados</option>
       <option v-for="s in ideaStatusFilter" :key="s" :value="s">{{ ideaStatusLabel[s] ?? s }}</option>
     </select>
-    <router-link to="/ideas/new" class="button primary">Nueva idea</router-link>
+    <router-link to="/ideas/new" class="button primary">Nueva historia</router-link>
   </div>
   <div v-if="error" class="alert bad">{{ error }}</div>
   <p v-if="!ideas" class="muted">Cargando…</p>
   <div v-else-if="globalEmpty" class="card empty">
-    <p>Todavía no hay ideas en este cuaderno. Escribe una en Markdown y lánzala al planificador en modo plan.</p>
-    <router-link to="/ideas/new" class="button primary">Escribir la primera idea</router-link>
+    <p>Todavía no hay historias en este cuaderno. Escribe una en Markdown y lánzala al planificador en modo plan.</p>
+    <router-link to="/ideas/new" class="button primary">Escribir la primera historia</router-link>
   </div>
-  <p v-else-if="statusEmpty" class="muted">No hay ideas con el estado «{{ ideaStatusLabel[status] ?? status }}» sin archivar.</p>
+  <p v-else-if="statusEmpty" class="muted">No hay historias con el estado «{{ ideaStatusLabel[status] ?? status }}» sin archivar.</p>
   <section v-else class="block">
     <h3>En progreso ({{ inProgress.length }})</h3>
     <IdeaTable v-if="inProgress.length" :ideas="inProgress" columns="full" :space-names="spaceNames" date-field="updated_at" show-archive-toggle @toggle-archived="archive" />
-    <p v-else class="small muted">No hay ideas en marcha.</p>
+    <p v-else class="small muted">No hay historias en marcha.</p>
   </section>
 
   <!-- Always mounted: its total decides the empty state above. -->

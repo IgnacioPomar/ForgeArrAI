@@ -12,7 +12,7 @@ import Transcript from './Transcript.vue'
 // prepare creates the candidate (merge --no-ff, checked, conflicts resolved
 // if any) without touching the target; integrate publishes exactly that
 // candidate. Everything is local: nothing is pushed or deployed.
-const props = defineProps<{ idea: IdeaView; task: TaskView }>()
+const props = withDefaults(defineProps<{ idea: IdeaView; task: TaskView; transcript?: boolean }>(), { transcript: true })
 const emit = defineEmits<{ changed: [] }>()
 const prepareKey = useIdempotencyKey()
 const publishKey = useIdempotencyKey()
@@ -45,7 +45,7 @@ const failingTests = computed(() =>
 // A failed or stale operation of an idea ready to integrate can be corrected with a new unit; one that is ready is cancelled first.
 const syncing = computed(() => props.task.sync?.status === 'running')
 const canCorrect = computed(() => ready.value && ['failed', 'stale'].includes(op.value?.status ?? '') && !syncing.value)
-const correctionHint = computed(() => (ready.value && op.value?.status === 'ready' ? 'Cancela la integración antes de crear una unidad de corrección.' : ''))
+const correctionHint = computed(() => (ready.value && op.value?.status === 'ready' ? 'Cancela la integración antes de crear una task de corrección.' : ''))
 const showCorrection = ref(false)
 const corrTitle = ref('')
 const corrSpec = ref('')
@@ -60,14 +60,14 @@ function openCorrection() {
   const checks = failingTests.value.length ? failingTests.value.join(', ') : (op.value?.reason ?? 'la integración')
   corrTitle.value = failingTests.value.length ? 'Corregir: fallan las pruebas ' + checks + ' tras integrar ' + target.value : 'Corregir el fallo de la integración en ' + target.value
   const lines = [
-    'La integración ' + (op.value?.operation_id ?? '') + ' de esta idea en ' + target.value + ' falló y hay que corregirla.',
+    'La integración ' + (op.value?.operation_id ?? '') + ' de esta historia en ' + target.value + ' falló y hay que corregirla.',
     '',
-    'La rama de la idea ya incluye ' + target.value + ' (se ha mezclado automáticamente antes de empezar), así que el fallo debería reproducirse en tu copia.',
+    'La rama de la historia ya incluye ' + target.value + ' (se ha mezclado automáticamente antes de empezar), así que el fallo debería reproducirse en tu copia.',
     failingTests.value.length ? 'Pruebas que fallan en el candidato: ' + checks + '.' : '',
     op.value?.reason ? '\nMotivo registrado:\n' + op.value.reason : '',
     op.value?.diagnostics ? '\nSalida:\n' + op.value.diagnostics : '',
     '',
-    'Arréglalo sin cambiar el alcance de la idea y deja las pruebas en verde.',
+    'Arréglalo sin cambiar el alcance de la historia y deja las pruebas en verde.',
   ]
   corrSpec.value = lines.filter((l, i) => l !== '' || lines[i - 1] !== '').join('\n')
   corrModel.value = correctionModels.value.includes(DEFAULT_CORRECTION_MODEL) ? DEFAULT_CORRECTION_MODEL : (correctionModels.value[0] ?? '')
@@ -126,7 +126,7 @@ const prepare = () => act(async () => {
 // The publication states the candidate and the revision this page saw: a
 // candidate it did not see is never published.
 const publish = () => {
-  if (!confirm(`¿Integrar la idea en ${target.value}? Avanzará la rama local ${target.value} hasta el candidato comprobado (sin push ni despliegue) y la idea se archivará.`)) return
+  if (!confirm(`¿Integrar la historia en ${target.value}? Avanzará la rama local ${target.value} hasta el candidato comprobado (sin push ni despliegue) y la historia se archivará.`)) return
   act(async () => {
     const current = await api.integration(props.idea.id, op.value!.operation_id)
     await api.publishIntegration(props.idea.id, current, await publishKey.ensure())
@@ -146,7 +146,7 @@ const override = () => {
   })
 }
 const cancel = () => {
-  if (confirm('¿Cancelar la integración? Se borra el candidato; la rama de la idea y el destino no cambian.')) act(() => api.cancelIntegration(props.idea.id, op.value!.operation_id))
+  if (confirm('¿Cancelar la integración? Se borra el candidato; la rama de la historia y el destino no cambian.')) act(() => api.cancelIntegration(props.idea.id, op.value!.operation_id))
 }
 // Every attempt that committed a resolution can be accepted (the publication moves the candidate branch to it); the latest one is the default.
 const acceptables = computed(() => (op.value?.resolution?.attempts ?? []).filter((a) => a.candidate && a.candidate_tree))
@@ -189,14 +189,14 @@ const nextSteps = computed(() => {
       return 'Se está publicando el candidato; no hace falta hacer nada.'
     case 'failed': {
       const options = [
-        canCorrect.value ? 'crea una unidad de corrección' : '',
+        canCorrect.value ? 'crea una task de corrección' : '',
         canOverride.value ? 'ignora las comprobaciones e integra el candidato con un motivo' : '',
         canPrepare.value ? 'prepara la integración de nuevo' : '',
       ].filter(Boolean)
-      return options.length ? 'La integración falló: ' + options.join(', o ') + '.' : 'La integración falló; la idea no está lista para integrar, así que no hay acción disponible ahora.'
+      return options.length ? 'La integración falló: ' + options.join(', o ') + '.' : 'La integración falló; la historia no está lista para integrar, así que no hay acción disponible ahora.'
     }
     case 'stale':
-      return canPrepare.value ? 'El destino o la idea se movieron: pulsa «Preparar de nuevo».' : 'El destino o la idea se movieron; la idea debe volver a estar lista para integrar antes de preparar de nuevo.'
+      return canPrepare.value ? 'El destino o la historia se movieron: pulsa «Preparar de nuevo».' : 'El destino o la historia se movieron; la historia debe volver a estar lista para integrar antes de preparar de nuevo.'
     case 'cancelled':
       return canPrepare.value ? 'La integración se canceló: puedes prepararla de nuevo.' : 'La integración se canceló.'
     default:
@@ -227,9 +227,9 @@ const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
       comprobada sin tocar el destino; integrar publica exactamente esa candidata. Todo es local.
     </p>
     <dl v-if="op" class="kv small">
-      <dt>Destino · idea</dt><dd class="mono">{{ shortSha(op.target_tip) }} · {{ shortSha(op.idea_tip) }}</dd>
+      <dt>Destino · historia</dt><dd class="mono">{{ shortSha(op.target_tip) }} · {{ shortSha(op.idea_tip) }}</dd>
       <template v-if="op.candidate"><dt>Candidato</dt><dd class="mono">{{ op.candidate_ref }} · {{ shortSha(op.candidate) }}</dd></template>
-      <template v-if="op.fast_forward"><dt>Destino</dt><dd>No se movió desde la base de la idea: se reutilizan las pruebas del árbol de la idea.</dd></template>
+      <template v-if="op.fast_forward"><dt>Destino</dt><dd>No se movió desde la base de la historia: se reutilizan las pruebas del árbol de la historia.</dd></template>
       <template v-if="op.result"><dt>Resultado</dt><dd class="mono">{{ shortSha(op.result) }}</dd></template>
     </dl>
     <div v-if="publishBlocked" class="alert bad stack publish-blocked">
@@ -245,28 +245,28 @@ const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
     </div>
     <div v-if="failingTests.length" class="alert bad stack">
       <strong>Las pruebas fallan en el candidato: <span class="mono">{{ failingTests.join(', ') }}</span>.</strong>
-      <div class="small">Integrarlo dejaría {{ target }} con pruebas rotas. Lo recomendable es crear una unidad de corrección.</div>
+      <div class="small">Integrarlo dejaría {{ target }} con pruebas rotas. Lo recomendable es crear una task de corrección.</div>
     </div>
     <div v-if="task.sync" class="small">
-      <div v-if="task.sync.status === 'running'" class="alert warn">Trayendo {{ task.sync.target }} a la rama de la idea para la unidad {{ task.sync.unit }}…</div>
+      <div v-if="task.sync.status === 'running'" class="alert warn">Trayendo {{ task.sync.target }} a la rama de la historia para la task {{ task.sync.unit }}…</div>
       <div v-else-if="task.sync.status === 'conflicts'" class="alert bad">
-        Traer {{ task.sync.target }} a la rama de la idea se detiene en conflictos y no se ha tocado nada:
+        Traer {{ task.sync.target }} a la rama de la historia se detiene en conflictos y no se ha tocado nada:
         <span v-for="c in task.sync.conflicts ?? []" :key="c.path" class="mono">{{ c.path }} </span>
       </div>
       <div v-else-if="task.sync.status === 'failed'" class="alert bad">La sincronización con {{ task.sync.target }} no se pudo hacer: {{ task.sync.reason }}</div>
-      <div v-else-if="task.sync.reopened" class="muted">Corrección {{ task.sync.unit }} creada: {{ task.sync.target }} se mezcló en la rama de la idea.</div>
+      <div v-else-if="task.sync.reopened" class="muted">Corrección {{ task.sync.unit }} creada: {{ task.sync.target }} se mezcló en la rama de la historia.</div>
     </div>
     <div v-if="canCorrect" class="stack">
-      <div class="row"><button class="primary" :disabled="acting" @click="openCorrection">Crear unidad de corrección</button></div>
+      <div class="row"><button class="primary" :disabled="acting" @click="openCorrection">Crear task de corrección</button></div>
       <div v-if="showCorrection" class="card stack">
-        <div class="small muted">Primero se mezcla {{ target }} en la rama de la idea (automático, sin IA); después se añade la unidad y se repite todo el ciclo hasta una nueva integración.</div>
-        <input v-model="corrTitle" placeholder="Título de la unidad" />
+        <div class="small muted">Primero se mezcla {{ target }} en la rama de la historia (automático, sin IA); después se añade la task y se repite todo el ciclo hasta una nueva integración.</div>
+        <input v-model="corrTitle" placeholder="Título de la task" />
         <textarea v-model="corrSpec" rows="10" placeholder="Qué hay que corregir"></textarea>
         <div class="row">
           <label class="field">Modelo<select v-model="corrModel"><option v-for="m in correctionModels" :key="m" :value="m" :disabled="!cfg?.implement_models_available.includes(m)">{{ m }}{{ cfg?.implement_models_available.includes(m) ? '' : ' (sin runner)' }}</option></select></label>
           <label class="field">Esfuerzo<select v-model="corrEffort"><option v-for="e in BAND_EFFORTS" :key="e" :value="e">{{ e }}</option></select></label>
         </div>
-        <div class="small muted">La unidad se ejecuta con el presupuesto de la banda de la política para ese modelo y esfuerzo; si lo agota, se detiene hasta que alguien lo amplíe.</div>
+        <div class="small muted">La task se ejecuta con el presupuesto de la banda de la política para ese modelo y esfuerzo; si lo agota, se detiene hasta que alguien lo amplíe.</div>
         <div class="row">
           <button class="primary" :disabled="acting || !corrTitle.trim() || !corrSpec.trim() || !corrModel" @click="createCorrection">Crear y empezar</button>
           <button :disabled="acting" @click="showCorrection = false">Cancelar</button>
@@ -323,8 +323,8 @@ const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
           <pre class="small mono">{{ manualCommand }}
 # resuelve, git add, git commit, git push origin &lt;rama&gt;</pre>
           <div class="small">
-            Padres esperados, en este orden: <span class="mono">{{ op?.target_tip }}</span> (destino) y <span class="mono">{{ op?.idea_tip }}</span> (idea).
-            Se rechaza un commit con otros padres, con marcadores de conflicto o que descarte la idea.
+            Padres esperados, en este orden: <span class="mono">{{ op?.target_tip }}</span> (destino) y <span class="mono">{{ op?.idea_tip }}</span> (historia).
+            Se rechaza un commit con otros padres, con marcadores de conflicto o que descarte la historia.
           </div>
           <input v-model="manualBranch" placeholder="Rama que empujaste" />
           <input v-model="manualCommit" placeholder="Sha del merge resuelto" class="mono" />
@@ -351,7 +351,7 @@ const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
         <button :disabled="acting || !commentText.trim()" @click="addComment">Comentar</button>
       </div>
     </div>
-    <details v-if="op" class="transcript" :open="inFlight || op.status === 'failed'">
+    <details v-if="op && transcript" class="transcript" :open="inFlight || op.status === 'failed'">
       <summary class="small">Transcripción de la integración</summary>
       <Transcript :key="op.operation_id" :integration="{ ideaId: idea.id, operationId: op.operation_id }" />
     </details>

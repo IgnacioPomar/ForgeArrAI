@@ -262,6 +262,8 @@ func TestCorrectionRunsTheWholeCycleAndFinalizesAgain(t *testing.T) {
 	assert.Equal(t, "s2", view.IdeaTipSHA)
 	assert.Equal(t, string(workflow.StageFinal), view.Flow.Stage)
 	assert.Equal(t, "done", view.Units[1].Status)
+	assert.NotEmpty(t, view.Units[0].Steps, "the earlier unit keeps its copy")
+	assert.NotEmpty(t, view.Units[1].Steps, "the correction unit fills its own when it closes")
 
 	// The final stage runs its system tests again: the old evidence is stale.
 	systemTests(t, c, q, "s2", nil)

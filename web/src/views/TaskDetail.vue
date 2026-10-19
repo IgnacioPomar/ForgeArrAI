@@ -81,13 +81,13 @@ async function transcriptDone() {
   <p v-else-if="!task" class="muted">Cargando…</p>
   <template v-else>
     <p class="row small">
-      <router-link v-if="task.idea_id" :to="`/ideas/${task.idea_id}`">← Idea {{ task.idea_id }}</router-link>
+      <router-link v-if="task.idea_id" :to="`/ideas/${task.idea_id}`">← Historia {{ task.idea_id }}</router-link>
       <router-link v-if="run" :to="`/runs/${run.id}`">Ejecución {{ run.id }}</router-link>
     </p>
     <div class="row spread">
-      <h1>Tarea <span class="mono">{{ task.id }}</span></h1>
+      <h1>Ejecución de la historia <span class="mono">{{ task.id }}</span></h1>
       <span>
-        <span v-if="task.lifecycle !== 'idea_branch_v1'" class="badge" title="Esta tarea integra sola, sin rama por idea">{{ lifecycleLabel.legacy_integrate }}</span>
+        <span v-if="task.lifecycle !== 'idea_branch_v1'" class="badge" title="Esta ejecución de la historia integra sola, sin rama por historia">{{ lifecycleLabel.legacy_integrate }}</span>
         <StatusBadge :status="task.status" />
       </span>
     </div>
@@ -98,15 +98,15 @@ async function transcriptDone() {
 
     <div class="card">
       <dl class="kv">
-        <dt>Idea</dt>
+        <dt>Historia</dt>
         <dd>
           <router-link v-if="task.idea_id" :to="`/ideas/${task.idea_id}`">{{ run?.idea_title || task.idea_id }}</router-link>
-          <span v-else class="muted">Sin idea</span>
+          <span v-else class="muted">Sin historia</span>
         </dd>
         <dt>Rama</dt><dd class="mono">{{ task.branch }} · base {{ task.base_ref }}</dd>
         <dt>Commits</dt><dd class="mono">último {{ shortSha(task.last_commit) }}<template v-if="task.green_commit"> · con evidencia vigente {{ shortSha(task.green_commit) }}</template></dd>
         <template v-if="task.lifecycle === 'idea_branch_v1'">
-          <dt>Rama de la idea</dt><dd class="mono">{{ task.branch }} · base {{ shortSha(task.idea_base_sha) }} · punta {{ shortSha(task.idea_tip_sha) }}</dd>
+          <dt>Rama de la historia</dt><dd class="mono">{{ task.branch }} · base {{ shortSha(task.idea_base_sha) }} · punta {{ shortSha(task.idea_tip_sha) }}</dd>
           <template v-if="task.idea_integration"><dt>Integración</dt><dd>{{ integrationStatusLabel[task.idea_integration.status] ?? task.idea_integration.status }} en {{ task.idea_integration.target }}</dd></template>
         </template>
         <template v-if="task.integration"><dt>Integración</dt><dd class="mono">{{ integrationText(task.integration, task.base_ref) }}</dd></template>

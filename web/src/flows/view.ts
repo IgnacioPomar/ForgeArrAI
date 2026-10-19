@@ -25,6 +25,6 @@ export const KIND_LABELS: Record<StepKind, string> = {
   tool: 'herramienta',
   human: 'humano',
   integrate: 'integrar',
-  publish_unit: 'publicar unidad',
-  finalize_idea: 'finalizar idea',
+  publish_unit: 'publicar task',
+  finalize_idea: 'finalizar historia',
 }

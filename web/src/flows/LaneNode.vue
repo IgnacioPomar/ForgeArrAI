@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { LaneNodeData } from './graph'
 
-// Background of a lane (Unidad / Final); it is neither selectable nor draggable.
+// Background of a lane (Task / Final); it is neither selectable nor draggable.
 defineOptions({ inheritAttrs: false })
 defineProps<{ data: LaneNodeData }>()
 </script>

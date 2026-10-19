@@ -128,7 +128,7 @@ async function adoptTitle() {
         <span class="badge" :class="plan.status === 'plan_ready' ? 'ok' : 'warn'">{{ plan.status === 'plan_ready' ? 'plan listo' : 'necesita respuestas' }}</span>
         <span v-if="plan.forced_ready" class="badge accent">dado por bueno por el usuario</span>
         <span v-if="idea.approved_plan_version === plan.version" class="badge ok">aprobado</span>
-        <span class="small muted">ronda {{ plan.version }} · idea v{{ plan.idea_version }} · {{ dateTime(plan.created_at) }} ·
+        <span class="small muted">ronda {{ plan.version }} · historia v{{ plan.idea_version }} · {{ dateTime(plan.created_at) }} ·
           <router-link :to="`/runs/${plan.run_id}`">ejecución</router-link></span>
       </div>
       <p v-if="plan.summary"><strong>Resumen:</strong> {{ plan.summary }}</p>
@@ -145,13 +145,13 @@ async function adoptTitle() {
     </div>
     <div v-if="plan && units.length" class="card stack" style="padding: 0">
       <div class="row spread units-head">
-        <strong>Unidades de desarrollo ({{ units.length }})</strong>
-        <span class="small muted">un commit por unidad, en orden</span>
+        <strong>Tasks ({{ units.length }})</strong>
+        <span class="small muted">un commit por task, en orden</span>
       </div>
       <div class="table-wrap">
         <table class="units">
           <thead>
-            <tr><th>N.º</th><th>Unidad</th><th>Complejidad</th><th>Modelo</th><th>Esfuerzo</th></tr>
+            <tr><th>N.º</th><th>Task</th><th>Complejidad</th><th>Modelo</th><th>Esfuerzo</th></tr>
           </thead>
           <tbody>
             <tr v-for="(u, i) in visibleUnits" :key="u.id">
@@ -180,22 +180,22 @@ async function adoptTitle() {
       </div>
       <div v-if="units.length > UNITS_FOLD" class="units-head">
         <button class="small" @click="showAllUnits = !showAllUnits">
-          {{ showAllUnits ? 'Mostrar menos' : `Mostrar las ${units.length} unidades` }}
+          {{ showAllUnits ? 'Mostrar menos' : `Mostrar las ${units.length} tasks` }}
         </button>
       </div>
     </div>
     <div v-if="plan && splits.length" class="card stack">
-      <strong>Propuestas de ideas separadas ({{ splits.length }})</strong>
-      <p class="small muted">Partes sin relación con el resto del plan. No se crean solas: cada una se crea como idea en borrador en este mismo cuaderno.</p>
+      <strong>Propuestas de historias separadas ({{ splits.length }})</strong>
+      <p class="small muted">Partes sin relación con el resto del plan. No se crean solas: cada una se crea como historia en borrador en este mismo cuaderno.</p>
       <div v-for="s in splits" :key="s.title" class="split stack">
         <div class="row spread">
           <strong>{{ s.title }}</strong>
-          <router-link v-if="created[splitKey(s)]" :to="`/ideas/${created[splitKey(s)]}`">Idea creada</router-link>
-          <button v-else class="small" :disabled="creating[splitKey(s)]" @click="createSplit(s)">Crear idea</button>
+          <router-link v-if="created[splitKey(s)]" :to="`/ideas/${created[splitKey(s)]}`">Historia creada</router-link>
+          <button v-else class="small" :disabled="creating[splitKey(s)]" @click="createSplit(s)">Crear historia</button>
         </div>
         <p v-if="s.reason" class="small muted">{{ s.reason }}</p>
         <details>
-          <summary class="small">Texto de la idea</summary>
+          <summary class="small">Texto de la historia</summary>
           <Markdown :source="s.body_md" />
         </details>
       </div>

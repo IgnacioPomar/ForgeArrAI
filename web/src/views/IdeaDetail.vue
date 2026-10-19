@@ -5,8 +5,7 @@ import { api, spacesApi } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import FlowSelect from '../components/FlowSelect.vue'
 import IdeaTab from '../components/IdeaTab.vue'
-import IntegrationPanel from '../components/IntegrationPanel.vue'
-import MergeReports from '../components/MergeReports.vue'
+import IntegrationReportTab from '../components/IntegrationReportTab.vue'
 import UrgentSwitch from '../components/UrgentSwitch.vue'
 import PlanTab from '../components/PlanTab.vue'
 import QuestionsTab from '../components/QuestionsTab.vue'
@@ -14,8 +13,10 @@ import ReportSection from '../components/ReportSection.vue'
 import ReviewsTab from '../components/ReviewsTab.vue'
 import TaskPausePanel from '../components/TaskPausePanel.vue'
 import RunsTab from '../components/RunsTab.vue'
+import TasksTab from '../components/TasksTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { defaultTab, effectiveTab, phaseKey, type StoryTab, type TabChoice } from '../ideaPhase'
 import { cleanupLabel, lifecycleLabel, money, modelLabel, shortSha, since } from '../format'
 import { useSession } from '../stores/session'
 import type { IdeaView, RoundMode, SpaceRef, TaskView } from '../types'
@@ -31,7 +32,7 @@ const idea = ref<IdeaView | null>(null)
 const error = ref('')
 const actionError = ref('')
 const acting = ref(false)
-const tab = ref<'plan' | 'questions' | 'reviews' | 'idea' | 'runs'>('plan')
+const choice = ref<TabChoice | null>(null)
 const roundModel = ref('')
 const roundMode = ref<RoundMode | ''>('')
 const reviewModel = ref('')
@@ -52,9 +53,12 @@ watch(
 
 async function load() {
   try {
-    idea.value = await api.idea(props.id)
-    const taskId = idea.value.execution_task_id
-    task.value = taskId ? await api.task(taskId).catch(() => null) : null
+    // Both are assigned together so the phase is never computed from a half-loaded pair.
+    const loaded = await api.idea(props.id)
+    const taskId = loaded.execution_task_id
+    const loadedTask = taskId ? await api.task(taskId).catch(() => null) : null
+    task.value = loadedTask
+    idea.value = loaded
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
@@ -75,8 +79,13 @@ watch(idea, (v) => {
   execModel.value = v.execution_model || cfg.implement_models_available[0] || v.model
   roundMode.value = v.round_mode
   reviewModel.value = v.review_model ?? ''
-  if (v.questions.some((q) => q.status === 'open') && v.status === 'AWAITING_ANSWERS') tab.value = 'questions'
 })
+
+const phaseInput = computed(() => ({ status: idea.value?.status ?? 'DRAFT', plans: idea.value?.plans.length ?? 0, hasIntegration: !!task.value?.idea_integration }))
+// The choice is scoped to the story too: the component is reused across ids.
+const phase = computed(() => `${props.id}:${phaseKey(phaseInput.value)}`)
+const tab = computed(() => effectiveTab(phase.value, defaultTab(phaseInput.value), choice.value))
+const selectTab = (t: StoryTab) => { choice.value = { key: phase.value, tab: t } }
 
 const latest = computed(() => idea.value?.plans.at(-1))
 const nextRound = computed(() => (latest.value?.version ?? 0) + 1)
@@ -135,14 +144,14 @@ const toggleArchived = () => act(() => (idea.value!.archived ? api.unarchiveIdea
 const review = () => act(async () => {
   await api.startReview(props.id, await reviewKey.ensure(), latest.value!.version, reviewModel.value)
   await reviewKey.refresh()
-  tab.value = 'reviews'
+  selectTab('reviews')
 })
 const cancel = () => act(() => api.cancelRun(active.value!.id))
 const cancelIdea = () => {
-  if (confirm('¿Cancelar esta idea? Quedará en solo lectura.')) act(() => api.cancelIdea(props.id))
+  if (confirm('¿Cancelar esta historia? Quedará en solo lectura.')) act(() => api.cancelIdea(props.id))
 }
 const deleteIdea = () => {
-  if (!confirm('¿Borrar esta idea y todo su historial? No se puede deshacer.')) return
+  if (!confirm('¿Borrar esta historia y todo su historial? No se puede deshacer.')) return
   act(async () => {
     await api.deleteIdea(props.id)
     window.clearTimeout(timer)
@@ -168,7 +177,7 @@ const saveSettings = () => act(async () => {
   <p v-else-if="!idea" class="muted">Cargando…</p>
   <template v-else>
     <div class="row small">
-      <router-link to="/">← Ideas</router-link>
+      <router-link to="/">← Historias</router-link>
       <SpaceBreadcrumb v-if="spacePath.length" :path="spacePath" />
     </div>
     <div class="row spread" style="align-items: flex-start">
@@ -249,22 +258,22 @@ const saveSettings = () => act(async () => {
         </div>
         <button v-if="canForce" :disabled="acting" @click="forceReady">Dar por bueno v{{ latest!.version }}</button>
         <button v-if="isReady" class="primary" :disabled="!canApprove || acting" @click="approve">Aprobar v{{ latest!.version }}</button>
-        <button v-if="canCancelIdea" class="danger" :disabled="acting" @click="cancelIdea">Cancelar idea</button>
+        <button v-if="canCancelIdea" class="danger" :disabled="acting" @click="cancelIdea">Cancelar historia</button>
         <button v-if="canDelete" class="danger" :disabled="acting" @click="deleteIdea">Borrar</button>
       </div>
       <p v-if="!canRound && !active && latest && nextRound > idea.max_rounds" class="small muted">Límite de rondas alcanzado: da el plan por bueno o sube el límite en Ajustes.</p>
       <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
     </div>
     <div v-else-if="cancelled" class="alert warn row spread" style="margin-top: 12px">
-      <span>Idea cancelada: está en solo lectura.</span>
+      <span>Historia cancelada: está en solo lectura.</span>
       <button v-if="canDelete" class="danger" :disabled="acting" @click="deleteIdea">Borrar</button>
     </div>
     <div v-else class="alert ok" style="margin-top: 12px">
       <div>Plan v{{ idea.approved_plan_version }} aprobado {{ since(idea.approved_at) }}.</div>
       <div class="row action" style="margin-top: 8px">
         <template v-if="implFailed && canResume">
-          <button class="primary" :disabled="acting" @click="resume">Reanudar desde la unidad fallida</button>
-          <p>Conserva la misma tarea, rama, commits, unidades terminadas, configuración y cambios parciales. El fallo anterior permanece en el historial. Si se agotó un límite temporal del proveedor, espera a su restablecimiento antes de reanudar; no hay reintentos automáticos.</p>
+          <button class="primary" :disabled="acting" @click="resume">Reanudar desde la task fallida</button>
+          <p>Conserva la misma ejecución de la historia, rama, commits, tasks terminadas, configuración y cambios parciales. El fallo anterior permanece en el historial. Si se agotó un límite temporal del proveedor, espera a su restablecimiento antes de reanudar; no hay reintentos automáticos.</p>
         </template>
         <button class="primary" :disabled="!canExecute || acting" @click="execute">{{ implFailed ? 'Relanzar desde cero' : 'Ejecutar ahora' }}</button>
         <select v-model="execModel" :disabled="!executable" title="Modelo del agente implementador">
@@ -272,16 +281,16 @@ const saveSettings = () => act(async () => {
         </select>
         <label v-if="executable" class="row small" style="gap: 4px; margin-left: 8px">
           <input v-model="execUrgent" type="checkbox" :disabled="!executable" />
-          Urgente: omitir pruebas al publicar unidades
+          Urgente: omitir pruebas al publicar tasks
         </label>
       </div>
       <div v-if="task" class="row small" style="margin-top: 8px">
         <StatusBadge :status="task.status" />
-        <router-link class="mono" :to="`/tasks/${task.id}`" title="Progreso de la tarea">{{ task.id }}</router-link>
+        <router-link class="mono" :to="`/tasks/${task.id}`" title="Progreso de la ejecución de la historia">{{ task.id }}</router-link>
         <span class="mono">{{ task.branch }}</span>
         <span v-if="task.last_commit" class="mono">{{ shortSha(task.last_commit) }}</span>
         <span v-if="task.model">{{ task.model }}</span>
-        <span v-if="task.lifecycle !== 'idea_branch_v1'" class="badge" title="Esta tarea integra sola, sin rama por idea">{{ lifecycleLabel.legacy_integrate }}</span>
+        <span v-if="task.lifecycle !== 'idea_branch_v1'" class="badge" title="Esta ejecución de la historia integra sola, sin rama por historia">{{ lifecycleLabel.legacy_integrate }}</span>
       </div>
       <UrgentSwitch v-if="task" :task="task" style="margin-top: 8px" @changed="(t) => { task = t; load() }" />
       <TaskPausePanel v-if="task" :task="task" @changed="(t) => { task = t; load() }" />
@@ -291,31 +300,41 @@ const saveSettings = () => act(async () => {
       </div>
       <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
     </div>
-    <IntegrationPanel v-if="task" :idea="idea" :task="task" @changed="load" />
     <div v-if="idea.archived && idea.cleanup" class="small muted" style="margin-top: 8px">
       Limpieza de la copia local: {{ cleanupLabel[idea.cleanup.state] ?? idea.cleanup.state }}<template v-if="idea.cleanup.error"> — {{ idea.cleanup.error }}</template>
     </div>
-    <MergeReports v-if="task?.lifecycle === 'idea_branch_v1'" :idea="idea" :reload-key="`${idea.status}:${idea.updated_at}:${idea.cleanup?.state ?? ''}`" />
-    <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
-
+    <div v-if="openQuestions && tab !== 'questions'" class="alert warn row spread" style="margin-top: 12px">
+      <span>Hay {{ openQuestions }} pregunta{{ openQuestions === 1 ? '' : 's' }} pendiente{{ openQuestions === 1 ? '' : 's' }} de respuesta.</span>
+      <button @click="selectTab('questions')">Ver preguntas</button>
+    </div>
     <nav class="tabs" style="margin-top: 20px">
-      <button :class="{ active: tab === 'plan' }" @click="tab = 'plan'">Plan</button>
-      <button :class="{ active: tab === 'questions' }" @click="tab = 'questions'">Preguntas<template v-if="openQuestions"> ({{ openQuestions }})</template></button>
-      <button :class="{ active: tab === 'reviews' }" @click="tab = 'reviews'">Revisiones<template v-if="pendingFindings"> ({{ pendingFindings }})</template></button>
-      <button :class="{ active: tab === 'idea' }" @click="tab = 'idea'">Idea (v{{ idea.current_version }})</button>
-      <button :class="{ active: tab === 'runs' }" @click="tab = 'runs'">Ejecuciones ({{ idea.runs.length }})</button>
+      <button :class="{ active: tab === 'idea' }" @click="selectTab('idea')">Historia (v{{ idea.current_version }})</button>
+      <button :class="{ active: tab === 'plan' }" @click="selectTab('plan')">Plan</button>
+      <button :class="{ active: tab === 'questions', pending: openQuestions }" :title="openQuestions ? 'Hay preguntas pendientes de respuesta' : ''" @click="selectTab('questions')">Preguntas<template v-if="openQuestions"> ({{ openQuestions }})</template></button>
+      <button :class="{ active: tab === 'reviews' }" @click="selectTab('reviews')">Revisiones<template v-if="pendingFindings"> ({{ pendingFindings }})</template></button>
+      <button :class="{ active: tab === 'tasks' }" @click="selectTab('tasks')">Tasks</button>
+      <button :class="{ active: tab === 'impl_report' }" @click="selectTab('impl_report')">Informe de implementación</button>
+      <button :class="{ active: tab === 'integration_report' }" @click="selectTab('integration_report')">Informe de integración</button>
+      <button :class="{ active: tab === 'runs' }" @click="selectTab('runs')">Ejecuciones de agentes ({{ idea.runs.length }})</button>
     </nav>
     <PlanTab v-if="tab === 'plan'" :idea="idea" @changed="load" />
     <QuestionsTab v-else-if="tab === 'questions'" :idea="idea" :busy="!!active" @changed="load" />
     <ReviewsTab v-else-if="tab === 'reviews'" :idea="idea" :busy="!!active" @changed="load" />
     <IdeaTab v-else-if="tab === 'idea'" :idea="idea" @changed="load" />
-    <RunsTab v-else :idea="idea" />
+    <TasksTab v-else-if="tab === 'tasks'" :idea="idea" @go-plan="selectTab('plan')" />
+    <RunsTab v-else-if="tab === 'runs'" :idea="idea" />
+    <template v-else-if="tab === 'impl_report'">
+      <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
+      <p v-else class="muted">Todavía no hay informe de implementación.</p>
+    </template>
+    <IntegrationReportTab v-else :idea="idea" :task="task" @changed="load" />
   </template>
 </template>
 
 <style scoped>
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .action { gap: 4px; }
+.tabs button.pending { color: var(--warn, #b45309); font-weight: 600; }
 .active { border-color: var(--accent); }
 .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .3; } }

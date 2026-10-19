@@ -56,8 +56,8 @@ async function send(resp: TaskHumanResponse, confirmText?: string) {
 
 <template>
   <div v-if="pause" class="alert warn" style="margin: 8px 0">
-    <strong>{{ titles[pause.reason] ?? 'Tarea en pausa' }}</strong>
-    <span class="small muted"> · paso {{ pause.step_id }}<template v-if="pause.unit"> · unidad {{ pause.unit }}</template></span>
+    <strong>{{ titles[pause.reason] ?? 'Ejecución de la historia en pausa' }}</strong>
+    <span class="small muted"> · paso {{ pause.step_id }}<template v-if="pause.unit"> · task {{ pause.unit }}</template></span>
     <p v-if="pause.message" style="white-space: pre-wrap">{{ pause.message }}</p>
 
     <template v-if="pause.reason === 'questions'">
@@ -79,7 +79,7 @@ async function send(resp: TaskHumanResponse, confirmText?: string) {
 
     <template v-else>
       <div v-if="budgetPause" class="card" style="margin: 8px 0">
-        <strong>Presupuesto de la unidad agotado ({{ budgetPause.dimension === 'cost' ? 'coste' : 'tiempo' }})</strong>
+        <strong>Presupuesto de la task agotado ({{ budgetPause.dimension === 'cost' ? 'coste' : 'tiempo' }})</strong>
         <p class="small">
           Gastado {{ money(budgetPause.spent_usd) }} de {{ money(budgetPause.limit_usd) }} (estimación del proveedor, no el cargo facturado)
           · {{ (budgetPause.elapsed_ms / 60000).toFixed(1) }} de {{ budgetPause.limit_minutes ?? '—' }} min.
@@ -110,10 +110,10 @@ async function send(resp: TaskHumanResponse, confirmText?: string) {
       </template>
       <template v-else-if="pause.reason === 'redesign'">
         <button :disabled="busy" title="Se reanuda la sesión con la decisión" @click="send({ decision: 'reject' })">Rechazar</button>
-        <button class="primary" :disabled="busy" title="Nueva ronda de planificación; se conservan las unidades hechas"
-          @click="send({ decision: 'continue' }, '¿Aceptar y continuar desde la unidad afectada? Se abrirá una ronda de planificación.')">Continuar desde la unidad</button>
-        <button :disabled="busy" title="La tarea se cierra y se crea una nueva sobre la rama base"
-          @click="send({ decision: 'restart' }, '¿Aceptar y reiniciar la tarea? Se abrirá una ronda de planificación y la tarea actual se cerrará.')">Reiniciar la tarea</button>
+        <button class="primary" :disabled="busy" title="Nueva ronda de planificación; se conservan las tasks hechas"
+          @click="send({ decision: 'continue' }, '¿Aceptar y continuar desde la task afectada? Se abrirá una ronda de planificación.')">Continuar desde la task</button>
+        <button :disabled="busy" title="La ejecución de la historia se cierra y se crea una nueva sobre la rama base"
+          @click="send({ decision: 'restart' }, '¿Aceptar y reiniciar la ejecución de la historia? Se abrirá una ronda de planificación y la ejecución de la historia actual se cerrará.')">Reiniciar la ejecución de la historia</button>
       </template>
       <template v-else-if="pause.reason === 'limit'">
         <div v-if="budgetPause && extProblems.length" class="small" style="color: var(--bad); width: 100%">{{ extProblems.join('; ') }}</div>
@@ -125,7 +125,7 @@ async function send(resp: TaskHumanResponse, confirmText?: string) {
         <button class="primary" :disabled="busy" @click="send({ decision: 'approve' })">Aprobar</button>
         <button :disabled="busy" @click="send({ decision: 'reject' })">Rechazar</button>
       </template>
-      <button class="danger" :disabled="busy" @click="send({ decision: 'stop' }, '¿Detener la tarea?')">Detener</button>
+      <button class="danger" :disabled="busy" @click="send({ decision: 'stop' }, '¿Detener la ejecución de la historia?')">Detener</button>
     </div>
     <div v-if="error" class="alert bad" style="margin-top: 8px">{{ error }}</div>
   </div>

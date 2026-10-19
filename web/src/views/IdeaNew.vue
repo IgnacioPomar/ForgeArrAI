@@ -65,17 +65,17 @@ async function submit() {
 </script>
 
 <template>
-  <h1>Nueva idea</h1>
+  <h1>Nueva historia</h1>
   <form class="stack" @submit.prevent="submit">
     <div class="card stack">
       <label class="field">Título (opcional: si falta, la primera línea)
         <input v-model="title" maxlength="200" placeholder="p. ej. Exportar informes a CSV" />
       </label>
-      <MarkdownEditor v-model="body" :rows="18" placeholder="# Idea&#10;&#10;Qué quieres conseguir, contexto, restricciones, lo que ya sabes…" />
+      <MarkdownEditor v-model="body" :rows="18" placeholder="# Historia&#10;&#10;Qué quieres conseguir, contexto, restricciones, lo que ya sabes…" />
     </div>
     <div class="card stack">
       <h2>Cuaderno</h2>
-      <label class="field">La idea pertenece a
+      <label class="field">La historia pertenece a
         <select v-model="spaceId">
           <option v-for="s in allSpaces" :key="s.id" :value="s.id">{{ '\u00a0\u00a0'.repeat(s.depth ?? 0) }}{{ typeIcons[s.type] }} {{ s.name }}</option>
         </select>

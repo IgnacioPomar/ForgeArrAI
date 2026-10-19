@@ -320,6 +320,9 @@ type RunEventView struct {
 	// WorkItemID is the step (work item) that published the line: a task run
 	// has lines of its implement, test and fix steps.
 	WorkItemID string `json:"work_item_id"`
+	// StepAttemptID is the attempt of the step of a task the line belongs
+	// to (zero: the line was published without one).
+	StepAttemptID int64 `json:"step_attempt_id,omitempty"`
 }
 
 type RunEventsPage struct {
@@ -402,4 +405,140 @@ type NoteView struct {
 	Text        string    `json:"text"`
 	UsedInRound *int      `json:"used_in_round,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+// StepAttemptView identifies one attempt of a step of a task: the lease of a
+// work item. Its transcript is read by id, never by the text of the id of the
+// work item.
+type StepAttemptView struct {
+	ID     int64  `json:"id"`
+	RunID  string `json:"run_id"`
+	TaskID string `json:"task_id"`
+	// UnitID is empty for the final stage and for steps outside any unit.
+	UnitID string `json:"unit_id,omitempty"`
+	StepID string `json:"step_id"`
+	// OperationID is the integration operation the step belongs to, if any.
+	OperationID string `json:"operation_id,omitempty"`
+	WorkItemID  string `json:"work_item_id"`
+	// LeaseAttempt is the attempt of the work item; Number the ordinal of the
+	// attempt among those of the same step of the same unit (from 1).
+	LeaseAttempt int        `json:"lease_attempt"`
+	Number       int        `json:"number"`
+	StartedAt    time.Time  `json:"started_at"`
+	EndedAt      *time.Time `json:"ended_at,omitempty"`
+}
+
+// States of a step in the progress of an idea (ProgressStepView.Status).
+const (
+	ProgressPending = "pending"
+	ProgressRunning = "running"
+	ProgressDone    = "done"
+	ProgressFailed  = "failed"
+	ProgressSkipped = "skipped"
+	ProgressWaiting = "waiting" // the task waits for a person on this step
+)
+
+// What asks for attention at the current point (ProgressCurrent.Attention).
+const (
+	AttentionNone   = "none"
+	AttentionPaused = "paused"
+	AttentionFailed = "failed"
+)
+
+// Where the current point of an idea is (ProgressCurrent.Stage).
+const (
+	ProgressStageUnit        = "unit"
+	ProgressStageFinal       = "final"
+	ProgressStageIntegration = "integration"
+)
+
+// IdeaProgressView is how far the development of an idea is: the tasks in
+// order with every step of the flow, the attempts of each step, the final
+// stage, the integration and the point that is current. It is built from the
+// structured records of the task, never from the text of work item ids.
+type IdeaProgressView struct {
+	IdeaID string `json:"idea_id"`
+	// TaskID is the execution task (the execution of the idea); empty before
+	// the idea is executed.
+	TaskID string `json:"task_id,omitempty"`
+	// HasTasks is false when the plan has no units.
+	HasTasks    bool                 `json:"has_tasks"`
+	Flow        ProgressFlow         `json:"flow"`
+	Tasks       []ProgressTaskView   `json:"tasks"`
+	Final       *ProgressStageView   `json:"final,omitempty"`
+	Summary     ProgressSummary      `json:"summary"`
+	Current     *ProgressCurrent     `json:"current,omitempty"`
+	Integration *ProgressIntegration `json:"integration,omitempty"`
+}
+
+// ProgressFlow is the flow of the idea: the one pinned in the execution task
+// (Pinned), or, before it runs, the one that would run it. It is empty when
+// neither exists.
+type ProgressFlow struct {
+	FlowID  string `json:"flow_id,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Version int    `json:"version,omitempty"`
+	Pinned  bool   `json:"pinned"`
+}
+
+// ProgressSummary counts the tasks done out of the total.
+type ProgressSummary struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
+
+// ProgressTaskView is a task (a unit of the plan) with all its steps. Status
+// is the status of the unit of the execution task, or pending before it runs.
+type ProgressTaskView struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Status  string `json:"status"`
+	Current bool   `json:"current"`
+	// Round is the correction round of the unit.
+	Round int `json:"round,omitempty"`
+	// Selection, Legacy and Budget are those of the unit in the execution
+	// task; absent before it runs.
+	Selection *SelectionSnapshot `json:"selection,omitempty"`
+	Legacy    bool               `json:"legacy,omitempty"`
+	Budget    *UnitBudgetView    `json:"budget,omitempty"`
+	Steps     []ProgressStepView `json:"steps"`
+}
+
+// ProgressStageView is a block of steps outside the tasks: the final stage
+// or the steps of an integration operation.
+type ProgressStageView struct {
+	Status string             `json:"status"`
+	Steps  []ProgressStepView `json:"steps"`
+}
+
+// ProgressStepView is a step with the attempts made on it, oldest first.
+// HasTranscript says some attempt has transcript lines.
+type ProgressStepView struct {
+	ID            string            `json:"id"`
+	Kind          string            `json:"kind,omitempty"`
+	Status        string            `json:"status"`
+	Attempts      []StepAttemptView `json:"attempts"`
+	HasTranscript bool              `json:"has_transcript"`
+}
+
+// ProgressCurrent is the point the development is at: the step (and its
+// latest attempt, 0 when it has none) that runs, waits for a person or
+// failed. TaskID is empty outside the unit stage.
+type ProgressCurrent struct {
+	Stage     string `json:"stage"`
+	TaskID    string `json:"task_id,omitempty"`
+	StepID    string `json:"step_id"`
+	AttemptID int64  `json:"attempt_id,omitempty"`
+	Attention string `json:"attention"`
+}
+
+// ProgressIntegration is the integration operation shown: the one in flight
+// or else the latest. Its steps are never tasks.
+type ProgressIntegration struct {
+	OperationID string             `json:"operation_id"`
+	Status      string             `json:"status"`
+	Steps       []ProgressStepView `json:"steps"`
 }

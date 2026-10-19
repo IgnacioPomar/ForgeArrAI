@@ -16,7 +16,7 @@ function cls(c: CheckEvidence): string {
 function scopeTitle(c: CheckEvidence): string {
   if (c.scope === 'final') return 'Etapa final'
   if (c.scope === 'integration') return 'Integración'
-  return props.task.units?.find((u) => u.id === c.unit)?.title ?? c.unit ?? 'Unidad'
+  return props.task.units?.find((u) => u.id === c.unit)?.title ?? c.unit ?? 'Task'
 }
 const groups = computed(() => {
   const out = new Map<string, CheckEvidence[]>()

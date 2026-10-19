@@ -1,86 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '../api'
-import { dateTime, duration, money, runTitle, shortSha } from '../format'
-import type { IdeaView, TaskView } from '../types'
-import { STATUS_LABEL, isLegacyUnit } from '../unitSelection'
-import BudgetBar from './BudgetBar.vue'
+import { dateTime, duration, money, runTitle } from '../format'
+import type { IdeaView } from '../types'
 import StatusBadge from './StatusBadge.vue'
 
-const props = defineProps<{ idea: IdeaView }>()
+defineProps<{ idea: IdeaView }>()
 const router = useRouter()
-
-// Progress per unit of development of the latest implementation, read from
-// its task (and refreshed with the idea).
-const lastImpl = computed(() => [...props.idea.runs].reverse().find((r) => r.kind === 'implementation' && r.task_id))
-const task = ref<TaskView | null>(null)
-watch(
-  () => [lastImpl.value?.task_id, props.idea.updated_at, lastImpl.value?.status],
-  async () => {
-    const id = lastImpl.value?.task_id
-    task.value = id ? await api.task(id).catch(() => null) : null
-  },
-  { immediate: true },
-)
-const units = computed(() => task.value?.units ?? [])
-const unitCost = computed(() => {
-  const costs: Record<string, number> = {}
-  for (const ex of task.value?.executions ?? []) {
-    const c = ex.output?.cost_usd
-    if (ex.kind === 'agent' && ex.unit && c != null) costs[ex.unit] = (costs[ex.unit] ?? 0) + c
-  }
-  return costs
-})
-const unitStatus: Record<string, string> = {
-  pending: 'pendiente', implementing: 'implementando', testing: 'tests', correcting: 'corrigiendo', publishing: 'publicando', waiting: 'en pausa', done: 'hecha', failed: 'fallida',
-}
-const unitClass: Record<string, string> = { done: 'ok', failed: 'bad', implementing: 'accent', testing: 'accent', correcting: 'warn', publishing: 'accent', waiting: 'warn' }
-const done = computed(() => units.value.filter((u) => u.status === 'done').length)
 </script>
 
 <template>
   <p v-if="!idea.runs.length" class="muted">Sin ejecuciones.</p>
   <template v-else>
-    <div v-if="units.length" class="card stack" style="padding: 0; margin-bottom: 16px">
-      <div class="row spread units-head">
-        <strong>Unidades de desarrollo · {{ done }}/{{ units.length }} hechas</strong>
-        <router-link v-if="task" :to="`/tasks/${task.id}`" class="small">Tarea {{ task.id }}</router-link>
-      </div>
-      <details :open="units.length <= 10">
-        <summary class="small units-head">Progreso por unidad</summary>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>N.º</th><th>Unidad</th><th>Estado</th><th>Modelo</th><th>Esfuerzo</th><th>Commit</th><th class="hide-sm">Coste</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="(u, i) in units" :key="u.id">
-                <td class="small muted">{{ i + 1 }}</td>
-                <td>
-                  {{ u.title }}
-                  <span v-if="isLegacyUnit(u)" class="badge accent">{{ STATUS_LABEL.legacy }}</span>
-                  <div v-if="u.selection && !isLegacyUnit(u)" class="small muted">política v{{ u.selection.policy_version }} · total {{ u.selection.total }}</div>
-                  <BudgetBar v-if="u.budget" :budget="u.budget" />
-                </td>
-                <td>
-                  <span class="badge" :class="unitClass[u.status]">{{ unitStatus[u.status] ?? u.status }}</span>
-                  <span v-if="u.round" class="small muted"> · {{ u.round }} corr.</span>
-                </td>
-                <td class="small mono">{{ u.model || task?.model || 'predeterminado' }}</td>
-                <td class="small">{{ u.effort || 'por defecto' }}</td>
-                <td class="small mono">
-                  {{ u.squash_commit ? shortSha(u.squash_commit) : u.commit ? shortSha(u.commit) : '—' }}
-                  <div v-if="u.squash_commit" class="muted">squash en la idea</div>
-                  <div v-else-if="u.unit_branch" class="muted">{{ u.unit_branch }}</div>
-                </td>
-                <td class="hide-sm">{{ money(unitCost[u.id]) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </details>
-    </div>
     <div class="card table-wrap" style="padding: 0">
     <table>
       <thead>
@@ -114,7 +44,3 @@ const done = computed(() => units.value.filter((u) => u.status === 'done').lengt
   </div>
   </template>
 </template>
-
-<style scoped>
-.units-head { padding: 10px 14px; }
-</style>

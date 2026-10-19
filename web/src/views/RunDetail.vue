@@ -50,10 +50,10 @@ async function cancel() {
   <p v-else-if="!run" class="muted">Cargando…</p>
   <template v-else>
     <p class="row small">
-      <router-link :to="`/ideas/${run.idea_id}`">← Idea {{ run.idea_id }}</router-link>
+      <router-link :to="`/ideas/${run.idea_id}`">← Historia {{ run.idea_id }}</router-link>
       <router-link v-if="impl?.report_id" :to="{ path: `/ideas/${run.idea_id}`, query: { report: impl.report_id }, hash: '#informe' }">Informe de implementación</router-link>
-      <router-link :to="{ path: '/runs', query: { idea_id: run.idea_id } }">Ejecuciones de la idea</router-link>
-      <router-link v-if="run.kind === 'implementation' && run.task_id" :to="`/tasks/${run.task_id}`">Tarea {{ run.task_id }}</router-link>
+      <router-link :to="{ path: '/runs', query: { idea_id: run.idea_id } }">Ejecuciones de agente de la historia</router-link>
+      <router-link v-if="run.kind === 'implementation' && run.task_id" :to="`/tasks/${run.task_id}`">Ejecución de la historia {{ run.task_id }}</router-link>
     </p>
     <div class="row spread">
       <h1>{{ run.kind === 'plan' ? `Ronda ${run.round} del planificador` : run.kind === 'review' ? `Revisión adversaria del plan v${run.plan_version}` : `Implementación #${run.round} del plan v${run.plan_version}` }}</h1>
@@ -74,7 +74,7 @@ async function cancel() {
           <dt>Modo</dt><dd>{{ run.mode }}<template v-if="run.mode_used && run.mode_used !== run.mode"> → {{ run.mode_used }}</template></dd>
           <dt>Sesión</dt><dd class="mono">{{ run.session_id || '—' }}</dd>
         </template>
-        <dt>Idea / plan</dt><dd>idea v{{ run.idea_version }}<template v-if="run.plan_version"> · plan v{{ run.plan_version }}</template></dd>
+        <dt>Historia / plan</dt><dd>historia v{{ run.idea_version }}<template v-if="run.plan_version"> · plan v{{ run.plan_version }}</template></dd>
         <dt>Commit base</dt><dd class="mono">{{ shortSha(run.base_commit) }}<template v-if="run.branch_head && run.branch_head !== run.base_commit"> (rama en {{ shortSha(run.branch_head) }})</template></dd>
         <dt>Runner</dt><dd>{{ run.runner_id || '—' }}</dd>
         <dt>Coste · duración · turnos</dt><dd>{{ money(run.cost_usd) }} · {{ duration(run.duration_ms) }} · {{ run.num_turns ?? '—' }}</dd>
@@ -98,7 +98,7 @@ async function cancel() {
 
     <div v-if="tab === 'result'" class="card">
       <dl class="kv">
-        <dt>Estado</dt><dd><StatusBadge :status="run.status" kind="run" /><template v-if="impl?.task_status"> · tarea {{ impl.task_status }}</template></dd>
+        <dt>Estado</dt><dd><StatusBadge :status="run.status" kind="run" /><template v-if="impl?.task_status"> · ejecución de la historia {{ impl.task_status }}</template></dd>
         <dt>Duración</dt><dd>{{ duration(run.duration_ms) }}</dd>
         <dt>Coste · turnos</dt><dd>{{ money(run.cost_usd) }} · {{ run.num_turns ?? '—' }}</dd>
         <dt>Rama</dt><dd class="mono">{{ impl?.branch || '—' }}<template v-if="impl?.commit"> · {{ shortSha(impl.commit) }}</template></dd>
@@ -112,7 +112,7 @@ async function cancel() {
           <span v-else class="muted">{{ active ? 'Se genera al terminar.' : 'Sin informe disponible.' }}</span>
         </dd>
         <dt>Modelo · runner</dt><dd><span class="mono">{{ run.model || 'predeterminado' }}</span> · {{ run.runner_id || '—' }} · intento {{ run.attempt }}</dd>
-        <dt>Tarea</dt><dd class="mono"><router-link v-if="run.task_id" :to="`/tasks/${run.task_id}`">{{ run.task_id }}</router-link><template v-else>—</template></dd>
+        <dt>Ejecución de la historia</dt><dd class="mono"><router-link v-if="run.task_id" :to="`/tasks/${run.task_id}`">{{ run.task_id }}</router-link><template v-else>—</template></dd>
         <dt>Creada · inicio · fin</dt><dd>{{ dateTime(run.created_at) }} · {{ dateTime(run.started_at) }} · {{ dateTime(run.ended_at) }}</dd>
       </dl>
     </div>

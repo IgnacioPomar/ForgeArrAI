@@ -13,7 +13,7 @@ const detail = computed(() => {
   const s = step.value
   switch (s.kind) {
     case 'agent':
-      return [s.prompt || 'sin prompt', s.session === 'unit' ? 'sesión de unidad' : 'sesión nueva', s.output === 'findings' ? 'hallazgos' : '']
+      return [s.prompt || 'sin prompt', s.session === 'unit' ? 'sesión de task' : 'sesión nueva', s.output === 'findings' ? 'hallazgos' : '']
         .filter(Boolean)
         .join(' · ')
     case 'tool':
@@ -21,7 +21,7 @@ const detail = computed(() => {
     case 'human':
       return 'puerta humana'
     case 'publish_unit':
-      return 'un commit en la rama de la idea'
+      return 'un commit en la rama de la historia'
     case 'finalize_idea':
       return 'lista para integrar'
     default:

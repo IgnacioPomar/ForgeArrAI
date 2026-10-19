@@ -12,7 +12,7 @@ const options = ref<FlowView[]>([])
 const choice = ref('')
 const error = ref('')
 
-const sourceLabel: Record<string, string> = { idea: 'la idea', space: 'un cuaderno', global: 'el global por defecto' }
+const sourceLabel: Record<string, string> = { idea: 'la historia', space: 'un cuaderno', global: 'el global por defecto' }
 
 async function load() {
   try {

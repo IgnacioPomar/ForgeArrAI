@@ -48,6 +48,7 @@ function stepClass(s: TaskExecution): string {
 </script>
 
 <template>
+  <p v-if="task.idea_id" class="small">El seguimiento de las tasks y de sus pasos está en la pestaña Tasks de la <router-link :to="`/ideas/${task.idea_id}`">historia</router-link>.</p>
   <p v-if="!groups.length" class="muted">Ningún paso todavía.</p>
   <div v-for="g in groups" :key="g.key" class="card stack" style="padding: 0; margin-bottom: 12px">
     <div class="steps-head">
@@ -82,7 +83,7 @@ function stepClass(s: TaskExecution): string {
     <h3>Violaciones detectadas</h3>
     <ul class="small">
       <li v-for="v in violations" :key="v.seq">
-        {{ dateTime(v.at) }} · unidad {{ v.unit }}<template v-if="v.step_id"> · paso {{ v.step_id }}</template>:
+        {{ dateTime(v.at) }} · task {{ v.unit }}<template v-if="v.step_id"> · paso {{ v.step_id }}</template>:
         modelos no permitidos {{ (v.models ?? []).join(', ') || '—' }} (permitidos: {{ (v.allowed ?? []).join(', ') || 'ninguno' }}).
         Detectado después de la ejecución.
       </li>
@@ -96,11 +97,11 @@ function stepClass(s: TaskExecution): string {
   </template>
   <template v-if="task.replans?.length || task.superseded_by || task.redesign_mode">
     <h3>Rediseño</h3>
-    <p v-if="task.redesign_mode" class="small">Modo elegido: {{ task.redesign_mode === 'restart' ? 'reiniciar' : 'continuar desde la unidad' }}</p>
+    <p v-if="task.redesign_mode" class="small">Modo elegido: {{ task.redesign_mode === 'restart' ? 'reiniciar' : 'continuar desde la task' }}</p>
     <p v-if="task.superseded_by" class="small">Sustituida por <router-link :to="`/tasks/${task.superseded_by}`">{{ task.superseded_by }}</router-link></p>
     <ul class="small">
       <li v-for="r in task.replans ?? []" :key="r.at">
-        {{ dateTime(r.at) }} · desde {{ r.from_unit || 'inicio' }}: {{ r.kept }} conservadas, {{ r.units }} unidades en el plan nuevo
+        {{ dateTime(r.at) }} · desde {{ r.from_unit || 'inicio' }}: {{ r.kept }} conservadas, {{ r.units }} tasks en el plan nuevo
         <span v-for="w in r.warnings ?? []" :key="w" class="badge warn">{{ w }}</span>
       </li>
     </ul>

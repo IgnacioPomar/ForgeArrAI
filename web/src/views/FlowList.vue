@@ -74,8 +74,8 @@ async function makeDefault(f: FlowView) {
     </label>
   </div>
   <p class="muted">
-    Un flujo define, sin LLM orquestador, qué pasos se ejecutan por cada unidad (agentes con prompt versionado,
-    herramientas deterministas, puertas humanas) y en la fase final. Cada idea usa el suyo, el de su cuaderno más cercano
+    Un flujo define, sin LLM orquestador, qué pasos se ejecutan por cada task (agentes con prompt versionado,
+    herramientas deterministas, puertas humanas) y en la fase final. Cada historia usa el suyo, el de su cuaderno más cercano
     o el global por defecto.
   </p>
   <div v-if="error" class="alert bad">{{ error }}</div>
@@ -104,7 +104,7 @@ async function makeDefault(f: FlowView) {
           </td>
           <td>
             <span v-if="!f.published_version" class="muted">—</span>
-            <span v-else-if="f.policy === 'legacy'" class="badge bad" title="Flujo v2: las tareas nuevas no pueden usarlo. Duplíquelo como borrador y publique una v3.">v2 no ejecutable</span>
+            <span v-else-if="f.policy === 'legacy'" class="badge bad" title="Flujo v2: las ejecuciones de la historia nuevas no pueden usarlo. Duplíquelo como borrador y publique una v3.">v2 no ejecutable</span>
             <span v-else-if="f.policy === 'untested' || !f.has_tests" class="badge bad">entrega sin pruebas</span>
             <span v-else class="badge ok">{{ policyLabel[f.policy ?? ''] ?? f.policy ?? 'con pruebas' }}</span>
           </td>

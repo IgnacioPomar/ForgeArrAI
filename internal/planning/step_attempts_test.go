@@ -1,0 +1,300 @@
+package planning_test
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"dor/internal/planning"
+	"dor/internal/store/db"
+	"dor/internal/work"
+	"dor/pkg/contracts"
+)
+
+func (e *implEnv) attemptsOf(taskID string) []db.StepAttempt {
+	e.t.Helper()
+	rows, err := db.New(e.pool).ListStepAttemptsOfTask(e.ctx, taskID)
+	require.NoError(e.t, err)
+	return rows
+}
+
+func lines(page contracts.RunEventsPage) []string {
+	out := []string{}
+	for _, ev := range page.Events {
+		out = append(out, ev.Line)
+	}
+	return out
+}
+
+// Each lease of a step of a task is an attempt with its own identity, taken
+// from the execution of the task. Registering it again changes nothing, a
+// retried lease of the same work item is a new attempt numbered after the
+// previous one, and the attempt is closed with the result.
+func TestStepAttemptsAreRegisteredPerLease(t *testing.T) {
+	e := setupImpl(t)
+	task := e.execute(e.approvedUnitsIdea(e.codeNotebook("api", "main")).ID)
+
+	lease := e.claimAgent()
+	got := e.attemptsOf(task.ID)
+	require.Len(t, got, 1)
+	first := got[0]
+	assert.Equal(t, task.ID, first.TaskID)
+	assert.Equal(t, "sub", first.UnitID)
+	assert.Equal(t, "implement", first.StepID)
+	assert.Empty(t, first.OperationID)
+	assert.Equal(t, lease.WorkItemID, first.WorkItemID)
+	assert.EqualValues(t, 1, first.LeaseAttempt)
+	assert.EqualValues(t, 1, first.Number)
+	assert.Nil(t, first.EndedAt)
+	assert.Equal(t, e.get(task.IdeaID).LastRunID, first.RunID)
+
+	// Idempotent: the claim hook runs again (a recovery) and the lines
+	// publisher registers as a fallback; none creates another attempt.
+	view, ok, err := e.svc.RegisterStepAttempt(e.ctx, lease.WorkItemID, lease.Attempt)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, first.ID, view.ID)
+	e.svc.Leased(e.ctx, lease)
+	require.NoError(t, e.svc.AppendEvents(e.ctx, lease.WorkItemID, lease.Attempt, []contracts.RunEvent{{Seq: 1, Time: e.now, Stream: "claude", Line: "first attempt"}}))
+	require.Len(t, e.attemptsOf(task.ID), 1)
+
+	// A work item that is not a step of a task has no attempt.
+	_, ok, err = e.svc.RegisterStepAttempt(e.ctx, "not-a-task-item", 1)
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	// The runner fails and the queue gives the step again: a second attempt
+	// of the same step, with the same sequence numbers in its transcript.
+	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt, ErrorKind: "runner_error", Retryable: true}
+	require.NoError(t, e.queue.Fail(e.ctx, sub))
+	require.NoError(t, e.tasks.FailureRecorded(e.ctx, sub, "boom"))
+	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "boom"))
+	retry := e.claimAgent()
+	require.Equal(t, lease.WorkItemID, retry.WorkItemID)
+	require.Equal(t, 2, retry.Attempt)
+	require.NoError(t, e.svc.AppendEvents(e.ctx, retry.WorkItemID, retry.Attempt, []contracts.RunEvent{
+		{Seq: 1, Time: e.now, Stream: "claude", Line: "second attempt"},
+		{Seq: 2, Time: e.now, Stream: "claude", Line: "second attempt, line 2"},
+	}))
+	require.NoError(t, e.svc.AppendEvents(e.ctx, retry.WorkItemID, retry.Attempt, []contracts.RunEvent{{Seq: 2, Time: e.now, Stream: "claude", Line: "repeated"}}), "a repeated line is ignored")
+	got = e.attemptsOf(task.ID)
+	require.Len(t, got, 2)
+	assert.NotNil(t, got[0].EndedAt, "the failure closed the first attempt")
+	assert.Nil(t, got[1].EndedAt)
+	assert.EqualValues(t, 2, got[1].LeaseAttempt)
+	assert.EqualValues(t, 2, got[1].Number, "numbered among the attempts of the step of the unit")
+
+	// Each transcript holds only its own lines.
+	page, err := e.svc.StepAttemptTranscript(e.ctx, task.ID, got[0].ID, 0, 100)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"first attempt"}, lines(page))
+	assert.Equal(t, got[0].ID, page.Events[0].StepAttemptID)
+	assert.True(t, page.Done, "closed and read to the end")
+	page, err = e.svc.StepAttemptTranscript(e.ctx, task.ID, got[1].ID, 0, 100)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"second attempt", "second attempt, line 2"}, lines(page))
+	assert.False(t, page.Done, "the attempt is still open")
+	again, err := e.svc.StepAttemptTranscript(e.ctx, task.ID, got[1].ID, page.Events[0].ID, 100)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"second attempt, line 2"}, lines(again), "the cursor is the id of the last line received")
+
+	// The attempt of one task is not readable through another.
+	_, err = e.svc.StepAttemptTranscript(e.ctx, "T-other", got[0].ID, 0, 100)
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+	_, err = e.svc.StepAttemptTranscript(e.ctx, task.ID, 999999, 0, 100)
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+
+	// The delivery closes the attempt.
+	h, err := json.Marshal(map[string]any{"summary": "ok", "commit": "abc123def456"})
+	require.NoError(t, err)
+	e.complete(retry, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "s", Handoff: h, UnitBase: "0123456789ab",
+		IdeaBranch: &contracts.IdeaBranchCreated{Name: task.Branch, Target: "main", BaseSHA: "0123456789ab"},
+		UnitBranch: &contracts.UnitBranchCreated{Name: "agent_20261015T080000", BaseSHA: "0123456789ab"}})
+	got = e.attemptsOf(task.ID)
+	require.Len(t, got, 2)
+	assert.NotNil(t, got[1].EndedAt)
+}
+
+// The steps that publish no transcript (the publication of a unit) also have
+// their attempt, with the unit of their execution and nothing in their
+// transcript; the step of the next unit is numbered from 1 in its own unit.
+func TestStepsWithoutTranscriptRegisterTheirAttempt(t *testing.T) {
+	e := setupImpl(t)
+	task := e.execute(e.approvedUnitsIdea(e.codeNotebook("api", "main")).ID)
+	const base, first = "0123456789ab", "5ba5bed5ba5b"
+
+	e.deliverFirstUnit(task, "abc123def456", base)
+	prepare, spec := e.claimPublish()
+	e.svc.Leased(e.ctx, prepare)
+	require.Equal(t, contracts.PublishPrepare, spec.Phase)
+	e.complete(prepare, contracts.PublishUnitOutput{Outcome: contracts.OutcomePrepared, Candidate: first, CandidateTree: "7ree", IdeaTip: base})
+	advance, _ := e.claimPublish()
+	e.svc.Leased(e.ctx, advance)
+	e.complete(advance, contracts.PublishUnitOutput{Outcome: contracts.OutcomePublished, Candidate: first, CandidateTree: "7ree", IdeaTip: first})
+
+	var publish []db.StepAttempt
+	for _, a := range e.attemptsOf(task.ID) {
+		if a.StepID == "publish" {
+			publish = append(publish, a)
+		}
+	}
+	require.NotEmpty(t, publish)
+	for _, a := range publish {
+		assert.Equal(t, "sub", a.UnitID)
+		assert.NotNil(t, a.EndedAt)
+		page, err := e.svc.StepAttemptTranscript(e.ctx, task.ID, a.ID, 0, 100)
+		require.NoError(t, err)
+		assert.Empty(t, page.Events)
+		assert.True(t, page.Done)
+	}
+
+	// The second unit's agent step is the first attempt of that step in its unit.
+	second := e.claimAgent()
+	var next db.StepAttempt
+	for _, a := range e.attemptsOf(task.ID) {
+		if a.WorkItemID == second.WorkItemID {
+			next = a
+		}
+	}
+	assert.Equal(t, "cli", next.UnitID)
+	assert.Equal(t, "implement", next.StepID)
+	assert.EqualValues(t, 1, next.Number)
+}
+
+// The lines carry the attempt even when the claim hook did not register
+// it (the runner publishes them anyway), and the result closes it.
+func TestAppendEventsRegistersTheAttemptWhenTheClaimDidNot(t *testing.T) {
+	e := setupImpl(t)
+	task := e.execute(e.approvedUnitsIdea(e.codeNotebook("api", "main")).ID)
+	lease, err := e.queue.ClaimFor(e.ctx, "runner-1", implementCaps)
+	require.NoError(t, err)
+	require.Empty(t, e.attemptsOf(task.ID))
+
+	require.NoError(t, e.svc.AppendEvents(e.ctx, lease.WorkItemID, lease.Attempt, []contracts.RunEvent{{Seq: 1, Time: e.now, Stream: "claude", Line: "hello"}}))
+	got := e.attemptsOf(task.ID)
+	require.Len(t, got, 1)
+	assert.Equal(t, "sub", got[0].UnitID)
+	page, err := e.svc.StepAttemptTranscript(e.ctx, task.ID, got[0].ID, 0, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"hello"}, lines(page))
+
+	h, err := json.Marshal(map[string]any{"summary": "ok", "commit": "abc123def456"})
+	require.NoError(t, err)
+	e.complete(lease, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "s", Handoff: h, UnitBase: "0123456789ab",
+		IdeaBranch: &contracts.IdeaBranchCreated{Name: task.Branch, Target: "main", BaseSHA: "0123456789ab"},
+		UnitBranch: &contracts.UnitBranchCreated{Name: "agent_20261015T080000", BaseSHA: "0123456789ab"}})
+	assert.NotNil(t, e.attemptsOf(task.ID)[0].EndedAt)
+}
+
+// The steps of an integration operation keep the operation in their
+// attempt, not in a unit.
+func TestIntegrationStepsKeepTheirOperation(t *testing.T) {
+	e := setupImpl(t)
+	idea, task := e.readyIdea()
+	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "key-1")
+	require.NoError(t, err)
+	lease, spec := e.claimPrepare()
+	e.svc.Leased(e.ctx, lease)
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomePrepared, CandidateRef: spec.CandidateRef, Candidate: candidateSHA,
+		CandidateTree: "7ree", IdeaTip: "abc123def456", IdeaTree: "7ree", TargetTip: "0123456789ab", MergeBase: "0123456789ab", FastForward: true})
+
+	var found *db.StepAttempt
+	for _, a := range e.attemptsOf(task.ID) {
+		if a.WorkItemID == lease.WorkItemID {
+			found = &a
+		}
+	}
+	require.NotNil(t, found)
+	assert.Equal(t, op.ID, found.OperationID)
+	assert.Empty(t, found.UnitID)
+	assert.NotNil(t, found.EndedAt)
+}
+
+// A lease that expires without a failure or result is taken over by the
+// next claim; the attempt it leaves behind is closed, so its transcript is
+// over and nothing shows it as running.
+func TestAnExpiredLeaseClosesItsAttemptWhenTheStepIsClaimedAgain(t *testing.T) {
+	e := setupImpl(t)
+	task := e.execute(e.approvedUnitsIdea(e.codeNotebook("api", "main")).ID)
+
+	lease := e.claimAgent()
+	require.NoError(t, e.svc.AppendEvents(e.ctx, lease.WorkItemID, lease.Attempt, []contracts.RunEvent{{Seq: 1, Time: e.now, Stream: "claude", Line: "lost runner"}}))
+	_, err := e.pool.Exec(e.ctx, `UPDATE work_items SET lease_expires_at = now() - interval '1 minute' WHERE id = $1`, lease.WorkItemID)
+	require.NoError(t, err)
+
+	retry := e.claimAgent()
+	require.Equal(t, lease.WorkItemID, retry.WorkItemID)
+	require.Equal(t, 2, retry.Attempt)
+	got := e.attemptsOf(task.ID)
+	require.Len(t, got, 2)
+	require.NotNil(t, got[0].EndedAt, "the first attempt was closed by the second lease")
+	assert.Equal(t, got[1].StartedAt, *got[0].EndedAt)
+	assert.Nil(t, got[1].EndedAt)
+
+	page, err := e.svc.StepAttemptTranscript(e.ctx, task.ID, got[0].ID, 0, 100)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"lost runner"}, lines(page))
+	assert.True(t, page.Done)
+	page, err = e.svc.StepAttemptTranscript(e.ctx, task.ID, got[1].ID, 0, 100)
+	require.NoError(t, err)
+	assert.False(t, page.Done, "the current attempt is still open")
+}
+
+// The attempt of a runner that went silent is closed when the platform
+// fails the run, so nothing shows it as running.
+func TestAnAttemptIsClosedWhenTheRunEndsWithoutAResult(t *testing.T) {
+	e := setupImpl(t)
+	idea := e.approvedIdea("")
+	task := e.execute(idea.ID)
+	lease := e.claimAgent()
+	require.NoError(t, e.svc.AppendEvents(e.ctx, lease.WorkItemID, lease.Attempt, []contracts.RunEvent{{Seq: 1, Time: e.now, Stream: "claude", Line: "silent"}}))
+	require.Nil(t, e.attemptsOf(task.ID)[0].EndedAt)
+
+	e.now = lease.ExpiresAt.Add(10 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, contracts.RunFailed, e.run(e.get(idea.ID).LastRunID).Status)
+	got := e.attemptsOf(task.ID)
+	require.Len(t, got, 1)
+	require.NotNil(t, got[0].EndedAt)
+	page, err := e.svc.StepAttemptTranscript(e.ctx, task.ID, got[0].ID, 0, 100)
+	require.NoError(t, err)
+	assert.True(t, page.Done)
+}
+
+// The run a redesign cancels leaves no attempt open, and an idea cancelled
+// afterwards that executed a task is deleted with its attempts and lines.
+func TestDeleteIdeaRemovesTheAttemptsOfItsTask(t *testing.T) {
+	e := setupImpl(t)
+	idea, task := e.redesignedIdea()
+	before := e.attemptsOf(task.ID)
+	require.NotEmpty(t, before)
+	for _, a := range before {
+		require.NoError(t, e.svc.AppendEvents(e.ctx, a.WorkItemID, int(a.LeaseAttempt), []contracts.RunEvent{{Seq: 1, Time: e.now, Stream: "claude", Line: "line of " + a.WorkItemID}}))
+	}
+	count := func(table string) int {
+		var n int
+		require.NoError(t, e.pool.QueryRow(e.ctx, "SELECT count(*) FROM "+table).Scan(&n))
+		return n
+	}
+	require.Equal(t, len(before), count("step_attempts"))
+	require.Equal(t, len(before), count("run_events"))
+
+	_, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRestart})
+	require.NoError(t, err)
+	for _, a := range e.attemptsOf(task.ID) {
+		assert.NotNil(t, a.EndedAt, "the redesign ended the run of %s", a.WorkItemID)
+	}
+	lease, _ := e.claim(contracts.KindPlan)
+	e.publish(lease, planOutput("s1", contracts.PlanReady))
+	_, err = e.svc.CancelIdea(e.ctx, idea.ID)
+	require.NoError(t, err)
+
+	require.NoError(t, e.svc.DeleteIdea(e.ctx, idea.ID))
+	_, err = e.svc.GetIdea(e.ctx, idea.ID)
+	assert.ErrorIs(t, err, planning.ErrNotFound)
+	assert.Zero(t, count("step_attempts"))
+	assert.Zero(t, count("run_events"))
+}

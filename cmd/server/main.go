@@ -29,6 +29,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "legacy-history-cleanup" {
+		os.Exit(legacyCleanup(os.Args[2:]))
+	}
 	def := planning.DefaultConfig()
 	addr := flag.String("listen", ":"+envOr("SERVER_API_PORT", "8080"), "HTTP listen address (default :$SERVER_API_PORT)")
 	leaseTTL := flag.Duration("lease-ttl", 30*time.Second, "work item lease duration")

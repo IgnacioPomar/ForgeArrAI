@@ -2,6 +2,7 @@ package circuit_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -352,4 +353,64 @@ func TestRedesignContinueOfAnIdeaKeepsEveryPublishedUnit(t *testing.T) {
 	assert.Equal(t, 1, view.CurrentUnit)
 	assert.Equal(t, "cli", view.Units[1].ID)
 	assert.Equal(t, "s1", view.Units[1].BaseCommit)
+}
+
+// A redesign keeps the copy of the completed units' steps and the replaced
+// ones start without it; each fills in again as it closes, the last one too
+// when the task enters the final stage.
+func TestRedesignOverwritesTheStepsOfTheReplannedUnits(t *testing.T) {
+	c, q := setup(t)
+	ctx := context.Background()
+	task := redesignAtUnit2(t, c, q)
+	statuses := func(u contracts.TaskUnitView) map[string]string {
+		out := map[string]string{}
+		for _, s := range u.Steps {
+			out[s.ID] = s.Status
+		}
+		return out
+	}
+	done := map[string]string{"implement": "DONE", "unit_tests": "DONE", "review": "DONE"}
+	assert.Equal(t, done, statuses(task.Units[0]))
+	assert.Empty(t, task.Units[1].Steps, "the unit that asked has not closed")
+
+	_, err := c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	require.NoError(t, err)
+	view, err := c.Replan(ctx, task.ID, "the new plan", []contracts.TaskUnit{
+		{ID: "sub", Title: "Add Sub", Spec: "scope  sub"},
+		{ID: "queue", Title: "Add a queue", Spec: "scope queue"},
+		{ID: "cli", Title: "Add the CLI on the queue", Spec: "scope cli 2"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, done, statuses(view.Units[0]), "the kept unit keeps its copy")
+	assert.Empty(t, view.Units[1].Steps)
+	assert.Empty(t, view.Units[2].Steps)
+
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c2", a.Agent.SessionID) })
+	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("c2") })
+	step(t, c, q, "review", reviewed("c2"))
+	view, _ = c.Get(ctx, task.ID)
+	assert.Equal(t, done, statuses(view.Units[1]))
+	assert.Empty(t, view.Units[2].Steps)
+
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c3", a.Agent.SessionID) })
+	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("c3") })
+	step(t, c, q, "review", reviewed("c3"))
+	view, _ = c.Get(ctx, task.ID)
+	assert.Equal(t, "final", view.Flow.Stage)
+	assert.Equal(t, done, statuses(view.Units[2]), "the last unit keeps its copy when the final stage starts")
+	for _, s := range view.Units[2].Steps {
+		assert.Equal(t, "unit", s.Stage)
+	}
+}
+
+// A view stored before the copy existed reads without it and is written
+// back without the field.
+func TestUnitViewWithoutStepsRoundTrips(t *testing.T) {
+	var v contracts.TaskView
+	require.NoError(t, json.Unmarshal([]byte(`{"units":[{"id":"u1","title":"T","status":"done","round":0}]}`), &v))
+	require.Len(t, v.Units, 1)
+	assert.Empty(t, v.Units[0].Steps)
+	raw, err := json.Marshal(v.Units[0])
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"steps"`)
 }

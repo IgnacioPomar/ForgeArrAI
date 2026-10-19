@@ -72,13 +72,13 @@ onUnmounted(() => window.removeEventListener('forgearr:idea-moved', reload))
 <template>
   <SpaceBreadcrumb v-if="space" :path="[...space.ancestors, { id: space.id, type: space.type, name: space.name, slug: space.slug }]" />
   <div class="row spread" style="margin-bottom: 16px">
-    <h1>Ideas archivadas<template v-if="space"> · {{ space.name }}</template></h1>
+    <h1>Historias archivadas<template v-if="space"> · {{ space.name }}</template></h1>
     <label class="small muted"><input v-model="includeDescendants" type="checkbox" /> Incluir subcuadernos</label>
     <router-link :to="`/spaces/${id}`" class="small">← Volver al cuaderno</router-link>
   </div>
   <div v-if="error" class="alert bad">{{ error }}</div>
   <template v-if="result">
-    <p v-if="result.total === 0" class="muted">No hay ideas archivadas en este cuaderno{{ descendants ? ' ni en sus subcuadernos' : '' }}.</p>
+    <p v-if="result.total === 0" class="muted">No hay historias archivadas en este cuaderno{{ descendants ? ' ni en sus subcuadernos' : '' }}.</p>
     <template v-else>
       <IdeaTable :ideas="result.items" columns="full" :space-names="spaceNames" date-field="archived_at" show-archive-toggle @toggle-archived="unarchive" />
       <div class="row pager">

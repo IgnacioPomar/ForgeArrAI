@@ -15,7 +15,7 @@ const error = ref('')
 
 async function toggle() {
   const on = !props.task.urgent_skip_publish_checks
-  if (on && !confirm('¿Omitir las pruebas al publicar unidades? Quedará registrado con quién y cuándo, y los informes lo mostrarán como «pruebas omitidas por urgencia». No afecta al ciclo de la unidad, a la finalización ni a la integración.')) return
+  if (on && !confirm('¿Omitir las pruebas al publicar tasks? Quedará registrado con quién y cuándo, y los informes lo mostrarán como «pruebas omitidas por urgencia». No afecta al ciclo de la task, a la finalización ni a la integración.')) return
   busy.value = true
   error.value = ''
   try {
@@ -32,7 +32,7 @@ async function toggle() {
   <div v-if="task.lifecycle === 'idea_branch_v1'" class="row small">
     <label class="row" style="gap: 4px">
       <input type="checkbox" :checked="!!task.urgent_skip_publish_checks" :disabled="busy" @change="toggle" />
-      Urgente: omitir pruebas al publicar unidades
+      Urgente: omitir pruebas al publicar tasks
     </label>
     <span v-if="task.urgent_skip_publish_checks" class="badge warn">
       activa<template v-if="task.urgent_skip_by"> · {{ task.urgent_skip_by }}</template><template v-if="task.urgent_skip_at"> · {{ dateTime(task.urgent_skip_at) }}</template>

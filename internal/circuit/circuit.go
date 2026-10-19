@@ -240,6 +240,22 @@ func (c *Circuit) Get(ctx context.Context, id string) (contracts.TaskView, error
 	return c.viewLocked(ctx, t), nil
 }
 
+// PinnedFlow returns the flow pinned in the task (its definition and
+// prompts), nil when the task runs the built-in flow.
+func (c *Circuit) PinnedFlow(id string) (*contracts.FlowRef, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if t.req.Flow == nil {
+		return nil, nil
+	}
+	f := *t.req.Flow
+	return &f, nil
+}
+
 // List returns every task, oldest first.
 func (c *Circuit) List(ctx context.Context) []contracts.TaskView {
 	c.mu.Lock()

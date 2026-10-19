@@ -102,8 +102,8 @@ UPDATE runs SET status = @status, session_id = @session_id, mode_used = @mode_us
 WHERE id = @id;
 
 -- name: InsertRunEvent :exec
-INSERT INTO run_events (run_id, work_item_id, attempt, seq, ts, stream, line)
-VALUES (@run_id, @work_item_id, @attempt, @seq, @ts, @stream, @line)
+INSERT INTO run_events (run_id, work_item_id, attempt, seq, ts, stream, line, step_attempt_id)
+VALUES (@run_id, @work_item_id, @attempt, @seq, @ts, @stream, @line, @step_attempt_id)
 ON CONFLICT (run_id, work_item_id, attempt, seq) DO NOTHING;
 
 -- name: ListLastRunEvents :many
@@ -215,6 +215,9 @@ DELETE FROM plan_versions WHERE idea_id = @idea_id;
 -- name: DeleteRunEventsByIdea :exec
 DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE idea_id = @idea_id);
 
+-- name: DeleteStepAttemptsByIdea :exec
+DELETE FROM step_attempts WHERE run_id IN (SELECT id FROM runs WHERE idea_id = @idea_id);
+
 -- name: DeleteReportsByIdea :exec
 DELETE FROM implementation_reports WHERE idea_id = @idea_id;
 
@@ -238,3 +241,46 @@ UPDATE ideas SET space_id = @space_id, updated_at = @updated_at WHERE id = @id;
 
 -- name: ListRunEventsOfItems :many
 SELECT * FROM run_events WHERE work_item_id = ANY(@work_item_ids::text[]) AND id > @after ORDER BY id LIMIT @max_rows;
+
+-- name: LockTaskAttempts :exec
+SELECT pg_advisory_xact_lock(hashtextextended('step_attempts:' || @task_id::text, 0));
+
+-- name: InsertStepAttempt :one
+INSERT INTO step_attempts (run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at)
+VALUES (@run_id, @task_id, @unit_id, @step_id, @operation_id, @work_item_id, @lease_attempt,
+    (SELECT COALESCE(MAX(number), 0) + 1 FROM step_attempts WHERE task_id = @task_id AND unit_id = @unit_id AND step_id = @step_id),
+    @started_at)
+ON CONFLICT (work_item_id, lease_attempt) DO NOTHING
+RETURNING *;
+
+-- name: GetStepAttemptByLease :one
+SELECT * FROM step_attempts WHERE work_item_id = @work_item_id AND lease_attempt = @lease_attempt;
+
+-- name: GetStepAttempt :one
+SELECT * FROM step_attempts WHERE id = @id;
+
+-- name: ListStepAttemptsOfItem :many
+SELECT * FROM step_attempts WHERE work_item_id = @work_item_id ORDER BY lease_attempt;
+
+-- name: ListStepAttemptsOfTask :many
+SELECT * FROM step_attempts WHERE task_id = @task_id ORDER BY id;
+
+-- name: EndStepAttempts :exec
+UPDATE step_attempts SET ended_at = @ended_at WHERE work_item_id = @work_item_id AND ended_at IS NULL;
+
+-- name: ListStepAttemptEvents :many
+SELECT * FROM run_events WHERE step_attempt_id = @step_attempt_id AND id > @after ORDER BY id LIMIT @max_rows;
+
+-- name: EndSupersededStepAttempts :exec
+UPDATE step_attempts SET ended_at = @ended_at
+WHERE work_item_id = @work_item_id AND lease_attempt < @lease_attempt AND ended_at IS NULL;
+
+-- name: EndStepAttemptsOfRun :exec
+UPDATE step_attempts SET ended_at = @ended_at WHERE run_id = @run_id AND ended_at IS NULL;
+
+-- name: ListStepAttemptsOfIdea :many
+SELECT a.* FROM step_attempts a JOIN runs r ON r.id = a.run_id WHERE r.idea_id = @idea_id ORDER BY a.id;
+
+-- name: ListStepAttemptsWithEvents :many
+-- Of the given attempts, those that have at least one transcript line.
+SELECT DISTINCT step_attempt_id FROM run_events WHERE step_attempt_id = ANY(@ids::bigint[]);

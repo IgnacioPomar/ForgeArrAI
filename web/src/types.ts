@@ -295,12 +295,96 @@ export interface RunEvent {
   line: string
   // The step (work item) that published the line; a task run has several.
   work_item_id?: string
+  step_attempt_id?: number
 }
 
 export interface RunEventsPage {
   events: RunEvent[]
   next: number
   done: boolean
+}
+
+// One attempt of a step of a task: a lease of its work item. Its transcript
+// is read by id.
+export interface StepAttemptView {
+  id: number
+  run_id: string
+  task_id: string
+  unit_id?: string
+  step_id: string
+  operation_id?: string
+  work_item_id: string
+  lease_attempt: number
+  number: number
+  started_at: string
+  ended_at?: string
+}
+
+export type ProgressStepStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'waiting'
+
+export interface ProgressStepView {
+  id: string
+  kind?: string
+  status: ProgressStepStatus
+  attempts: StepAttemptView[]
+  has_transcript: boolean
+}
+
+export interface ProgressTaskView {
+  id: string
+  title: string
+  model?: string
+  effort?: string
+  commit?: string
+  status: string
+  current: boolean
+  round?: number
+  selection?: SelectionSnapshot
+  legacy?: boolean
+  budget?: UnitBudgetView
+  steps: ProgressStepView[]
+}
+
+export interface ProgressStageView {
+  status: ProgressStepStatus
+  steps: ProgressStepView[]
+}
+
+export interface ProgressFlow {
+  flow_id?: string
+  name?: string
+  version?: number
+  // The flow fixed in the execution; false: the one that would run it.
+  pinned: boolean
+}
+
+export type ProgressAttention = 'none' | 'paused' | 'failed'
+
+export interface ProgressCurrent {
+  stage: 'unit' | 'final' | 'integration'
+  task_id?: string
+  step_id: string
+  attempt_id?: number
+  attention: ProgressAttention
+}
+
+export interface ProgressIntegration {
+  operation_id: string
+  status: string
+  steps: ProgressStepView[]
+}
+
+// How far the development of a story is (GET /api/v1/ideas/{id}/progress).
+export interface IdeaProgressView {
+  idea_id: string
+  task_id?: string
+  has_tasks: boolean
+  flow: ProgressFlow
+  tasks: ProgressTaskView[]
+  final?: ProgressStageView
+  summary: { done: number; total: number }
+  current?: ProgressCurrent
+  integration?: ProgressIntegration
 }
 
 export interface TaskView {

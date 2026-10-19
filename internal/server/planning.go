@@ -42,6 +42,11 @@ type PlanningService interface {
 	TriageFinding(ctx context.Context, findingID string, req contracts.TriageRequest) error
 	GetRun(ctx context.Context, id string) (contracts.RunDetail, error)
 	RunEvents(ctx context.Context, runID string, after int64, limit int) (contracts.RunEventsPage, error)
+	// StepAttemptTranscript reads the transcript of one attempt of a step of a
+	// task, by the identity of the attempt.
+	StepAttemptTranscript(ctx context.Context, taskID string, attemptID, after int64, limit int) (contracts.RunEventsPage, error)
+	// IdeaProgress is how far the development of an idea is, by task and step.
+	IdeaProgress(ctx context.Context, ideaID string) (contracts.IdeaProgressView, error)
 	CancelRun(ctx context.Context, runID string) error
 	ArchiveIdea(ctx context.Context, id string, archived bool) (contracts.IdeaView, error)
 	ListReports(ctx context.Context, ideaID string) ([]contracts.ImplementationReportView, error)
@@ -331,6 +336,28 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		page, err := a.deps.Planning.RunEvents(r.Context(), r.PathValue("id"), cursor, limit)
 		if err == nil {
 			writeJSON(w, http.StatusOK, page)
+		}
+		return err
+	}))
+	// The transcript of one attempt of a step of a task, paged by cursor.
+	mux.HandleFunc("GET /api/v1/tasks/{id}/attempts/{attempt_id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		attemptID, err := strconv.ParseInt(r.PathValue("attempt_id"), 10, 64)
+		if err != nil || attemptID <= 0 {
+			return planning.ErrNotFound
+		}
+		cursor, _ := strconv.ParseInt(r.URL.Query().Get("cursor"), 10, 64)
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		page, err := a.deps.Planning.StepAttemptTranscript(r.Context(), r.PathValue("id"), attemptID, cursor, limit)
+		if err == nil {
+			writeJSON(w, http.StatusOK, page)
+		}
+		return err
+	}))
+	// How far the development of the idea is: tasks, steps, attempts.
+	mux.HandleFunc("GET /api/v1/ideas/{id}/progress", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		progress, err := a.deps.Planning.IdeaProgress(r.Context(), r.PathValue("id"))
+		if err == nil {
+			writeJSON(w, http.StatusOK, progress)
 		}
 		return err
 	}))

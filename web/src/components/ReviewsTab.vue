@@ -41,7 +41,7 @@ async function roundWithFindings() {
 <template>
   <div class="stack">
     <p v-if="!idea.reviews.length" class="muted">
-      No hay revisiones. La revisión adversaria (Codex) recibe la idea, tus respuestas y una versión concreta del plan — no el razonamiento del planificador.
+      No hay revisiones. La revisión adversaria (Codex) recibe la historia, tus respuestas y una versión concreta del plan — no el razonamiento del planificador.
     </p>
     <div v-if="error" class="alert bad">{{ error }}</div>
     <div v-if="toSend.length" class="alert warn row spread">

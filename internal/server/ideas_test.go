@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"dor/internal/server"
 	"dor/internal/space"
 	"dor/internal/store"
+	"dor/internal/store/db"
 	"dor/internal/store/storetest"
 	"dor/internal/work"
 	"dor/pkg/contracts"
@@ -197,4 +200,113 @@ func TestIntegrationAndMergeReportAPI(t *testing.T) {
 
 	rec = do(t, h, http.MethodPatch, "/api/v1/tasks/T-1", `{"reason":"x"}`, nil)
 	assert.Equal(t, http.StatusConflict, rec.Code, "task execution is not enabled: "+rec.Body.String())
+}
+
+func TestStepAttemptTranscriptAPIRefusesUnknownAttempts(t *testing.T) {
+	h := spacesHandler(t)
+	for _, path := range []string{"/api/v1/tasks/T-1/attempts/42/transcript", "/api/v1/tasks/T-1/attempts/nope/transcript", "/api/v1/tasks/T-1/attempts/0/transcript?cursor=0"} {
+		rec := do(t, h, http.MethodGet, path, "", nil)
+		assertError(t, rec, http.StatusNotFound, server.CodeNotFound)
+	}
+}
+
+// The transcript of an attempt is paged by cursor and limit, carries the
+// attempt in each line, holds only the lines of that attempt and is not
+// readable through the id of another task.
+func TestStepAttemptTranscriptAPI(t *testing.T) {
+	ctx := context.Background()
+	pool := storetest.New(t)
+	queue := work.New(store.NewWorkStore(pool), time.Now, time.Minute)
+	h := server.NewHandler(server.Deps{
+		Planning:     planning.New(pool, queue, planning.Config{}, time.Now, nil),
+		NewRequestID: func() string { return "req-1" },
+	})
+	now := time.Now().UTC()
+	_, err := pool.Exec(ctx, `INSERT INTO ideas (id, title, status, model, round_mode, max_rounds, space_id)
+		VALUES ('I-1', 't', 'IMPLEMENTING', 'm', 'resume', 3, '01900000-0000-7000-8000-000000000001')`)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO prompt_blobs (sha256, name, content) VALUES ('p', 'p', 'p')`)
+	require.NoError(t, err)
+	q := db.New(pool)
+	require.NoError(t, queue.Enqueue(ctx, work.WorkItem{ID: "T-1-u1-implement-r0", Kind: "agent"}))
+	require.NoError(t, q.InsertRun(ctx, db.InsertRunParams{
+		ID: "R-1", IdeaID: "I-1", Kind: contracts.KindImplementation, WorkItemID: "T-1-u1-implement-r0", Status: contracts.RunRunning,
+		PromptSha256: "p", SchemaSha256: "p", Input: json.RawMessage(`{}`), TaskID: "T-1", CreatedAt: now,
+	}))
+	attempt := func(lease int) int64 {
+		t.Helper()
+		a, err := q.InsertStepAttempt(ctx, db.InsertStepAttemptParams{
+			RunID: "R-1", TaskID: "T-1", UnitID: "u1", StepID: "implement", WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: int32(lease), StartedAt: now,
+		})
+		require.NoError(t, err)
+		return a.ID
+	}
+	first, second := attempt(1), attempt(2)
+	for lease, id := range map[int]int64{1: first, 2: second} {
+		for seq := 1; seq <= 3; seq++ {
+			require.NoError(t, q.InsertRunEvent(ctx, db.InsertRunEventParams{
+				RunID: "R-1", WorkItemID: "T-1-u1-implement-r0", Attempt: int32(lease), Seq: int32(seq), Ts: now, Stream: "claude",
+				Line: "attempt " + string(rune('0'+lease)) + " line " + string(rune('0'+seq)), StepAttemptID: &id,
+			}))
+		}
+	}
+	read := func(task string, id int64, query string) *httptest.ResponseRecorder {
+		return do(t, h, http.MethodGet, "/api/v1/tasks/"+task+"/attempts/"+strconv.FormatInt(id, 10)+"/transcript"+query, "", nil)
+	}
+
+	rec := read("T-1", second, "?cursor=0&limit=2")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	page := decodeAs[contracts.RunEventsPage](t, rec.Body.Bytes())
+	require.Len(t, page.Events, 2)
+	assert.Equal(t, "attempt 2 line 1", page.Events[0].Line)
+	assert.Equal(t, "attempt 2 line 2", page.Events[1].Line)
+	for _, ev := range page.Events {
+		assert.Equal(t, second, ev.StepAttemptID)
+		assert.Equal(t, "T-1-u1-implement-r0", ev.WorkItemID)
+	}
+	assert.Equal(t, page.Events[1].ID, page.Next)
+	assert.False(t, page.Done, "the attempt is open and the run is running")
+
+	rec = read("T-1", second, "?cursor="+strconv.FormatInt(page.Next, 10)+"&limit=2")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	page = decodeAs[contracts.RunEventsPage](t, rec.Body.Bytes())
+	require.Len(t, page.Events, 1)
+	assert.Equal(t, "attempt 2 line 3", page.Events[0].Line)
+
+	// Close the first attempt: its page is complete.
+	_, err = pool.Exec(ctx, `UPDATE step_attempts SET ended_at = now() WHERE id = $1`, first)
+	require.NoError(t, err)
+	rec = read("T-1", first, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	page = decodeAs[contracts.RunEventsPage](t, rec.Body.Bytes())
+	require.Len(t, page.Events, 3)
+	assert.Equal(t, "attempt 1 line 1", page.Events[0].Line)
+	assert.True(t, page.Done)
+
+	assertError(t, read("T-2", first, ""), http.StatusNotFound, server.CodeNotFound)
+}
+
+// The progress of an idea is served by the idea; one that does not exist is
+// a 404, and an idea that never ran has no tasks, a list and not null.
+func TestIdeaProgressAPI(t *testing.T) {
+	h := spacesHandler(t)
+	rec := do(t, h, http.MethodGet, "/api/v1/ideas/I-nope/progress", "", nil)
+	assertError(t, rec, http.StatusNotFound, server.CodeNotFound)
+
+	rec = do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	idea := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+	rec = do(t, h, http.MethodGet, "/api/v1/ideas/"+idea.ID+"/progress", "", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	p := decodeAs[contracts.IdeaProgressView](t, rec.Body.Bytes())
+	assert.Equal(t, idea.ID, p.IdeaID)
+	assert.False(t, p.HasTasks)
+	assert.JSONEq(t, `[]`, string(mustField(t, rec.Body.Bytes(), "tasks")))
+}
+
+func mustField(t *testing.T, body []byte, name string) json.RawMessage {
+	t.Helper()
+	var m map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(body, &m))
+	return m[name]
 }
