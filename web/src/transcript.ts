@@ -23,5 +23,5 @@ export function matchesTranscriptFilters(e: Pick<RunEvent, 'work_item_id' | 'str
 
 export function stepHeader(e: Pick<RunEvent, 'work_item_id' | 'attempt'>): string {
   const m = stepPattern.exec(e.work_item_id ?? '')
-  return m ? `${m[1] ? `Unidad ${m[1]} · ` : ''}${m[2]} · r${m[3]} · intento ${e.attempt}${m[4] ? ` · repetición ${m[4]}` : ''}` : ''
+  return m ? `${m[1] ? `Task ${m[1]} · ` : ''}${m[2]} · r${m[3]} · intento ${e.attempt}${m[4] ? ` · repetición ${m[4]}` : ''}` : ''
 }

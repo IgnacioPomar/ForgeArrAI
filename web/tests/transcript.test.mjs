@@ -9,9 +9,9 @@ test('recovery and repeated recoveries retain their unit, step and distinct head
   const retry = event('T-51cedc4b-u11-implement-r0-2')
   const later = event('T-51cedc4b-u11-implement-r0-12', 'claude', 2)
   for (const e of [first, retry, later]) assert.equal(unitOf(e), '11')
-  assert.equal(stepHeader(first), 'Unidad 11 · implement · r0 · intento 1')
-  assert.equal(stepHeader(retry), 'Unidad 11 · implement · r0 · intento 1 · repetición 2')
-  assert.equal(stepHeader(later), 'Unidad 11 · implement · r0 · intento 2 · repetición 12')
+  assert.equal(stepHeader(first), 'Task 11 · implement · r0 · intento 1')
+  assert.equal(stepHeader(retry), 'Task 11 · implement · r0 · intento 1 · repetición 2')
+  assert.equal(stepHeader(later), 'Task 11 · implement · r0 · intento 2 · repetición 12')
 })
 
 test('unit and origin filters intersect for original and recovered messages', () => {

@@ -183,7 +183,7 @@ const isActive = computed(() => spaces.activeId === props.id)
     </div>
 
     <div v-if="!space.has_primary_source" class="alert warn" style="margin-bottom: 12px">
-      Este cuaderno no tiene repositorio <b>source</b> principal: las tareas que necesitan código fallarán.
+      Este cuaderno no tiene repositorio <b>source</b> principal: las ejecuciones de la historia que necesitan código fallarán.
       Los repositorios no se heredan del cuaderno padre.
       <button v-if="space.parent_id" class="small" @click="copyFromParent">Copiar repositorios del padre</button>
       <button class="small" @click="tab = 'repos'">Añadir repositorio</button>
@@ -204,11 +204,11 @@ const isActive = computed(() => spaces.activeId === props.id)
     <section v-if="tab === 'work'">
       <div class="row spread" style="margin-bottom: 8px">
         <label class="small muted"><input v-model="includeDescendants" type="checkbox" /> Incluir subcuadernos</label>
-        <router-link :to="`/ideas/new?space=${space.id}`" class="button primary">Nueva idea aquí</router-link>
+        <router-link :to="`/ideas/new?space=${space.id}`" class="button primary">Nueva historia aquí</router-link>
       </div>
       <RecentArchived ref="recent" :space-id="space.id" :include-descendants="includeDescendants" columns="compact" @changed="act(loadIdeas)" />
       <IdeaTable v-if="ideas && ideas.length" :ideas="ideas" columns="compact" date-field="updated_at" />
-      <p v-else-if="ideas" class="muted">No hay ideas en este cuaderno{{ includeDescendants ? ' ni en sus subcuadernos' : '' }}.</p>
+      <p v-else-if="ideas" class="muted">No hay historias en este cuaderno{{ includeDescendants ? ' ni en sus subcuadernos' : '' }}.</p>
     </section>
 
     <section v-if="tab === 'children'">

@@ -31,7 +31,7 @@ const dateLabel = props.dateField === 'archived_at' ? 'Archivada' : 'Actualizada
     <table>
       <thead>
         <tr v-if="columns === 'full'">
-          <th>Idea</th>
+          <th>Historia</th>
           <th>Cuaderno</th>
           <th>Estado</th>
           <th class="hide-sm">Ronda</th>
@@ -41,7 +41,7 @@ const dateLabel = props.dateField === 'archived_at' ? 'Archivada' : 'Actualizada
           <th v-if="showArchiveToggle"></th>
         </tr>
         <tr v-else>
-          <th>Idea</th>
+          <th>Historia</th>
           <th>Estado</th>
           <th>{{ dateLabel }}</th>
           <th v-if="showArchiveToggle"></th>

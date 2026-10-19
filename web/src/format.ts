@@ -58,7 +58,7 @@ export const ideaStatusLabel: Record<string, string> = {
   TESTING: 'Probando',
   CORRECTING: 'Corrigiendo',
   INTEGRATING: 'Integrando',
-  PUBLISHING: 'Publicando la unidad',
+  PUBLISHING: 'Publicando la task',
   TESTS_GREEN: 'Tests en verde',
   DELIVERED: 'Entregado',
   READY_TO_INTEGRATE: 'Lista para integrar',
@@ -133,7 +133,7 @@ export const eventKindLabel: Record<string, string> = {
   gate: 'punto de control',
   correction: 'corrección',
   publication: 'publicación',
-  finalization: 'cierre de la idea',
+  finalization: 'cierre de la historia',
 }
 
 export const integrationPhaseLabel: Record<string, string> = {
@@ -156,7 +156,7 @@ export const integrationStatusLabel: Record<string, string> = {
 }
 
 export const mergeOperationLabel: Record<string, string> = {
-  publish_unit: 'Publicación de unidad',
+  publish_unit: 'Publicación de task',
   repair: 'Reparación',
   integration: 'Integración',
   cleanup: 'Limpieza',
@@ -194,12 +194,12 @@ export const cleanupLabel: Record<string, string> = {
 
 export const lifecycleLabel: Record<string, string> = {
   legacy_integrate: 'Integración heredada',
-  idea_branch_v1: 'Rama por idea',
+  idea_branch_v1: 'Rama por historia',
 }
 
 export const gateLabel: Record<string, string> = {
-  publish_unit: 'Al publicar una unidad',
-  finalize_idea: 'Al finalizar la idea',
+  publish_unit: 'Al publicar una task',
+  finalize_idea: 'Al finalizar la historia',
   integration: 'Al integrar en el destino',
 }
 

@@ -41,7 +41,7 @@ const failingTests = computed(() =>
 // A failed or stale operation of an idea ready to integrate can be corrected with a new unit; one that is ready is cancelled first.
 const syncing = computed(() => props.task.sync?.status === 'running')
 const canCorrect = computed(() => ready.value && ['failed', 'stale'].includes(op.value?.status ?? '') && !syncing.value)
-const correctionHint = computed(() => (ready.value && op.value?.status === 'ready' ? 'Cancela la integración antes de crear una unidad de corrección.' : ''))
+const correctionHint = computed(() => (ready.value && op.value?.status === 'ready' ? 'Cancela la integración antes de crear una task de corrección.' : ''))
 const showCorrection = ref(false)
 const corrTitle = ref('')
 const corrSpec = ref('')
@@ -51,14 +51,14 @@ function openCorrection() {
   const checks = failingTests.value.length ? failingTests.value.join(', ') : (op.value?.reason ?? 'la integración')
   corrTitle.value = failingTests.value.length ? 'Corregir: fallan las pruebas ' + checks + ' tras integrar ' + target.value : 'Corregir el fallo de la integración en ' + target.value
   const lines = [
-    'La integración ' + (op.value?.operation_id ?? '') + ' de esta idea en ' + target.value + ' falló y hay que corregirla.',
+    'La integración ' + (op.value?.operation_id ?? '') + ' de esta historia en ' + target.value + ' falló y hay que corregirla.',
     '',
-    'La rama de la idea ya incluye ' + target.value + ' (se ha mezclado automáticamente antes de empezar), así que el fallo debería reproducirse en tu copia.',
+    'La rama de la historia ya incluye ' + target.value + ' (se ha mezclado automáticamente antes de empezar), así que el fallo debería reproducirse en tu copia.',
     failingTests.value.length ? 'Pruebas que fallan en el candidato: ' + checks + '.' : '',
     op.value?.reason ? '\nMotivo registrado:\n' + op.value.reason : '',
     op.value?.diagnostics ? '\nSalida:\n' + op.value.diagnostics : '',
     '',
-    'Arréglalo sin cambiar el alcance de la idea y deja las pruebas en verde.',
+    'Arréglalo sin cambiar el alcance de la historia y deja las pruebas en verde.',
   ]
   corrSpec.value = lines.filter((l, i) => l !== '' || lines[i - 1] !== '').join('\n')
   showCorrection.value = true
@@ -115,7 +115,7 @@ const prepare = () => act(async () => {
 // The publication states the candidate and the revision this page saw: a
 // candidate it did not see is never published.
 const publish = () => {
-  if (!confirm(`¿Integrar la idea en ${target.value}? Avanzará la rama local ${target.value} hasta el candidato comprobado (sin push ni despliegue) y la idea se archivará.`)) return
+  if (!confirm(`¿Integrar la historia en ${target.value}? Avanzará la rama local ${target.value} hasta el candidato comprobado (sin push ni despliegue) y la historia se archivará.`)) return
   act(async () => {
     const current = await api.integration(props.idea.id, op.value!.operation_id)
     await api.publishIntegration(props.idea.id, current, await publishKey.ensure())
@@ -135,7 +135,7 @@ const override = () => {
   })
 }
 const cancel = () => {
-  if (confirm('¿Cancelar la integración? Se borra el candidato; la rama de la idea y el destino no cambian.')) act(() => api.cancelIntegration(props.idea.id, op.value!.operation_id))
+  if (confirm('¿Cancelar la integración? Se borra el candidato; la rama de la historia y el destino no cambian.')) act(() => api.cancelIntegration(props.idea.id, op.value!.operation_id))
 }
 const respond = (decision: 'retry' | 'approve') =>
   act(async () => {
@@ -157,35 +157,35 @@ const respond = (decision: 'retry' | 'approve') =>
       comprobada sin tocar el destino; integrar publica exactamente esa candidata. Todo es local.
     </p>
     <dl v-if="op" class="kv small">
-      <dt>Destino · idea</dt><dd class="mono">{{ shortSha(op.target_tip) }} · {{ shortSha(op.idea_tip) }}</dd>
+      <dt>Destino · historia</dt><dd class="mono">{{ shortSha(op.target_tip) }} · {{ shortSha(op.idea_tip) }}</dd>
       <template v-if="op.candidate"><dt>Candidato</dt><dd class="mono">{{ op.candidate_ref }} · {{ shortSha(op.candidate) }}</dd></template>
-      <template v-if="op.fast_forward"><dt>Destino</dt><dd>No se movió desde la base de la idea: se reutilizan las pruebas del árbol de la idea.</dd></template>
+      <template v-if="op.fast_forward"><dt>Destino</dt><dd>No se movió desde la base de la historia: se reutilizan las pruebas del árbol de la historia.</dd></template>
       <template v-if="op.result"><dt>Resultado</dt><dd class="mono">{{ shortSha(op.result) }}</dd></template>
     </dl>
     <div v-if="op?.reason" class="alert" :class="op.status === 'failed' || op.status === 'stale' ? 'bad' : 'warn'">{{ op.reason }}</div>
-    <div v-if="op?.status === 'stale'" class="alert warn">El destino o la idea se movieron: prepara la integración otra vez.</div>
+    <div v-if="op?.status === 'stale'" class="alert warn">El destino o la historia se movieron: prepara la integración otra vez.</div>
     <div v-if="op?.diagnostics" class="small mono diag">{{ op.diagnostics }}</div>
     <div v-if="op?.override" class="alert warn small">
       Se integra aunque la operación falló<template v-if="op.override.checks?.length"> (comprobaciones: <span class="mono">{{ op.override.checks.join(', ') }}</span>)</template> por decisión de {{ op.override.by || 'una persona' }}: {{ op.override.reason }}
     </div>
     <div v-if="failingTests.length" class="alert bad stack">
       <strong>Las pruebas fallan en el candidato: <span class="mono">{{ failingTests.join(', ') }}</span>.</strong>
-      <div class="small">Integrarlo dejaría {{ target }} con pruebas rotas. Lo recomendable es crear una unidad de corrección.</div>
+      <div class="small">Integrarlo dejaría {{ target }} con pruebas rotas. Lo recomendable es crear una task de corrección.</div>
     </div>
     <div v-if="task.sync" class="small">
-      <div v-if="task.sync.status === 'running'" class="alert warn">Trayendo {{ task.sync.target }} a la rama de la idea para la unidad {{ task.sync.unit }}…</div>
+      <div v-if="task.sync.status === 'running'" class="alert warn">Trayendo {{ task.sync.target }} a la rama de la historia para la task {{ task.sync.unit }}…</div>
       <div v-else-if="task.sync.status === 'conflicts'" class="alert bad">
-        Traer {{ task.sync.target }} a la rama de la idea se detiene en conflictos y no se ha tocado nada:
+        Traer {{ task.sync.target }} a la rama de la historia se detiene en conflictos y no se ha tocado nada:
         <span v-for="c in task.sync.conflicts ?? []" :key="c.path" class="mono">{{ c.path }} </span>
       </div>
       <div v-else-if="task.sync.status === 'failed'" class="alert bad">La sincronización con {{ task.sync.target }} no se pudo hacer: {{ task.sync.reason }}</div>
-      <div v-else-if="task.sync.reopened" class="muted">Corrección {{ task.sync.unit }} creada: {{ task.sync.target }} se mezcló en la rama de la idea.</div>
+      <div v-else-if="task.sync.reopened" class="muted">Corrección {{ task.sync.unit }} creada: {{ task.sync.target }} se mezcló en la rama de la historia.</div>
     </div>
     <div v-if="canCorrect" class="stack">
-      <div class="row"><button class="primary" :disabled="acting" @click="openCorrection">Crear unidad de corrección</button></div>
+      <div class="row"><button class="primary" :disabled="acting" @click="openCorrection">Crear task de corrección</button></div>
       <div v-if="showCorrection" class="card stack">
-        <div class="small muted">Primero se mezcla {{ target }} en la rama de la idea (automático, sin IA); después se añade la unidad y se repite todo el ciclo hasta una nueva integración.</div>
-        <input v-model="corrTitle" placeholder="Título de la unidad" />
+        <div class="small muted">Primero se mezcla {{ target }} en la rama de la historia (automático, sin IA); después se añade la task y se repite todo el ciclo hasta una nueva integración.</div>
+        <input v-model="corrTitle" placeholder="Título de la task" />
         <textarea v-model="corrSpec" rows="10" placeholder="Qué hay que corregir"></textarea>
         <div class="row">
           <input v-model="corrModel" placeholder="Modelo (opcional)" />

@@ -161,7 +161,7 @@ function setOutput(e: Event) {
       <label class="field">
         <span>Sesión</span>
         <select :value="step.session ?? 'new'" @change="step.session = ($event.target as HTMLSelectElement).value; changed()">
-          <option value="unit">De la unidad (compartida)</option>
+          <option value="unit">De la task (compartida)</option>
           <option value="new">Nueva</option>
         </select>
       </label>
@@ -175,7 +175,7 @@ function setOutput(e: Event) {
       <label class="field">
         <span>Modelo</span>
         <select v-model="modelMode">
-          <option value="unit">El aprobado en el plan para la unidad</option>
+          <option value="unit">El aprobado en el plan para la task</option>
           <option value="fixed">Fijo</option>
           <option value="complexity">Según la complejidad</option>
         </select>
@@ -231,11 +231,11 @@ function setOutput(e: Event) {
       </select>
     </label>
     <p v-if="step.kind === 'publish_unit'" class="small muted">
-      Publica la unidad aprobada en la rama de la idea como un solo commit con el título de la unidad. Se ejecuta siempre,
-      después de todos los pasos de la unidad.
+      Publica la task aprobada en la rama de la historia como un solo commit con el título de la task. Se ejecuta siempre,
+      después de todos los pasos de la task.
     </p>
     <p v-if="step.kind === 'finalize_idea'" class="small muted">
-      Deja la idea lista para integrar cuando las comprobaciones finales están vigentes. No toca la rama destino: la
+      Deja la historia lista para integrar cuando las comprobaciones finales están vigentes. No toca la rama destino: la
       integración se prepara y se publica aparte.
     </p>
 

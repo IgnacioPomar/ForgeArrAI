@@ -180,10 +180,10 @@ watch(() => events.value.length, async () => {
       </div>
     </div>
     <div v-if="units.length" class="row" style="margin-bottom: 8px">
-      <label for="transcript-unit">Unidad</label>
+      <label for="transcript-unit">Task</label>
       <select id="transcript-unit" v-model="selectedUnit" @change="changeUnit">
-        <option value="all">Todas las unidades</option>
-        <option v-for="unit in units" :key="unit" :value="unit">Unidad {{ unit }}</option>
+        <option value="all">Todas las tasks</option>
+        <option v-for="unit in units" :key="unit" :value="unit">Task {{ unit }}</option>
         <option v-if="hasGeneralEvents" value="">Pasos generales</option>
       </select>
     </div>

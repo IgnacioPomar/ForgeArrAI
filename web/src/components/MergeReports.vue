@@ -54,7 +54,7 @@ async function download(r: MergeReport) {
       </span>
     </div>
     <div v-if="error" class="alert bad">{{ error }}</div>
-    <p v-if="reports && !reports.length" class="muted small">Todavía no hay operaciones sobre las ramas de la idea.</p>
+    <p v-if="reports && !reports.length" class="muted small">Todavía no hay operaciones sobre las ramas de la historia.</p>
     <div v-for="r in reports ?? []" :key="r.id" class="report">
       <div class="row spread">
         <div>

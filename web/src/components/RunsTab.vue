@@ -44,15 +44,15 @@ const done = computed(() => units.value.filter((u) => u.status === 'done').lengt
   <template v-else>
     <div v-if="units.length" class="card stack" style="padding: 0; margin-bottom: 16px">
       <div class="row spread units-head">
-        <strong>Unidades de desarrollo · {{ done }}/{{ units.length }} hechas</strong>
-        <router-link v-if="task" :to="`/tasks/${task.id}`" class="small">Tarea {{ task.id }}</router-link>
+        <strong>Tasks · {{ done }}/{{ units.length }} hechas</strong>
+        <router-link v-if="task" :to="`/tasks/${task.id}`" class="small">Ejecución de la historia {{ task.id }}</router-link>
       </div>
       <details :open="units.length <= 10">
-        <summary class="small units-head">Progreso por unidad</summary>
+        <summary class="small units-head">Progreso por task</summary>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>N.º</th><th>Unidad</th><th>Estado</th><th>Modelo</th><th>Esfuerzo</th><th>Commit</th><th class="hide-sm">Coste</th></tr>
+              <tr><th>N.º</th><th>Task</th><th>Estado</th><th>Modelo</th><th>Esfuerzo</th><th>Commit</th><th class="hide-sm">Coste</th></tr>
             </thead>
             <tbody>
               <tr v-for="(u, i) in units" :key="u.id">
@@ -71,7 +71,7 @@ const done = computed(() => units.value.filter((u) => u.status === 'done').lengt
                 <td class="small">{{ u.effort || 'por defecto' }}</td>
                 <td class="small mono">
                   {{ u.squash_commit ? shortSha(u.squash_commit) : u.commit ? shortSha(u.commit) : '—' }}
-                  <div v-if="u.squash_commit" class="muted">squash en la idea</div>
+                  <div v-if="u.squash_commit" class="muted">squash en la historia</div>
                   <div v-else-if="u.unit_branch" class="muted">{{ u.unit_branch }}</div>
                 </td>
                 <td class="hide-sm">{{ money(unitCost[u.id]) }}</td>

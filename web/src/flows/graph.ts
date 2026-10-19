@@ -379,7 +379,7 @@ export interface Box {
   height: number
 }
 
-// laneBoxes are the rectangles of the Unidad and Final lanes: the bounding
+// laneBoxes are the rectangles of the Task and Final lanes: the bounding
 // box of their nodes plus a margin; an empty lane keeps a default size.
 export function laneBoxes(nodes: GraphNode[]): Record<Stage, Box> {
   const steps = nodes.filter(isStepNode)
@@ -408,7 +408,7 @@ export function laneBoxes(nodes: GraphNode[]): Record<Stage, Box> {
   }
 }
 
-export const LANE_LABELS: Record<Stage, string> = { unit: 'Unidad (por cada unidad)', final: 'Final (una vez)' }
+export const LANE_LABELS: Record<Stage, string> = { unit: 'Task (por cada task)', final: 'Final (una vez)' }
 
 // laneNodes are the background nodes that draw the lanes.
 export function laneNodes(nodes: GraphNode[]): GraphNode[] {

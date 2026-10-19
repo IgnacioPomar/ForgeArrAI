@@ -139,10 +139,10 @@ const review = () => act(async () => {
 })
 const cancel = () => act(() => api.cancelRun(active.value!.id))
 const cancelIdea = () => {
-  if (confirm('¿Cancelar esta idea? Quedará en solo lectura.')) act(() => api.cancelIdea(props.id))
+  if (confirm('¿Cancelar esta historia? Quedará en solo lectura.')) act(() => api.cancelIdea(props.id))
 }
 const deleteIdea = () => {
-  if (!confirm('¿Borrar esta idea y todo su historial? No se puede deshacer.')) return
+  if (!confirm('¿Borrar esta historia y todo su historial? No se puede deshacer.')) return
   act(async () => {
     await api.deleteIdea(props.id)
     window.clearTimeout(timer)
@@ -168,7 +168,7 @@ const saveSettings = () => act(async () => {
   <p v-else-if="!idea" class="muted">Cargando…</p>
   <template v-else>
     <div class="row small">
-      <router-link to="/">← Ideas</router-link>
+      <router-link to="/">← Historias</router-link>
       <SpaceBreadcrumb v-if="spacePath.length" :path="spacePath" />
     </div>
     <div class="row spread" style="align-items: flex-start">
@@ -249,22 +249,22 @@ const saveSettings = () => act(async () => {
         </div>
         <button v-if="canForce" :disabled="acting" @click="forceReady">Dar por bueno v{{ latest!.version }}</button>
         <button v-if="isReady" class="primary" :disabled="!canApprove || acting" @click="approve">Aprobar v{{ latest!.version }}</button>
-        <button v-if="canCancelIdea" class="danger" :disabled="acting" @click="cancelIdea">Cancelar idea</button>
+        <button v-if="canCancelIdea" class="danger" :disabled="acting" @click="cancelIdea">Cancelar historia</button>
         <button v-if="canDelete" class="danger" :disabled="acting" @click="deleteIdea">Borrar</button>
       </div>
       <p v-if="!canRound && !active && latest && nextRound > idea.max_rounds" class="small muted">Límite de rondas alcanzado: da el plan por bueno o sube el límite en Ajustes.</p>
       <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
     </div>
     <div v-else-if="cancelled" class="alert warn row spread" style="margin-top: 12px">
-      <span>Idea cancelada: está en solo lectura.</span>
+      <span>Historia cancelada: está en solo lectura.</span>
       <button v-if="canDelete" class="danger" :disabled="acting" @click="deleteIdea">Borrar</button>
     </div>
     <div v-else class="alert ok" style="margin-top: 12px">
       <div>Plan v{{ idea.approved_plan_version }} aprobado {{ since(idea.approved_at) }}.</div>
       <div class="row action" style="margin-top: 8px">
         <template v-if="implFailed && canResume">
-          <button class="primary" :disabled="acting" @click="resume">Reanudar desde la unidad fallida</button>
-          <p>Conserva la misma tarea, rama, commits, unidades terminadas, configuración y cambios parciales. El fallo anterior permanece en el historial. Si se agotó un límite temporal del proveedor, espera a su restablecimiento antes de reanudar; no hay reintentos automáticos.</p>
+          <button class="primary" :disabled="acting" @click="resume">Reanudar desde la task fallida</button>
+          <p>Conserva la misma ejecución de la historia, rama, commits, tasks terminadas, configuración y cambios parciales. El fallo anterior permanece en el historial. Si se agotó un límite temporal del proveedor, espera a su restablecimiento antes de reanudar; no hay reintentos automáticos.</p>
         </template>
         <button class="primary" :disabled="!canExecute || acting" @click="execute">{{ implFailed ? 'Relanzar desde cero' : 'Ejecutar ahora' }}</button>
         <select v-model="execModel" :disabled="!executable" title="Modelo del agente implementador">
@@ -272,16 +272,16 @@ const saveSettings = () => act(async () => {
         </select>
         <label v-if="executable" class="row small" style="gap: 4px; margin-left: 8px">
           <input v-model="execUrgent" type="checkbox" :disabled="!executable" />
-          Urgente: omitir pruebas al publicar unidades
+          Urgente: omitir pruebas al publicar tasks
         </label>
       </div>
       <div v-if="task" class="row small" style="margin-top: 8px">
         <StatusBadge :status="task.status" />
-        <router-link class="mono" :to="`/tasks/${task.id}`" title="Progreso de la tarea">{{ task.id }}</router-link>
+        <router-link class="mono" :to="`/tasks/${task.id}`" title="Progreso de la ejecución de la historia">{{ task.id }}</router-link>
         <span class="mono">{{ task.branch }}</span>
         <span v-if="task.last_commit" class="mono">{{ shortSha(task.last_commit) }}</span>
         <span v-if="task.model">{{ task.model }}</span>
-        <span v-if="task.lifecycle !== 'idea_branch_v1'" class="badge" title="Esta tarea integra sola, sin rama por idea">{{ lifecycleLabel.legacy_integrate }}</span>
+        <span v-if="task.lifecycle !== 'idea_branch_v1'" class="badge" title="Esta ejecución de la historia integra sola, sin rama por historia">{{ lifecycleLabel.legacy_integrate }}</span>
       </div>
       <UrgentSwitch v-if="task" :task="task" style="margin-top: 8px" @changed="(t) => { task = t; load() }" />
       <TaskPausePanel v-if="task" :task="task" @changed="(t) => { task = t; load() }" />
@@ -302,8 +302,8 @@ const saveSettings = () => act(async () => {
       <button :class="{ active: tab === 'plan' }" @click="tab = 'plan'">Plan</button>
       <button :class="{ active: tab === 'questions' }" @click="tab = 'questions'">Preguntas<template v-if="openQuestions"> ({{ openQuestions }})</template></button>
       <button :class="{ active: tab === 'reviews' }" @click="tab = 'reviews'">Revisiones<template v-if="pendingFindings"> ({{ pendingFindings }})</template></button>
-      <button :class="{ active: tab === 'idea' }" @click="tab = 'idea'">Idea (v{{ idea.current_version }})</button>
-      <button :class="{ active: tab === 'runs' }" @click="tab = 'runs'">Ejecuciones ({{ idea.runs.length }})</button>
+      <button :class="{ active: tab === 'idea' }" @click="tab = 'idea'">Historia (v{{ idea.current_version }})</button>
+      <button :class="{ active: tab === 'runs' }" @click="tab = 'runs'">Ejecuciones de agentes ({{ idea.runs.length }})</button>
     </nav>
     <PlanTab v-if="tab === 'plan'" :idea="idea" @changed="load" />
     <QuestionsTab v-else-if="tab === 'questions'" :idea="idea" :busy="!!active" @changed="load" />

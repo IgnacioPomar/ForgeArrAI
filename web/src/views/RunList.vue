@@ -43,7 +43,7 @@ watch([type, ideaId], () => {
       <option v-for="(label, k) in runKindLabel" :key="k" :value="k">{{ label }}</option>
     </select>
     <span v-if="ideaId" class="row small">
-      Idea <router-link :to="`/ideas/${ideaId}`" class="mono">{{ ideaId }}</router-link>
+      Historia <router-link :to="`/ideas/${ideaId}`" class="mono">{{ ideaId }}</router-link>
       <button class="link small" @click="ideaId = ''">quitar filtro</button>
     </span>
   </div>
@@ -53,7 +53,7 @@ watch([type, ideaId], () => {
     <table>
       <thead>
         <tr>
-          <th>Ejecución</th><th>Idea</th><th>Tipo</th><th>Estado</th>
+          <th>Ejecución de agente</th><th>Historia</th><th>Tipo</th><th>Estado</th>
           <th class="hide-sm">Coste</th><th class="hide-sm">Duración</th><th>Inicio</th>
         </tr>
       </thead>
@@ -65,7 +65,7 @@ watch([type, ideaId], () => {
           </td>
           <td>
             <router-link :to="`/ideas/${r.idea_id}`" @click.stop>{{ r.idea_title }}</router-link>
-            <div><button class="link small" @click.stop="ideaId = r.idea_id">solo esta idea</button></div>
+            <div><button class="link small" @click.stop="ideaId = r.idea_id">solo esta historia</button></div>
           </td>
           <td class="small">{{ runKindLabel[r.kind] ?? r.kind }}</td>
           <td>

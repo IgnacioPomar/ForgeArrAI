@@ -160,7 +160,7 @@ const pct = (n: number) => `${Math.round(n * 100)} %`
   <h1>Política de selección</h1>
   <p class="small muted">
     El planificador solo puntúa; el servidor asigna modelo, esfuerzo y presupuesto con la versión publicada de esta política.
-    Cada tarea fija la versión al empezar: publicar una nueva no cambia las tareas en curso.
+    Cada ejecución de la historia fija la versión al empezar: publicar una nueva no cambia las ejecuciones de la historia en curso.
   </p>
   <div v-if="error" class="alert bad">{{ error }}</div>
   <ul v-if="problems.length" class="alert bad small">
@@ -216,7 +216,7 @@ const pct = (n: number) => `${Math.round(n * 100)} %`
       </ul>
 
       <h2>Excepciones</h2>
-      <p class="small muted">Lo que una unidad puede pedir fuera de las bandas. El LLM no elige: solo solicita, y queda bloqueada hasta que una persona la apruebe.</p>
+      <p class="small muted">Lo que una task puede pedir fuera de las bandas. El LLM no elige: solo solicita, y queda bloqueada hasta que una persona la apruebe.</p>
       <div class="row small">
         <strong>Modelos</strong>
         <label v-for="m in exceptionModels" :key="m"><input type="checkbox" :checked="policy.exceptions.models.includes(m)" @change="toggle(policy.exceptions.models, m)" /> {{ m }}</label>
@@ -239,7 +239,7 @@ const pct = (n: number) => `${Math.round(n * 100)} %`
 
       <h2>Delegación</h2>
       <label class="small"><input v-model="policy.delegation.allow_subagents" type="checkbox" /> Permitir subagentes</label>
-      <label class="field small">Modelos permitidos para subagentes (separados por comas; vacío = solo el modelo de la unidad)
+      <label class="field small">Modelos permitidos para subagentes (separados por comas; vacío = solo el modelo de la task)
         <input v-model="subagentsModel" :disabled="!policy.delegation.allow_subagents" @change="sync" />
       </label>
       <label class="small"><input v-model="policy.delegation.shared_budget" type="checkbox" /> Presupuesto compartido con los subagentes</label>
