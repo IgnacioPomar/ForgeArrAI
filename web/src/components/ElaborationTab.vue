@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import {
   activeTurn,
+  adjustPrefix,
   canRunWith,
   canUpdatePrompt,
   isLongHistory,
@@ -18,13 +19,14 @@ import {
 import { dateTime, modelLabel } from '../format'
 import { useSession } from '../stores/session'
 import type { IdeaChatView, IdeaView } from '../types'
+import ElaborationDraft from './ElaborationDraft.vue'
 import Markdown from './Markdown.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 import ModelPicker from './ModelPicker.vue'
 
 const props = defineProps<{ idea: IdeaView; chat: IdeaChatView }>()
 // Every call answers with the whole conversation.
-const emit = defineEmits<{ chat: [IdeaChatView]; changed: [] }>()
+const emit = defineEmits<{ chat: [IdeaChatView]; changed: []; finished: [] }>()
 
 const cfg = useSession().config!
 const sendKey = useIdempotencyKey()
@@ -82,6 +84,15 @@ const saveOverride = () => act(async () => {
   editingOverride.value = false
   return v
 })
+const messageBox = ref<HTMLTextAreaElement>()
+// Leads the user to the message box, ready to say what to adjust.
+async function askAdjust() {
+  if (!text.value.includes(adjustPrefix)) text.value = text.value.trim() ? `${text.value.trimEnd()}\n\n${adjustPrefix}` : adjustPrefix
+  await nextTick()
+  messageBox.value?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  messageBox.value?.focus()
+  messageBox.value?.setSelectionRange(text.value.length, text.value.length)
+}
 function startOverride() {
   overrideText.value = props.chat.prompt.content
   editingOverride.value = true
@@ -161,10 +172,12 @@ function startOverride() {
       </div>
     </div>
 
+    <ElaborationDraft v-if="chat.draft || !chat.read_only" :idea="idea" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @adjust="askAdjust" @finished="emit('finished')" />
+
     <div v-if="error" class="alert bad">{{ error }}</div>
 
     <div v-if="!chat.read_only" class="card stack">
-      <textarea v-model="text" rows="4" placeholder="Escribe un mensaje…" :disabled="chat.busy" />
+      <textarea ref="messageBox" v-model="text" rows="4" placeholder="Escribe un mensaje…" :disabled="chat.busy" />
       <div class="row spread">
         <div class="row">
           <ModelPicker v-model:tool="tool" v-model:model="model" :config="cfg" :disabled="chat.busy" />

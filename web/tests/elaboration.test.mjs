@@ -79,3 +79,32 @@ test('a read older than an action does not overwrite its conversation', () => {
   assert.equal(el.chatAfterRead('action', null, 3, 4), 'action')
   assert.equal(el.chatAfterRead('old', null, 4, 4), null)
 })
+
+test('draft state ignores line endings and surrounding blanks', () => {
+  const s = el.draftState('a\nb', 'a\nb\nc', 'a\r\nb\n')
+  assert.equal(s.changesStory, false)
+  assert.equal(s.unsaved, true)
+  assert.equal(el.draftState('a', undefined, 'a').unsaved, true)
+  assert.equal(el.draftState('a', 'b', 'b ').unsaved, false)
+  assert.equal(el.draftState('a', 'b', 'b').changesStory, true)
+})
+
+test('draft block explains why it cannot be applied', () => {
+  const changed = el.draftState('a', 'b', 'b')
+  assert.equal(el.draftBlock(chat(), 'b', changed), '')
+  assert.match(el.draftBlock(chat([], { read_only: true }), 'b', changed), /cerrada/)
+  assert.match(el.draftBlock(chat([], { busy: true }), 'b', changed), /turno/)
+  assert.match(el.draftBlock(chat(), ' ', changed), /vacía/)
+  assert.match(el.draftBlock(chat(), 'a', el.draftState('a', 'b', 'a')), /igual/)
+})
+
+test('a new draft loads unless the editor has edits of its own', () => {
+  assert.equal(el.incomingDraftAction(undefined, '', 'first'), 'load') // first draft, empty editor
+  assert.equal(el.incomingDraftAction(undefined, '  \n', 'first'), 'load')
+  assert.equal(el.incomingDraftAction(undefined, 'typed', 'first'), 'ask')
+  assert.equal(el.incomingDraftAction('old', 'old', 'new'), 'load') // untouched
+  assert.equal(el.incomingDraftAction('old', 'old edited', 'new'), 'ask')
+  assert.equal(el.incomingDraftAction('old', 'old\r\n', 'new'), 'load') // only blanks or CRLF
+  assert.equal(el.incomingDraftAction('a\nb', 'a\r\nb ', 'new'), 'load')
+  assert.equal(el.incomingDraftAction('old', 'new', 'new'), 'load') // our own save came back
+})

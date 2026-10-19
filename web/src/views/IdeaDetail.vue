@@ -342,7 +342,7 @@ const saveSettings = () => act(async () => {
       <button :class="{ active: tab === 'integration_report' }" @click="selectTab('integration_report')">Informe de integración</button>
       <button :class="{ active: tab === 'runs' }" @click="selectTab('runs')">Ejecuciones de agentes ({{ idea.runs.length }})</button>
     </nav>
-    <ElaborationTab v-if="tab === 'elaboration' && chat" :idea="idea" :chat="chat" @chat="setChat" @changed="load" />
+    <ElaborationTab v-if="tab === 'elaboration' && chat" :idea="idea" :chat="chat" @chat="setChat" @changed="load" @finished="selectTab('idea')" />
     <PlanTab v-else-if="tab === 'plan'" :idea="idea" @changed="load" />
     <QuestionsTab v-else-if="tab === 'questions'" :idea="idea" :busy="!!active" @changed="load" />
     <ReviewsTab v-else-if="tab === 'reviews'" :idea="idea" :busy="!!active" @changed="load" />
