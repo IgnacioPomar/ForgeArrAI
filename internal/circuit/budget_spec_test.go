@@ -233,6 +233,7 @@ func TestBudgetIsNotCutForLegacyOrUnenforcedUnits(t *testing.T) {
 	}{
 		{"no snapshot", nil, nil},
 		{"run as planned", &contracts.SelectionSnapshot{UnitSelection: contracts.UnitSelection{Model: haiku, Status: contracts.SelectionLegacy}, Legacy: true, BudgetEnforce: true}, nil},
+		{"legacy with limits it does not enforce", &contracts.SelectionSnapshot{UnitSelection: contracts.UnitSelection{Model: haiku, Budget: contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}, Status: contracts.SelectionLegacy}, Legacy: true}, nil},
 		{"enforce off", budgetSnapshot(false), []float64{0.5, 0.8, 1.0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

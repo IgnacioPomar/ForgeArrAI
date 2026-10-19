@@ -575,7 +575,7 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	case kind == contracts.KindIntegrate:
 		capability = work.Capabilities(contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked)
 	case kind == contracts.KindPublishUnit, kind == contracts.KindIntegrationPrepare, kind == contracts.KindIntegrationPublish,
-		kind == contracts.KindIntegrationCancel, kind == contracts.KindSyncTarget:
+		kind == contracts.KindIntegrationCancel, kind == contracts.KindSyncTarget, kind == contracts.KindIntegrationAdopt:
 		capability = work.Capabilities(contracts.CapabilityIdeaBranches)
 	case kind == contracts.KindResolveConflicts:
 		// An agent in the worktree of the candidate, with the model of the
@@ -1019,27 +1019,39 @@ func unitPrefix(t *task) string {
 func pinSelections(units []contracts.TaskUnit, def workflow.Definition) ([]contracts.TaskUnit, error) {
 	out := slices.Clone(units)
 	for i := range out {
-		u := &out[i]
-		if u.Selection == nil {
-			continue
+		pinned, err := pinSelection(out[i], def)
+		if err != nil {
+			return nil, fmt.Errorf("%w: unit %d (%s): %v", ErrInvalid, i+1, out[i].ID, err)
 		}
-		sel := *u.Selection
-		if !sel.Legacy {
-			if sel.Status != contracts.SelectionReady {
-				return nil, fmt.Errorf("%w: unit %d (%s): its selection is %s and cannot run", ErrInvalid, i+1, u.ID, sel.Status)
-			}
-			if sel.Model == "" {
-				return nil, fmt.Errorf("%w: unit %d (%s): its selection assigns no model", ErrInvalid, i+1, u.ID)
-			}
-			u.Model, u.Effort = sel.Model, sel.Effort
-			if sel.Complexity != "" {
-				u.Complexity = sel.Complexity
-			}
-		}
-		sel.StepOverrides = def.UnitModelOverrides(u.Complexity)
-		u.Selection = &sel
+		out[i] = pinned
 	}
 	return out, nil
+}
+
+// pinSelection pins the selection of one unit as pinSelections does for
+// each unit of a task; a correction unit is pinned the same way when it is
+// appended (reopenWithCorrection). A unit without a snapshot is returned as
+// it is.
+func pinSelection(u contracts.TaskUnit, def workflow.Definition) (contracts.TaskUnit, error) {
+	if u.Selection == nil {
+		return u, nil
+	}
+	sel := *u.Selection
+	if !sel.Legacy {
+		if sel.Status != contracts.SelectionReady {
+			return u, fmt.Errorf("its selection is %s and cannot run", sel.Status)
+		}
+		if sel.Model == "" {
+			return u, errors.New("its selection assigns no model")
+		}
+		u.Model, u.Effort = sel.Model, sel.Effort
+		if sel.Complexity != "" {
+			u.Complexity = sel.Complexity
+		}
+	}
+	sel.StepOverrides = def.UnitModelOverrides(u.Complexity)
+	u.Selection = &sel
+	return u, nil
 }
 
 // unitChoice is the model and the effort unit i runs with: those of its

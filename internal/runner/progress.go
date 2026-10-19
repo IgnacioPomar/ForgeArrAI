@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"dor/pkg/contracts"
 )
 
 // Progress modes of the runner console.
@@ -50,6 +52,8 @@ type Progress struct {
 	// skipped how many were left out since.
 	lastTool time.Time
 	skipped  int
+	// What a publication reported, for the end line.
+	outcome, reason string
 	// Metrics summed over the result events seen.
 	results int
 	cost    float64
@@ -242,6 +246,14 @@ func (p *Progress) tool(stream, line string, now time.Time) {
 	p.log.Info("tool output", attrs...)
 }
 
+// SetOutcome records the outcome of a publication (and why, if it did not
+// go through) for the end line.
+func (p *Progress) SetOutcome(outcome, reason string) {
+	p.mu.Lock()
+	p.outcome, p.reason = outcome, reason
+	p.mu.Unlock()
+}
+
 // Finish stops the heartbeat and logs the end of the action with the
 // metrics reported by the agent, if any.
 func (p *Progress) Finish(status string) {
@@ -252,6 +264,10 @@ func (p *Progress) Finish(status string) {
 	}
 	p.mu.Lock()
 	attrs := []any{"status", status, "duration", p.now().Sub(p.started).Round(time.Millisecond), "events", p.events}
+	if p.outcome != "" {
+		attrs = append(attrs, "outcome", p.outcome)
+	}
+	blocked, reason := p.outcome == contracts.OutcomeBlocked, p.reason
 	if p.results > 0 {
 		attrs = append(attrs, "cost", formatCost(p.cost), "turns", p.turns)
 	}
@@ -260,6 +276,9 @@ func (p *Progress) Finish(status string) {
 	p.mu.Unlock()
 	if skipped > 0 {
 		p.log.Info("tool output", "skipped", fmt.Sprintf("+%d lines", skipped))
+	}
+	if blocked {
+		p.log.Warn("publication blocked", "reason", reason)
 	}
 	p.log.Info("action finished", attrs...)
 }

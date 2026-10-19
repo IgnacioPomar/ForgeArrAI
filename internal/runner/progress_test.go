@@ -315,3 +315,32 @@ func TestToolOutputIsTruncatedPerStep(t *testing.T) {
 	assert.JSONEq(t, `{"type":"runner","msg":"output truncated","limit_bytes":25}`, srv.events[2].Line)
 	assert.Equal(t, []string{streamToolStdout, streamToolStderr, "runner"}, teed, "the tee sees what is published")
 }
+
+// P2.log: a publication's end line carries its outcome, and a blocked one
+// also logs a warning with the reason.
+func TestProgressFinishShowsThePublicationOutcome(t *testing.T) {
+	p, rec, _ := newTestProgress(ProgressQuiet)
+	p.Start()
+	p.SetOutcome(contracts.OutcomeBlocked, "main tiene archivos sin seguimiento: x.go")
+	p.Finish("succeeded")
+
+	end := rec.all("action finished")
+	require.Len(t, end, 1)
+	assert.Equal(t, contracts.OutcomeBlocked, end[0].attrs["outcome"])
+	warn := rec.all("publication blocked")
+	require.Len(t, warn, 1)
+	assert.Equal(t, slog.LevelWarn, warn[0].level)
+	assert.Contains(t, warn[0].attrs["reason"], "x.go")
+
+	p, rec, _ = newTestProgress(ProgressQuiet)
+	p.Start()
+	p.SetOutcome(contracts.OutcomeIntegrated, "")
+	p.Finish("succeeded")
+	assert.Equal(t, contracts.OutcomeIntegrated, rec.all("action finished")[0].attrs["outcome"])
+	assert.Empty(t, rec.all("publication blocked"))
+
+	p, rec, _ = newTestProgress(ProgressQuiet)
+	p.Start()
+	p.Finish("succeeded")
+	assert.NotContains(t, rec.all("action finished")[0].attrs, "outcome")
+}

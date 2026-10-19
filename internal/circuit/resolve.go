@@ -32,10 +32,13 @@ import (
 //     resolution.
 //   - Paused for a person: binary conflicts (before any attempt), a
 //     resolution the agent finds ambiguous, a budget exhausted (attempts or
-//     time) or a flow without a review to run. The person retries with a
-//     new budget and their decisions (RespondIntegration), approves the
-//     resolution without the review the flow cannot run, or cancels the
-//     integration.
+//     time), a flow without a review to run, or a resolution the platform
+//     could not record. The person retries with a new budget and their
+//     decisions (RespondIntegration), approves the resolution without the
+//     review the flow cannot run, accepts the resolution of an
+//     attempt (the gate checks it; if it fails the operation fails with that
+//     candidate and the person can integrate it with a reason), or cancels
+//     the integration.
 //
 // Nothing moves in the target while it resolves.
 
@@ -279,6 +282,11 @@ func cloneResolution(r *contracts.IntegrationResolution) *contracts.IntegrationR
 		p.Questions = slices.Clone(r.Pause.Questions)
 		c.Pause = &p
 	}
+	if r.Adopting != nil {
+		p := *r.Adopting
+		p.Questions = slices.Clone(r.Adopting.Questions)
+		c.Adopting = &p
+	}
 	return &c
 }
 
@@ -317,7 +325,7 @@ func (c *Circuit) resolutionResult(ctx context.Context, t *task, ex *execution, 
 			c.resolveNext(ctx, t, why)
 			return nil
 		}
-		a.Candidate = out.Candidate
+		a.Candidate, a.CandidateTree = out.Candidate, out.CandidateTree
 		r.Resolved, r.ReviewApproved = true, false
 		r.ChangedPaths, r.OutsidePaths = slices.Clone(out.ChangedPaths), slices.Clone(out.OutsidePaths)
 		r.Resolutions, r.OutsideChanges, r.Summary = slices.Clone(out.Resolutions), slices.Clone(out.OutsideChanges), strings.TrimSpace(out.Summary)
@@ -325,7 +333,7 @@ func (c *Circuit) resolutionResult(ctx context.Context, t *task, ex *execution, 
 		in.Status, in.Checkpoint, in.Reason, in.Diagnostics = contracts.IntegrationOpPreparing, contracts.CheckpointCandidateCreated, "", ""
 		c.integrationEvent(t, contracts.ReasonConflictsResolved, in.TargetTip, out.Candidate)
 		if err := c.recordIntegration(ctx, t); err != nil {
-			c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("the conflicts were resolved in %s, but the platform could not record it", shortSHA(out.Candidate)), err.Error())
+			c.pauseRecord(ctx, t, fmt.Sprintf("the conflicts were resolved in %s, but the platform could not record it", shortSHA(out.Candidate)), err)
 			return nil
 		}
 		c.reportIntegration(ctx, t)
@@ -378,12 +386,6 @@ func (c *Circuit) checkResolution(ctx context.Context, t *task) error {
 	return c.checkIntegration(ctx, t)
 }
 
-// budgetSpent reports whether the resolver has no attempt or time left.
-func budgetSpent(r *contracts.IntegrationResolution) bool {
-	attempts, spent := budgetUsed(r)
-	return attempts >= r.MaxAttempts || spent >= time.Duration(r.BudgetSeconds)*time.Second
-}
-
 // resolutionRejected sends a resolved candidate the gate rejected back to
 // the resolver, with why: the next attempt corrects that resolution.
 func (c *Circuit) resolutionRejected(ctx context.Context, t *task, reason, diagnostics string) {
@@ -396,7 +398,7 @@ func (c *Circuit) resolutionRejected(ctx context.Context, t *task, reason, diagn
 		}
 	}
 	rejected := in.Candidate
-	r.Resolved = false
+	r.Resolved, r.AcceptedAttempt = false, 0
 	in.Candidate, in.CandidateTree = "", ""
 	c.integrationEvent(t, contracts.ReasonResolutionRejected, in.TargetTip, rejected)
 	c.resolveNext(ctx, t, strings.TrimSpace(reason+"\n\n"+diagnostics))
@@ -446,10 +448,20 @@ func (t *task) checksAlreadyPassedNote() string {
 func resolutionReviewNote(in *contracts.TaskIdeaIntegration) string {
 	r := in.Resolution
 	var b strings.Builder
+	who := fmt.Sprintf("an agent (%s)", r.Role)
+	if n := r.AcceptedAttempt; n > 0 && n <= len(r.Attempts) && r.Attempts[n-1].Manual {
+		// A person resolved it by hand; the platform only verified its structure
+		// (parents, markers), not its content.
+		who = "a person by hand"
+		if d := lastDecision(r); d.Decision == contracts.ResolutionAdoptManual {
+			who = fmt.Sprintf("%s by hand on the branch %s", d.By, d.Branch)
+		}
+		who += ", and the platform only verified it structurally (parents, no conflict markers)"
+	}
 	fmt.Fprintf(&b, "\n\n## Conflict resolution under review\n\nHEAD is the merge commit %s of the idea (%s, second parent) into %s (%s, first parent). "+
-		"Its conflicts were resolved by an agent (%s): review that resolution above all, against both parents (git diff HEAD^1 HEAD, git diff HEAD^2 HEAD). "+
+		"Its conflicts were resolved by %s: review that resolution above all, against both parents (git diff HEAD^1 HEAD, git diff HEAD^2 HEAD). "+
 		"A side whose change was lost, a behaviour combined wrongly or a change outside the conflicts that is not needed is a blocker.\n\nConflicted paths:\n\n",
-		in.Candidate, shortSHA(in.IdeaTip), in.Target, shortSHA(in.TargetTip), r.Role)
+		in.Candidate, shortSHA(in.IdeaTip), in.Target, shortSHA(in.TargetTip), who)
 	b.WriteString(conflictList(in.Conflicts))
 	if len(r.OutsidePaths) > 0 {
 		b.WriteString("\nPaths changed outside the conflicts:\n\n- " + strings.Join(r.OutsidePaths, "\n- ") + "\n")
@@ -458,4 +470,102 @@ func resolutionReviewNote(in *contracts.TaskIdeaIntegration) string {
 		b.WriteString("\nWhat the resolver says it did (not verified):\n\n```json\n" + string(summary) + "\n```\n")
 	}
 	return b.String()
+}
+
+// pauseRecord stops a resolution that holds (the runner verified it, or its
+// gate passed) because the platform could not record it: the candidate is
+// kept, and a person accepts it to record it again, or asks for another.
+func (c *Circuit) pauseRecord(ctx context.Context, t *task, what string, cause error) {
+	in := t.view.IdeaIntegration
+	in.Checkpoint = contracts.CheckpointCandidateCreated
+	in.Diagnostics = cause.Error()
+	c.pauseResolution(ctx, t, contracts.ResolutionPauseRecord,
+		what+": a person accepts the resolution to record it again, asks the resolver for another or cancels the integration", nil)
+}
+
+// acceptableAttempt is the attempt a person accepts: n, or the latest one
+// that committed a resolution when n is zero. It needs its commit and tree.
+// The candidate branch may hold the resolution of another attempt (or none);
+// the publication moves it (IntegrationPublishSpec.RepointCandidateRef).
+func acceptableAttempt(r *contracts.IntegrationResolution, n int) (*contracts.ResolutionAttempt, error) {
+	if n == 0 {
+		for i := len(r.Attempts); i > 0 && n == 0; i-- {
+			if r.Attempts[i-1].Candidate != "" {
+				n = i
+			}
+		}
+		if n == 0 {
+			return nil, fmt.Errorf("no attempt of the resolver committed a resolution a person could accept")
+		}
+	}
+	if n < 0 || n > len(r.Attempts) {
+		return nil, fmt.Errorf("there is no attempt %d (the resolver made %d)", n, len(r.Attempts))
+	}
+	a := &r.Attempts[n-1]
+	switch {
+	case a.Candidate == "":
+		return nil, fmt.Errorf("attempt %d did not commit a resolution", n)
+	case a.CandidateTree == "":
+		return nil, fmt.Errorf("attempt %d (%s) was recorded without the tree of its resolution", n, shortSHA(a.Candidate))
+	}
+	return a, nil
+}
+
+// acceptAttempt takes the resolution of attempt a as the candidate of the
+// integration, on the decision of a person: it is checked by the gate again
+// (the evidence it already has holds) and, if a check fails, the operation
+// fails with the candidate instead of going back to the resolver, so that
+// the person can still integrate it with a reason. Accepting the resolution
+// that waits for its review or for a record (the candidate already is a)
+// is also the approval of its review.
+func (c *Circuit) acceptAttempt(ctx context.Context, t *task, a *contracts.ResolutionAttempt, pause string) error {
+	return c.takeAttempt(ctx, t, a, pause, contracts.ReasonResolutionAccepted)
+}
+
+// takeAttempt is acceptAttempt with the event that records it: the resolution
+// of an attempt, or the one a person made by hand and the runner adopted
+// (adoptionResult).
+func (c *Circuit) takeAttempt(ctx context.Context, t *task, a *contracts.ResolutionAttempt, pause, event string) error {
+	in := t.view.IdeaIntegration
+	r := in.Resolution
+	same := r.Resolved && in.Candidate == a.Candidate
+	if latest := latestCommitted(r); latest != nil && latest.N != a.N {
+		// What the resolver said and the runner found belongs to its latest
+		// resolution, not to this one.
+		r.ChangedPaths, r.OutsidePaths, r.Resolutions, r.OutsideChanges, r.Summary = nil, nil, nil, nil, ""
+	}
+	if !same {
+		r.ReviewApproved = false
+	} else if pause == contracts.ResolutionPauseNoReview || pause == contracts.ResolutionPauseFindings {
+		r.ReviewApproved = true
+	}
+	if a.Outcome != contracts.OutcomeResolved {
+		a.Reason = strings.TrimSpace("accepted by a person after: " + a.Outcome + " " + a.Reason)
+		a.Outcome = contracts.OutcomeResolved
+	}
+	if _, ok := workflow.WithReviews(t.flow.def, workflow.GateDemand{Gate: workflow.GateIntegration}); !ok {
+		// The flow has no review to run: accepting the attempt is the approval
+		// checkResolution would otherwise ask for again.
+		r.ReviewApproved = true
+	}
+	r.Resolved, r.AcceptedAttempt = true, a.N
+	in.Candidate, in.CandidateTree = a.Candidate, a.CandidateTree
+	in.Status, in.Checkpoint, in.Reason, in.Diagnostics = contracts.IntegrationOpPreparing, contracts.CheckpointCandidateCreated, "", ""
+	c.integrationEvent(t, event, in.TargetTip, a.Candidate)
+	if err := c.recordIntegration(ctx, t); err != nil {
+		c.pauseRecord(ctx, t, fmt.Sprintf("the resolution %s was accepted, but the platform could not record it", shortSHA(a.Candidate)), err)
+		return nil
+	}
+	c.reportIntegration(ctx, t)
+	return c.checkResolution(ctx, t)
+}
+
+// latestCommitted is the latest attempt that committed a resolution.
+func latestCommitted(r *contracts.IntegrationResolution) *contracts.ResolutionAttempt {
+	for i := len(r.Attempts) - 1; i >= 0; i-- {
+		if r.Attempts[i].Candidate != "" {
+			return &r.Attempts[i]
+		}
+	}
+	return nil
 }

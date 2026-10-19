@@ -143,6 +143,8 @@ func (t *task) canCorrect(req *CorrectionRequest) error {
 		return fmt.Errorf("%w: the id of a correction unit starts with %q", ErrInvalid, CorrectionUnitPrefix)
 	case strings.TrimSpace(req.Unit.Title) == "" || strings.TrimSpace(req.Unit.Spec) == "":
 		return fmt.Errorf("%w: a correction unit needs a title and a spec", ErrInvalid)
+	case req.Unit.Selection != nil && !req.Unit.Selection.Legacy && (req.Unit.Selection.Status != contracts.SelectionReady || req.Unit.Selection.Model == ""):
+		return fmt.Errorf("%w: the selection of the correction unit is %s and assigns model %q: it cannot run", ErrInvalid, req.Unit.Selection.Status, req.Unit.Selection.Model)
 	case !t.finalized() || (t.view.Status != contracts.TaskTestsGreen && t.view.Status != contracts.TaskDelivered):
 		return fmt.Errorf("%w: the idea of task %s is not finished (%s)", ErrConflict, t.view.ID, t.view.Status)
 	case t.view.IdeaTipSHA == "" || t.view.OwnerRunner == "":
@@ -242,7 +244,12 @@ func (c *Circuit) reopenWithCorrection(ctx context.Context, t *task) error {
 	now := c.clock()
 	tip := s.Tip
 	oldTip := s.ExpectedTip
-	unit := *s.PendingUnit
+	// The unit runs with its selection as the units of the plan do; a unit
+	// without one keeps the model and effort it was asked with.
+	unit, err := pinSelection(*s.PendingUnit, t.flow.def)
+	if err != nil { // canCorrect refused it before the sync
+		return fmt.Errorf("correction unit %s: %w", s.PendingUnit.ID, err)
+	}
 	t.req.Units = append(t.req.Units, unit)
 	views := unitViews(t.req.Units)
 	copy(views, t.view.Units)

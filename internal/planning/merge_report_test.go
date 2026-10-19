@@ -259,3 +259,44 @@ func TestRenderIntegrationReport(t *testing.T) {
 		assert.Contains(t, planning.RenderMergeReport(c, contracts.MergeReportFinal, ""), "- **Resultado:** "+label)
 	}
 }
+
+// F3.accept: the report says that a person accepted the resolution of an
+// attempt, who, and the pauses that only the person-facing actions answer.
+func TestRenderMergeReportOfAnAcceptedResolution(t *testing.T) {
+	var c contracts.MergeReportContent
+	c.Operation, c.IdeaBranch, c.Target = contracts.MergeOpIntegration, "forge/the_idea", "main"
+	at := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
+	c.Resolution = &contracts.IntegrationResolution{Role: contracts.RoleConflictResolver, MaxAttempts: 3, Resolved: true, AcceptedAttempt: 3,
+		Attempts: []contracts.ResolutionAttempt{{N: 3, Outcome: contracts.OutcomeResolved, Candidate: "r3c", Reason: "accepted by a person after: resolution_rejected tests failed"}},
+		Decisions: []contracts.IntegrationDecision{{IntegrationResponse: contracts.IntegrationResponse{Decision: contracts.ResolutionAcceptAttempt, By: "ana", Attempt: 3, Note: "lo he revisado"},
+			Reason: contracts.ResolutionPauseBudget, At: at}},
+		Pause: &contracts.IntegrationPause{Reason: contracts.ResolutionPauseRecord, Message: "no se pudo registrar", CreatedAt: at}}
+	md := planning.RenderMergeReport(c, contracts.MergeReportProvisional, "")
+	for _, want := range []string{
+		"- **Aceptada por una persona:** el intento 3;",
+		"**Decisión de una persona** (accept_attempt, ana,",
+		"ante: presupuesto de intentos o de tiempo agotado",
+		"- **En pausa:** la plataforma no pudo registrar una resolución que se sostiene",
+	} {
+		assert.Contains(t, md, want)
+	}
+}
+
+// F3.manual: the report says that a person resolved the commit by hand, with the
+// sha and the branch they gave, and that the platform only verified it.
+func TestRenderMergeReportOfAManualResolution(t *testing.T) {
+	var c contracts.MergeReportContent
+	c.Operation, c.IdeaBranch, c.Target = contracts.MergeOpIntegration, "forge/the_idea", "main"
+	at := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
+	c.Resolution = &contracts.IntegrationResolution{Role: contracts.RoleConflictResolver, MaxAttempts: 3, Resolved: true, AcceptedAttempt: 1,
+		Attempts: []contracts.ResolutionAttempt{{N: 1, Outcome: contracts.OutcomeResolved, Candidate: "abc1234f", Manual: true}},
+		Decisions: []contracts.IntegrationDecision{{IntegrationResponse: contracts.IntegrationResponse{Decision: contracts.ResolutionAdoptManual, By: "ana",
+			Commit: "abc1234", Branch: "ana/merge"}, Reason: contracts.ResolutionPauseBinary, At: at}}}
+	md := planning.RenderMergeReport(c, contracts.MergeReportProvisional, "")
+	for _, want := range []string{
+		"**Decisión de una persona** (adopt_manual, ana, resolución manual `abc1234` en `ana/merge`,",
+		"- **Resolución manual:** la hizo una persona y la plataforma solo la verificó",
+	} {
+		assert.Contains(t, md, want)
+	}
+}

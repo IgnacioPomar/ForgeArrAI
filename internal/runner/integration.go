@@ -619,8 +619,12 @@ func (p candidatePublication) publish(ctx context.Context) (contracts.Integratio
 			p.spec.IdeaBranch, refAt(out.IdeaTip), short(ideaTip))), nil
 	}
 	if cur, _ := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", p.spec.CandidateRef); cur != candidate {
-		return p.stale(ctx, out, fmt.Sprintf("la rama candidata %s %s, no en la candidata comprobada %s: hay que regenerarla",
-			strings.TrimPrefix(p.spec.CandidateRef, "refs/heads/"), refAt(cur), short(candidate))), nil
+		if !p.repointCandidate(ctx, cur, candidate, targetTip, ideaTip) {
+			return p.stale(ctx, out, fmt.Sprintf("la rama candidata %s %s, no en la candidata comprobada %s: hay que regenerarla",
+				strings.TrimPrefix(p.spec.CandidateRef, "refs/heads/"), refAt(cur), short(candidate))), nil
+		}
+		out.Warnings = append(out.Warnings, fmt.Sprintf("la rama candidata %s estaba %s y se llevó a la resolución aceptada %s",
+			strings.TrimPrefix(p.spec.CandidateRef, "refs/heads/"), refAt(cur), short(candidate)))
 	}
 	moved, why, err := advanceBranch(ctx, p.repo, p.spec.Target, targetTip, candidate)
 	switch {
@@ -646,6 +650,39 @@ func (p candidatePublication) publish(ctx context.Context) (contracts.Integratio
 	}
 	out.Outcome, out.TargetTip = contracts.OutcomeIntegrated, candidate
 	return p.finish(ctx, out), nil
+}
+
+// repointCandidate puts the candidate branch at candidate when a person
+// accepted a resolution (spec.RepointCandidateRef) and the branch stands at
+// another state of the operation: the target tip, where the resolver leaves
+// it to start an attempt, or the merge of the same tips another attempt
+// committed. The branch moves with compare-and-swap, once the worktree of the
+// candidate (which may hold the merge in progress of another attempt) is
+// removed. It reports whether the branch is at candidate now.
+func (p candidatePublication) repointCandidate(ctx context.Context, cur, candidate, targetTip, ideaTip string) bool {
+	if !p.spec.RepointCandidateRef || cur == "" {
+		return false
+	}
+	return repointCandidateRef(ctx, p.repo, p.taskID, filepath.Join(p.dir, "candidate"), p.spec.CandidateRef, cur, candidate, targetTip, ideaTip) == nil
+}
+
+// repointCandidateRef moves the candidate branch ref from cur to candidate
+// with compare-and-swap, after removing the worktree dir of the candidate.
+// cur may be empty (the branch is created), the target tip, or a merge of the
+// same two tips: anything else is not a state of the operation and stays.
+func repointCandidateRef(ctx context.Context, repo, taskID, dir, ref, cur, candidate, targetTip, ideaTip string) error {
+	if cur != "" && cur != targetTip {
+		parents, err := git(ctx, repo, "rev-list", "--parents", "-n", "1", cur)
+		if err != nil || parents != strings.Join([]string{cur, targetTip, ideaTip}, " ") {
+			return fmt.Errorf("la rama candidata %s está en %s, que no es un estado de la operación", strings.TrimPrefix(ref, "refs/heads/"), short(cur))
+		}
+	}
+	if removed, _ := removeOwnWorktree(ctx, repo, dir, taskID); removed {
+		_, _ = git(ctx, repo, "worktree", "prune")
+	}
+	// An empty old value only creates the branch if it is absent.
+	_, err := git(ctx, repo, "update-ref", ref, candidate, cur)
+	return err
 }
 
 // resolve finds the candidate and the tips it merges, as full shas. The

@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { dateTime, integrationStatusLabel, shortSha } from '../format'
+import { BAND_EFFORTS, FABLE } from '../policyEdit'
+import { useSession } from '../stores/session'
 import type { IdeaView, IntegrationComment, TaskView } from '../types'
 import Transcript from './Transcript.vue'
 
@@ -26,6 +28,8 @@ const inFlight = computed(() => ['preparing', 'resolving', 'ready', 'publishing'
 const ready = computed(() => props.idea.status === 'READY_TO_INTEGRATE')
 const canPrepare = computed(() => ready.value && !inFlight.value)
 const canPublish = computed(() => op.value?.status === 'ready' && !!op.value.candidate)
+// A publication that could not be done leaves the operation ready, with the reason it was held.
+const publishBlocked = computed(() => op.value?.status === 'ready' && !!op.value.reason)
 const canCancel = computed(() => ['preparing', 'resolving', 'ready'].includes(op.value?.status ?? ''))
 // A failed operation whose candidate exists can be integrated anyway: the person says why, and the checks stay failed in the report.
 const canOverride = computed(() => op.value?.status === 'failed' && !!op.value.candidate && op.value.checkpoint === 'candidate_created')
@@ -45,8 +49,13 @@ const correctionHint = computed(() => (ready.value && op.value?.status === 'read
 const showCorrection = ref(false)
 const corrTitle = ref('')
 const corrSpec = ref('')
-const corrModel = ref('')
-const corrEffort = ref('')
+// The model and the effort of a correction are the person's choice; sonnet and medium by default, never Fable or an effort above high (the server refuses them).
+const DEFAULT_CORRECTION_MODEL = 'claude-sonnet-5-5'
+const DEFAULT_CORRECTION_EFFORT = 'medium'
+const cfg = useSession().config
+const correctionModels = computed(() => (cfg?.plan_models ?? [DEFAULT_CORRECTION_MODEL]).filter((m) => m !== FABLE))
+const corrModel = ref(DEFAULT_CORRECTION_MODEL)
+const corrEffort = ref(DEFAULT_CORRECTION_EFFORT)
 function openCorrection() {
   const checks = failingTests.value.length ? failingTests.value.join(', ') : (op.value?.reason ?? 'la integración')
   corrTitle.value = failingTests.value.length ? 'Corregir: fallan las pruebas ' + checks + ' tras integrar ' + target.value : 'Corregir el fallo de la integración en ' + target.value
@@ -61,6 +70,8 @@ function openCorrection() {
     'Arréglalo sin cambiar el alcance de la idea y deja las pruebas en verde.',
   ]
   corrSpec.value = lines.filter((l, i) => l !== '' || lines[i - 1] !== '').join('\n')
+  corrModel.value = correctionModels.value.includes(DEFAULT_CORRECTION_MODEL) ? DEFAULT_CORRECTION_MODEL : (correctionModels.value[0] ?? '')
+  corrEffort.value = DEFAULT_CORRECTION_EFFORT
   showCorrection.value = true
 }
 const createCorrection = () =>
@@ -68,8 +79,8 @@ const createCorrection = () =>
     await api.createCorrection(props.idea.id, op.value!.operation_id, {
       title: corrTitle.value.trim(),
       spec: corrSpec.value.trim(),
-      model: corrModel.value.trim() || undefined,
-      effort: corrEffort.value.trim() || undefined,
+      model: corrModel.value || undefined,
+      effort: corrEffort.value || undefined,
     })
     showCorrection.value = false
   })
@@ -137,9 +148,68 @@ const override = () => {
 const cancel = () => {
   if (confirm('¿Cancelar la integración? Se borra el candidato; la rama de la idea y el destino no cambian.')) act(() => api.cancelIntegration(props.idea.id, op.value!.operation_id))
 }
-const respond = (decision: 'retry' | 'approve') =>
+// Every attempt that committed a resolution can be accepted (the publication moves the candidate branch to it); the latest one is the default.
+const acceptables = computed(() => (op.value?.resolution?.attempts ?? []).filter((a) => a.candidate && a.candidate_tree))
+const chosenAttempt = ref<number | undefined>()
+const acceptable = computed(() => acceptables.value.find((a) => a.n === chosenAttempt.value) ?? acceptables.value[acceptables.value.length - 1])
+// Resolving by hand: the person merges the idea into the target in their own copy, pushes it and gives the sha and the branch.
+const manualCommit = ref('')
+const manualBranch = ref('')
+const manualCommand = computed(() => `git switch --detach ${shortSha(op.value?.target_tip)} && git merge --no-ff ${shortSha(op.value?.idea_tip)}`)
+const canAdopt = computed(() => !!manualCommit.value.trim() && !!manualBranch.value.trim())
+const adopt = () =>
   act(async () => {
-    await api.respondIntegration(props.idea.id, op.value!.operation_id, { decision, note: note.value || undefined })
+    await api.respondIntegration(props.idea.id, op.value!.operation_id, {
+      decision: 'adopt_manual',
+      note: note.value || undefined,
+      commit: manualCommit.value.trim(),
+      branch: manualBranch.value.trim(),
+    })
+    note.value = ''
+    manualCommit.value = ''
+    manualBranch.value = ''
+  })
+
+// What the person can do next, per state of the operation: every state has an action but the ones that end it.
+const nextSteps = computed(() => {
+  const o = op.value
+  if (!o) return ready.value ? 'Pulsa «Preparar integración»: se crea el candidato sin tocar el destino.' : ''
+  switch (o.status) {
+    case 'preparing':
+      return 'La plataforma está preparando el candidato; no hace falta hacer nada. Puedes cancelar.'
+    case 'resolving':
+      return pause.value
+        ? 'La resolución espera una decisión tuya: reintentar, aceptar un intento o resolver los conflictos a mano (más abajo).'
+        : 'El resolutor o la puerta de integración están trabajando; no hace falta hacer nada. Puedes cancelar.'
+    case 'ready':
+      return publishBlocked.value
+        ? 'Resuelve lo indicado arriba y pulsa «Integrar» de nuevo.'
+        : 'El candidato está comprobado: pulsa «Integrar» para publicarlo, o cancela.'
+    case 'publishing':
+      return 'Se está publicando el candidato; no hace falta hacer nada.'
+    case 'failed': {
+      const options = [
+        canCorrect.value ? 'crea una unidad de corrección' : '',
+        canOverride.value ? 'ignora las comprobaciones e integra el candidato con un motivo' : '',
+        canPrepare.value ? 'prepara la integración de nuevo' : '',
+      ].filter(Boolean)
+      return options.length ? 'La integración falló: ' + options.join(', o ') + '.' : 'La integración falló; la idea no está lista para integrar, así que no hay acción disponible ahora.'
+    }
+    case 'stale':
+      return canPrepare.value ? 'El destino o la idea se movieron: pulsa «Preparar de nuevo».' : 'El destino o la idea se movieron; la idea debe volver a estar lista para integrar antes de preparar de nuevo.'
+    case 'cancelled':
+      return canPrepare.value ? 'La integración se canceló: puedes prepararla de nuevo.' : 'La integración se canceló.'
+    default:
+      return ''
+  }
+})
+const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
+  act(async () => {
+    await api.respondIntegration(props.idea.id, op.value!.operation_id, {
+      decision,
+      note: note.value || undefined,
+      attempt: decision === 'accept_attempt' ? acceptable.value?.n : undefined,
+    })
     note.value = ''
   })
 </script>
@@ -162,8 +232,13 @@ const respond = (decision: 'retry' | 'approve') =>
       <template v-if="op.fast_forward"><dt>Destino</dt><dd>No se movió desde la base de la idea: se reutilizan las pruebas del árbol de la idea.</dd></template>
       <template v-if="op.result"><dt>Resultado</dt><dd class="mono">{{ shortSha(op.result) }}</dd></template>
     </dl>
-    <div v-if="op?.reason" class="alert" :class="op.status === 'failed' || op.status === 'stale' ? 'bad' : 'warn'">{{ op.reason }}</div>
-    <div v-if="op?.status === 'stale'" class="alert warn">El destino o la idea se movieron: prepara la integración otra vez.</div>
+    <div v-if="publishBlocked" class="alert bad stack publish-blocked">
+      <strong>La última publicación no se pudo hacer</strong>
+      <span>{{ op?.reason }}</span>
+      <span class="small">El destino no se ha tocado y el candidato sigue listo: resuelve lo indicado y pulsa «Integrar» de nuevo.</span>
+    </div>
+    <div v-else-if="op?.reason" class="alert" :class="op.status === 'failed' || op.status === 'stale' ? 'bad' : 'warn'">{{ op.reason }}</div>
+    <div v-if="nextSteps" class="alert stack how-to-continue"><strong>Cómo seguir</strong><span>{{ nextSteps }}</span></div>
     <div v-if="op?.diagnostics" class="small mono diag">{{ op.diagnostics }}</div>
     <div v-if="op?.override" class="alert warn small">
       Se integra aunque la operación falló<template v-if="op.override.checks?.length"> (comprobaciones: <span class="mono">{{ op.override.checks.join(', ') }}</span>)</template> por decisión de {{ op.override.by || 'una persona' }}: {{ op.override.reason }}
@@ -188,11 +263,12 @@ const respond = (decision: 'retry' | 'approve') =>
         <input v-model="corrTitle" placeholder="Título de la unidad" />
         <textarea v-model="corrSpec" rows="10" placeholder="Qué hay que corregir"></textarea>
         <div class="row">
-          <input v-model="corrModel" placeholder="Modelo (opcional)" />
-          <input v-model="corrEffort" placeholder="Esfuerzo (opcional)" />
+          <label class="field">Modelo<select v-model="corrModel"><option v-for="m in correctionModels" :key="m" :value="m" :disabled="!cfg?.implement_models_available.includes(m)">{{ m }}{{ cfg?.implement_models_available.includes(m) ? '' : ' (sin runner)' }}</option></select></label>
+          <label class="field">Esfuerzo<select v-model="corrEffort"><option v-for="e in BAND_EFFORTS" :key="e" :value="e">{{ e }}</option></select></label>
         </div>
+        <div class="small muted">La unidad se ejecuta con el presupuesto de la banda de la política para ese modelo y esfuerzo; si lo agota, se detiene hasta que alguien lo amplíe.</div>
         <div class="row">
-          <button class="primary" :disabled="acting || !corrTitle.trim() || !corrSpec.trim()" @click="createCorrection">Crear y empezar</button>
+          <button class="primary" :disabled="acting || !corrTitle.trim() || !corrSpec.trim() || !corrModel" @click="createCorrection">Crear y empezar</button>
           <button :disabled="acting" @click="showCorrection = false">Cancelar</button>
         </div>
       </div>
@@ -230,12 +306,37 @@ const respond = (decision: 'retry' | 'approve') =>
         <button :disabled="acting" @click="respond('retry')">Reintentar la resolución</button>
         <button v-if="pause.reason === 'review_unavailable'" :disabled="acting" @click="respond('approve')">Aceptar sin revisión</button>
         <button v-else-if="pause.reason === 'review_findings'" class="primary" :disabled="acting" @click="respond('approve')">Aceptar la resolución pese a los hallazgos</button>
+        <select v-if="acceptables.length > 1" v-model="chosenAttempt" aria-label="Intento que se acepta">
+          <option v-for="a in acceptables" :key="a.n" :value="a.n">Intento {{ a.n }} · {{ shortSha(a.candidate) }}</option>
+        </select>
+        <button v-if="acceptable" :class="{ primary: pause.reason === 'record_failed' }" :disabled="acting" @click="respond('accept_attempt')">
+          {{ pause.reason === 'record_failed' ? 'Registrar la resolución de nuevo' : 'Aceptar el intento ' + acceptable.n + ' (' + shortSha(acceptable.candidate) + ')' }}
+        </button>
       </div>
+      <div v-if="acceptable" class="small muted">
+        Aceptar el intento lo toma como candidato: la plataforma lo comprueba con la puerta de integración completa y, si una comprobación falla, podrás integrarlo igualmente con un motivo.
+      </div>
+      <details class="manual">
+        <summary class="small">Resolver manualmente</summary>
+        <div class="stack">
+          <div class="small">En tu copia, resuelve los conflictos y empuja el merge:</div>
+          <pre class="small mono">{{ manualCommand }}
+# resuelve, git add, git commit, git push origin &lt;rama&gt;</pre>
+          <div class="small">
+            Padres esperados, en este orden: <span class="mono">{{ op?.target_tip }}</span> (destino) y <span class="mono">{{ op?.idea_tip }}</span> (idea).
+            Se rechaza un commit con otros padres, con marcadores de conflicto o que descarte la idea.
+          </div>
+          <input v-model="manualBranch" placeholder="Rama que empujaste" />
+          <input v-model="manualCommit" placeholder="Sha del merge resuelto" class="mono" />
+          <div class="row"><button class="primary" :disabled="acting || !canAdopt" @click="adopt">Adoptar la resolución manual</button></div>
+          <div class="small muted">La plataforma solo la verifica y la pasa por la puerta de integración completa; queda registrada con tu nombre.</div>
+        </div>
+      </details>
     </div>
     <ul v-if="op?.warnings?.length" class="small"><li v-for="w in op.warnings" :key="w">{{ w }}</li></ul>
 
     <div class="row">
-      <button v-if="canPrepare" class="primary" :disabled="acting" @click="prepare">Preparar integración en {{ target }}</button>
+      <button v-if="canPrepare" class="primary" :disabled="acting" @click="prepare">{{ op?.status === 'stale' ? 'Preparar de nuevo' : 'Preparar integración' }} en {{ target }}</button>
       <button v-if="canPublish" class="primary" :disabled="acting" @click="publish">Integrar en {{ target }}</button>
       <button v-if="canCancel" class="danger" :disabled="acting" @click="cancel">Cancelar integración</button>
     </div>
@@ -259,4 +360,5 @@ const respond = (decision: 'retry' | 'approve') =>
 
 <style scoped>
 .diag { white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.publish-blocked { border-width: 2px; }
 </style>

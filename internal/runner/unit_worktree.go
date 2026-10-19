@@ -148,7 +148,7 @@ func ensureIntegrationCheckWorktree(ctx context.Context, workdir, repoRoot, task
 	if err != nil {
 		return nil, fmt.Errorf("the candidate %s of the integration %s is not in %s", in.Candidate, in.OperationID, repo)
 	}
-	if tip, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+in.CandidateBranch); err != nil || tip != candidate {
+	if tip, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+in.CandidateBranch); err != nil || (tip != candidate && !ownStateOf(ctx, repo, tip, candidate)) {
 		return nil, fmt.Errorf("the candidate branch %s is at %q, not at the candidate %s", in.CandidateBranch, tip, short(candidate))
 	}
 	dir := filepath.Join(integrationDir(workdir, taskID, in.OperationID), "check")
@@ -498,4 +498,24 @@ func describe(sha string) string {
 		return "nothing"
 	}
 	return short(sha)
+}
+
+// ownStateOf reports whether tip is another state of the operation that made
+// candidate: the first parent of the merge (the target tip, where a later
+// resolver attempt leaves the branch) or another merge of the same two tips.
+// A person may have accepted an earlier attempt, and the publication moves the
+// branch to it (IntegrationPublishSpec.RepointCandidateRef); the guard keeps
+// the branch where it is meanwhile.
+func ownStateOf(ctx context.Context, repo, tip, candidate string) bool {
+	cp, err := git(ctx, repo, "rev-list", "--parents", "-n", "1", candidate)
+	f := strings.Fields(cp)
+	if err != nil || len(f) != 3 || tip == "" {
+		return false
+	}
+	if tip == f[1] {
+		return true
+	}
+	tp, err := git(ctx, repo, "rev-list", "--parents", "-n", "1", tip)
+	g := strings.Fields(tp)
+	return err == nil && len(g) == 3 && g[1] == f[1] && g[2] == f[2]
 }

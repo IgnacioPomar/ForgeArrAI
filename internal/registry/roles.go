@@ -21,7 +21,7 @@ type AgentRole struct {
 // target (contracts.KindResolveConflicts). Sonnet by default: the work is
 // bounded by the conflicts, and its resolution is verified, checked by the
 // gate and reviewed by an adversary.
-var ConflictResolver = AgentRole{Name: contracts.RoleConflictResolver, Prompt: "conflict-resolver@1", DefaultModel: "claude-sonnet-5-5"}
+var ConflictResolver = AgentRole{Name: contracts.RoleConflictResolver, Prompt: "conflict-resolver@2", DefaultModel: "claude-sonnet-5-5"}
 
 // roles are the agent roles of the platform.
 var roles = []AgentRole{ConflictResolver}

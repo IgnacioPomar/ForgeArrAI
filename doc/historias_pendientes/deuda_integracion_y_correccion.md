@@ -15,20 +15,20 @@ Límites conocidos del trabajo de «Ignorar e integrar», comentarios, transcrip
 
 **Aceptación.** Test que mata el circuito tras `q.Complete` y antes de `ResultAccepted`, lo restaura y comprueba que la unidad se añade o que el sync queda `failed` con el lease liberado.
 
-## D2. La política de selección de modelos no se aplica a las unidades de corrección
+## D2. La política de selección de modelos no se aplica a las unidades de corrección (resuelta)
 
-**Problema.** La unidad `fix-N` usa el modelo de ejecución de la idea (o el que la persona escriba en el diálogo) y el esfuerzo que se indique, sin puntuación ni complejidad. La rama `forge/unit_scoring_selection_policy`, aún sin integrar, fija modelo y esfuerzo de cada unidad con una política configurable y deja la selección registrada con su versión.
+**Problema original.** La unidad `fix-N` usaba el modelo de ejecución de la idea (o el que la persona escribiera) y el esfuerzo que se indicara, sin selección registrada ni presupuesto, así que las correcciones esquivaban la política.
 
-**Impacto.** Al integrar esa rama, las correcciones eludirán la política: el modelo lo elige la persona o el modelo de ejecución, sin registro de selección, sin `PinSelection` y sin presupuesto.
+**Resolución.** Quien crea la corrección elige modelo y esfuerzo; si no elige, se usa `claude-sonnet-5-5` / `medium`.
+- `CreateCorrection` rechaza Fable y los esfuerzos fuera de `low|medium|high` (las mismas reglas que `checkDirectTask` y `clampLegacyUnits`) y fija en la unidad una `SelectionSnapshot` (`correctionSelection`).
+- Con política publicada: selección `ready` con el modelo y el esfuerzo elegidos, el presupuesto de la banda (la del mismo modelo y esfuerzo; si no hay, la sonnet/medium; si tampoco, la de mayor presupuesto del modelo; sin banda alguna se rechaza con conflicto), la delegación de la política, riesgo R1 con sus comprobaciones y `Total = band.Min`. Se fija con `PinSelection`.
+- Sin política: snapshot `Legacy` con 5 USD / 60 min y `BudgetEnforce`, que el circuito hace cumplir (`SelectionSnapshot.BoundLegacy`): tope de coste, límite de tiempo y corte por presupuesto; sin prohibición de delegar.
+- El circuito fija la selección al añadir la unidad (`pinSelection`, el mismo helper de `pinSelections`) y `canCorrect` rechaza un snapshot no legacy que no esté `ready` o no tenga modelo. Una `PendingUnit` sin `Selection` conserva el comportamiento anterior.
+- La interfaz ofrece selects de modelo (sin Fable) y de esfuerzo, preseleccionados sonnet/medium.
 
-**Alcance.**
-1. Decidir cómo se puntúa una corrección (¿la persona da los puntos en el diálogo? ¿puntuación fija media y editable?).
-2. Que `CreateCorrection` fije la selección con la política vigente y la guarde en la unidad.
-3. Que el límite de 3 correcciones y el presupuesto agregado de la tarea convivan.
+**Límite que queda.** El límite de 3 correcciones convive con el presupuesto por unidad, pero no hay presupuesto agregado de la tarea.
 
-**Dependencia.** Integrar antes `forge/unit_scoring_selection_policy`.
-
-**Aceptación.** Una corrección creada con la política activa lleva su `SelectionSnapshot`, y un modelo fuera de política se rechaza o pide excepción como cualquier otra unidad.
+**Cobertura.** Escenarios P1.* de `doc/verificacion_flujo_integracion.md`.
 
 ## D3. Un runner antiguo recibe `sync_target` sin entenderlo
 
@@ -83,3 +83,31 @@ Límites conocidos del trabajo de «Ignorar e integrar», comentarios, transcrip
 **Alcance.** Pruebas de componente del `IntegrationPanel` (estados `failed` con y sin pruebas rotas, `stale`, `ready`, sync en conflicto) y una pasada manual con el flujo real.
 
 **Aceptación.** Cada estado del panel tiene un test que comprueba qué botones y alertas muestra.
+
+## D8. Aceptar un intento del resolutor (resuelta)
+
+**Qué hay.** En cualquier pausa de la resolución (`binary`, `ambiguous`, `budget_exhausted`, `review_unavailable`, `review_findings`, `record_failed`) la persona puede responder `accept_attempt` (`POST …/integrations/{id}/respond`, campo `attempt`; sin él, el último intento que confirmó una resolución). Si ningún intento confirmó nada (p. ej. conflictos binarios sin decidir), no hay nada que aceptar y quedan reintentar, cancelar y la resolución manual.
+- El circuito toma la candidata del intento (commit y árbol), la registra con el checkpoint `candidate_created` y el evento `resolution_accepted_by_person` (el autor queda en la decisión; sin `by` es «una persona», como en el override), y la pasa por la puerta de integración completa, con la revisión adversaria si el flujo la tiene (si no, pausa `review_unavailable` y se aprueba como siempre).
+- En `review_unavailable` y `review_findings` aceptar la candidata que ya espera equivale a aprobarla.
+- Si una comprobación falla, la candidata **no** vuelve al resolutor: la operación pasa a `failed` con su candidata y la persona la integra con «Ignorar e integrar» (motivo y `acknowledge_failing_tests`). El informe de mergeado lo recoge (`AcceptedAttempt`).
+- Si la plataforma no puede registrar una resolución que se sostiene (la verificó el runner, o ya pasó la puerta), la operación **no** falla: queda en pausa `record_failed` con la candidata y aceptarla la registra otra vez. Una candidata sin conflictos cuyo «ready» no se registra sigue fallando con su candidata y se integra con el override existente (sus comprobaciones ya pasaron).
+- **Intentos anteriores.** La rama candidata solo conserva la resolución del último intento que corrió (los siguientes la devuelven a la punta del destino), así que al publicar una candidata aceptada la plataforma envía `repoint_candidate_ref` y el runner mueve la rama a ella con compare-and-swap, solo si la rama está en la punta del destino o en otro merge de las mismas puntas y la candidata fusiona exactamente `target_tip` e `idea_tip`; cualquier otro estado sigue siendo `stale`. Lo que el resolutor y el runner dijeron de su última resolución (rutas, justificaciones) no se atribuye a un intento anterior y se omite.
+
+**Límite que queda.** Las resoluciones se pierden si se borra `refs/forge/abandoned/<tarea>/<sha>` antes de aceptarlas; la candidata solo existe mientras la operación está en curso. La adopción manual (D9) cubre los casos sin ninguna resolución confirmada.
+
+**Nota sobre el gate de un intento anterior.** Las comprobaciones del gate corren en un worktree desacoplado en la candidata aceptada; `ensureIntegrationCheckWorktree` ya no exige que la rama candidata esté en ella, sino en la candidata o en otro estado de la operación (la punta del destino u otro merge de las mismas puntas, `ownStateOf`). El guardián de refs deja la rama donde estaba y la publicación la mueve (`repoint_candidate_ref`). Lo cubre `TestAcceptingAnEarlierAttemptRunsTheGateAndPublishesItEndToEnd` (arnés real: pausa, rama apartada, aceptar, gate real, `main` en la candidata). El panel deja elegir entre los intentos con commit.
+
+## D9. Adoptar una resolución manual (resuelta)
+
+**Qué hay.** En cualquier pausa de la resolución la persona puede resolver los conflictos en su copia y responder `adopt_manual` (`POST …/integrations/{id}/respond`, campos `commit` y `branch`; el autor, en `by`). La persona hace `git merge --no-ff <punta de la idea>` sobre la punta del destino, resuelve, confirma y empuja la rama.
+- El circuito encola una acción `integration_adopt` (capacidad `idea-branches`, en el runner que tiene las ramas, con la rama de la idea arrendada). Mientras el runner la verifica la resolución no está en pausa (`resolution.adopting` guarda la pausa que se respondió).
+- El runner (`internal/runner/adopt.go`) trae la rama del `origin` (si no hay `origin` o no la tiene, usa la rama local), y rechaza el commit si: no está en esa rama; sus padres no son **exactamente** `target_tip` e `idea_tip`, en ese orden; quedan marcadores de conflicto (`<<<<<<< `, `|||||||`, `>>>>>>> `) en las rutas que estaban en conflicto o en las que cambió respecto al merge automático; o deja el árbol del destino como estaba (descarta la idea). Un commit así no puede tener rutas sin fusionar. Si pasa, quita el worktree del merge en curso y mueve la rama candidata al commit con compare-and-swap, solo si está en la punta del destino, en otro merge de las mismas puntas o no existe.
+- Si lo adopta, el circuito lo trata como un intento aceptado (`takeAttempt`): intento con `manual: true`, checkpoint `candidate_created`, evento `manual_resolution_adopted`, la decisión con el autor, el commit y la rama, y la puerta de integración completa (con la revisión adversaria si el flujo la tiene). Si una comprobación falla no vuelve al resolutor: la operación pasa a `failed` con su candidata y se integra con el override (`acknowledge_failing_tests`).
+- Si el runner lo rechaza (o no pudo ejecutarlo), la resolución vuelve a la **misma pausa**, con las mismas preguntas y el motivo en el mensaje, y la persona empuja otro commit o elige otra acción. El invariante queda: una operación con conflictos siempre tiene una acción humana.
+- El informe de mergeado marca la resolución como manual y el commit y la rama de la decisión.
+
+**Panel.** `IntegrationPanel.vue` ofrece «Resolver manualmente» en toda pausa de la resolución: la orden `git merge --no-ff`, los padres esperados (destino e idea, en ese orden) y los campos de rama y sha. Cada estado de la operación muestra un bloque «Cómo seguir», y `stale` (y `cancelled`) ofrece «Preparar de nuevo».
+
+**Invariante.** Toda operación con un merge resuelto (padres exactamente `target_tip` e `idea_tip`, sin marcadores ni rutas sin fusionar) tiene una acción humana hacia `integrated`: aceptar el intento, adoptar una resolución manual, integrar con override (motivo y `acknowledge_failing_tests`) o reintentar la publicación bloqueada. La única excepción es `stale`, cuya acción es preparar de nuevo.
+
+**Límite.** Un commit empujado que contiene a propósito una línea que empieza por `<<<<<<< ` (por ejemplo un fixture) se rechaza igualmente: hay que cambiarla antes.

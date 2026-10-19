@@ -11,3 +11,7 @@ import (
 func (s *Service) CheckRunnableAll(ctx context.Context, base string, models, required []string) error {
 	return s.checkRunnableAll(ctx, db.New(s.pool), base, models, required)
 }
+
+// CorrectionBand exposes the band that bounds a correction to the external
+// tests.
+var CorrectionBand = correctionBand

@@ -72,6 +72,7 @@ const (
 	stepIntegrationPrepare = "integration_prepare"
 	stepIntegrationPublish = "integration_publish"
 	stepIntegrationCancel  = "integration_cancel"
+	stepIntegrationAdopt   = "integration_adopt"
 )
 
 var (
@@ -81,6 +82,10 @@ var (
 		"conflicts": "array", "reason": "string", "diagnostics": "string", "cleaned": "array", "warnings": "array"}}
 	integrationPublishSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
 		"candidate": "string", "target_tip": "string", "idea_tip": "string", "already_integrated": "boolean", "reason": "string",
+		"cleaned": "array", "warnings": "array"}}
+	integrationAdoptSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
+		"candidate": "string", "candidate_tree": "string", "target_tip": "string", "idea_tip": "string", "auto_merge_tree": "string",
+		"conflicted": "array", "changed_paths": "array", "outside_paths": "array", "reason": "string", "diagnostics": "string",
 		"cleaned": "array", "warnings": "array"}}
 	integrationCancelSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
 		"cleaned": "array", "warnings": "array"}}
@@ -271,6 +276,9 @@ func (t *task) awaitsIntegration(ex *execution) bool {
 		return in.Status == contracts.IntegrationOpCancelled && t.latestOf(ex.operation, ex.kind) == ex
 	case contracts.KindResolveConflicts:
 		return in.Status == contracts.IntegrationOpResolving && in.Resolution != nil && in.Resolution.Pause == nil &&
+			in.Resolution.Adopting == nil && t.latestOf(ex.operation, ex.kind) == ex
+	case contracts.KindIntegrationAdopt:
+		return in.Status == contracts.IntegrationOpResolving && in.Resolution != nil && in.Resolution.Pause == nil &&
 			t.latestOf(ex.operation, ex.kind) == ex
 	}
 	return in.Status == contracts.IntegrationOpPreparing && in.Checkpoint == contracts.CheckpointCandidateCreated && t.latest(ex.stepID) == ex
@@ -338,6 +346,17 @@ func (c *Circuit) integrationResult(ctx context.Context, t *task, ex *execution,
 			return nil
 		}
 		return c.resolutionResult(ctx, t, ex, out)
+	case contracts.KindIntegrationAdopt:
+		var out contracts.IntegrationAdoptOutput
+		if err := json.Unmarshal(output, &out); err != nil {
+			return err
+		}
+		ex.outcome = out.Outcome
+		if !t.awaitsIntegration(ex) {
+			ex.message = "the integration no longer awaits this adoption: result ignored"
+			return nil
+		}
+		return c.adoptionResult(ctx, t, ex, out)
 	}
 	step, ok := t.flow.step(ex.stepID)
 	if !ok {
@@ -537,6 +556,13 @@ func (c *Circuit) integrationChecked(ctx context.Context, t *task, step workflow
 		c.pauseResolution(ctx, t, contracts.ResolutionPauseFindings, fmt.Sprintf("the adversary has findings on the resolution %s, which merges and passes its other checks: a person accepts it, asks for it again or cancels the integration\n\n%s",
 			shortSHA(in.Candidate), tail(strings.TrimSpace(diag), 2000)), nil)
 		return nil
+	case !passed && t.resolvedCandidate() && in.Resolution.AcceptedAttempt != 0:
+		// A person took this resolution: it does not go back to the resolver. The
+		// operation fails with its candidate, which the person can still integrate
+		// with a reason (or replace with a correction).
+		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("check %s %s on the resolution %s that a person accepted (merge of %s into %s at %s)",
+			check.ID, whyNotPassing, shortSHA(in.Candidate), t.view.Branch, in.Target, shortSHA(in.TargetTip)), diag)
+		return nil
 	case !passed && t.resolvedCandidate():
 		// The resolution of the conflicts does not hold: the resolver
 		// corrects it while its budget lasts.
@@ -557,6 +583,11 @@ func (c *Circuit) integrationReady(ctx context.Context, t *task) error {
 	in.Status, in.Checkpoint, in.Reason, in.Diagnostics = contracts.IntegrationOpReady, contracts.CheckpointChecked, "", ""
 	if err := c.recordIntegration(ctx, t); err != nil {
 		in.Checkpoint = contracts.CheckpointCandidateCreated
+		if t.resolvedCandidate() {
+			// The resolution passed its gate: a person records it again by accepting it.
+			c.pauseRecord(ctx, t, fmt.Sprintf("the resolution %s passed its gate, but the platform could not record it", shortSHA(in.Candidate)), err)
+			return nil
+		}
 		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("the candidate %s passed its gate, but the platform could not record it", shortSHA(in.Candidate)), err.Error())
 		return nil
 	}
@@ -676,6 +707,8 @@ func (c *Circuit) integrationItemFailed(ctx context.Context, t *task, ex *execut
 			t.view.IdeaIntegration.Target), message)
 	case contracts.KindResolveConflicts:
 		c.resolutionFailed(ctx, t, ex, reason, message)
+	case contracts.KindIntegrationAdopt:
+		c.adoptionFailed(ctx, t, strings.TrimSpace("the manual resolution could not be verified ("+reason+") "+message), message)
 	case contracts.KindIntegrationCancel:
 		c.integrationDiscarded(ctx, t, nil, []string{strings.TrimSpace(fmt.Sprintf("the candidate branch and the worktrees of the operation could not be removed (%s): %s",
 			reason, message))})
@@ -769,7 +802,8 @@ func (t *task) currentIntegration(op string) (*contracts.TaskIdeaIntegration, er
 func (c *Circuit) enqueueIntegrationPublish(ctx context.Context, t *task) error {
 	in := t.view.IdeaIntegration
 	spec := contracts.IntegrationPublishSpec{OperationID: in.OperationID, IdeaID: t.req.IdeaID, IdeaBranch: t.view.Branch, IdeaTip: in.IdeaTip,
-		Target: in.Target, TargetTip: in.TargetTip, CandidateRef: in.CandidateRef, Candidate: in.Candidate}
+		Target: in.Target, TargetTip: in.TargetTip, CandidateRef: in.CandidateRef, Candidate: in.Candidate,
+		RepointCandidateRef: in.Resolution != nil && in.Resolution.AcceptedAttempt != 0}
 	return c.enqueue(ctx, t, stepIntegrationPublish, contracts.KindIntegrationPublish, in.Candidate, t.view.OwnerRunner, integrationPublishSchema,
 		contracts.RunnerAction{IntegrationPublish: &spec}, execution{operation: in.OperationID})
 }

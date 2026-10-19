@@ -224,6 +224,14 @@ type SelectionSnapshot struct {
 	ProposedIgnored json.RawMessage `json:"proposed_ignored,omitempty"`
 }
 
+// BoundLegacy reports whether the snapshot is a legacy one that nevertheless
+// binds the unit to a budget: it enforces it and sets a limit (the correction
+// unit of an installation without a selection policy). Any other legacy unit
+// runs as planned, without limits.
+func (s *SelectionSnapshot) BoundLegacy() bool {
+	return s != nil && s.Legacy && s.BudgetEnforce && (s.Budget.MaxCostUSD > 0 || s.Budget.MaxMinutes > 0)
+}
+
 // StepModelOverride is an agent step of the unit stage whose flow fixes its
 // model, which overrides the model of the unit selection for that step.
 type StepModelOverride struct {
@@ -312,14 +320,19 @@ const (
 )
 
 // RequiredCapabilities lists the enforcement capabilities a runner needs to
-// run a unit with this snapshot. A nil snapshot (legacy unit) requires none.
+// run a unit with this snapshot. A nil snapshot (legacy unit) requires none;
+// a legacy one whose budget is enforced (a correction when there is no
+// policy) only the cost cap.
 func RequiredCapabilities(sel *SelectionSnapshot) []string {
-	if sel == nil || sel.Legacy {
+	if sel == nil || (sel.Legacy && !sel.BoundLegacy()) {
 		return nil
 	}
 	var out []string
 	if sel.BudgetEnforce && sel.Budget.MaxCostUSD > 0 {
 		out = append(out, CapabilityBudgetCap)
+	}
+	if sel.Legacy {
+		return out
 	}
 	if !sel.Delegation.AllowSubagents {
 		out = append(out, CapabilityDisallowTools)
@@ -338,9 +351,10 @@ var DelegationTools = []string{"Task", "Agent"}
 // remaining the time left of the time budget, both after what earlier
 // invocations spent; a balance already spent still yields a cap (one cent)
 // and a minimum limit (one second), so that the CLI stops at once instead of
-// running without them. A nil snapshot or a legacy unit imposes nothing.
+// running without them. A nil snapshot or a legacy unit imposes nothing,
+// except the limits of a legacy one whose budget is enforced.
 func EnforcementFor(sel *SelectionSnapshot, remainingUSD float64, remaining time.Duration) *AgentEnforcement {
-	if sel == nil || sel.Legacy {
+	if sel == nil || (sel.Legacy && !sel.BoundLegacy()) {
 		return nil
 	}
 	e := &AgentEnforcement{}
@@ -350,7 +364,7 @@ func EnforcementFor(sel *SelectionSnapshot, remainingUSD float64, remaining time
 	if sel.BudgetEnforce && sel.Budget.MaxMinutes > 0 {
 		e.TimeoutSeconds = max(int(remaining.Seconds()), 1)
 	}
-	if !sel.Delegation.AllowSubagents {
+	if !sel.Delegation.AllowSubagents && !sel.Legacy {
 		e.DisallowedTools = append([]string(nil), DelegationTools...)
 	}
 	return e
