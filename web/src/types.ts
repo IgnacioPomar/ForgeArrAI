@@ -69,6 +69,21 @@ export interface ChatDraftView {
   created_at: string
 }
 
+// The elaboration prompt a notebook uses: its own choice (key, null to
+// inherit) and the version its stories use now.
+export interface ElaborationPromptRef {
+  key: string
+  version: number
+  sha256: string
+  source: 'space' | 'global'
+  source_space_id?: string
+}
+
+export interface SpaceElaborationPromptView {
+  key: string | null
+  effective: ElaborationPromptRef
+}
+
 export interface ChatPromptView {
   key: string
   version: number

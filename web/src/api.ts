@@ -36,6 +36,7 @@ import type {
   RunnerView,
   RunSummary,
   SpaceDetail,
+  SpaceElaborationPromptView,
   SpaceFilter,
   SpaceRef,
   SpaceRepositoryView,
@@ -348,6 +349,10 @@ export const flowsApi = {
   setSpaceFlow: (id: string, flowId: string | null) => request<ResolvedFlow>('PUT', `/api/v1/spaces/${id}/flow`, { flow_id: flowId }),
   ideaFlow: (id: string) => request<ResolvedFlow>('GET', `/api/v1/ideas/${id}/flow`),
   setIdeaFlow: (id: string, flowId: string | null) => request<ResolvedFlow>('PUT', `/api/v1/ideas/${id}/flow`, { flow_id: flowId }),
+  // Elaboration prompt of a notebook (null inherits).
+  spaceElaborationPrompt: (id: string) => request<SpaceElaborationPromptView>('GET', `/api/v1/spaces/${id}/elaboration-prompt`),
+  setSpaceElaborationPrompt: (id: string, key: string | null) =>
+    request<SpaceElaborationPromptView>('PUT', `/api/v1/spaces/${id}/elaboration-prompt`, { key }),
 }
 
 // Selection policy: one global policy, a draft and immutable published versions.
