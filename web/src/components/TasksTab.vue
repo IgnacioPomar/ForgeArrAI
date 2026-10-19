@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { shortSha } from '../format'
+import { canFollow, followOnEntry, freezeOpen, taskOpenFollow, turnOn } from '../follow'
+import { defaultAttempt } from '../tasksView'
 import type { IdeaProgressView, IdeaView, ProgressTaskView } from '../types'
 import { STATUS_LABEL, snapshotSummary } from '../unitSelection'
 import BudgetBar from './BudgetBar.vue'
@@ -14,6 +16,9 @@ const progress = ref<IdeaProgressView | null>(null)
 const error = ref('')
 // Manual choices; what is not here follows the defaults.
 const openTasks = reactive<Record<string, boolean>>({})
+const openSteps = reactive<Record<string, Record<string, boolean>>>({})
+const openAttempts = reactive<Record<number, boolean>>({})
+const following = ref(followOnEntry(props.idea.status))
 let timer: number | undefined
 
 async function load() {
@@ -29,9 +34,25 @@ async function load() {
 onMounted(load)
 onUnmounted(() => window.clearTimeout(timer))
 watch(() => [props.idea.id, props.idea.status, props.idea.updated_at], load)
+// A story that gets integrated cannot be followed any more.
+watch(() => props.idea.status, (st) => { if (!canFollow(st)) manual() })
+watch(() => props.idea.id, () => { clearManual(); following.value = followOnEntry(props.idea.status) })
+
+function clearManual() {
+  for (const m of [openTasks, openSteps, openAttempts] as Record<string | number, unknown>[]) for (const k of Object.keys(m)) delete m[k]
+}
+// Called before the manual change is applied: keep what following had open.
+function manual() {
+  if (following.value && progress.value) freezeOpen(progress.value, openTasks, openSteps, openAttempts, defaultAttempt)
+  following.value = false
+}
+function backToCurrent() {
+  clearManual()
+  following.value = turnOn(props.idea.status)
+}
 
 function taskOpen(t: ProgressTaskView): boolean {
-  return openTasks[t.id] ?? t.current
+  return taskOpenFollow(t.current, openTasks[t.id], following.value)
 }
 const taskStatusLabel: Record<string, string> = {
   pending: 'pendiente', implementing: 'implementando', testing: 'tests', correcting: 'corrigiendo', publishing: 'publicando', waiting: 'en pausa', done: 'hecha', failed: 'fallida',
@@ -48,10 +69,14 @@ const hasTasks = computed(() => !!progress.value?.has_tasks && progress.value.ta
       Esta historia no tiene tasks definidas. <a href="#" @click.prevent="$emit('go-plan')">Ver el plan</a>
     </p>
     <template v-else>
-      <p><strong>{{ progress.summary.done }} de {{ progress.summary.total }} tasks completadas</strong></p>
+      <div class="row spread">
+        <strong>{{ progress.summary.done }} de {{ progress.summary.total }} tasks completadas</strong>
+        <span v-if="following" class="badge accent">Siguiendo la ejecución</span>
+        <button v-else-if="canFollow(idea.status)" class="small" @click="backToCurrent">Volver al punto actual</button>
+      </div>
       <div class="card stack" style="padding: 0">
         <div v-for="(t, i) in progress.tasks" :key="t.id" class="task">
-          <div class="row spread task-head clickable" @click="openTasks[t.id] = !taskOpen(t)">
+          <div class="row spread task-head clickable" @click="manual(); openTasks[t.id] = !taskOpen(t)">
             <span>
               {{ taskOpen(t) ? '▾' : '▸' }} {{ i + 1 }}. {{ t.title }}
               <span v-if="t.current" class="badge accent">actual</span>
@@ -68,14 +93,14 @@ const hasTasks = computed(() => !!progress.value?.has_tasks && progress.value.ta
               <template v-if="snapshotSummary(t)"><dt>Selección</dt><dd>{{ snapshotSummary(t) }}</dd></template>
               <template v-if="t.budget"><dt>Presupuesto</dt><dd><BudgetBar :budget="t.budget" /></dd></template>
             </dl>
-            <StepList :steps="t.steps" :scope="t.id" :current="progress.current" />
+            <StepList :steps="t.steps" :scope="t.id" :current="progress.current" :following="following" :open-steps="openSteps" :open-attempts="openAttempts" @manual="manual" />
           </div>
         </div>
       </div>
     </template>
     <template v-if="progress.final?.steps.length">
       <h3>Etapa final</h3>
-      <div class="card"><StepList :steps="progress.final.steps" scope="" :current="progress.current" /></div>
+      <div class="card"><StepList :steps="progress.final.steps" scope="" :current="progress.current" :following="following" :open-steps="openSteps" :open-attempts="openAttempts" @manual="manual" /></div>
     </template>
   </template>
 </template>
