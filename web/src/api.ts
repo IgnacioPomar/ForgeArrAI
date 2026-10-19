@@ -1,5 +1,10 @@
 import type {
   CorrectionRequest,
+  IdeaChatView,
+  PostChatMessageRequest,
+  RetryChatMessageRequest,
+  SetChatPromptRequest,
+  StartChatRequest,
   IntegrationComment,
   TaskSync,
   AbsorbRunnerResponse,
@@ -31,6 +36,7 @@ import type {
   RunnerView,
   RunSummary,
   SpaceDetail,
+  SpaceElaborationPromptView,
   SpaceFilter,
   SpaceRef,
   SpaceRepositoryView,
@@ -52,6 +58,7 @@ import type {
 } from './types'
 
 import { selectionRoutes } from './selectionRoutes'
+import { chatOrNull } from './elaboration'
 
 const TOKEN_KEY = 'forgearrai.token'
 
@@ -166,6 +173,21 @@ export const api = {
   addVersion: (id: string, body_md: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/versions`, { body_md }),
   startRound: (id: string, key: string, req: { model?: string; mode?: RoundMode } = {}) =>
     request<RunSummary>('POST', `/api/v1/ideas/${id}/rounds`, req, idem(key)),
+  // Opens the story's elaboration conversation; the server defaults the tool and model.
+  startChat: (id: string, req: StartChatRequest = {}) => request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat`, req),
+  // The conversation, or null while the story has none (404).
+  chat: (id: string) => chatOrNull(() => request<IdeaChatView>('GET', `/api/v1/ideas/${id}/chat`)),
+  postChatMessage: (id: string, key: string, req: PostChatMessageRequest) =>
+    request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat/messages`, req, idem(key)),
+  retryChatMessage: (id: string, messageId: string, key: string, req: RetryChatMessageRequest = {}) =>
+    request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat/messages/${messageId}/retry`, req, idem(key)),
+  cancelChatMessage: (id: string, messageId: string) => request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat/messages/${messageId}/cancel`),
+  // Stores the text the user edited as the current draft.
+  saveChatDraft: (id: string, content_md: string) => request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat/drafts`, { content_md }),
+  // Applies a draft as the next version of the story; plans nothing.
+  applyChatDraft: (id: string, draftId: string, expected_version?: number) =>
+    request<IdeaView>('POST', `/api/v1/ideas/${id}/chat/drafts/${draftId}/apply`, expected_version ? { expected_version } : {}),
+  setChatPrompt: (id: string, req: SetChatPromptRequest) => request<IdeaChatView>('PUT', `/api/v1/ideas/${id}/chat/prompt`, req),
   answer: (id: string, key: string, round: number, answers: AnswerInput[], startNextRound: boolean, notes: string[] = []) =>
     request<IdeaView>('POST', `/api/v1/ideas/${id}/answers`, { round, answers, notes, start_next_round: startNextRound }, idem(key)),
   forceReady: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/force-ready`, { plan_version }),
@@ -327,6 +349,10 @@ export const flowsApi = {
   setSpaceFlow: (id: string, flowId: string | null) => request<ResolvedFlow>('PUT', `/api/v1/spaces/${id}/flow`, { flow_id: flowId }),
   ideaFlow: (id: string) => request<ResolvedFlow>('GET', `/api/v1/ideas/${id}/flow`),
   setIdeaFlow: (id: string, flowId: string | null) => request<ResolvedFlow>('PUT', `/api/v1/ideas/${id}/flow`, { flow_id: flowId }),
+  // Elaboration prompt of a notebook (null inherits).
+  spaceElaborationPrompt: (id: string) => request<SpaceElaborationPromptView>('GET', `/api/v1/spaces/${id}/elaboration-prompt`),
+  setSpaceElaborationPrompt: (id: string, key: string | null) =>
+    request<SpaceElaborationPromptView>('PUT', `/api/v1/spaces/${id}/elaboration-prompt`, { key }),
 }
 
 // Selection policy: one global policy, a draft and immutable published versions.

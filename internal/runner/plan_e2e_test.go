@@ -39,14 +39,31 @@ type planEnv struct {
 const testToken = "secret-api"
 
 func newServer(t *testing.T, pool *pgxpool.Pool) *httptest.Server {
+	return newServerWith(t, pool, planning.Config{PlanModels: []string{"claude-opus-5-5"}})
+}
+
+func newServerWith(t *testing.T, pool *pgxpool.Pool, cfg planning.Config) *httptest.Server {
 	queue := work.New(store.NewWorkStore(pool), time.Now, 3*time.Second)
-	plans := planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5"}}, time.Now, nil)
+	plans := planning.New(pool, queue, cfg, time.Now, nil)
 	ts := httptest.NewServer(server.NewHandler(server.Deps{Queue: queue, Planning: plans, APIToken: testToken, RunnerToken: "secret-runner"}))
 	t.Cleanup(ts.Close)
 	return ts
 }
 
 func startPlanning(t *testing.T) *planEnv {
+	return startPlanningWith(t, "fake-claude-plan.sh", planning.Config{PlanModels: []string{"claude-opus-5-5"}}, []string{"claude-opus-5-5"})
+}
+
+// startPlanningWith starts a server with cfg and a runner whose claude is the
+// fake script, announcing models.
+func startPlanningWith(t *testing.T, claudeScript string, cfg planning.Config, models []string) *planEnv {
+	t.Helper()
+	return startPlanningCodex(t, claudeScript, cfg, models, nil)
+}
+
+// startPlanningCodex is startPlanningWith with the models the codex agent
+// announces.
+func startPlanningCodex(t *testing.T, claudeScript string, cfg planning.Config, models, codexModels []string) *planEnv {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -55,9 +72,9 @@ func startPlanning(t *testing.T) *planEnv {
 	t.Setenv("GIT_COMMITTER_NAME", "test")
 	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
 	pool := storetest.New(t)
-	ts := newServer(t, pool)
+	ts := newServerWith(t, pool, cfg)
 
-	claude, err := filepath.Abs("testdata/fake-claude-plan.sh")
+	claude, err := filepath.Abs("testdata/" + claudeScript)
 	require.NoError(t, err)
 	codex, err := filepath.Abs("testdata/fake-codex.sh")
 	require.NoError(t, err)
@@ -66,7 +83,7 @@ func startPlanning(t *testing.T) *planEnv {
 	workdir := t.TempDir()
 	w := runner.NewWorker(runner.Config{
 		RunnerID: "runner-plan", Workdir: workdir, ClaudeBin: claude, CodexBin: codex, PollInterval: 20 * time.Millisecond,
-		Agents: []contracts.AgentInfo{{CLI: "claude", Models: []string{"claude-opus-5-5"}}, {CLI: "codex"}},
+		Agents: []contracts.AgentInfo{{CLI: "claude", Models: models}, {CLI: "codex", Models: codexModels}},
 	}, api.WithToken("secret-runner"), slog.New(slog.DiscardHandler))
 	require.Contains(t, w.Capabilities(), contracts.CapabilityPlanClaude)
 	require.Contains(t, w.Capabilities(), contracts.CapabilityReviewCodex)

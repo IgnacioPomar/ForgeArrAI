@@ -92,6 +92,8 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 		if _, err := exec.LookPath(cfg.ClaudeBin); err == nil {
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityPlanClaude)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)
+			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityElaborateClaude)
+			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityElaborateClaude, cfg.Agents, "claude")...)
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityImplement)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityImplement, cfg.Agents, "claude")...)
 			cfg.Capabilities = append(cfg.Capabilities, featureCapabilities(cfg.Agents, "claude")...)
@@ -100,6 +102,8 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 			if _, err := exec.LookPath(cfg.CodexBin); err == nil {
 				cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityReviewCodex)
 				cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityReviewCodex, cfg.Agents, "codex")...)
+				cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityElaborateCodex)
+				cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityElaborateCodex, cfg.Agents, "codex")...)
 			}
 		}
 	}
@@ -169,10 +173,13 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		if action.IdeaID != "" {
 			s.TaskID, s.StepID = action.IdeaID, action.Kind
 		}
-		if action.Plan != nil || action.Review != nil {
+		if action.Plan != nil || action.Review != nil || action.Elaborate != nil {
 			s.SessionID = ""
 			if action.Plan != nil {
 				s.SessionID = action.Plan.SessionID
+			}
+			if action.Elaborate != nil {
+				s.SessionID = action.Elaborate.SessionID
 			}
 			s.State = "agente trabajando (" + action.Kind + ")"
 			s.AgentState = "trabajando"
@@ -252,6 +259,13 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		sink.Close()
 		output = out
 		w.agentDone(err, "plan "+out.Result.Status)
+	case action.Kind == contracts.KindElaborate && action.Elaborate != nil:
+		sink := newSink()
+		var out contracts.ElaborateOutput
+		out, err = w.runElaborate(execCtx, action, sink)
+		sink.Close()
+		output = out
+		w.agentDone(err, "elaboración: verificación "+out.Result.Verification.Status)
 	case action.Kind == contracts.KindReview && action.Review != nil:
 		sink := newSink()
 		var out contracts.ReviewOutput

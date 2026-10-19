@@ -18,6 +18,7 @@ type claudeTranscript struct {
 	results      int
 	last         *claudeResult
 	models       map[string]bool
+	mainModels   []string // models of the main thread, in order of appearance
 	subagents    map[string]*contracts.SubagentUse
 	order        []string
 }
@@ -111,6 +112,7 @@ func (t *claudeTranscript) add(line string) {
 			}
 		} else if ev.Message.Model != "" && parent == "" {
 			t.models[ev.Message.Model] = true
+			t.mainModels = appendUnique(t.mainModels, ev.Message.Model)
 		}
 		for _, c := range ev.Message.Content {
 			if c.Type != "tool_use" || !isSubagentTool(c.Name) {
@@ -284,4 +286,14 @@ func (t *codexTranscript) add(line string) {
 			t.messages++
 		}
 	}
+}
+
+// modelListMainFirst is modelList with the models of the main thread first:
+// the model that answered, not one a subagent happened to use.
+func (t *claudeTranscript) modelListMainFirst() []string {
+	out := append([]string{}, t.mainModels...)
+	for _, m := range t.modelList() {
+		out = appendUnique(out, m)
+	}
+	return out
 }

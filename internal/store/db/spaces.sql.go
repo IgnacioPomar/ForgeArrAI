@@ -133,7 +133,7 @@ func (q *Queries) GetPrimaryRepository(ctx context.Context, arg GetPrimaryReposi
 }
 
 const getSpace = `-- name: GetSpace :one
-SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id, default_risk FROM space WHERE id = $1
+SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id, default_risk, elaboration_prompt_key FROM space WHERE id = $1
 `
 
 func (q *Queries) GetSpace(ctx context.Context, id string) (Space, error) {
@@ -153,12 +153,13 @@ func (q *Queries) GetSpace(ctx context.Context, id string) (Space, error) {
 		&i.UpdatedAt,
 		&i.DefaultFlowID,
 		&i.DefaultRisk,
+		&i.ElaborationPromptKey,
 	)
 	return i, err
 }
 
 const getSpaceForUpdate = `-- name: GetSpaceForUpdate :one
-SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id, default_risk FROM space WHERE id = $1 FOR UPDATE
+SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id, default_risk, elaboration_prompt_key FROM space WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetSpaceForUpdate(ctx context.Context, id string) (Space, error) {
@@ -178,6 +179,7 @@ func (q *Queries) GetSpaceForUpdate(ctx context.Context, id string) (Space, erro
 		&i.UpdatedAt,
 		&i.DefaultFlowID,
 		&i.DefaultRisk,
+		&i.ElaborationPromptKey,
 	)
 	return i, err
 }
@@ -326,7 +328,7 @@ func (q *Queries) InsertTag(ctx context.Context, arg InsertTagParams) error {
 }
 
 const listSpaceChildren = `-- name: ListSpaceChildren :many
-SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id, default_risk FROM space WHERE parent_id IS NOT DISTINCT FROM $1::uuid ORDER BY lower(name)
+SELECT id, parent_id, type, name, slug, description, status, color, icon, created_at, updated_at, default_flow_id, default_risk, elaboration_prompt_key FROM space WHERE parent_id IS NOT DISTINCT FROM $1::uuid ORDER BY lower(name)
 `
 
 func (q *Queries) ListSpaceChildren(ctx context.Context, parentID *string) ([]Space, error) {
@@ -352,6 +354,7 @@ func (q *Queries) ListSpaceChildren(ctx context.Context, parentID *string) ([]Sp
 			&i.UpdatedAt,
 			&i.DefaultFlowID,
 			&i.DefaultRisk,
+			&i.ElaborationPromptKey,
 		); err != nil {
 			return nil, err
 		}
@@ -441,6 +444,27 @@ func (q *Queries) LockSpaceTree(ctx context.Context) error {
 	return err
 }
 
+const resolveSpaceElaborationPrompt = `-- name: ResolveSpaceElaborationPrompt :one
+WITH RECURSIVE anc (id, parent_id, elaboration_prompt_key, depth) AS (
+    SELECT s.id, s.parent_id, s.elaboration_prompt_key, 0 FROM space s WHERE s.id = $1
+    UNION ALL
+    SELECT p.id, p.parent_id, p.elaboration_prompt_key, a.depth + 1 FROM space p JOIN anc a ON p.id = a.parent_id
+) CYCLE id SET is_cycle USING path
+SELECT elaboration_prompt_key::text AS elaboration_prompt_key FROM anc
+WHERE elaboration_prompt_key IS NOT NULL AND NOT is_cycle
+ORDER BY depth LIMIT 1
+`
+
+// ResolveSpaceElaborationPrompt returns the elaboration prompt key of the
+// closest notebook, from the space up through its ancestors, that sets one;
+// no row when none does.
+func (q *Queries) ResolveSpaceElaborationPrompt(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, resolveSpaceElaborationPrompt, id)
+	var elaboration_prompt_key string
+	err := row.Scan(&elaboration_prompt_key)
+	return elaboration_prompt_key, err
+}
+
 const resolveSpaceRisk = `-- name: ResolveSpaceRisk :one
 WITH RECURSIVE anc (id, parent_id, default_risk, depth) AS (
     SELECT s.id, s.parent_id, s.default_risk, 0 FROM space s WHERE s.id = $1
@@ -473,6 +497,21 @@ type SetSpaceDefaultRiskParams struct {
 
 func (q *Queries) SetSpaceDefaultRisk(ctx context.Context, arg SetSpaceDefaultRiskParams) error {
 	_, err := q.db.Exec(ctx, setSpaceDefaultRisk, arg.DefaultRisk, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setSpaceElaborationPrompt = `-- name: SetSpaceElaborationPrompt :exec
+UPDATE space SET elaboration_prompt_key = $1::text, updated_at = $2 WHERE id = $3
+`
+
+type SetSpaceElaborationPromptParams struct {
+	ElaborationPromptKey *string
+	UpdatedAt            time.Time
+	ID                   string
+}
+
+func (q *Queries) SetSpaceElaborationPrompt(ctx context.Context, arg SetSpaceElaborationPromptParams) error {
+	_, err := q.db.Exec(ctx, setSpaceElaborationPrompt, arg.ElaborationPromptKey, arg.UpdatedAt, arg.ID)
 	return err
 }
 

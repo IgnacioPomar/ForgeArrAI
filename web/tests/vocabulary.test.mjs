@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as format from '../src/format.ts'
 import * as unitSelection from '../src/unitSelection.ts'
+import * as elaboration from '../src/elaboration.ts'
 
 // Interface vocabulary: «Historia» (not idea), «Task» (not unidad de desarrollo)
 // and «Ejecución de la historia» (not tarea).
@@ -14,7 +15,7 @@ function strings(v, out = []) {
   return out
 }
 
-for (const [name, mod] of [['format', format], ['unitSelection', unitSelection]]) {
+for (const [name, mod] of [['format', format], ['unitSelection', unitSelection], ['elaboration', elaboration]]) {
   test(`${name} labels use the new vocabulary`, () => {
     for (const [key, value] of Object.entries(mod)) {
       if (typeof value === 'function') continue

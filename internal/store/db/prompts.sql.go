@@ -145,6 +145,25 @@ func (q *Queries) LatestPromptVersionNumber(ctx context.Context, key string) (in
 	return version, err
 }
 
+const latestPublishedPromptVersion = `-- name: LatestPublishedPromptVersion :one
+SELECT key, version, status, sha256, schema_sha256, created_at, published_at FROM prompt_versions WHERE key = $1 AND status = 'published' ORDER BY version DESC LIMIT 1
+`
+
+func (q *Queries) LatestPublishedPromptVersion(ctx context.Context, key string) (PromptVersion, error) {
+	row := q.db.QueryRow(ctx, latestPublishedPromptVersion, key)
+	var i PromptVersion
+	err := row.Scan(
+		&i.Key,
+		&i.Version,
+		&i.Status,
+		&i.Sha256,
+		&i.SchemaSha256,
+		&i.CreatedAt,
+		&i.PublishedAt,
+	)
+	return i, err
+}
+
 const listPromptTemplates = `-- name: ListPromptTemplates :many
 SELECT key, name, role, created_at FROM prompt_templates ORDER BY key
 `

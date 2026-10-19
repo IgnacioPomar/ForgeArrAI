@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reply_md", "references", "verification", "classification", "draft_md"],
+  "properties": {
+    "reply_md": {"type": "string"},
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "path", "lines", "note"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["code", "doc", "other"]},
+          "path": {"type": "string"},
+          "lines": {"type": "string"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "note"],
+      "properties": {
+        "status": {"type": "string", "enum": ["verified", "partial", "not_possible"]},
+        "note": {"type": "string"}
+      }
+    },
+    "classification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["confirmed", "suggestions", "open_questions"],
+      "properties": {
+        "confirmed": {"type": "array", "items": {"type": "string"}},
+        "suggestions": {"type": "array", "items": {"type": "string"}},
+        "open_questions": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "draft_md": {"type": ["string", "null"]}
+  }
+}

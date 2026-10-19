@@ -17,6 +17,9 @@ const (
 	// KindImplementation is the run that follows the development task
 	// implementing an approved plan.
 	KindImplementation = "implementation"
+	// KindElaborate is a turn of the elaboration conversation of a story: a
+	// read-only run that plans nothing.
+	KindElaborate = "elaborate"
 )
 
 // Capabilities a runner announces in next-action. Work items that require a
@@ -27,6 +30,10 @@ const (
 	CapabilityPlanClaude  = "plan:claude"
 	CapabilityReviewCodex = "review:codex"
 	CapabilityImplement   = "implement:claude"
+	// CapabilityElaborateClaude and CapabilityElaborateCodex are the bases of
+	// the elaboration turns of each tool (see ModelCapability).
+	CapabilityElaborateClaude = "elaborate:claude"
+	CapabilityElaborateCodex  = "elaborate:codex"
 )
 
 // Round modes. resume continues the provider session; stateless sends the

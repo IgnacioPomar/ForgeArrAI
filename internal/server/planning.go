@@ -74,11 +74,22 @@ type PlanningService interface {
 	RespondIntegration(ctx context.Context, ideaID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error)
 	MergeReports(ctx context.Context, ideaID string) ([]contracts.MergeReport, error)
 	MergeReport(ctx context.Context, id string) (contracts.MergeReport, error)
+
+	// Elaboration conversation of a story (see elaboration.go).
+	StartChat(ctx context.Context, ideaID string, req contracts.StartChatRequest) (contracts.IdeaChatView, error)
+	GetChat(ctx context.Context, ideaID string) (contracts.IdeaChatView, error)
+	PostMessage(ctx context.Context, ideaID, requestKey string, req contracts.PostChatMessageRequest) (contracts.IdeaChatView, error)
+	RetryMessage(ctx context.Context, ideaID, messageID, requestKey string, req contracts.RetryChatMessageRequest) (contracts.IdeaChatView, error)
+	CancelMessage(ctx context.Context, ideaID, messageID string) (contracts.IdeaChatView, error)
+	SaveDraft(ctx context.Context, ideaID string, req contracts.SaveDraftRequest) (contracts.IdeaChatView, error)
+	ApplyDraft(ctx context.Context, ideaID, draftID string, req contracts.ApplyDraftRequest) (contracts.IdeaView, error)
+	SetChatPrompt(ctx context.Context, ideaID string, req contracts.SetChatPromptRequest) (contracts.IdeaChatView, error)
 }
 
 const CodeConflict = "conflict"
 
 func (a *api) planningRoutes(mux *http.ServeMux) {
+	a.elaborationRoutes(mux)
 	mux.HandleFunc("GET /api/v1/config", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		cfg, err := a.deps.Planning.Config(r.Context())
 		if err == nil {

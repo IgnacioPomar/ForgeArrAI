@@ -141,6 +141,25 @@ En la web, el panel de integración (preparar, integrar, cancelar, responder al 
 Los tests de extremo a extremo con repositorios git reales (`internal/runner/idea_e2e_test.go`) recorren una idea desde sus unidades hasta la copia local limpia, con fallos inyectados: destino movido, destino con cambios locales, candidata obsoleta, cancelación, conflicto con el resolutor y urgencia. Diseño y decisiones: [doc/handoffs/ramas_idea_integracion_explicita.md](doc/handoffs/ramas_idea_integracion_explicita.md).
 
 
+## Elaboración de historias con IA
+
+Una conversación de elaboración por historia. Cada mensaje lanza un turno de solo lectura (kind `elaborate`) que no planifica ni cambia el estado de la historia; solo «Aplicar como nueva versión» añade una versión. Con el bearer `--api-token`:
+
+| Método y ruta | Para qué |
+|---|---|
+| `GET /api/v1/ideas/{id}/chat` | Conversación, mensajes, borradores y prompt efectivo. |
+| `POST /api/v1/ideas/{id}/chat` | Crea la conversación (`tool`, `model`, `prompt_override`). |
+| `POST …/chat/messages` | Envía un mensaje y lanza el turno (`content_md`, `tool`, `model`; acepta `Idempotency-Key`). |
+| `POST …/chat/messages/{mid}/retry` | Reintenta un turno fallido o cancelado, solo si es el último de la conversación (acepta `Idempotency-Key`). |
+| `POST …/chat/messages/{mid}/cancel` | Cancela el turno y su run. |
+| `POST …/chat/drafts` | Guarda el borrador editado (`content_md`). |
+| `POST …/chat/drafts/{did}/apply` | Aplica el borrador como nueva versión (`expected_version` opcional). |
+| `PUT …/chat/prompt` | Cambia el prompt: uno de `update_to_version`, `override_md` o `clear_override`. |
+| `GET /api/v1/spaces/{id}/elaboration-prompt` | Prompt de elaboración del cuaderno y su origen. |
+| `PUT /api/v1/spaces/{id}/elaboration-prompt` | Fija la clave del prompt del cuaderno (`key`, `null` para heredar). |
+
+Un turno en curso o un run de plan o revisión activo impide lanzar el otro (`conflict`). Diseño, decisiones y verificación manual: [doc/handoffs/fase_elaboracion_idea.md](doc/handoffs/fase_elaboracion_idea.md).
+
 ## Puntuación de unidades y selección de modelos
 
 El modelo, el esfuerzo y el presupuesto de cada unidad los decide una **política de selección** global, versionada (borrador → publicada, inmutable) y configurable en la vista «Política de selección». El planificador solo puntúa cada unidad (cuatro factores de 0 a 2 puntos, con motivo), evalúa su riesgo R0–R3 y, si hace falta, pide una excepción. El servidor calcula la banda, el modelo y el esfuerzo; una excepción queda pendiente hasta que una persona la aprueba o la rechaza. Una persona también puede corregir las puntuaciones antes de ejecutar (motivo obligatorio, auditado).

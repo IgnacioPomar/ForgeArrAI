@@ -3,15 +3,37 @@
 # writes two findings to the -o file. FAKE_CODEX_MODE=invalid writes a final
 # message that does not match the schema.
 set -euo pipefail
-out=""
+out="" model="" arg=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -o|--output-last-message) out="$2"; shift 2 ;;
-    --output-schema|-m|--model|--sandbox|-s|-C|--cd) shift 2 ;;
-    *) shift ;;
+    -m|--model) model="$2"; shift 2 ;;
+    --output-schema|--sandbox|-s|-C|--cd) shift 2 ;;
+    *) arg="$1"; shift ;;
   esac
 done
 input="$(cat)"
+if [[ "$arg" == *"last message of the conversation"* ]]; then
+  mode="${FAKE_CODEX_MODE:-}"
+  if [[ -n "${FAKE_CODEX_LOG:-}" ]]; then
+    echo "elaborate model=$model" >> "$FAKE_CODEX_LOG"
+    printf %s "$input" > "$FAKE_CODEX_LOG.$(wc -l < "$FAKE_CODEX_LOG")"
+  fi
+  [[ "$mode" == slow ]] && sleep 30
+  [[ "$mode" == write ]] && echo oops > written-by-elaborator.txt
+  echo '{"type":"thread.started","thread_id":"thread-elab"}'
+  echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}'
+  if [[ "$mode" == invalid || ( "$mode" == invalid-once && "$input" != *"rejected by the platform"* ) ]]; then
+    echo 'not json' > "$out"
+  else
+    draft=null
+    [[ "$input" == *REDACTA* ]] && draft='"# Sub"'
+    cat > "$out" <<JSON
+{"reply_md":"codex turn model=$model","references":[],"verification":{"status":"not_possible","note":"no sandbox"},"classification":{"confirmed":[],"suggestions":[],"open_questions":[]},"draft_md":$draft}
+JSON
+  fi
+  exit 0
+fi
 [[ "$input" == *"# Plan to review"* ]] || { echo "fake-codex: no plan on stdin" >&2; exit 2; }
 echo '{"type":"thread.started","thread_id":"thread-fake"}'
 echo '{"type":"turn.started"}'

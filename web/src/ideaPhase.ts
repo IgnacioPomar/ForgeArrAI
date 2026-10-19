@@ -1,7 +1,7 @@
 // Tabs of the story detail and the one shown by default for each phase.
 import type { IdeaStatus } from './types'
 
-export type StoryTab = 'idea' | 'plan' | 'questions' | 'reviews' | 'tasks' | 'impl_report' | 'integration_report' | 'runs'
+export type StoryTab = 'idea' | 'elaboration' | 'plan' | 'questions' | 'reviews' | 'tasks' | 'impl_report' | 'integration_report' | 'runs'
 
 export interface PhaseInput {
   status: IdeaStatus
@@ -9,12 +9,15 @@ export interface PhaseInput {
   plans: number
   // The story has an integration operation (also a failed one).
   hasIntegration: boolean
+  // The story has an elaboration conversation.
+  hasChat?: boolean
 }
 
 export function defaultTab(p: PhaseInput): StoryTab {
   switch (p.status) {
     case 'DRAFT':
-      return p.plans === 0 ? 'idea' : 'plan'
+      if (p.plans > 0) return 'plan'
+      return p.hasChat ? 'elaboration' : 'idea'
     case 'CANCELLED':
       return p.plans === 0 ? 'idea' : 'plan'
     case 'APPROVED':
@@ -36,7 +39,7 @@ export function defaultTab(p: PhaseInput): StoryTab {
 
 // Identifies the phase of a story: a manual tab choice lives as long as it.
 export function phaseKey(p: PhaseInput): string {
-  if (p.status === 'DRAFT' || p.status === 'CANCELLED') return `${p.status}:${p.plans === 0 ? 'empty' : 'plans'}`
+  if (p.status === 'DRAFT' || p.status === 'CANCELLED') return `${p.status}:${p.plans === 0 ? (p.hasChat ? 'chat' : 'empty') : 'plans'}`
   if (p.status === 'READY_TO_INTEGRATE') return `${p.status}:${p.hasIntegration ? 'op' : 'noop'}`
   return p.status
 }

@@ -79,12 +79,14 @@ export const runKindLabel: Record<string, string> = {
   plan: 'Planificación',
   review: 'Revisión',
   implementation: 'Implementación',
+  elaborate: 'Elaboración',
 }
 
 // runTitle names a run in lists and headings.
 export function runTitle(r: { kind: string; round: number; plan_version?: number }): string {
   if (r.kind === 'plan') return `Ronda ${r.round}`
   if (r.kind === 'review') return `Revisión v${r.plan_version}`
+  if (r.kind === 'elaborate') return `Elaboración #${r.round}`
   return `Implementación #${r.round}`
 }
 

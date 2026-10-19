@@ -58,6 +58,8 @@ type RunnerAction struct {
 	IdeaID string      `json:"idea_id,omitempty"`
 	Plan   *PlanSpec   `json:"plan,omitempty"`
 	Review *ReviewSpec `json:"review,omitempty"`
+	// Elaborate is set on KindElaborate actions.
+	Elaborate *ElaborateSpec `json:"elaborate,omitempty"`
 }
 
 // Workspace locates the code the action works on. The runner keeps one

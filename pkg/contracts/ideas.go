@@ -352,6 +352,13 @@ type PlanningConfigView struct {
 	DefaultMaxRounds         int      `json:"default_max_rounds"`
 	DefaultRoundMode         string   `json:"default_round_mode"`
 	AuthRequired             bool     `json:"auth_required"`
+	// ElaborateModels are the models allowed to elaborate a story, per tool
+	// (claude, codex); "" is the CLI default. ElaborateModelsAvailable are
+	// those some online runner can run now, and DefaultElaborateModels the
+	// model a conversation starts with per tool.
+	ElaborateModels          map[string][]string `json:"elaborate_models"`
+	ElaborateModelsAvailable map[string][]string `json:"elaborate_models_available"`
+	DefaultElaborateModels   map[string]string   `json:"default_elaborate_models"`
 }
 
 type RunnerView struct {

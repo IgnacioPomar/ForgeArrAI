@@ -33,3 +33,26 @@ test('phase key changes with status even when the default tab does not', () => {
   assert.notEqual(k('DRAFT', 0), k('DRAFT', 1))
   assert.equal(k('PLANNING', 1), k('PLANNING', 3))
 })
+
+test('a draft with a conversation and no plans opens the elaboration tab', () => {
+  const t = (status, plans, hasChat) => defaultTab({ status, plans, hasIntegration: false, hasChat })
+  assert.equal(t('DRAFT', 0, true), 'elaboration')
+  assert.equal(t('DRAFT', 0, false), 'idea')
+  assert.equal(t('DRAFT', 1, true), 'plan')
+  assert.equal(t('PLANNING', 1, true), 'plan')
+  assert.equal(t('CANCELLED', 0, true), 'idea')
+})
+
+test('creating the conversation changes the phase of an empty draft', () => {
+  const k = (hasChat) => phaseKey({ status: 'DRAFT', plans: 0, hasIntegration: false, hasChat })
+  assert.notEqual(k(true), k(false))
+  assert.equal(k(undefined), k(false))
+})
+
+test('conversation does not change the other phases', () => {
+  const k = (status, plans, hasChat) => phaseKey({ status, plans, hasIntegration: false, hasChat })
+  assert.notEqual(k('CANCELLED', 0, true), k('CANCELLED', 0, false))
+  assert.equal(k('DRAFT', 2, true), k('DRAFT', 2, false))
+  assert.equal(k('PLANNING', 1, true), k('PLANNING', 1, false))
+  assert.equal(defaultTab({ status: 'DRAFT', plans: 2, hasIntegration: false, hasChat: true }), 'plan')
+})

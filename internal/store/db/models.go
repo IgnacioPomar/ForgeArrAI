@@ -252,6 +252,46 @@ type IdeaBranch struct {
 	UpdatedAt      time.Time
 }
 
+type IdeaChat struct {
+	ID             string
+	IdeaID         string
+	Tool           string
+	Model          string
+	PromptKey      string
+	PromptVersion  int32
+	PromptSha256   string
+	OverrideSha256 *string
+	SessionID      string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type IdeaChatDraft struct {
+	ID             string
+	ChatID         string
+	MessageID      *string
+	ContentMd      string
+	Source         string
+	AppliedVersion *int32
+	CreatedAt      time.Time
+}
+
+type IdeaChatMessage struct {
+	ID             string
+	ChatID         string
+	Seq            int32
+	Role           string
+	ContentMd      string
+	RunID          *string
+	Status         string
+	Tool           string
+	ModelRequested string
+	ModelUsed      string
+	OutputJson     json.RawMessage
+	Error          string
+	CreatedAt      time.Time
+}
+
 type IdeaCleanup struct {
 	IdeaID      string
 	State       string
@@ -510,19 +550,20 @@ type SelectionPolicyVersion struct {
 }
 
 type Space struct {
-	ID            string
-	ParentID      *string
-	Type          SpaceType
-	Name          string
-	Slug          string
-	Description   *string
-	Status        SpaceStatus
-	Color         *string
-	Icon          *string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	DefaultFlowID *string
-	DefaultRisk   *string
+	ID                   string
+	ParentID             *string
+	Type                 SpaceType
+	Name                 string
+	Slug                 string
+	Description          *string
+	Status               SpaceStatus
+	Color                *string
+	Icon                 *string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	DefaultFlowID        *string
+	DefaultRisk          *string
+	ElaborationPromptKey *string
 }
 
 type SpaceRepository struct {
