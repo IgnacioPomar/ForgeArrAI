@@ -59,7 +59,7 @@ func TestElaborateRejectsOtherTools(t *testing.T) {
 	api, err := client.NewRunner("http://127.0.0.1:0", http.DefaultClient)
 	require.NoError(t, err)
 	w := NewWorker(Config{ClaudeBin: "claude-not-installed"}, api, slog.New(slog.DiscardHandler))
-	_, err = w.runElaborate(context.Background(), &contracts.RunnerAction{IdeaID: "I-1", Elaborate: &contracts.ElaborateSpec{Tool: contracts.ChatToolCodex}}, nil)
+	_, err = w.runElaborate(context.Background(), &contracts.RunnerAction{IdeaID: "I-1", Elaborate: &contracts.ElaborateSpec{Tool: "gemini"}}, nil)
 	var de *deliveryError
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "unsupported_action", de.kind)

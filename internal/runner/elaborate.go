@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"dor/pkg/contracts"
@@ -49,6 +52,9 @@ func elaborationResult(r *claudeResult) (res contracts.ElaborationOutput, repair
 // output of the transcript.
 func (w *Worker) runElaborate(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.ElaborateOutput, error) {
 	spec := action.Elaborate
+	if spec.Tool == contracts.ChatToolCodex {
+		return w.runElaborateCodex(ctx, action, sink)
+	}
 	if spec.Tool != contracts.ChatToolClaude {
 		return contracts.ElaborateOutput{}, &deliveryError{"unsupported_action", "elaborate tool " + spec.Tool}
 	}
@@ -96,5 +102,108 @@ func (w *Worker) runElaborate(ctx context.Context, action *contracts.RunnerActio
 	out.SessionID = run.sessionID
 	out.Metrics = run.acc.metrics(run.all.modelListMainFirst())
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ elaboración · verificación %s · %d referencias · borrador %t · $%.4f", result.Verification.Status, len(out.Result.References), out.Result.DraftMD != nil, out.Metrics.CostUSD))
+	return out, nil
+}
+
+// runElaborateCodex runs a turn with Codex on the read-only checkout, with the
+// invocation of runReview: always stateless (the whole context travels on
+// stdin, preceded by the system prompt, which Codex has no flag for), the
+// strict output schema and -m. An invalid final message is retried once.
+func (w *Worker) runElaborateCodex(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.ElaborateOutput, error) {
+	spec := action.Elaborate
+	start := time.Now()
+	ctx, cancel := withTimeout(ctx, spec.TimeoutSeconds)
+	defer cancel()
+	dir, base, _, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.IdeaID, action.Workspace)
+	if err != nil {
+		return contracts.ElaborateOutput{}, workspaceError(err)
+	}
+	logFile, logPath, err := w.openLog(action, "elaborate")
+	if err != nil {
+		return contracts.ElaborateOutput{}, err
+	}
+	defer logFile.Close()
+	runDir := filepath.Join(w.cfg.Workdir, "runs", fmt.Sprintf("%s-a%d", action.ID, action.Attempt))
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return contracts.ElaborateOutput{}, err
+	}
+	schemaPath := filepath.Join(runDir, "elaboration_output.schema.json")
+	if err := os.WriteFile(schemaPath, spec.OutputSchema, 0o644); err != nil {
+		return contracts.ElaborateOutput{}, err
+	}
+
+	out := contracts.ElaborateOutput{Outcome: contracts.OutcomeElaborated, ModeUsed: contracts.RoundModeStateless, Model: spec.Model, BaseCommit: base, LogsRef: logPath}
+	input := spec.StatelessPrompt
+	if input == "" {
+		input = spec.Prompt
+	}
+	if spec.SystemPrompt != "" {
+		input = spec.SystemPrompt + "\n\n---\n\n" + input
+	}
+	usage := []map[string]any{}
+	var verr error
+	var result contracts.ElaborationOutput
+	for attempt := 1; attempt <= 2; attempt++ {
+		lastPath := filepath.Join(runDir, fmt.Sprintf("last-message-%d.json", attempt))
+		args := []string{"exec", "--json"}
+		args = append(args, w.cfg.CodexArgs...)
+		args = append(args, "--skip-git-repo-check", "--ephemeral", "--output-schema", schemaPath, "-o", lastPath)
+		if spec.Model != "" {
+			args = append(args, "-m", spec.Model)
+		}
+		args = append(args, "Answer the last message of the conversation on stdin. The final message must be only the JSON object of the output schema.")
+		stdin := input
+		if attempt > 1 {
+			stdin += "\n\n---\n\nYour previous final message was rejected by the platform: " + verr.Error() + "\nAnswer again with only a JSON object that matches the output schema."
+		}
+		t := newCodexTranscript()
+		w.hub.Line(PanelAgent, fmt.Sprintf("━━ elaboración · historia %s · mensaje %d · codex %s · intento %d", action.IdeaID, action.Round, spec.Model, attempt))
+		runnerEvent(sink, map[string]any{"invocation": fmt.Sprintf("elaborate-%d", attempt), "model": spec.Model, "dir": dir, "base_commit": base})
+		err := w.runCLI(ctx, w.cfg.CodexBin, args, dir, strings.NewReader(stdin), renderCodex, func(line string) {
+			t.add(line)
+			sink.Add("codex", line)
+		}, logFile)
+		usage = append(usage, map[string]any{"invocation": attempt, "usage": t.usage, "turns": t.turns, "errors": t.errors})
+		if t.threadID != "" {
+			out.SessionID = t.threadID
+		}
+		if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return out, &deliveryError{"timeout", fmt.Sprintf("the assistant did not finish in %ds", spec.TimeoutSeconds)}
+			}
+			return out, ctx.Err()
+		}
+		if err != nil {
+			return out, &deliveryError{"agent_failed", err.Error()}
+		}
+		out.Metrics.NumTurns += t.turns
+		raw, rerr := os.ReadFile(lastPath)
+		result = contracts.ElaborationOutput{}
+		switch {
+		case rerr != nil:
+			verr = fmt.Errorf("%w: no final message", contracts.ErrInvalidPlanResult)
+		case json.Unmarshal(raw, &result) != nil:
+			verr = fmt.Errorf("%w: final message is not the expected JSON", contracts.ErrInvalidPlanResult)
+		default:
+			verr = result.Validate()
+		}
+		if verr == nil {
+			out.Repaired = attempt > 1
+			break
+		}
+		w.hub.Line(PanelAgent, "⚠ salida inválida del asistente: "+verr.Error())
+	}
+	if err := checkReadOnly(ctx, dir, base); err != nil {
+		return out, &deliveryError{"readonly_violation", err.Error()}
+	}
+	if verr != nil {
+		return out, &deliveryError{"invalid_output", verr.Error()}
+	}
+	out.Result = result.Normalize()
+	raw, _ := json.Marshal(usage)
+	out.Metrics.Usage = raw
+	out.Metrics.DurationMS = time.Since(start).Milliseconds()
+	out.Metrics.ModelsUsed = []string{}
+	w.hub.Line(PanelAgent, fmt.Sprintf("✔ elaboración · verificación %s · %d referencias · borrador %t", result.Verification.Status, len(out.Result.References), out.Result.DraftMD != nil))
 	return out, nil
 }

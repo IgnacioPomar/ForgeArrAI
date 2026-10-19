@@ -58,6 +58,13 @@ func startPlanning(t *testing.T) *planEnv {
 // fake script, announcing models.
 func startPlanningWith(t *testing.T, claudeScript string, cfg planning.Config, models []string) *planEnv {
 	t.Helper()
+	return startPlanningCodex(t, claudeScript, cfg, models, nil)
+}
+
+// startPlanningCodex is startPlanningWith with the models the codex agent
+// announces.
+func startPlanningCodex(t *testing.T, claudeScript string, cfg planning.Config, models, codexModels []string) *planEnv {
+	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_AUTHOR_NAME", "test")
@@ -76,7 +83,7 @@ func startPlanningWith(t *testing.T, claudeScript string, cfg planning.Config, m
 	workdir := t.TempDir()
 	w := runner.NewWorker(runner.Config{
 		RunnerID: "runner-plan", Workdir: workdir, ClaudeBin: claude, CodexBin: codex, PollInterval: 20 * time.Millisecond,
-		Agents: []contracts.AgentInfo{{CLI: "claude", Models: models}, {CLI: "codex"}},
+		Agents: []contracts.AgentInfo{{CLI: "claude", Models: models}, {CLI: "codex", Models: codexModels}},
 	}, api.WithToken("secret-runner"), slog.New(slog.DiscardHandler))
 	require.Contains(t, w.Capabilities(), contracts.CapabilityPlanClaude)
 	require.Contains(t, w.Capabilities(), contracts.CapabilityReviewCodex)

@@ -213,7 +213,19 @@ func TestWorkerAnnouncesElaborateCapabilities(t *testing.T) {
 	w := runner.NewWorker(runner.Config{ClaudeBin: claude, Agents: []contracts.AgentInfo{{CLI: "claude", Models: []string{"claude-opus-5-5"}}}}, api, slog.New(slog.DiscardHandler))
 	assert.Contains(t, w.Capabilities(), contracts.CapabilityElaborateClaude)
 	assert.Contains(t, w.Capabilities(), "elaborate:claude/claude-opus-5-5")
-	assert.NotContains(t, w.Capabilities(), contracts.CapabilityElaborateCodex, "codex turns come with their own runner branch")
+	assert.NotContains(t, w.Capabilities(), contracts.CapabilityElaborateCodex, "no codex binary")
+
+	codex, err := filepath.Abs("testdata/fake-codex.sh")
+	require.NoError(t, err)
+	w = runner.NewWorker(runner.Config{CodexBin: codex, Agents: []contracts.AgentInfo{{CLI: "codex", Models: []string{"gpt-5"}}}}, api, slog.New(slog.DiscardHandler))
+	assert.Contains(t, w.Capabilities(), contracts.CapabilityElaborateCodex)
+	assert.Contains(t, w.Capabilities(), "elaborate:codex/gpt-5")
+
+	w = runner.NewWorker(runner.Config{CodexBin: codex, Agents: []contracts.AgentInfo{{CLI: "codex"}}}, api, slog.New(slog.DiscardHandler))
+	assert.Contains(t, w.Capabilities(), contracts.CapabilityElaborateCodex)
+	for _, c := range w.Capabilities() {
+		assert.False(t, strings.HasPrefix(c, "elaborate:codex/"), "a codex agent without models announces only the base: %s", c)
+	}
 }
 
 func TestElaborateTurnTimesOut(t *testing.T) {
@@ -229,4 +241,93 @@ func TestElaborateTurnTimesOut(t *testing.T) {
 	d := e.run(m.RunID)
 	assert.Equal(t, contracts.RunFailed, d.Status)
 	assert.Equal(t, "timeout", d.ErrorKind)
+}
+
+func startCodexElaboration(t *testing.T, timeout time.Duration) (*planEnv, string) {
+	t.Helper()
+	cfg := planning.Config{PlanModels: []string{"claude-opus-5-5"}, ElaborateModels: map[string][]string{contracts.ChatToolCodex: {"gpt-5"}}, ElaborateTimeout: timeout}
+	e := startPlanningCodex(t, "fake-claude-elaborate.sh", cfg, []string{"claude-opus-5-5"}, []string{"gpt-5"})
+	idea := e.create(contracts.CreateIdeaRequest{Body: "Add Sub(a, b) to the demo package.", RepoPath: e.repo, Branch: "main"})
+	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/chat", contracts.StartChatRequest{Tool: "codex", Model: "gpt-5"}, nil, http.StatusCreated)
+	return e, idea.ID
+}
+
+func TestElaborateWithCodexIsStatelessWithModelAndContext(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "codex.log")
+	t.Setenv("FAKE_CODEX_LOG", logPath)
+	e, id := startCodexElaboration(t, 0)
+	system := e.chat(id).Prompt.Content
+	require.NotEmpty(t, system)
+
+	v := e.say(id, "REDACTA la historia.", "")
+	m := lastMessage(t, v)
+	require.Equal(t, contracts.ChatDone, m.Status, m.Error)
+	assert.Equal(t, "codex turn model=gpt-5", m.ContentMD)
+	assert.Equal(t, contracts.VerificationNotPossible, m.Output.Verification.Status)
+	require.NotNil(t, v.Draft)
+	assert.Equal(t, contracts.RoundModeStateless, e.run(m.RunID).ModeUsed)
+
+	m = lastMessage(t, e.say(id, "Otra vez.", ""))
+	require.Equal(t, contracts.ChatDone, m.Status, m.Error)
+	assert.Equal(t, contracts.RoundModeStateless, e.run(m.RunID).ModeUsed, "codex never resumes")
+	raw, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	assert.Equal(t, "elaborate model=gpt-5\nelaborate model=gpt-5\n", string(raw), "-m is passed")
+
+	first, err := os.ReadFile(logPath + ".1")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(string(first), system), "the system prompt precedes the context")
+	assert.Contains(t, string(first), "Add Sub(a, b) to the demo package.")
+	assert.Contains(t, string(first), "REDACTA la historia.")
+	second, err := os.ReadFile(logPath + ".2")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(string(second), system))
+	assert.Contains(t, string(second), "REDACTA la historia.", "the history travels in the prompt")
+	assert.Contains(t, string(second), "codex turn model=gpt-5", "the previous answer travels in the prompt")
+	assert.Contains(t, string(second), "Otra vez.")
+	assert.Equal(t, contracts.IdeaDraft, e.idea(id).Status)
+}
+
+func TestElaborateWithCodexInvalidOutputFailsTheTurn(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "codex.log")
+	t.Setenv("FAKE_CODEX_LOG", logPath)
+	t.Setenv("FAKE_CODEX_MODE", "invalid")
+	e, id := startCodexElaboration(t, 0)
+	m := lastMessage(t, e.say(id, "Go.", ""))
+	assert.Equal(t, contracts.ChatFailed, m.Status)
+	assert.Equal(t, "invalid_output", e.run(m.RunID).ErrorKind)
+	raw, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	assert.Len(t, strings.Split(strings.TrimSpace(string(raw)), "\n"), 2, "one retry")
+}
+
+func TestElaborateWithCodexRepairsOnce(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "codex.log")
+	t.Setenv("FAKE_CODEX_LOG", logPath)
+	t.Setenv("FAKE_CODEX_MODE", "invalid-once")
+	e, id := startCodexElaboration(t, 0)
+	m := lastMessage(t, e.say(id, "Go.", ""))
+	require.Equal(t, contracts.ChatDone, m.Status, m.Error)
+	second, err := os.ReadFile(logPath + ".2")
+	require.NoError(t, err)
+	assert.Contains(t, string(second), "rejected by the platform", "the reason travels in the second invocation")
+}
+
+func TestElaborateWithCodexReadOnlyViolationFailsTheTurn(t *testing.T) {
+	t.Setenv("FAKE_CODEX_MODE", "write")
+	e, id := startCodexElaboration(t, 0)
+	m := lastMessage(t, e.say(id, "Go.", ""))
+	assert.Equal(t, contracts.ChatFailed, m.Status)
+	assert.Equal(t, "readonly_violation", e.run(m.RunID).ErrorKind)
+	assert.Nil(t, e.chat(id).Draft)
+}
+
+func TestElaborateWithCodexTimesOut(t *testing.T) {
+	t.Setenv("FAKE_CODEX_MODE", "slow")
+	e, id := startCodexElaboration(t, time.Second)
+	start := time.Now()
+	m := lastMessage(t, e.say(id, "Go.", ""))
+	assert.Less(t, time.Since(start), 20*time.Second)
+	assert.Equal(t, contracts.ChatFailed, m.Status)
+	assert.Equal(t, "timeout", e.run(m.RunID).ErrorKind)
 }
