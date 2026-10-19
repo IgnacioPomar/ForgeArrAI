@@ -25,6 +25,20 @@ export type QuestionStatus = 'open' | 'answered' | 'assumed' | 'obsolete'
 export type Triage = 'pending' | 'accepted' | 'rejected' | 'sent_to_planner'
 export type RoundMode = 'resume' | 'stateless'
 
+// The conversation of a story (the fields the new-story screen needs).
+export interface IdeaChatView {
+  id: string
+  idea_id: string
+  tool: string
+  model: string
+}
+
+export interface StartChatRequest {
+  tool?: string
+  model?: string
+  prompt_override?: string
+}
+
 export interface RunSummary {
   id: string
   idea_id: string

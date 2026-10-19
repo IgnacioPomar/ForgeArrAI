@@ -1,5 +1,7 @@
 import type {
   CorrectionRequest,
+  IdeaChatView,
+  StartChatRequest,
   IntegrationComment,
   TaskSync,
   AbsorbRunnerResponse,
@@ -166,6 +168,8 @@ export const api = {
   addVersion: (id: string, body_md: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/versions`, { body_md }),
   startRound: (id: string, key: string, req: { model?: string; mode?: RoundMode } = {}) =>
     request<RunSummary>('POST', `/api/v1/ideas/${id}/rounds`, req, idem(key)),
+  // Opens the story's elaboration conversation; the server defaults the tool and model.
+  startChat: (id: string, req: StartChatRequest = {}) => request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat`, req),
   answer: (id: string, key: string, round: number, answers: AnswerInput[], startNextRound: boolean, notes: string[] = []) =>
     request<IdeaView>('POST', `/api/v1/ideas/${id}/answers`, { round, answers, notes, start_next_round: startNextRound }, idem(key)),
   forceReady: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/force-ready`, { plan_version }),

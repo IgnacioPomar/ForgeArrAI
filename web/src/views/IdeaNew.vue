@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, spacesApi } from '../api'
 import MarkdownEditor from '../components/MarkdownEditor.vue'
 import { modelLabel } from '../format'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
+import { isLocked, runNewIdea, type CreateAction, type NewIdeaState } from '../newIdea'
 import { useSession } from '../stores/session'
 import { typeIcons, useSpaces } from '../stores/spaces'
 import type { RoundMode, SpaceView } from '../types'
@@ -35,38 +36,55 @@ const model = ref(cfg.plan_models_available.includes(cfg.default_model) ? cfg.de
 const reviewModel = ref(cfg.review_models_available.includes(cfg.default_review_model) ? cfg.default_review_model : (cfg.review_models_available[0] ?? cfg.default_review_model))
 const roundMode = ref<RoundMode>(cfg.default_round_mode)
 const maxRounds = ref(cfg.default_max_rounds)
-const startNow = ref(true)
 const busy = ref(false)
 const error = ref('')
 
-async function submit() {
+// The story this form has created, if any: a retry after a failed follow-up
+// call reuses it instead of creating a second story.
+const created = reactive<NewIdeaState>({})
+// Once the story exists its content is fixed: a retry only repeats the pending call.
+const locked = computed(() => isLocked(created))
+const retryLabel: Record<CreateAction, string> = { draft: 'Guardar borrador', elaborate: 'Desarrollar con IA', plan: 'Planificar ahora' }
+
+async function create(action: CreateAction) {
   busy.value = true
   error.value = ''
   try {
-    const idea = await api.createIdea({
-      title: title.value,
-      body_md: body.value,
-      space_id: spaceId.value || undefined,
-      repo_path: repoPath.value || undefined,
-      branch: branch.value || undefined,
-      model: model.value,
-      review_model: reviewModel.value,
-      round_mode: roundMode.value,
-      max_rounds: maxRounds.value,
-    })
-    if (startNow.value) await api.startRound(idea.id, await roundKey.ensure())
-    router.push(`/ideas/${idea.id}`)
+    const id = await runNewIdea(
+      created,
+      {
+        createIdea: (req) => api.createIdea(req),
+        startChat: (ideaId) => api.startChat(ideaId),
+        startRound: async (ideaId) => api.startRound(ideaId, await roundKey.ensure()),
+      },
+      {
+        title: title.value,
+        body_md: body.value,
+        space_id: spaceId.value || undefined,
+        repo_path: repoPath.value || undefined,
+        branch: branch.value || undefined,
+        model: model.value,
+        review_model: reviewModel.value,
+        round_mode: roundMode.value,
+        max_rounds: maxRounds.value,
+      },
+      action,
+    )
+    router.push(`/ideas/${id}`)
   } catch (e) {
     error.value = (e as Error).message
   } finally {
     busy.value = false
   }
 }
+
 </script>
 
 <template>
   <h1>Nueva historia</h1>
-  <form class="stack" @submit.prevent="submit">
+  <form class="stack" @submit.prevent="create('draft')">
+    <div v-if="locked" class="alert warn small">Historia creada: ya no se puede cambiar el texto. Solo queda pendiente «{{ retryLabel[created.action!] }}»: reinténtala con el botón de abajo.</div>
+    <fieldset class="stack" :disabled="locked">
     <div class="card stack">
       <label class="field">Título (opcional: si falta, la primera línea)
         <input v-model="title" maxlength="200" placeholder="p. ej. Exportar informes a CSV" />
@@ -117,10 +135,13 @@ async function submit() {
         </label>
       </div>
     </div>
+    </fieldset>
     <div v-if="error" class="alert bad">{{ error }}</div>
     <div class="row">
-      <button class="primary" :disabled="busy || !body.trim()">{{ startNow ? 'Crear y planificar' : 'Crear borrador' }}</button>
-      <label class="row small"><input v-model="startNow" type="checkbox" /> lanzar la primera ronda ahora</label>
+      <button v-if="!locked" class="primary" :disabled="busy || !body.trim()">Guardar borrador</button>
+      <button v-if="locked" type="button" class="primary" :disabled="busy" @click="create(created.action!)">Reintentar «{{ retryLabel[created.action!] }}»</button>
+      <button v-if="!locked" type="button" :disabled="busy || !body.trim()" @click="create('elaborate')">Desarrollar con IA</button>
+      <button v-if="!locked" type="button" :disabled="busy || !body.trim()" @click="create('plan')">Planificar ahora</button>
       <router-link to="/" class="muted">Cancelar</router-link>
     </div>
   </form>
