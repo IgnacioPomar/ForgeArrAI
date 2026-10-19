@@ -663,17 +663,26 @@ func (p candidatePublication) repointCandidate(ctx context.Context, cur, candida
 	if !p.spec.RepointCandidateRef || cur == "" {
 		return false
 	}
-	if cur != targetTip {
-		parents, err := git(ctx, p.repo, "rev-list", "--parents", "-n", "1", cur)
+	return repointCandidateRef(ctx, p.repo, p.taskID, filepath.Join(p.dir, "candidate"), p.spec.CandidateRef, cur, candidate, targetTip, ideaTip) == nil
+}
+
+// repointCandidateRef moves the candidate branch ref from cur to candidate
+// with compare-and-swap, after removing the worktree dir of the candidate.
+// cur may be empty (the branch is created), the target tip, or a merge of the
+// same two tips: anything else is not a state of the operation and stays.
+func repointCandidateRef(ctx context.Context, repo, taskID, dir, ref, cur, candidate, targetTip, ideaTip string) error {
+	if cur != "" && cur != targetTip {
+		parents, err := git(ctx, repo, "rev-list", "--parents", "-n", "1", cur)
 		if err != nil || parents != strings.Join([]string{cur, targetTip, ideaTip}, " ") {
-			return false
+			return fmt.Errorf("la rama candidata %s está en %s, que no es un estado de la operación", strings.TrimPrefix(ref, "refs/heads/"), short(cur))
 		}
 	}
-	if removed, _ := removeOwnWorktree(ctx, p.repo, filepath.Join(p.dir, "candidate"), p.taskID); removed {
-		_, _ = git(ctx, p.repo, "worktree", "prune")
+	if removed, _ := removeOwnWorktree(ctx, repo, dir, taskID); removed {
+		_, _ = git(ctx, repo, "worktree", "prune")
 	}
-	_, err := git(ctx, p.repo, "update-ref", p.spec.CandidateRef, candidate, cur)
-	return err == nil
+	// An empty old value only creates the branch if it is absent.
+	_, err := git(ctx, repo, "update-ref", ref, candidate, cur)
+	return err
 }
 
 // resolve finds the candidate and the tips it merges, as full shas. The

@@ -361,14 +361,22 @@ func (r resolution) markers(ctx context.Context, paths []string) []string {
 		if err != nil || strings.IndexByte(content[:min(len(content), 8000)], 0) >= 0 {
 			continue // gone, or binary
 		}
-		for _, line := range strings.Split(content, "\n") {
-			if strings.HasPrefix(line, "<<<<<<< ") || strings.HasPrefix(line, ">>>>>>> ") || strings.HasPrefix(line, "||||||| ") {
-				out = append(out, p)
-				break
-			}
+		if hasConflictMarker(content) {
+			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// hasConflictMarker reports whether a line of the text starts a conflict
+// marker of git.
+func hasConflictMarker(content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(line, "<<<<<<< ") || strings.HasPrefix(line, ">>>>>>> ") || strings.HasPrefix(line, "||||||| ") {
+			return true
+		}
+	}
+	return false
 }
 
 // unexplained are the paths with no entry, or an entry without

@@ -363,6 +363,19 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		sink.Close()
 		output = out
 		w.agentDone(err, "resolución de conflictos: "+out.Outcome)
+	case action.Kind == contracts.KindIntegrationAdopt && action.IntegrationAdopt != nil:
+		var out contracts.IntegrationAdoptOutput
+		sink := newSink()
+		out, err = w.runIntegrationAdopt(execCtx, action, log)
+		sink.Close()
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "adopción de la resolución manual fallida"
+			} else {
+				s.State = "resolución manual: " + out.Outcome
+			}
+		})
 	default:
 		err = &deliveryError{"unsupported_action", fmt.Sprintf("kind %q without a matching spec", action.Kind)}
 	}

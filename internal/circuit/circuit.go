@@ -575,7 +575,7 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 	case kind == contracts.KindIntegrate:
 		capability = work.Capabilities(contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked)
 	case kind == contracts.KindPublishUnit, kind == contracts.KindIntegrationPrepare, kind == contracts.KindIntegrationPublish,
-		kind == contracts.KindIntegrationCancel, kind == contracts.KindSyncTarget:
+		kind == contracts.KindIntegrationCancel, kind == contracts.KindSyncTarget, kind == contracts.KindIntegrationAdopt:
 		capability = work.Capabilities(contracts.CapabilityIdeaBranches)
 	case kind == contracts.KindResolveConflicts:
 		// An agent in the worktree of the candidate, with the model of the

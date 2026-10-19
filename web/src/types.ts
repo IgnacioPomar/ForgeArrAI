@@ -802,6 +802,8 @@ export interface ResolutionAttempt {
   reason?: string
   candidate?: string
   candidate_tree?: string
+  // A person resolved this commit by hand and the runner adopted it.
+  manual?: boolean
 }
 
 export interface IntegrationResolution {
@@ -814,6 +816,8 @@ export interface IntegrationResolution {
   resolved?: boolean
   review_approved?: boolean
   accepted_attempt?: number
+  // The pause a person answered with adopt_manual, while the runner verifies the merge.
+  adopting?: { reason: string; message: string; questions?: string[]; created_at: string }
   changed_paths?: string[]
   outside_paths?: string[]
   resolutions?: ConflictResolution[]
@@ -873,11 +877,14 @@ export interface IntegrationOperation {
 }
 
 export interface IntegrationResponse {
-  decision: 'retry' | 'approve' | 'accept_attempt'
+  decision: 'retry' | 'approve' | 'accept_attempt' | 'adopt_manual'
   note?: string
   answers?: string[]
   // The attempt accept_attempt takes; absent is the latest.
   attempt?: number
+  // adopt_manual: the sha of the merge the person resolved and the branch they pushed.
+  commit?: string
+  branch?: string
 }
 
 export interface CleanupState {

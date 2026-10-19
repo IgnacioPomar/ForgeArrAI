@@ -282,6 +282,11 @@ func cloneResolution(r *contracts.IntegrationResolution) *contracts.IntegrationR
 		p.Questions = slices.Clone(r.Pause.Questions)
 		c.Pause = &p
 	}
+	if r.Adopting != nil {
+		p := *r.Adopting
+		p.Questions = slices.Clone(r.Adopting.Questions)
+		c.Adopting = &p
+	}
 	return &c
 }
 
@@ -449,10 +454,20 @@ func (t *task) checksAlreadyPassedNote() string {
 func resolutionReviewNote(in *contracts.TaskIdeaIntegration) string {
 	r := in.Resolution
 	var b strings.Builder
+	who := fmt.Sprintf("an agent (%s)", r.Role)
+	if n := r.AcceptedAttempt; n > 0 && n <= len(r.Attempts) && r.Attempts[n-1].Manual {
+		// A person resolved it by hand; the platform only verified its structure
+		// (parents, markers), not its content.
+		who = "a person by hand"
+		if d := lastDecision(r); d.Decision == contracts.ResolutionAdoptManual {
+			who = fmt.Sprintf("%s by hand on the branch %s", d.By, d.Branch)
+		}
+		who += ", and the platform only verified it structurally (parents, no conflict markers)"
+	}
 	fmt.Fprintf(&b, "\n\n## Conflict resolution under review\n\nHEAD is the merge commit %s of the idea (%s, second parent) into %s (%s, first parent). "+
-		"Its conflicts were resolved by an agent (%s): review that resolution above all, against both parents (git diff HEAD^1 HEAD, git diff HEAD^2 HEAD). "+
+		"Its conflicts were resolved by %s: review that resolution above all, against both parents (git diff HEAD^1 HEAD, git diff HEAD^2 HEAD). "+
 		"A side whose change was lost, a behaviour combined wrongly or a change outside the conflicts that is not needed is a blocker.\n\nConflicted paths:\n\n",
-		in.Candidate, shortSHA(in.IdeaTip), in.Target, shortSHA(in.TargetTip), r.Role)
+		in.Candidate, shortSHA(in.IdeaTip), in.Target, shortSHA(in.TargetTip), who)
 	b.WriteString(conflictList(in.Conflicts))
 	if len(r.OutsidePaths) > 0 {
 		b.WriteString("\nPaths changed outside the conflicts:\n\n- " + strings.Join(r.OutsidePaths, "\n- ") + "\n")
@@ -510,6 +525,13 @@ func acceptableAttempt(r *contracts.IntegrationResolution, n int) (*contracts.Re
 // that waits for its review or for a record (the candidate already is a)
 // is also the approval of its review.
 func (c *Circuit) acceptAttempt(ctx context.Context, t *task, a *contracts.ResolutionAttempt, pause string) error {
+	return c.takeAttempt(ctx, t, a, pause, contracts.ReasonResolutionAccepted)
+}
+
+// takeAttempt is acceptAttempt with the event that records it: the resolution
+// of an attempt, or the one a person made by hand and the runner adopted
+// (adoptionResult).
+func (c *Circuit) takeAttempt(ctx context.Context, t *task, a *contracts.ResolutionAttempt, pause, event string) error {
 	in := t.view.IdeaIntegration
 	r := in.Resolution
 	same := r.Resolved && in.Candidate == a.Candidate
@@ -535,7 +557,7 @@ func (c *Circuit) acceptAttempt(ctx context.Context, t *task, a *contracts.Resol
 	r.Resolved, r.AcceptedAttempt = true, a.N
 	in.Candidate, in.CandidateTree = a.Candidate, a.CandidateTree
 	in.Status, in.Checkpoint, in.Reason, in.Diagnostics = contracts.IntegrationOpPreparing, contracts.CheckpointCandidateCreated, "", ""
-	c.integrationEvent(t, contracts.ReasonResolutionAccepted, in.TargetTip, a.Candidate)
+	c.integrationEvent(t, event, in.TargetTip, a.Candidate)
 	if err := c.recordIntegration(ctx, t); err != nil {
 		c.pauseRecord(ctx, t, fmt.Sprintf("the resolution %s was accepted, but the platform could not record it", shortSHA(a.Candidate)), err)
 		return nil

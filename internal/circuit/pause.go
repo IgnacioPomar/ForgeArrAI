@@ -282,7 +282,8 @@ func (c *Circuit) pauseResolution(ctx context.Context, t *task, reason, message 
 // questions need one); approve accepts the committed resolution without the
 // adversarial review the flow cannot run, and the gate checks the rest;
 // accept_attempt takes the resolution of an attempt as the
-// candidate in any pause (see acceptableAttempt and acceptAttempt). To
+// candidate in any pause (see acceptableAttempt and acceptAttempt). adopt_manual takes the merge
+// a person resolved and pushed (see adoptManual). To
 // give up, the integration is cancelled. It fails with ErrConflict when the
 // resolution is not waiting for a person, and with ErrInvalid for a
 // decision that does not fit the pause.
@@ -329,9 +330,14 @@ func (c *Circuit) RespondIntegration(ctx context.Context, id, op string, resp co
 			return contracts.TaskView{}, fmt.Errorf("%w: %v", ErrInvalid, aerr)
 		}
 		resp.Attempt = accepted.N
+	case contracts.ResolutionAdoptManual:
+		resp.Commit, resp.Branch = strings.TrimSpace(resp.Commit), strings.TrimSpace(resp.Branch)
+		if resp.Commit == "" || resp.Branch == "" {
+			return contracts.TaskView{}, fmt.Errorf("%w: adopting a manual resolution needs the sha of the merge commit and the branch it was pushed to", ErrInvalid)
+		}
 	default:
-		return contracts.TaskView{}, fmt.Errorf("%w: unknown decision %q (want %s, %s or %s; cancel the integration to give up)", ErrInvalid, resp.Decision,
-			contracts.ResolutionRetry, contracts.ResolutionApprove, contracts.ResolutionAcceptAttempt)
+		return contracts.TaskView{}, fmt.Errorf("%w: unknown decision %q (want %s, %s, %s or %s; cancel the integration to give up)", ErrInvalid, resp.Decision,
+			contracts.ResolutionRetry, contracts.ResolutionApprove, contracts.ResolutionAcceptAttempt, contracts.ResolutionAdoptManual)
 	}
 	now := c.clock()
 	r.Decisions = append(r.Decisions, contracts.IntegrationDecision{IntegrationResponse: resp, Reason: pause.Reason, At: now})
@@ -339,6 +345,8 @@ func (c *Circuit) RespondIntegration(ctx context.Context, id, op string, resp co
 	switch {
 	case accepted != nil:
 		err = c.acceptAttempt(ctx, t, accepted, pause.Reason)
+	case resp.Decision == contracts.ResolutionAdoptManual:
+		c.adoptManual(ctx, t, resp, pause)
 	case resp.Decision == contracts.ResolutionApprove:
 		r.ReviewApproved = true
 		err = c.checkResolution(ctx, t)

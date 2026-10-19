@@ -51,6 +51,8 @@ type RunnerAction struct {
 	CleanupIdea *CleanupIdeaSpec `json:"cleanup_idea,omitempty"`
 	// ResolveConflicts is set on KindResolveConflicts actions.
 	ResolveConflicts *ResolveConflictsSpec `json:"resolve_conflicts,omitempty"`
+	// IntegrationAdopt is set on KindIntegrationAdopt actions.
+	IntegrationAdopt *IntegrationAdoptSpec `json:"integration_adopt,omitempty"`
 
 	// IdeaID is set by the planning phase; its actions carry Plan or Review.
 	IdeaID string      `json:"idea_id,omitempty"`
@@ -162,6 +164,9 @@ const (
 	// KindResolveConflicts is the agent that resolves the conflicts of a
 	// candidate.
 	KindResolveConflicts = "resolve_conflicts"
+	// KindIntegrationAdopt verifies the merge a person resolved and pushed
+	// and puts it on the candidate branch.
+	KindIntegrationAdopt = "integration_adopt"
 	// KindCleanupIdea removes the worktrees, branches and references an
 	// archived idea no longer needs.
 	KindCleanupIdea = "cleanup_idea"
@@ -579,6 +584,59 @@ type ResolveConflictsOutput struct {
 	CostUSD        *float64             `json:"cost_usd,omitempty"`
 	DurationMS     *int64               `json:"duration_ms,omitempty"`
 	NumTurns       *int                 `json:"num_turns,omitempty"`
+}
+
+// IntegrationAdoptSpec asks the runner holding the branch of an idea to adopt
+// the resolution a person made by hand of the conflicts of the operation
+// OperationID: Commit, which the person pushed to the branch Branch. The runner
+// fetches Branch (when the repository has an origin) and verifies, without
+// AI, that Commit is on it and is a merge commit whose parents are exactly
+// TargetTip and IdeaTip, in that order, that no conflict marker is left in the
+// paths that were in conflict (Conflicts) nor in those it changed from the
+// automatic merge, and that it does not drop what the idea adds. Only then
+// the candidate branch CandidateRef, which stands at the target tip or at the
+// merge of another attempt, moves to Commit with compare-and-swap, once the
+// worktree of the candidate (which may hold the merge in progress) is removed.
+// Neither the target nor the idea move, and nothing is pushed.
+type IntegrationAdoptSpec struct {
+	OperationID  string                `json:"operation_id"`
+	IdeaID       string                `json:"idea_id,omitempty"`
+	IdeaBranch   string                `json:"idea_branch"`
+	IdeaTip      string                `json:"idea_tip"`
+	Target       string                `json:"target"`
+	TargetTip    string                `json:"target_tip"`
+	CandidateRef string                `json:"candidate_ref"`
+	Conflicts    []IntegrationConflict `json:"conflicts,omitempty"`
+	Commit       string                `json:"commit"`
+	Branch       string                `json:"branch"`
+	By           string                `json:"by,omitempty"`
+}
+
+// OutcomeAdopted is the outcome of an integration_adopt action whose commit
+// passed the verification and is now on the candidate branch; otherwise the
+// outcome is OutcomeResolutionRejected, with the reason.
+const OutcomeAdopted = "adopted"
+
+// IntegrationAdoptOutput is the result of an integration_adopt action.
+// Candidate is the adopted merge commit (adopted) and CandidateTree its tree.
+// AutoMergeTree is the tree git merged on its own, ChangedPaths the paths the
+// resolution changed from it, Conflicted the paths that were in conflict and
+// OutsidePaths those of ChangedPaths that were not. Reason explains a
+// rejection and Diagnostics carries what was found.
+type IntegrationAdoptOutput struct {
+	Outcome       string   `json:"outcome"`
+	Candidate     string   `json:"candidate,omitempty"`
+	CandidateTree string   `json:"candidate_tree,omitempty"`
+	TargetTip     string   `json:"target_tip,omitempty"`
+	IdeaTip       string   `json:"idea_tip,omitempty"`
+	AutoMergeTree string   `json:"auto_merge_tree,omitempty"`
+	Conflicted    []string `json:"conflicted,omitempty"`
+	ChangedPaths  []string `json:"changed_paths,omitempty"`
+	OutsidePaths  []string `json:"outside_paths,omitempty"`
+	Reason        string   `json:"reason,omitempty"`
+	Diagnostics   string   `json:"diagnostics,omitempty"`
+	Cleaned       []string `json:"cleaned,omitempty"`
+	Warnings      []string `json:"warnings,omitempty"`
 }
 
 // CleanupIdeaSpec asks the runner that holds the repository of an archived

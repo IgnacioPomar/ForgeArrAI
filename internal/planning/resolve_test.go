@@ -114,3 +114,46 @@ func TestTheConflictResolverPromptIsPinned(t *testing.T) {
 	_, err = flowSvc.PinPrompt(e.ctx, "conflict-resolver@9")
 	assert.ErrorIs(t, err, flows.ErrConflict)
 }
+
+// F3.manual: the decision adopt_manual reaches the circuit with the commit and
+// the branch the person gave (and who they are), in any pause (here binary
+// conflicts, before any attempt): without either it is an invalid request, and
+// otherwise the runner that holds the branches is asked to verify the merge.
+func TestAPersonAdoptsAManualResolutionThroughPlanning(t *testing.T) {
+	e := setupImpl(t)
+	idea, _ := e.readyIdea()
+	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "")
+	require.NoError(t, err)
+	lease, spec := e.claimPrepare()
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, IdeaTip: "abc123def456",
+		TargetTip: "m0ved0000000", Reason: "conflictos", Conflicts: []contracts.IntegrationConflict{{Path: "logo.png", Kind: contracts.ConflictBinary, Code: "UU"}}})
+
+	for _, resp := range []contracts.IntegrationResponse{
+		{Decision: contracts.ResolutionAdoptManual, By: "ana", Branch: "ana/merge"},
+		{Decision: contracts.ResolutionAdoptManual, By: "ana", Commit: "abc1234"},
+		{Decision: contracts.ResolutionAdoptManual, By: "ana", Commit: " ", Branch: "ana/merge"},
+	} {
+		_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, resp)
+		assert.ErrorIs(t, err, planning.ErrInvalid, "%+v", resp)
+	}
+	_, err = e.queue.ClaimFor(e.ctx, "runner-1", resolverCaps)
+	require.ErrorIs(t, err, work.ErrNoWork, "an invalid decision starts nothing")
+
+	got, err := e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionAdoptManual,
+		By: "ana", Commit: "abc1234", Branch: "ana/merge"})
+	require.NoError(t, err)
+	assert.Equal(t, contracts.IntegrationOpResolving, got.Status)
+
+	claimed, err := e.queue.ClaimFor(e.ctx, "runner-1", resolverCaps)
+	require.NoError(t, err)
+	require.Equal(t, contracts.KindIntegrationAdopt, claimed.Kind)
+	var action contracts.RunnerAction
+	require.NoError(t, json.Unmarshal(claimed.Payload, &action))
+	require.NotNil(t, action.IntegrationAdopt)
+	assert.Equal(t, "abc1234", action.IntegrationAdopt.Commit)
+	assert.Equal(t, "ana/merge", action.IntegrationAdopt.Branch)
+	assert.Equal(t, "ana", action.IntegrationAdopt.By)
+	assert.Equal(t, "m0ved0000000", action.IntegrationAdopt.TargetTip)
+	assert.Equal(t, "abc123def456", action.IntegrationAdopt.IdeaTip)
+	assert.Equal(t, "logo.png", action.IntegrationAdopt.Conflicts[0].Path)
+}

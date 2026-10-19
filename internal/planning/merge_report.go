@@ -278,6 +278,9 @@ func renderResolution(b *strings.Builder, r *contracts.IntegrationResolution) {
 		fmt.Fprintf(b, "- **Candidata resuelta:** la comprueba el punto de control de integración, %s.\n", review)
 		if r.AcceptedAttempt != 0 {
 			fmt.Fprintf(b, "- **Aceptada por una persona:** el intento %d; si falla una comprobación no vuelve al resolutor.\n", r.AcceptedAttempt)
+			if n := r.AcceptedAttempt; n > 0 && n <= len(r.Attempts) && r.Attempts[n-1].Manual {
+				b.WriteString("- **Resolución manual:** la hizo una persona y la plataforma solo la verificó (padres, marcadores); no la escribió el resolutor.\n")
+			}
 		}
 	}
 	if len(r.Attempts) > 0 {
@@ -291,6 +294,9 @@ func renderResolution(b *strings.Builder, r *contracts.IntegrationResolution) {
 		fmt.Fprintf(b, "\n**Decisión de una persona** (%s", d.Decision)
 		if d.By != "" {
 			fmt.Fprintf(b, ", %s", d.By)
+		}
+		if d.Commit != "" {
+			fmt.Fprintf(b, ", resolución manual %s en %s", codeSpan(d.Commit), codeSpan(d.Branch))
 		}
 		fmt.Fprintf(b, ", %s, ante: %s)", d.At.UTC().Format(time.RFC3339), labelOf(resolutionPauseLabels, d.Reason))
 		if d.Note != "" || len(d.Answers) > 0 {
