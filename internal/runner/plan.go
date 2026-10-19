@@ -96,21 +96,27 @@ func (m *metricsAcc) metrics(models []string) contracts.RunMetrics {
 // prompt goes on stdin: a full stateless context can exceed the 128 KiB
 // limit of a single command-line argument.
 func planArgs(spec *contracts.PlanSpec, sessionID string, resume bool) []string {
+	return readOnlyArgs(spec.Model, spec.PermissionMode, spec.SystemPrompt, spec.OutputSchema, spec.MaxBudgetUSD, spec.DisallowedTools, sessionID, resume)
+}
+
+// readOnlyArgs builds the arguments of a headless Claude Code invocation
+// that answers with a structured output.
+func readOnlyArgs(model, permissionMode, systemPrompt string, schema json.RawMessage, maxBudgetUSD float64, disallowed []string, sessionID string, resume bool) []string {
 	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
-	if spec.Model != "" {
-		args = append(args, "--model", spec.Model)
+	if model != "" {
+		args = append(args, "--model", model)
 	}
-	if spec.PermissionMode != "" {
-		args = append(args, "--permission-mode", spec.PermissionMode)
+	if permissionMode != "" {
+		args = append(args, "--permission-mode", permissionMode)
 	}
-	if spec.SystemPrompt != "" {
-		args = append(args, "--append-system-prompt", spec.SystemPrompt)
+	if systemPrompt != "" {
+		args = append(args, "--append-system-prompt", systemPrompt)
 	}
-	if len(spec.OutputSchema) > 0 {
-		args = append(args, "--json-schema", string(spec.OutputSchema))
+	if len(schema) > 0 {
+		args = append(args, "--json-schema", string(schema))
 	}
-	if spec.MaxBudgetUSD > 0 {
-		args = append(args, "--max-budget-usd", strconv.FormatFloat(spec.MaxBudgetUSD, 'f', -1, 64))
+	if maxBudgetUSD > 0 {
+		args = append(args, "--max-budget-usd", strconv.FormatFloat(maxBudgetUSD, 'f', -1, 64))
 	}
 	if resume {
 		args = append(args, "--resume", sessionID)
@@ -118,8 +124,8 @@ func planArgs(spec *contracts.PlanSpec, sessionID string, resume bool) []string 
 		args = append(args, "--session-id", sessionID)
 	}
 	// Variadic flag last, so it does not swallow other arguments.
-	if len(spec.DisallowedTools) > 0 {
-		args = append(args, "--disallowedTools", strings.Join(spec.DisallowedTools, ","))
+	if len(disallowed) > 0 {
+		args = append(args, "--disallowedTools", strings.Join(disallowed, ","))
 	}
 	return args
 }
@@ -156,14 +162,11 @@ Return the complete result again through the structured output, fixing that prob
 func (w *Worker) runPlan(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.PlanOutput, error) {
 	spec := action.Plan
 	acc := &metricsAcc{start: time.Now()}
+	ctx, cancel := withTimeout(ctx, spec.TimeoutSeconds)
+	defer cancel()
 	dir, base, head, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.IdeaID, action.Workspace)
 	if err != nil {
 		return contracts.PlanOutput{}, workspaceError(err)
-	}
-	if spec.TimeoutSeconds > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(spec.TimeoutSeconds)*time.Second)
-		defer cancel()
 	}
 	logFile, logPath, err := w.openLog(action, "plan")
 	if err != nil {
@@ -172,77 +175,141 @@ func (w *Worker) runPlan(ctx context.Context, action *contracts.RunnerAction, si
 	defer logFile.Close()
 
 	out := contracts.PlanOutput{Outcome: contracts.OutcomePlanned, ModeUsed: spec.Mode, BaseCommit: base, BranchHead: head, LogsRef: logPath}
-	all := newClaudeTranscript()
+	var result contracts.PlanResult
+	run, err := w.runClaudeReadOnly(ctx, sink, claudeReadOnly{
+		who: "planner", model: spec.Model, dir: dir, base: base, log: logFile,
+		sessionID: spec.SessionID, resume: spec.Resume, prompt: spec.Prompt, statelessPrompt: spec.StatelessPrompt,
+		timeoutSeconds: spec.TimeoutSeconds,
+		acc:            acc,
+		header: func(label, sessionID string) string {
+			return fmt.Sprintf("━━ plan · idea %s · ronda %d/%d · %s · %s · sesión %s", action.IdeaID, action.Round, action.MaxCorrections, spec.Model, label, short(sessionID))
+		},
+		args: func(sessionID string, resume bool) []string {
+			return append(planArgs(spec, sessionID, resume), w.cfg.PlanClaudeArgs...)
+		},
+		parse: func(r *claudeResult) (bool, error) {
+			var repairable bool
+			var verr error
+			result, repairable, verr = planResult(r)
+			return repairable, verr
+		},
+	})
+	out.Fallback, out.Repaired = run.fallback, run.repaired
+	if run.fallback != "" {
+		out.ModeUsed = contracts.RoundModeStateless
+	}
+	if err != nil {
+		return out, err
+	}
+	out.Result = result
+	if out.Result.Questions == nil {
+		out.Result.Questions = []contracts.PlanQuestion{}
+	}
+	out.SessionID = run.sessionID
+	out.Metrics = run.acc.metrics(run.all.modelList())
+	out.Subagents = run.all.subagentList()
+	w.hub.Line(PanelAgent, fmt.Sprintf("✔ plan %s · %d preguntas · %d subagentes · $%.4f", result.Status, len(result.Questions), len(out.Subagents), out.Metrics.CostUSD))
+	return out, nil
+}
+
+// claudeReadOnly describes a headless Claude Code run on a read-only
+// checkout whose result is a structured output: what planner rounds and
+// elaboration turns have in common.
+type claudeReadOnly struct {
+	who             string // names the run in timeout errors
+	model           string
+	dir, base       string
+	log             *os.File
+	sessionID       string
+	resume          bool
+	prompt          string
+	statelessPrompt string // the whole context, for the fallback
+	timeoutSeconds  int    // only to name the limit in the error; ctx already carries it
+	acc             *metricsAcc
+	// header is the line that opens each invocation in the agent panel.
+	header func(label, sessionID string) string
+	// args builds the CLI arguments of an invocation.
+	args func(sessionID string, resume bool) []string
+	// parse reads the structured output of a result and keeps it. A
+	// repairable error gets one repair turn.
+	parse func(*claudeResult) (repairable bool, err error)
+}
+
+type claudeReadOnlyRun struct {
+	acc       *metricsAcc
+	all       *claudeTranscript
+	sessionID string
+	fallback  string // why a failed resume became a new stateless session
+	repaired  bool
+}
+
+// runClaudeReadOnly runs the CLI, falls back to a stateless session when a
+// resume loads nothing, asks once for a repaired output and checks that the
+// checkout was left untouched. The returned run is filled even on error.
+func (w *Worker) runClaudeReadOnly(ctx context.Context, sink *eventSink, p claudeReadOnly) (claudeReadOnlyRun, error) {
+	run := claudeReadOnlyRun{acc: p.acc, all: newClaudeTranscript()}
 	invoke := func(label, sessionID string, resume bool, prompt string) (*claudeTranscript, error) {
 		t := newClaudeTranscript()
 		stream := &claudeStream{hub: w.hub}
-		w.hub.Line(PanelAgent, fmt.Sprintf("━━ plan · idea %s · ronda %d/%d · %s · %s · sesión %s", action.IdeaID, action.Round, action.MaxCorrections, spec.Model, label, short(sessionID)))
-		runnerEvent(sink, map[string]any{"invocation": label, "session_id": sessionID, "resume": resume, "model": spec.Model, "dir": dir, "base_commit": base})
-		err := w.runCLI(ctx, w.cfg.ClaudeBin, append(planArgs(spec, sessionID, resume), w.cfg.PlanClaudeArgs...), dir, strings.NewReader(prompt), stream.render, func(line string) {
+		w.hub.Line(PanelAgent, p.header(label, sessionID))
+		runnerEvent(sink, map[string]any{"invocation": label, "session_id": sessionID, "resume": resume, "model": p.model, "dir": p.dir, "base_commit": p.base})
+		err := w.runCLI(ctx, w.cfg.ClaudeBin, p.args(sessionID, resume), p.dir, strings.NewReader(prompt), stream.render, func(line string) {
 			t.add(line)
-			all.add(line)
+			run.all.add(line)
 			sink.Add("claude", line)
-		}, logFile)
-		acc.addClaude(label, t)
+		}, p.log)
+		run.acc.addClaude(label, t)
 		return t, err
 	}
 
-	sessionID := spec.SessionID
-	t, err := invoke("main", sessionID, spec.Resume, spec.Prompt)
-	if spec.Resume && ctx.Err() == nil && !t.sawAssistant && (err != nil || t.last == nil || t.last.IsError) {
+	sessionID := p.sessionID
+	t, err := invoke("main", sessionID, p.resume, p.prompt)
+	if p.resume && ctx.Err() == nil && !t.sawAssistant && (err != nil || t.last == nil || t.last.IsError) {
 		reason := "no conversation was loaded"
 		if err != nil {
 			reason = err.Error()
 		}
-		out.Fallback = "resume of session " + sessionID + " failed: " + tail(reason, 500)
-		out.ModeUsed = contracts.RoundModeStateless
+		run.fallback = "resume of session " + sessionID + " failed: " + tail(reason, 500)
 		sessionID = newSessionID()
-		w.hub.Line(PanelAgent, "⚠ "+out.Fallback+"; nueva sesión con el contexto completo")
-		t, err = invoke("fallback-stateless", sessionID, false, spec.StatelessPrompt)
+		w.hub.Line(PanelAgent, "⚠ "+run.fallback+"; nueva sesión con el contexto completo")
+		t, err = invoke("fallback-stateless", sessionID, false, p.statelessPrompt)
 	}
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return out, &deliveryError{"timeout", fmt.Sprintf("the planner did not finish in %ds", spec.TimeoutSeconds)}
+			return run, &deliveryError{"timeout", fmt.Sprintf("the %s did not finish in %ds", p.who, p.timeoutSeconds)}
 		}
-		return out, ctx.Err()
+		return run, ctx.Err()
 	}
 	if err != nil {
-		return out, &deliveryError{"agent_failed", err.Error()}
+		return run, &deliveryError{"agent_failed", err.Error()}
 	}
 	if t.last != nil && t.last.SessionID != "" {
 		sessionID = t.last.SessionID
 	}
-	result, repairable, verr := planResult(t.last)
+	run.sessionID = sessionID
+	repairable, verr := p.parse(t.last)
 	if verr != nil && repairable {
 		w.hub.Line(PanelAgent, "⚠ salida inválida, turno de reparación: "+verr.Error())
 		t2, err := invoke("repair", sessionID, true, fmt.Sprintf(repairPrompt, verr.Error()))
 		if err == nil {
-			result, repairable, verr = planResult(t2.last)
-			out.Repaired = true
+			repairable, verr = p.parse(t2.last)
+			run.repaired = true
 		} else if ctx.Err() != nil {
-			return out, ctx.Err()
+			return run, ctx.Err()
 		}
 	}
 	// Plan mode is not a guarantee: the checkout must be untouched.
-	if err := checkReadOnly(ctx, dir, base); err != nil {
-		return out, &deliveryError{"readonly_violation", err.Error()}
+	if err := checkReadOnly(ctx, p.dir, p.base); err != nil {
+		return run, &deliveryError{"readonly_violation", err.Error()}
 	}
 	if verr != nil {
 		kind := "invalid_output"
 		if !repairable {
 			kind = "agent_failed"
 		}
-		return out, &deliveryError{kind, verr.Error()}
+		return run, &deliveryError{kind, verr.Error()}
 	}
-	out.Result = result
-	if out.Result.Questions == nil {
-		out.Result.Questions = []contracts.PlanQuestion{}
-	}
-	out.SessionID = sessionID
-	out.Metrics = acc.metrics(all.modelList())
-	out.Subagents = all.subagentList()
-	w.hub.Line(PanelAgent, fmt.Sprintf("✔ plan %s · %d preguntas · %d subagentes · $%.4f", result.Status, len(result.Questions), len(out.Subagents), out.Metrics.CostUSD))
-	return out, nil
+	return run, nil
 }
 
 // runReview runs the adversarial review with Codex on the read-only
@@ -394,4 +461,12 @@ func newSessionID() string {
 	b[8] = (b[8] & 0x3f) | 0x80
 	h := hex.EncodeToString(b)
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// withTimeout bounds ctx to seconds; zero or less leaves it unbounded.
+func withTimeout(ctx context.Context, seconds int) (context.Context, context.CancelFunc) {
+	if seconds <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 }
