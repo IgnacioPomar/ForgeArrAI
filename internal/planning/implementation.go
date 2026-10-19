@@ -300,6 +300,11 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 		}); err != nil {
 			return err
 		}
+		// Whatever way the task ended (delivered, blocked, cancelled, no
+		// heartbeat), no attempt of its run is left open.
+		if err := q.EndStepAttemptsOfRun(ctx, db.EndStepAttemptsOfRunParams{RunID: r.ID, EndedAt: &now}); err != nil {
+			return err
+		}
 		var input struct {
 			Warnings []string `json:"warnings"`
 		}

@@ -445,14 +445,15 @@ type Run struct {
 }
 
 type RunEvent struct {
-	RunID      string
-	Attempt    int32
-	Seq        int32
-	Ts         time.Time
-	Stream     string
-	Line       string
-	ID         int64
-	WorkItemID string
+	RunID         string
+	Attempt       int32
+	Seq           int32
+	Ts            time.Time
+	Stream        string
+	Line          string
+	ID            int64
+	WorkItemID    string
+	StepAttemptID *int64
 }
 
 type Runner struct {
@@ -537,6 +538,20 @@ type SpaceRepository struct {
 type SpaceTag struct {
 	SpaceID string
 	TagID   string
+}
+
+type StepAttempt struct {
+	ID           int64
+	RunID        string
+	TaskID       string
+	UnitID       string
+	StepID       string
+	OperationID  string
+	WorkItemID   string
+	LeaseAttempt int32
+	Number       int32
+	StartedAt    time.Time
+	EndedAt      *time.Time
 }
 
 type Tag struct {

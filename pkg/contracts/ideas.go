@@ -320,6 +320,9 @@ type RunEventView struct {
 	// WorkItemID is the step (work item) that published the line: a task run
 	// has lines of its implement, test and fix steps.
 	WorkItemID string `json:"work_item_id"`
+	// StepAttemptID is the attempt of the step of a task the line belongs
+	// to (zero: the line was published without one).
+	StepAttemptID int64 `json:"step_attempt_id,omitempty"`
 }
 
 type RunEventsPage struct {
@@ -402,4 +405,25 @@ type NoteView struct {
 	Text        string    `json:"text"`
 	UsedInRound *int      `json:"used_in_round,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+// StepAttemptView identifies one attempt of a step of a task: the lease of a
+// work item. Its transcript is read by id, never by the text of the id of the
+// work item.
+type StepAttemptView struct {
+	ID     int64  `json:"id"`
+	RunID  string `json:"run_id"`
+	TaskID string `json:"task_id"`
+	// UnitID is empty for the final stage and for steps outside any unit.
+	UnitID string `json:"unit_id,omitempty"`
+	StepID string `json:"step_id"`
+	// OperationID is the integration operation the step belongs to, if any.
+	OperationID string `json:"operation_id,omitempty"`
+	WorkItemID  string `json:"work_item_id"`
+	// LeaseAttempt is the attempt of the work item; Number the ordinal of the
+	// attempt among those of the same step of the same unit (from 1).
+	LeaseAttempt int        `json:"lease_attempt"`
+	Number       int        `json:"number"`
+	StartedAt    time.Time  `json:"started_at"`
+	EndedAt      *time.Time `json:"ended_at,omitempty"`
 }

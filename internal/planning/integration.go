@@ -636,7 +636,7 @@ func (s *Service) IntegrationTranscript(ctx context.Context, ideaID, id string, 
 	}
 	page := empty
 	for _, e := range rows {
-		page.Events = append(page.Events, contracts.RunEventView{ID: e.ID, Attempt: int(e.Attempt), Seq: int(e.Seq), Time: e.Ts, Stream: e.Stream, Line: e.Line, WorkItemID: e.WorkItemID})
+		page.Events = append(page.Events, contracts.RunEventView{ID: e.ID, Attempt: int(e.Attempt), Seq: int(e.Seq), Time: e.Ts, Stream: e.Stream, Line: e.Line, WorkItemID: e.WorkItemID, StepAttemptID: attemptID(e.StepAttemptID)})
 		page.Next = e.ID
 	}
 	page.Done = len(rows) < limit && !integrationInFlight(op.Status)

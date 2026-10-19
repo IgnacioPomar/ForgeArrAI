@@ -151,6 +151,15 @@ func (q *Queries) DeleteRunsByIdea(ctx context.Context, ideaID string) error {
 	return err
 }
 
+const deleteStepAttemptsByIdea = `-- name: DeleteStepAttemptsByIdea :exec
+DELETE FROM step_attempts WHERE run_id IN (SELECT id FROM runs WHERE idea_id = $1)
+`
+
+func (q *Queries) DeleteStepAttemptsByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deleteStepAttemptsByIdea, ideaID)
+	return err
+}
+
 const deleteWorkItems = `-- name: DeleteWorkItems :exec
 DELETE FROM work_items WHERE id = ANY($1::text[])
 `
@@ -166,6 +175,50 @@ DELETE FROM work_results WHERE work_item_id = ANY($1::text[])
 
 func (q *Queries) DeleteWorkResults(ctx context.Context, ids []string) error {
 	_, err := q.db.Exec(ctx, deleteWorkResults, ids)
+	return err
+}
+
+const endStepAttempts = `-- name: EndStepAttempts :exec
+UPDATE step_attempts SET ended_at = $1 WHERE work_item_id = $2 AND ended_at IS NULL
+`
+
+type EndStepAttemptsParams struct {
+	EndedAt    *time.Time
+	WorkItemID string
+}
+
+func (q *Queries) EndStepAttempts(ctx context.Context, arg EndStepAttemptsParams) error {
+	_, err := q.db.Exec(ctx, endStepAttempts, arg.EndedAt, arg.WorkItemID)
+	return err
+}
+
+const endStepAttemptsOfRun = `-- name: EndStepAttemptsOfRun :exec
+UPDATE step_attempts SET ended_at = $1 WHERE run_id = $2 AND ended_at IS NULL
+`
+
+type EndStepAttemptsOfRunParams struct {
+	EndedAt *time.Time
+	RunID   string
+}
+
+func (q *Queries) EndStepAttemptsOfRun(ctx context.Context, arg EndStepAttemptsOfRunParams) error {
+	_, err := q.db.Exec(ctx, endStepAttemptsOfRun, arg.EndedAt, arg.RunID)
+	return err
+}
+
+const endSupersededStepAttempts = `-- name: EndSupersededStepAttempts :exec
+UPDATE step_attempts SET ended_at = $1
+WHERE work_item_id = $2 AND lease_attempt < $3 AND ended_at IS NULL
+`
+
+type EndSupersededStepAttemptsParams struct {
+	EndedAt      *time.Time
+	WorkItemID   string
+	LeaseAttempt int32
+}
+
+func (q *Queries) EndSupersededStepAttempts(ctx context.Context, arg EndSupersededStepAttemptsParams) error {
+	_, err := q.db.Exec(ctx, endSupersededStepAttempts, arg.EndedAt, arg.WorkItemID, arg.LeaseAttempt)
 	return err
 }
 
@@ -628,6 +681,57 @@ func (q *Queries) GetRunByWorkItemForUpdate(ctx context.Context, workItemID stri
 	return i, err
 }
 
+const getStepAttempt = `-- name: GetStepAttempt :one
+SELECT id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE id = $1
+`
+
+func (q *Queries) GetStepAttempt(ctx context.Context, id int64) (StepAttempt, error) {
+	row := q.db.QueryRow(ctx, getStepAttempt, id)
+	var i StepAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.RunID,
+		&i.TaskID,
+		&i.UnitID,
+		&i.StepID,
+		&i.OperationID,
+		&i.WorkItemID,
+		&i.LeaseAttempt,
+		&i.Number,
+		&i.StartedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
+const getStepAttemptByLease = `-- name: GetStepAttemptByLease :one
+SELECT id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 AND lease_attempt = $2
+`
+
+type GetStepAttemptByLeaseParams struct {
+	WorkItemID   string
+	LeaseAttempt int32
+}
+
+func (q *Queries) GetStepAttemptByLease(ctx context.Context, arg GetStepAttemptByLeaseParams) (StepAttempt, error) {
+	row := q.db.QueryRow(ctx, getStepAttemptByLease, arg.WorkItemID, arg.LeaseAttempt)
+	var i StepAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.RunID,
+		&i.TaskID,
+		&i.UnitID,
+		&i.StepID,
+		&i.OperationID,
+		&i.WorkItemID,
+		&i.LeaseAttempt,
+		&i.Number,
+		&i.StartedAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
 const insertAnswer = `-- name: InsertAnswer :exec
 INSERT INTO answers (idea_id, round, question_key, selected, free_text, assumed, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -927,19 +1031,20 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) error {
 }
 
 const insertRunEvent = `-- name: InsertRunEvent :exec
-INSERT INTO run_events (run_id, work_item_id, attempt, seq, ts, stream, line)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO run_events (run_id, work_item_id, attempt, seq, ts, stream, line, step_attempt_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (run_id, work_item_id, attempt, seq) DO NOTHING
 `
 
 type InsertRunEventParams struct {
-	RunID      string
-	WorkItemID string
-	Attempt    int32
-	Seq        int32
-	Ts         time.Time
-	Stream     string
-	Line       string
+	RunID         string
+	WorkItemID    string
+	Attempt       int32
+	Seq           int32
+	Ts            time.Time
+	Stream        string
+	Line          string
+	StepAttemptID *int64
 }
 
 func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) error {
@@ -951,8 +1056,57 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 		arg.Ts,
 		arg.Stream,
 		arg.Line,
+		arg.StepAttemptID,
 	)
 	return err
+}
+
+const insertStepAttempt = `-- name: InsertStepAttempt :one
+INSERT INTO step_attempts (run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7,
+    (SELECT COALESCE(MAX(number), 0) + 1 FROM step_attempts WHERE task_id = $2 AND unit_id = $3 AND step_id = $4),
+    $8)
+ON CONFLICT (work_item_id, lease_attempt) DO NOTHING
+RETURNING id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at
+`
+
+type InsertStepAttemptParams struct {
+	RunID        string
+	TaskID       string
+	UnitID       string
+	StepID       string
+	OperationID  string
+	WorkItemID   string
+	LeaseAttempt int32
+	StartedAt    time.Time
+}
+
+func (q *Queries) InsertStepAttempt(ctx context.Context, arg InsertStepAttemptParams) (StepAttempt, error) {
+	row := q.db.QueryRow(ctx, insertStepAttempt,
+		arg.RunID,
+		arg.TaskID,
+		arg.UnitID,
+		arg.StepID,
+		arg.OperationID,
+		arg.WorkItemID,
+		arg.LeaseAttempt,
+		arg.StartedAt,
+	)
+	var i StepAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.RunID,
+		&i.TaskID,
+		&i.UnitID,
+		&i.StepID,
+		&i.OperationID,
+		&i.WorkItemID,
+		&i.LeaseAttempt,
+		&i.Number,
+		&i.StartedAt,
+		&i.EndedAt,
+	)
+	return i, err
 }
 
 const latestPlanVersion = `-- name: LatestPlanVersion :one
@@ -1285,7 +1439,7 @@ func (q *Queries) ListIdeas(ctx context.Context, arg ListIdeasParams) ([]Idea, e
 }
 
 const listLastRunEvents = `-- name: ListLastRunEvents :many
-SELECT run_id, attempt, seq, ts, stream, line, id, work_item_id FROM run_events WHERE run_id = $1 ORDER BY id DESC LIMIT $2
+SELECT run_id, attempt, seq, ts, stream, line, id, work_item_id, step_attempt_id FROM run_events WHERE run_id = $1 ORDER BY id DESC LIMIT $2
 `
 
 type ListLastRunEventsParams struct {
@@ -1311,6 +1465,7 @@ func (q *Queries) ListLastRunEvents(ctx context.Context, arg ListLastRunEventsPa
 			&i.Line,
 			&i.ID,
 			&i.WorkItemID,
+			&i.StepAttemptID,
 		); err != nil {
 			return nil, err
 		}
@@ -1484,7 +1639,7 @@ func (q *Queries) ListReviews(ctx context.Context, ideaID string) ([]Review, err
 }
 
 const listRunEvents = `-- name: ListRunEvents :many
-SELECT run_id, attempt, seq, ts, stream, line, id, work_item_id FROM run_events WHERE run_id = $1 AND id > $2 ORDER BY id LIMIT $3
+SELECT run_id, attempt, seq, ts, stream, line, id, work_item_id, step_attempt_id FROM run_events WHERE run_id = $1 AND id > $2 ORDER BY id LIMIT $3
 `
 
 type ListRunEventsParams struct {
@@ -1511,6 +1666,7 @@ func (q *Queries) ListRunEvents(ctx context.Context, arg ListRunEventsParams) ([
 			&i.Line,
 			&i.ID,
 			&i.WorkItemID,
+			&i.StepAttemptID,
 		); err != nil {
 			return nil, err
 		}
@@ -1523,7 +1679,7 @@ func (q *Queries) ListRunEvents(ctx context.Context, arg ListRunEventsParams) ([
 }
 
 const listRunEventsOfItems = `-- name: ListRunEventsOfItems :many
-SELECT run_id, attempt, seq, ts, stream, line, id, work_item_id FROM run_events WHERE work_item_id = ANY($1::text[]) AND id > $2 ORDER BY id LIMIT $3
+SELECT run_id, attempt, seq, ts, stream, line, id, work_item_id, step_attempt_id FROM run_events WHERE work_item_id = ANY($1::text[]) AND id > $2 ORDER BY id LIMIT $3
 `
 
 type ListRunEventsOfItemsParams struct {
@@ -1550,6 +1706,7 @@ func (q *Queries) ListRunEventsOfItems(ctx context.Context, arg ListRunEventsOfI
 			&i.Line,
 			&i.ID,
 			&i.WorkItemID,
+			&i.StepAttemptID,
 		); err != nil {
 			return nil, err
 		}
@@ -1622,6 +1779,118 @@ func (q *Queries) ListRunsByIdea(ctx context.Context, ideaID string) ([]Run, err
 	return items, nil
 }
 
+const listStepAttemptEvents = `-- name: ListStepAttemptEvents :many
+SELECT run_id, attempt, seq, ts, stream, line, id, work_item_id, step_attempt_id FROM run_events WHERE step_attempt_id = $1 AND id > $2 ORDER BY id LIMIT $3
+`
+
+type ListStepAttemptEventsParams struct {
+	StepAttemptID *int64
+	After         int64
+	MaxRows       int32
+}
+
+func (q *Queries) ListStepAttemptEvents(ctx context.Context, arg ListStepAttemptEventsParams) ([]RunEvent, error) {
+	rows, err := q.db.Query(ctx, listStepAttemptEvents, arg.StepAttemptID, arg.After, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RunEvent
+	for rows.Next() {
+		var i RunEvent
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Attempt,
+			&i.Seq,
+			&i.Ts,
+			&i.Stream,
+			&i.Line,
+			&i.ID,
+			&i.WorkItemID,
+			&i.StepAttemptID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStepAttemptsOfItem = `-- name: ListStepAttemptsOfItem :many
+SELECT id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 ORDER BY lease_attempt
+`
+
+func (q *Queries) ListStepAttemptsOfItem(ctx context.Context, workItemID string) ([]StepAttempt, error) {
+	rows, err := q.db.Query(ctx, listStepAttemptsOfItem, workItemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StepAttempt
+	for rows.Next() {
+		var i StepAttempt
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.TaskID,
+			&i.UnitID,
+			&i.StepID,
+			&i.OperationID,
+			&i.WorkItemID,
+			&i.LeaseAttempt,
+			&i.Number,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStepAttemptsOfTask = `-- name: ListStepAttemptsOfTask :many
+SELECT id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE task_id = $1 ORDER BY id
+`
+
+func (q *Queries) ListStepAttemptsOfTask(ctx context.Context, taskID string) ([]StepAttempt, error) {
+	rows, err := q.db.Query(ctx, listStepAttemptsOfTask, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StepAttempt
+	for rows.Next() {
+		var i StepAttempt
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.TaskID,
+			&i.UnitID,
+			&i.StepID,
+			&i.OperationID,
+			&i.WorkItemID,
+			&i.LeaseAttempt,
+			&i.Number,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkItemIDsByIdea = `-- name: ListWorkItemIDsByIdea :many
 SELECT work_item_id FROM runs WHERE idea_id = $1
 `
@@ -1645,6 +1914,15 @@ func (q *Queries) ListWorkItemIDsByIdea(ctx context.Context, ideaID string) ([]s
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockTaskAttempts = `-- name: LockTaskAttempts :exec
+SELECT pg_advisory_xact_lock(hashtextextended('step_attempts:' || $1::text, 0))
+`
+
+func (q *Queries) LockTaskAttempts(ctx context.Context, taskID string) error {
+	_, err := q.db.Exec(ctx, lockTaskAttempts, taskID)
+	return err
 }
 
 const markAnswersUsed = `-- name: MarkAnswersUsed :exec

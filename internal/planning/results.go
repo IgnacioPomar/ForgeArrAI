@@ -22,6 +22,9 @@ func isActive(status string) bool {
 // Leased marks the run of a leased work item as running.
 func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
 	if taskID := s.taskOf(lease.WorkItemID); taskID != "" {
+		if _, _, err := s.RegisterStepAttempt(ctx, lease.WorkItemID, lease.Attempt); err != nil {
+			s.log.Warn("step attempt not registered", "work_item_id", lease.WorkItemID, "attempt", lease.Attempt, "error", err)
+		}
 		err := s.q().MarkTaskRunLeased(ctx, db.MarkTaskRunLeasedParams{TaskID: taskID, RunnerID: lease.RunnerID, Attempt: int32(lease.Attempt), StartedAt: ptrTime(s.now())})
 		if err != nil {
 			s.log.Warn("implementation run not marked as running", "work_item_id", lease.WorkItemID, "error", err)
@@ -40,6 +43,7 @@ func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
 // steps of a development task, which may end its implementation run.
 func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output json.RawMessage) error {
 	if taskID := s.taskOf(workItemID); taskID != "" {
+		s.endStepAttempts(ctx, workItemID)
 		return s.syncTask(ctx, taskID)
 	}
 	if handled, err := s.cleanupResult(ctx, workItemID, output); handled {
@@ -210,6 +214,7 @@ func finishParams(r db.Run, status, sessionID, modeUsed, fallback, baseCommit, b
 // retryable failure puts the run back in the queue; a final one ends it.
 func (s *Service) FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error {
 	if taskID := s.taskOf(sub.WorkItemID); taskID != "" {
+		s.endStepAttempts(ctx, sub.WorkItemID)
 		return s.syncTask(ctx, taskID)
 	}
 	if handled, err := s.cleanupFailed(ctx, sub.WorkItemID, sub.ErrorKind, message); handled {

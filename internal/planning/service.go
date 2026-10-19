@@ -487,6 +487,7 @@ func (s *Service) DeleteIdea(ctx context.Context, id string) error {
 			func() error { return q.DeleteQuestionsByIdea(ctx, id) },
 			func() error { return q.DeletePlanVersionsByIdea(ctx, id) },
 			func() error { return q.DeleteRunEventsByIdea(ctx, id) },
+			func() error { return q.DeleteStepAttemptsByIdea(ctx, id) },
 			func() error { return q.DeleteReportsByIdea(ctx, id) },
 			func() error { return q.DeleteRunsByIdea(ctx, id) },
 			func() error { return q.DeleteWorkResults(ctx, items) },
@@ -812,7 +813,7 @@ func (s *Service) RunEvents(ctx context.Context, runID string, after int64, limi
 	}
 	page := contracts.RunEventsPage{Events: make([]contracts.RunEventView, 0, len(rows)), Next: after}
 	for _, e := range rows {
-		page.Events = append(page.Events, contracts.RunEventView{ID: e.ID, Attempt: int(e.Attempt), Seq: int(e.Seq), Time: e.Ts, Stream: e.Stream, Line: e.Line, WorkItemID: e.WorkItemID})
+		page.Events = append(page.Events, contracts.RunEventView{ID: e.ID, Attempt: int(e.Attempt), Seq: int(e.Seq), Time: e.Ts, Stream: e.Stream, Line: e.Line, WorkItemID: e.WorkItemID, StepAttemptID: attemptID(e.StepAttemptID)})
 		page.Next = e.ID
 	}
 	page.Done = len(rows) < limit && r.Status != contracts.RunQueued && r.Status != contracts.RunRunning
@@ -837,6 +838,14 @@ func (s *Service) AppendEvents(ctx context.Context, workItemID string, attempt i
 		if err != nil {
 			return err
 		}
+		stepAttempt, err := s.registerStepAttempt(ctx, q, workItemID, attempt)
+		if err != nil {
+			return err
+		}
+		var stepAttemptID *int64
+		if stepAttempt != nil {
+			stepAttemptID = &stepAttempt.ID
+		}
 		for _, e := range events {
 			stream := e.Stream
 			if stream == "" {
@@ -844,7 +853,8 @@ func (s *Service) AppendEvents(ctx context.Context, workItemID string, attempt i
 			}
 			if err := q.InsertRunEvent(ctx, db.InsertRunEventParams{
 				RunID: r.ID, WorkItemID: workItemID, Attempt: int32(attempt), Seq: int32(e.Seq), Ts: e.Time, Stream: stream,
-				Line: redactSecrets(strings.ToValidUTF8(strings.ReplaceAll(e.Line, "\x00", ""), "�")),
+				Line:          redactSecrets(strings.ToValidUTF8(strings.ReplaceAll(e.Line, "\x00", ""), "�")),
+				StepAttemptID: stepAttemptID,
 			}); err != nil {
 				return err
 			}
