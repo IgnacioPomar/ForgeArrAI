@@ -535,3 +535,29 @@ func TestFlowActionsCarryWhatTheRunnerNeeds(t *testing.T) {
 	assert.Contains(t, got.BlockedReason, "adversary asks 1 question(s)")
 	assert.Equal(t, "RUNNING", flowStatus(t, got)["adversary"], "the session waits for the answer")
 }
+
+// A unit keeps the state of its steps, a skipped one included, once it is
+// closed; the unit that runs has none yet, since the flow holds its live
+// state, and a task keeps working on units without it.
+func TestClosedUnitKeepsTheStateOfItsSteps(t *testing.T) {
+	def := untestedFlow(`{"id": "mut", "kind": "tool", "tool": "t", "after": ["implement"], "when": "risk:high", "optional": true}`, `"t": {"command": "true"}`)
+	c, q := setup(t)
+	ctx := context.Background()
+	req := flowTask(def)
+	req.Integrate = false
+	task, err := c.Create(ctx, req)
+	require.NoError(t, err)
+	assert.Empty(t, task.Units[0].Steps)
+
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c1", a.Agent.SessionID) })
+	got, _ := c.Get(ctx, task.ID)
+	require.Len(t, got.Units, 2)
+	assert.Equal(t, 1, got.CurrentUnit)
+	byID := map[string]string{}
+	for _, s := range got.Units[0].Steps {
+		byID[s.ID] = s.Status
+	}
+	assert.Equal(t, map[string]string{"implement": "DONE", "mut": "SKIPPED"}, byID)
+	assert.Empty(t, got.Units[1].Steps, "the running unit has no copy")
+	assert.Equal(t, "PENDING", flowStatus(t, got)["mut"], "the flow was reset for the next unit")
+}

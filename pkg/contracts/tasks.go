@@ -445,6 +445,10 @@ type TaskUnitView struct {
 	// Budget is what the agent invocations of the unit spent against its
 	// budget; filled in the views only.
 	Budget *UnitBudgetView `json:"budget,omitempty"`
+	// Steps is the state of the steps of the unit stage when the unit was
+	// closed, as the flow progress had it; empty while the unit runs (the
+	// live state is TaskView.Flow) and for units closed before it was kept.
+	Steps []FlowStepView `json:"steps,omitempty"`
 }
 
 // FinalUnitID is the id of TaskView.FinalUnit, the unit of the final stage.

@@ -285,8 +285,25 @@ func (t *task) flowStep(id string) *contracts.FlowStepView {
 
 func (t *task) stage() workflow.Stage { return workflow.Stage(t.view.Flow.Stage) }
 
+// keepSteps copies the state of the unit stage steps (SKIPPED included) into
+// the unit being closed: resetStage returns them to pending for the next one.
+func (t *task) keepSteps(u *contracts.TaskUnitView) {
+	u.Steps = nil
+	if t.view.Flow == nil {
+		return
+	}
+	for _, s := range t.view.Flow.Steps {
+		if s.Stage == string(workflow.StageUnit) {
+			u.Steps = append(u.Steps, s)
+		}
+	}
+}
+
 // resetStage puts every step of stage back to pending, for a new unit.
 func (t *task) resetStage(stage workflow.Stage) {
+	if u := t.unit(); u != nil && stage == workflow.StageUnit {
+		u.Steps = nil // the unit runs again: the live state is the flow's
+	}
 	for i := range t.view.Flow.Steps {
 		s := &t.view.Flow.Steps[i]
 		if s.Stage == string(stage) {
@@ -475,6 +492,7 @@ func (t *task) unitDone() {
 	u := t.unit()
 	if u != nil {
 		u.Status = contracts.UnitDone
+		t.keepSteps(u)
 		base := u.Commit
 		if tip := t.ideaTip(); t.ideaBranches() && tip != "" {
 			base = tip
