@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -29,6 +30,8 @@ type FlowService interface {
 	SetIdeaFlow(ctx context.Context, ideaID string, flowID *string) error
 	ResolveSpace(ctx context.Context, spaceID string) (contracts.ResolvedFlow, error)
 	ResolveIdea(ctx context.Context, ideaID string) (contracts.ResolvedFlow, error)
+	ResolveSpaceElaborationPrompt(ctx context.Context, spaceID string) (contracts.SpaceElaborationPromptView, error)
+	SetSpaceElaborationPrompt(ctx context.Context, spaceID string, key *string) error
 
 	ListPrompts(ctx context.Context) ([]contracts.PromptTemplateView, error)
 	GetPrompt(ctx context.Context, key string) (contracts.PromptDetail, error)
@@ -120,6 +123,33 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		}
 		f, err := a.deps.Flows.ResolveSpace(r.Context(), r.PathValue("id"))
 		return reply(w, http.StatusOK, f, err)
+	}))
+	mux.HandleFunc("GET /api/v1/spaces/{id}/elaboration-prompt", a.flows(func(w http.ResponseWriter, r *http.Request) error {
+		v, err := a.deps.Flows.ResolveSpaceElaborationPrompt(r.Context(), r.PathValue("id"))
+		return reply(w, http.StatusOK, v, err)
+	}))
+	mux.HandleFunc("PUT /api/v1/spaces/{id}/elaboration-prompt", a.flows(func(w http.ResponseWriter, r *http.Request) error {
+		// "key" must be present: {} is not a request to clear it (null is).
+		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			return badRequest(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(body, &fields); err != nil {
+			return badRequest(err)
+		}
+		if _, ok := fields["key"]; !ok {
+			return badRequest(errors.New("key is required (null inherits)"))
+		}
+		var req contracts.SetSpaceElaborationPromptRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			return badRequest(err)
+		}
+		if err := a.deps.Flows.SetSpaceElaborationPrompt(r.Context(), r.PathValue("id"), req.Key); err != nil {
+			return err
+		}
+		v, err := a.deps.Flows.ResolveSpaceElaborationPrompt(r.Context(), r.PathValue("id"))
+		return reply(w, http.StatusOK, v, err)
 	}))
 	mux.HandleFunc("GET /api/v1/ideas/{id}/flow", a.flows(func(w http.ResponseWriter, r *http.Request) error {
 		f, err := a.deps.Flows.ResolveIdea(r.Context(), r.PathValue("id"))

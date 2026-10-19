@@ -16,6 +16,7 @@ import (
 	"dor/internal/flows"
 	"dor/internal/store"
 	"dor/internal/store/db"
+	"dor/internal/uuid"
 	"dor/pkg/contracts"
 )
 
@@ -307,6 +308,9 @@ func (s *Service) PostMessage(ctx context.Context, ideaID, requestKey string, re
 // message stays in the history with its run.
 func (s *Service) RetryMessage(ctx context.Context, ideaID, messageID, requestKey string, req contracts.RetryChatMessageRequest) (contracts.IdeaChatView, error) {
 	return s.chatTurn(ctx, ideaID, requestKey, func(ctx context.Context, q *db.Queries, chat db.IdeaChat) (db.IdeaChat, error) {
+		if !uuid.Valid(messageID) {
+			return chat, ErrNotFound
+		}
 		msg, err := q.GetChatMessage(ctx, db.GetChatMessageParams{ID: messageID, ChatID: chat.ID})
 		if store.IsNoRows(err) {
 			return chat, ErrNotFound
@@ -397,6 +401,9 @@ func (s *Service) CancelMessage(ctx context.Context, ideaID, messageID string) (
 	if err != nil {
 		return contracts.IdeaChatView{}, err
 	}
+	if !uuid.Valid(messageID) {
+		return contracts.IdeaChatView{}, ErrNotFound
+	}
 	msg, err := q.GetChatMessage(ctx, db.GetChatMessageParams{ID: messageID, ChatID: chat.ID})
 	if store.IsNoRows(err) {
 		return contracts.IdeaChatView{}, ErrNotFound
@@ -465,6 +472,9 @@ func (s *Service) ApplyDraft(ctx context.Context, ideaID, draftID string, req co
 		chat, err := lockChat(ctx, q, ideaID)
 		if err != nil {
 			return err
+		}
+		if !uuid.Valid(draftID) {
+			return ErrNotFound
 		}
 		d, err := q.GetChatDraft(ctx, db.GetChatDraftParams{ID: draftID, ChatID: chat.ID})
 		if store.IsNoRows(err) {
