@@ -218,6 +218,17 @@ bin/runner watch --workdir /tmp/forge-runner   # en otra terminal
 
 `CLAUDE_BIN` elige el ejecutable de Claude Code. Por defecto se usa `claude` del `PATH` o, si no está, el binario de la extensión de VS Code.
 
+### Retirada del historial operativo anterior
+
+Con la migración de `step_attempts` ya aplicada (el comando no migra: arranca el servidor una vez antes), el historial de las ejecuciones anteriores (transcripts sin intento, pasos y pausas de las tareas) se retira a mano, con el servidor parado y una copia de seguridad de la base de datos:
+
+```sh
+go run ./cmd/server legacy-history-cleanup --dry-run   # solo recuentos
+go run ./cmd/server legacy-history-cleanup             # borra
+```
+
+Es idempotente. Antes y después comprueba que cada historia carga (idea, versiones, planes, preguntas, respuestas, informes, informes de merge y progreso); si algo falla antes, no cambia nada. Termina las ejecuciones activas antiguas (tareas anteriores a la migración sin intentos, o no terminadas aunque ya tengan alguno; runs `implementation` sin tarea o con tarea inexistente; work items a `FAILED`, tareas a `BLOCKED_FAILURE`, historias `IMPLEMENTING`/`PAUSED` a `IMPLEMENTATION_FAILED`, integraciones en curso a `failed` con la historia otra vez en `READY_TO_INTEGRATE`) y no encola nada. Borra los `run_events` de runs `implementation` sin intento y vacía `executions`, `pause_history` y el progreso del flujo de las tareas anteriores terminadas (las de historias aún integrables, y las que ya tienen intentos, conservan su estado; de estas últimas, el paso que corría queda como fallido); cierra los intentos que quedaban abiertos de lo que termina; conserva las unidades y no borra ninguna fila de `runs`, planes, preguntas, respuestas, informes ni selecciones.
+
 ### Arranque manual
 
 ```sh
