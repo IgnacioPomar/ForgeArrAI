@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, spacesApi } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
+import ElaborationTab from '../components/ElaborationTab.vue'
 import FlowSelect from '../components/FlowSelect.vue'
 import IdeaTab from '../components/IdeaTab.vue'
 import IntegrationReportTab from '../components/IntegrationReportTab.vue'
@@ -17,9 +18,10 @@ import TasksTab from '../components/TasksTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { defaultTab, effectiveTab, phaseKey, type StoryTab, type TabChoice } from '../ideaPhase'
+import { chatAfterRead, pollInterval } from '../elaboration'
 import { cleanupLabel, lifecycleLabel, money, modelLabel, shortSha, since } from '../format'
 import { useSession } from '../stores/session'
-import type { IdeaView, RoundMode, SpaceRef, TaskView } from '../types'
+import type { IdeaChatView, IdeaView, RoundMode, SpaceRef, TaskView } from '../types'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -40,6 +42,10 @@ const execModel = ref('')
 const execUrgent = ref(false)
 const execAcceptBase = ref(false)
 const task = ref<TaskView | null>(null)
+const chat = ref<IdeaChatView | null>(null)
+// Bumped each time an action replaces the conversation, to discard older reads.
+let chatGen = 0
+const setChat = (c: IdeaChatView | null) => { chatGen++; chat.value = c }
 const showSettings = ref(false)
 const settings = ref({ title: '', model: '', review_model: '', round_mode: 'resume' as RoundMode, max_rounds: 5 })
 let timer: number | undefined
@@ -59,6 +65,10 @@ async function load() {
     const taskId = loaded.execution_task_id
     const loadedTask = taskId ? await api.task(taskId).catch(() => null) : null
     task.value = loadedTask
+    // A failed read keeps the conversation shown; a missing one is null.
+    const gen = chatGen
+    const loadedChat = await api.chat(props.id).catch(() => chat.value)
+    chat.value = chatAfterRead(chat.value, loadedChat, gen, chatGen)
     idea.value = loaded
     error.value = ''
   } catch (e) {
@@ -66,11 +76,14 @@ async function load() {
   }
   window.clearTimeout(timer)
   // Poll fast while a run is active, slowly otherwise.
-  timer = window.setTimeout(load, idea.value?.active_run || taskRunning.value ? 2000 : 10000)
+  timer = window.setTimeout(load, pollInterval(chat.value, !!idea.value?.active_run || taskRunning.value))
 }
 onMounted(load)
 onUnmounted(() => window.clearTimeout(timer))
-watch(() => props.id, load)
+watch(() => props.id, () => {
+  setChat(null)
+  load()
+})
 
 let firstLoad = true
 watch(idea, (v) => {
@@ -82,7 +95,7 @@ watch(idea, (v) => {
   reviewModel.value = v.review_model ?? ''
 })
 
-const phaseInput = computed(() => ({ status: idea.value?.status ?? 'DRAFT', plans: idea.value?.plans.length ?? 0, hasIntegration: !!task.value?.idea_integration }))
+const phaseInput = computed(() => ({ status: idea.value?.status ?? 'DRAFT', plans: idea.value?.plans.length ?? 0, hasIntegration: !!task.value?.idea_integration, hasChat: !!chat.value }))
 // The choice is scoped to the story too: the component is reused across ids.
 const phase = computed(() => `${props.id}:${phaseKey(phaseInput.value)}`)
 const tab = computed(() => effectiveTab(phase.value, defaultTab(phaseInput.value), choice.value))
@@ -141,6 +154,12 @@ const resume = () => {
 const execute = () => {
   if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value, execUrgent.value, undefined, execAcceptBase.value))
 }
+// A draft without conversation can open one; the tab then becomes the default.
+const canElaborate = computed(() => idea.value?.status === 'DRAFT' && !chat.value)
+const startChat = () => act(async () => {
+  setChat(await api.startChat(props.id))
+  selectTab('elaboration')
+})
 const toggleArchived = () => act(() => (idea.value!.archived ? api.unarchiveIdea(props.id) : api.archiveIdea(props.id)))
 const review = () => act(async () => {
   await api.startReview(props.id, await reviewKey.ensure(), latest.value!.version, reviewModel.value)
@@ -224,7 +243,7 @@ const saveSettings = () => act(async () => {
     <div v-if="active" class="card active row" style="margin-top: 12px">
       <span class="pulse" />
       <div class="grow">
-        <strong>{{ active.kind === 'plan' ? `Ronda ${active.round} del planificador` : active.kind === 'review' ? `Revisión adversaria del plan v${active.plan_version}` : `Implementación #${active.round} del plan v${active.plan_version}` }}</strong>
+        <strong>{{ active.kind === 'elaborate' ? 'Turno de elaboración de la historia' : active.kind === 'plan' ? `Ronda ${active.round} del planificador` : active.kind === 'review' ? `Revisión adversaria del plan v${active.plan_version}` : `Implementación #${active.round} del plan v${active.plan_version}` }}</strong>
         <StatusBadge :status="active.status" kind="run" />
         <div class="small muted">
           {{ active.model || 'codex' }}<template v-if="active.mode"> · {{ active.mode }}</template>
@@ -314,6 +333,7 @@ const saveSettings = () => act(async () => {
     </div>
     <nav class="tabs" style="margin-top: 20px">
       <button :class="{ active: tab === 'idea' }" @click="selectTab('idea')">Historia (v{{ idea.current_version }})</button>
+      <button v-if="chat" :class="{ active: tab === 'elaboration' }" @click="selectTab('elaboration')">Elaboración</button>
       <button :class="{ active: tab === 'plan' }" @click="selectTab('plan')">Plan</button>
       <button :class="{ active: tab === 'questions', pending: openQuestions }" :title="openQuestions ? 'Hay preguntas pendientes de respuesta' : ''" @click="selectTab('questions')">Preguntas<template v-if="openQuestions"> ({{ openQuestions }})</template></button>
       <button :class="{ active: tab === 'reviews' }" @click="selectTab('reviews')">Revisiones<template v-if="pendingFindings"> ({{ pendingFindings }})</template></button>
@@ -322,10 +342,17 @@ const saveSettings = () => act(async () => {
       <button :class="{ active: tab === 'integration_report' }" @click="selectTab('integration_report')">Informe de integración</button>
       <button :class="{ active: tab === 'runs' }" @click="selectTab('runs')">Ejecuciones de agentes ({{ idea.runs.length }})</button>
     </nav>
-    <PlanTab v-if="tab === 'plan'" :idea="idea" @changed="load" />
+    <ElaborationTab v-if="tab === 'elaboration' && chat" :idea="idea" :chat="chat" @chat="setChat" @changed="load" />
+    <PlanTab v-else-if="tab === 'plan'" :idea="idea" @changed="load" />
     <QuestionsTab v-else-if="tab === 'questions'" :idea="idea" :busy="!!active" @changed="load" />
     <ReviewsTab v-else-if="tab === 'reviews'" :idea="idea" :busy="!!active" @changed="load" />
-    <IdeaTab v-else-if="tab === 'idea'" :idea="idea" @changed="load" />
+    <template v-else-if="tab === 'idea'">
+      <div v-if="canElaborate" class="row" style="margin-bottom: 12px">
+        <button :disabled="acting" @click="startChat">Desarrollar con IA</button>
+        <span class="small muted">Conversa con la IA para aclarar la historia y contrastarla con el código, sin planificar.</span>
+      </div>
+      <IdeaTab :idea="idea" @changed="load" />
+    </template>
     <TasksTab v-else-if="tab === 'tasks'" :idea="idea" @go-plan="selectTab('plan')" />
     <RunsTab v-else-if="tab === 'runs'" :idea="idea" />
     <template v-else-if="tab === 'impl_report'">

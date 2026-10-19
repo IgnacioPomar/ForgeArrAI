@@ -17,7 +17,7 @@ export type IdeaStatus =
   | 'INTEGRATED'
   | 'IMPLEMENTATION_FAILED'
 
-export type RunKind = 'plan' | 'review' | 'implementation'
+export type RunKind = 'plan' | 'review' | 'implementation' | 'elaborate'
 export type ReportOutcome = 'delivered' | 'failed'
 
 export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
@@ -25,12 +25,96 @@ export type QuestionStatus = 'open' | 'answered' | 'assumed' | 'obsolete'
 export type Triage = 'pending' | 'accepted' | 'rejected' | 'sent_to_planner'
 export type RoundMode = 'resume' | 'stateless'
 
-// The conversation of a story (the fields the new-story screen needs).
+// Mirrors pkg/contracts/elaboration.go.
+export type ChatRole = 'user' | 'assistant' | 'system'
+export type ChatStatus = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
+export type VerificationStatus = 'verified' | 'partial' | 'not_possible'
+
+export interface ChatReference {
+  kind: 'code' | 'doc' | 'other'
+  path: string
+  lines: string
+  note: string
+}
+
+export interface ElaborationOutput {
+  reply_md: string
+  references: ChatReference[]
+  verification: { status: VerificationStatus; note: string }
+  classification: { confirmed: string[]; suggestions: string[]; open_questions: string[] }
+  draft_md: string | null
+}
+
+export interface ChatMessageView {
+  id: string
+  seq: number
+  role: ChatRole
+  content_md: string
+  status: ChatStatus
+  run_id?: string
+  tool?: string
+  model_requested?: string
+  model_used?: string
+  output?: ElaborationOutput
+  error?: string
+  created_at: string
+}
+
+export interface ChatDraftView {
+  id: string
+  message_id?: string
+  content_md: string
+  source: 'ai' | 'user'
+  applied_version?: number
+  created_at: string
+}
+
+export interface ChatPromptView {
+  key: string
+  version: number
+  sha256: string
+  // override | pinned | space | global
+  source: string
+  source_space_id?: string
+  content: string
+  pinned_content?: string
+  overridden: boolean
+  latest_version: number
+}
+
+// The conversation of a story.
 export interface IdeaChatView {
   id: string
   idea_id: string
   tool: string
   model: string
+  prompt: ChatPromptView
+  messages: ChatMessageView[]
+  drafts: ChatDraftView[]
+  draft?: ChatDraftView
+  story_version: number
+  busy: boolean
+  read_only: boolean
+  has_code: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface PostChatMessageRequest {
+  content_md: string
+  tool?: string
+  model?: string
+}
+
+export interface RetryChatMessageRequest {
+  tool?: string
+  model?: string
+}
+
+export interface SetChatPromptRequest {
+  update_to_version?: number
+  override_md?: string
+  clear_override?: boolean
 }
 
 export interface StartChatRequest {
@@ -602,6 +686,10 @@ export interface PlanningConfig {
   review_models_available: string[]
   implement_models_available: string[]
   default_review_model: string
+  // Per tool (claude, codex); "" is the CLI default.
+  elaborate_models: Record<string, string[]>
+  elaborate_models_available: Record<string, string[]>
+  default_elaborate_models: Record<string, string>
   default_max_rounds: number
   default_round_mode: RoundMode
   auth_required: boolean
