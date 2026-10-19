@@ -225,7 +225,7 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 	}
 	rc := roundContext{
 		Title: idea.Title, Round: round, MaxRounds: int(idea.MaxRounds), IdeaVersion: int(idea.CurrentVersion), Idea: body.BodyMd,
-		RepoPath: src.RepoPath, RepoURL: src.RepoURL, Branch: src.Branch, BaseCommit: idea.BaseCommit, ContextRepos: src.Context,
+		RepoPath: src.RepoPath, RepoURL: src.RepoURL, Branch: src.Branch, ContextRepos: src.Context,
 		History: answeredHistory(views, false), NewAnswers: answeredHistory(views, true), Findings: findings,
 		Notes: notes, NewNotes: newNotes,
 		Completed: completed,
@@ -258,7 +258,7 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 		PermissionMode: "plan", DisallowedTools: s.cfg.DisallowedTools,
 		MaxBudgetUSD: s.cfg.MaxBudgetUSD, TimeoutSeconds: int(s.cfg.PlanTimeout.Seconds()),
 	}
-	action := contracts.RunnerAction{IdeaID: ideaID, Round: round, MaxCorrections: int(idea.MaxRounds), Plan: spec, Workspace: workspace(idea, src)}
+	action := contracts.RunnerAction{IdeaID: ideaID, Round: round, MaxCorrections: int(idea.MaxRounds), Plan: spec, Workspace: workspaceAt("", src)}
 	input := map[string]any{"context": rc, "resume": resume, "session_id": sessionID, "prompt": prompt, "stateless_prompt": spec.StatelessPrompt}
 	run, err := s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
 		ID: runID, IdeaID: ideaID, Kind: contracts.KindPlan, Round: int32(round), RequestKey: keyPtr(requestKey),
@@ -275,13 +275,22 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 	return run, nil
 }
 
-// workspace is a read-only checkout of the base commit (the branch until a
-// first run records it), or none for an idea without repository.
+// workspace is the read-only checkout of the base commit of the idea (the
+// branch until a first run records it), or none for an idea without
+// repository. Only where the checkout is located matters to its callers.
 func workspace(idea db.Idea, src codeSource) *contracts.Workspace {
+	return workspaceAt(idea.BaseCommit, src)
+}
+
+// workspaceAt is a read-only checkout of base; with none, of the current tip
+// of the branch: every round of the planner reads the code as it is now, and
+// the commit it read is recorded in its run. A review reads the commit of the
+// plan it reviews.
+func workspaceAt(base string, src codeSource) *contracts.Workspace {
 	if !src.hasCode() {
 		return nil
 	}
-	ref := idea.BaseCommit
+	ref := base
 	if ref == "" {
 		ref = src.Branch
 	}
@@ -577,6 +586,12 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 				notes = append(notes, noteContext{Round: int(n.Round), Text: n.Text})
 			}
 		}
+		planBase := ""
+		if pr, err := q.GetRun(ctx, plan.RunID); err == nil {
+			planBase = pr.BaseCommit
+		} else if !store.IsNoRows(err) {
+			return err
+		}
 		runID := newID("R")
 		input := reviewInput(idea.Title, int(plan.IdeaVersion), body.BodyMd, decisions, notes, int(plan.Version), plan.PlanMd, planUnits(plan.Units), planSplits(plan.SplitSuggestions))
 		spec := &contracts.ReviewSpec{
@@ -585,7 +600,7 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 			OutputSchema: json.RawMessage(reviewSchemaBlob.content), OutputSchemaRef: reviewSchemaBlob.ref(),
 			TimeoutSeconds: int(s.cfg.ReviewTimeout.Seconds()),
 		}
-		action := contracts.RunnerAction{IdeaID: ideaID, Round: int(plan.Version), Review: spec, Workspace: workspace(idea, src)}
+		action := contracts.RunnerAction{IdeaID: ideaID, Round: int(plan.Version), Review: spec, Workspace: workspaceAt(planBase, src)}
 		run, err = s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
 			ID: runID, IdeaID: ideaID, Kind: contracts.KindReview, Round: plan.Version, RequestKey: keyPtr(requestKey),
 			Provider: "codex", Model: model, IdeaVersion: plan.IdeaVersion, PlanVersion: ptr32(int(plan.Version)),

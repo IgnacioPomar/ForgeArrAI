@@ -458,7 +458,7 @@ func (c *Circuit) lookup(workItemID string) (*task, *execution) {
 // the published tip of the idea.
 func (c *Circuit) workspace(t *task) *contracts.Workspace {
 	ws := &contracts.Workspace{RepoPath: t.view.RepoPath, RepoURL: t.view.RepoURL, Branch: t.view.Branch, BaseRef: t.view.BaseRef, ContextRepos: t.req.ContextRepos,
-		IdeaBranch: t.ideaBranches(), IdeaBaseSHA: t.view.IdeaBaseSHA}
+		IdeaBranch: t.ideaBranches(), IdeaBaseSHA: t.view.IdeaBaseSHA, IdeaExpectedBase: t.req.IdeaExpectedBase}
 	if u := t.unit(); u != nil && t.ideaBranches() {
 		base := u.BaseCommit
 		if base == "" {

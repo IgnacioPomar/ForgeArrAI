@@ -82,6 +82,10 @@ type Workspace struct {
 	// created: Branch then exists and is only reused.
 	IdeaBranch  bool   `json:"idea_branch,omitempty"`
 	IdeaBaseSHA string `json:"idea_base_sha,omitempty"`
+	// IdeaExpectedBase is the commit the plan of the idea was written
+	// against. When set, the runner does not create the branch if BaseRef no
+	// longer resolves to it (base_moved).
+	IdeaExpectedBase string `json:"idea_expected_base,omitempty"`
 	// Unit is the unit the action works on in LifecycleIdeaBranchV1: it runs
 	// in a worktree of its own, on the branch of the unit, not on Branch.
 	Unit *WorkspaceUnit `json:"unit,omitempty"`

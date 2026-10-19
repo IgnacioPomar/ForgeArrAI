@@ -223,7 +223,7 @@ func (s *Service) applyRedesign(ctx context.Context, q *db.Queries, idea db.Idea
 		// The new task opens the next generation of the branch of the idea
 		// from the target; the earlier generation is superseded and keeps
 		// its branch, with the squashes it published.
-		task, err := s.launch(ctx, q, idea, model, view.UrgentSkipPublishChecks)
+		task, err := s.launch(ctx, q, idea, model, view.UrgentSkipPublishChecks, true)
 		if err != nil {
 			return err
 		}

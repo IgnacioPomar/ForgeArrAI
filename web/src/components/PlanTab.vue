@@ -127,6 +127,7 @@ async function adoptTitle() {
       <div class="row">
         <span class="badge" :class="plan.status === 'plan_ready' ? 'ok' : 'warn'">{{ plan.status === 'plan_ready' ? 'plan listo' : 'necesita respuestas' }}</span>
         <span v-if="plan.forced_ready" class="badge accent">dado por bueno por el usuario</span>
+        <span v-if="plan.base_changed" class="badge warn" title="El código de la rama base cambió desde la ronda anterior; este plan se escribió ya sobre el nuevo">la rama base cambió desde la ronda anterior</span>
         <span v-if="idea.approved_plan_version === plan.version" class="badge ok">aprobado</span>
         <span class="small muted">ronda {{ plan.version }} · historia v{{ plan.idea_version }} · {{ dateTime(plan.created_at) }} ·
           <router-link :to="`/runs/${plan.run_id}`">ejecución</router-link></span>

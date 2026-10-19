@@ -92,7 +92,7 @@ func ensureTaskWorktree(ctx context.Context, workdir, repoRoot, taskID string, w
 		base = remoteRef(ctx, repo, base)
 	}
 	if ws.IdeaBranch && ws.IdeaBaseSHA == "" {
-		created, err := createIdeaBranch(ctx, repo, dir, taskID, ws.Branch, base, target)
+		created, err := createIdeaBranch(ctx, repo, dir, taskID, ws.Branch, base, target, ws.IdeaExpectedBase)
 		return dir, created, err
 	}
 	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+ws.Branch); err == nil {
@@ -109,8 +109,8 @@ func ensureTaskWorktree(ctx context.Context, workdir, repoRoot, taskID string, w
 // record (effective name, target, base commit) is kept in the configuration
 // of the branch, which git removes with it, so that the report can be
 // repeated until the server has it.
-func createIdeaBranch(ctx context.Context, repo, dir, taskID, branch, base, target string) (*contracts.IdeaBranchCreated, error) {
-	created, err := createIdeaRef(ctx, repo, taskID, branch, base, target)
+func createIdeaBranch(ctx context.Context, repo, dir, taskID, branch, base, target, expected string) (*contracts.IdeaBranchCreated, error) {
+	created, err := createIdeaRef(ctx, repo, taskID, branch, base, target, expected)
 	if err != nil {
 		return nil, err
 	}
@@ -125,11 +125,17 @@ func createIdeaBranch(ctx context.Context, repo, dir, taskID, branch, base, targ
 // createIdeaRef is createIdeaBranch without a worktree: the branch of an
 // idea whose units work on branches of their own is never checked out. The
 // branch is also marked with the task, so that a runner that lost the
-// report finds it again (findIdeaBranch).
-func createIdeaRef(ctx context.Context, repo, taskID, branch, base, target string) (*contracts.IdeaBranchCreated, error) {
+// report finds it again (findIdeaBranch). expected, when not empty, is the
+// commit the plan the idea implements was written against: if the base is
+// no longer there the branch is not created, so that a person decides
+// whether to plan again or to go on from the new base.
+func createIdeaRef(ctx context.Context, repo, taskID, branch, base, target, expected string) (*contracts.IdeaBranchCreated, error) {
 	sha, err := git(ctx, repo, "rev-parse", "--verify", base+"^{commit}")
 	if err != nil {
 		return nil, fmt.Errorf("the base %s of the idea branch does not resolve to a commit: %w", base, err)
+	}
+	if expected != "" && !sameCommit(sha, expected) {
+		return nil, &deliveryError{"base_moved", fmt.Sprintf("the base %s moved from %s, the commit the plan was written against, to %s: plan again, or execute accepting the change", target, short(expected), short(sha))}
 	}
 	if target == "HEAD" {
 		if head, err := git(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD"); err == nil && head != "" {
@@ -264,6 +270,9 @@ func prepareReadOnly(ctx context.Context, workdir, repoRoot, ideaID string, ws *
 	if remote {
 		ref = remoteRef(ctx, repo, ref)
 		branchRef = "refs/remotes/origin/" + ws.Branch
+		if tip, ok := branchTip(ctx, repo, ws.Branch); ok {
+			branchRef = tip
+		}
 	}
 	if base, err = git(ctx, repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
 		return "", "", "", fmt.Errorf("cannot resolve %q in %s: %w", ref, repo, err)
@@ -439,16 +448,42 @@ func sameRepo(ctx context.Context, dir, repo string) (bool, error) {
 	return a == b, nil
 }
 
-// remoteRef maps a branch name of a cloned repository to its remote branch;
-// other refs (commits, HEAD) are returned unchanged.
+// remoteRef maps a branch name of a cloned repository to the ref work should
+// start from; other refs (commits, HEAD) are returned unchanged. See
+// branchTip.
 func remoteRef(ctx context.Context, repo, ref string) string {
 	if ref == "" || ref == "HEAD" {
 		return ref
 	}
-	if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+ref); err == nil {
-		return "refs/remotes/origin/" + ref
+	if tip, ok := branchTip(ctx, repo, ref); ok {
+		return tip
 	}
 	return ref
+}
+
+// branchTip is the ref holding the tip a branch of a cloned repository has
+// to be taken from: the local branch, which is where Forge integrates and
+// never pushes, unless it is strictly behind the remote one (someone pushed
+// and the local branch was not updated), in which case the remote branch.
+// A local branch that is ahead of or has diverged from the remote one wins:
+// the integrations of Forge live there, and starting from origin would make
+// every new idea miss them. ok is false when neither exists.
+func branchTip(ctx context.Context, repo, name string) (ref string, ok bool) {
+	local, remote := "refs/heads/"+name, "refs/remotes/origin/"+name
+	_, errLocal := git(ctx, repo, "rev-parse", "--verify", "--quiet", local)
+	_, errRemote := git(ctx, repo, "rev-parse", "--verify", "--quiet", remote)
+	switch {
+	case errLocal != nil && errRemote != nil:
+		return "", false
+	case errLocal != nil:
+		return remote, true
+	case errRemote != nil:
+		return local, true
+	}
+	if _, err := git(ctx, repo, "merge-base", "--is-ancestor", local, remote); err == nil {
+		return remote, true
+	}
+	return local, true
 }
 
 // resetWorktree takes the task worktree back to commit before a unit

@@ -90,6 +90,9 @@ export interface PlanVersion {
   idea_version: number
   status: 'needs_answers' | 'plan_ready'
   forced_ready: boolean
+  // Commit of the code the plan was written against, and whether it moved since the previous version.
+  base_commit?: string
+  base_changed?: boolean
   summary: string
   plan_md: string
   assumptions: string[]

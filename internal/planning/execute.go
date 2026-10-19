@@ -126,7 +126,7 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 				return err
 			}
 		}
-		task, err = s.launch(ctx, q, idea, model, req.UrgentSkipPublishChecks)
+		task, err = s.launch(ctx, q, idea, model, req.UrgentSkipPublishChecks, req.AcceptBaseChange)
 		return err
 	})
 	return task, err
@@ -139,7 +139,7 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 // and created by the runner from the exact tip of the target branch, which is
 // never modified; urgentSkip starts it with the checks of the publish_unit
 // gate switched off. A task without code keeps the legacy lifecycle.
-func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model string, urgentSkip bool) (contracts.TaskView, error) {
+func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model string, urgentSkip, acceptBase bool) (contracts.TaskView, error) {
 	ideaID := idea.ID
 	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: ideaID, Version: *idea.ApprovedPlanVersion})
 	if err != nil {
@@ -201,6 +201,16 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model
 	if urgentSkip && lifecycle != contracts.LifecycleIdeaBranchV1 {
 		return contracts.TaskView{}, invalidf("urgent_skip_publish_checks only applies to an idea with code: units are not published without it")
 	}
+	// The branch of the idea is only created from the commit the plan was
+	// written against, unless a person accepted the change of the base.
+	expectedBase := ""
+	if lifecycle == contracts.LifecycleIdeaBranchV1 && !acceptBase {
+		if pr, err := q.GetRun(ctx, plan.RunID); err == nil {
+			expectedBase = pr.BaseCommit
+		} else if !store.IsNoRows(err) {
+			return contracts.TaskView{}, err
+		}
+	}
 	var resolver *contracts.AgentRole
 	if lifecycle == contracts.LifecycleIdeaBranchV1 {
 		if resolver, err = s.conflictResolver(ctx); err != nil {
@@ -223,6 +233,7 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model
 		Lifecycle:        lifecycle,
 		IdeaBranchID:     ideaBranchID,
 		ConflictResolver: resolver,
+		IdeaExpectedBase: expectedBase,
 
 		UrgentSkipPublishChecks: urgentSkip,
 		UrgentSkipBy:            urgentSkipActor,

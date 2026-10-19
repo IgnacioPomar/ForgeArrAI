@@ -394,3 +394,61 @@ func TestEnsureTaskWorktreeLegacyReportsNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, created)
 }
+
+// Forge integrates into the local branch and never pushes, so origin/main is
+// left behind: what starts from the repository must start from the local tip.
+func TestWorkspaceStartsFromTheLocalBranchWhenItIsAheadOfOrigin(t *testing.T) {
+	ctx := context.Background()
+	r := newRunnerRepo(t)
+	behind := mustGit(t, r.clone, "rev-parse", "refs/remotes/origin/main")
+	local := commitFile(t, r.clone, "integrated.txt", "an earlier idea\n")
+	require.NotEqual(t, behind, local)
+
+	// The task branch is taken from the local tip.
+	_, created, err := ensureTaskWorktree(ctx, r.workdir, r.clone, "T-1", &contracts.Workspace{RepoURL: r.url, Branch: "forge/idea", BaseRef: "main", IdeaBranch: true})
+	require.NoError(t, err)
+	require.NotNil(t, created)
+	assert.Equal(t, local, created.BaseSHA, "the branch of the idea does not start from origin/main")
+	assert.Equal(t, behind, mustGit(t, r.clone, "rev-parse", "refs/remotes/origin/main"), "nothing is pushed")
+
+	// So does the read-only checkout of planning.
+	_, base, head, err := prepareReadOnly(ctx, r.workdir, r.clone, "I-1", &contracts.Workspace{RepoURL: r.url, Branch: "main", BaseRef: "main", ReadOnly: true})
+	require.NoError(t, err)
+	assert.Equal(t, local, base)
+	assert.Equal(t, local, head)
+
+	// A local branch that diverged from the remote one still wins.
+	other := filepath.Join(t.TempDir(), "other")
+	mustGit(t, r.clone, "clone", "-q", r.origin, other)
+	commitFile(t, other, "pushed.txt", "pushed\n")
+	mustGit(t, other, "push", "-q", "origin", "main")
+	mustGit(t, r.clone, "fetch", "-q", "origin")
+	assert.Equal(t, "refs/heads/main", remoteRef(ctx, r.clone, "main"))
+}
+
+func TestTheBranchOfAnIdeaIsNotCreatedWhereThePlanWasNotWrittenAgainst(t *testing.T) {
+	ctx := context.Background()
+	r := newRunnerRepo(t)
+	planned := mustGit(t, r.clone, "rev-parse", "HEAD")
+	moved := commitFile(t, r.clone, "later.txt", "another idea integrated\n")
+	ws := &contracts.Workspace{RepoURL: r.url, Branch: "forge/idea", BaseRef: "main", IdeaBranch: true, IdeaExpectedBase: planned}
+
+	_, created, err := ensureTaskWorktree(ctx, r.workdir, r.clone, "T-1", ws)
+	require.Error(t, err)
+	assert.Nil(t, created)
+	assert.Contains(t, err.Error(), "base_moved")
+	assert.Contains(t, err.Error(), short(planned))
+	assert.Contains(t, err.Error(), short(moved))
+	_, err = git(ctx, r.clone, "rev-parse", "--verify", "--quiet", "refs/heads/forge/idea")
+	assert.Error(t, err, "no branch is left behind")
+
+	// Accepting the change, or a base that did not move, creates it.
+	ws.IdeaExpectedBase = ""
+	_, created, err = ensureTaskWorktree(ctx, r.workdir, r.clone, "T-1", ws)
+	require.NoError(t, err)
+	assert.Equal(t, moved, created.BaseSHA)
+	ws2 := &contracts.Workspace{RepoURL: r.url, Branch: "forge/idea2", BaseRef: "main", IdeaBranch: true, IdeaExpectedBase: moved}
+	_, created, err = ensureTaskWorktree(ctx, r.workdir, r.clone, "T-2", ws2)
+	require.NoError(t, err)
+	assert.Equal(t, moved, created.BaseSHA)
+}

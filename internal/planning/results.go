@@ -149,7 +149,9 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 	if out.SessionID != "" {
 		p.SessionID = out.SessionID
 	}
-	if p.BaseCommit == "" {
+	// The base of the idea is the commit its latest round read; each plan
+	// keeps its own in its run.
+	if out.BaseCommit != "" {
 		p.BaseCommit = out.BaseCommit
 	}
 	if out.BranchHead != "" {

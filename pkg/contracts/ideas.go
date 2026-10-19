@@ -127,6 +127,9 @@ type ExecuteRequest struct {
 	// UrgentSkipPublishChecks starts the task with the checks of the
 	// publish_unit gate switched off (only in LifecycleIdeaBranchV1).
 	UrgentSkipPublishChecks bool `json:"urgent_skip_publish_checks,omitempty"`
+	// AcceptBaseChange starts from the current tip of the base even if it is
+	// not the commit the plan was written against.
+	AcceptBaseChange bool `json:"accept_base_change,omitempty"`
 }
 
 type TriageRequest struct {
@@ -205,6 +208,10 @@ type PlanVersionView struct {
 	Units            []PlanUnit        `json:"units"`
 	SplitSuggestions []SplitSuggestion `json:"split_suggestions"`
 	CreatedAt        time.Time         `json:"created_at"`
+	// BaseCommit is the commit of the code the plan was written against.
+	// BaseChanged says the base moved since the previous plan version.
+	BaseCommit  string `json:"base_commit,omitempty"`
+	BaseChanged bool   `json:"base_changed,omitempty"`
 }
 
 type QuestionView struct {

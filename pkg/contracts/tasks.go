@@ -43,6 +43,9 @@ type CreateTaskRequest struct {
 	// Lifecycle fixes how the task delivers its work (see Lifecycle*);
 	// empty is LifecycleLegacyIntegrate (EffectiveLifecycle).
 	Lifecycle string `json:"lifecycle,omitempty"`
+	// IdeaExpectedBase is the commit the plan of the idea was written against
+	// (LifecycleIdeaBranchV1): the branch of the idea is only created from it.
+	IdeaExpectedBase string `json:"idea_expected_base,omitempty"`
 	// UrgentSkipPublishChecks starts the task with the checks of the
 	// publish_unit gate switched off by urgency (see TaskView).
 	UrgentSkipPublishChecks bool `json:"urgent_skip_publish_checks,omitempty"`

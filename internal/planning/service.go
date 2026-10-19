@@ -671,6 +671,16 @@ func (s *Service) ideaView(ctx context.Context, q *db.Queries, id string) (contr
 		runByID[r.ID] = r
 		view.Runs = append(view.Runs, s.runSummary(ctx, r))
 	}
+	// Where each plan read the code, and whether it moved since the plan before.
+	prev := ""
+	for i := range view.Plans {
+		base := runByID[view.Plans[i].RunID].BaseCommit
+		view.Plans[i].BaseCommit = base
+		view.Plans[i].BaseChanged = prev != "" && base != "" && base != prev
+		if base != "" {
+			prev = base
+		}
+	}
 	view.Reviews = reviewViews(runs, reviews, findings)
 	if view.Cleanup, err = cleanupState(ctx, q, id); err != nil {
 		return contracts.IdeaView{}, err

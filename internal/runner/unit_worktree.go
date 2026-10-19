@@ -220,7 +220,7 @@ func ensureIdeaRef(ctx context.Context, repoRoot, taskID string, ws *contracts.W
 	if remote {
 		base = remoteRef(ctx, repo, base)
 	}
-	return createIdeaRef(ctx, repo, taskID, ws.Branch, base, target)
+	return createIdeaRef(ctx, repo, taskID, ws.Branch, base, target, ws.IdeaExpectedBase)
 }
 
 // findIdeaRef returns what createIdeaRef kept of the branch of the idea of

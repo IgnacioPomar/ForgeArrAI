@@ -38,6 +38,7 @@ const roundMode = ref<RoundMode | ''>('')
 const reviewModel = ref('')
 const execModel = ref('')
 const execUrgent = ref(false)
+const execAcceptBase = ref(false)
 const task = ref<TaskView | null>(null)
 const showSettings = ref(false)
 const settings = ref({ title: '', model: '', review_model: '', round_mode: 'resume' as RoundMode, max_rounds: 5 })
@@ -138,7 +139,7 @@ const resume = () => {
   act(() => api.execute(props.id, '', false, failed.work_item_id))
 }
 const execute = () => {
-  if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value, execUrgent.value))
+  if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value, execUrgent.value, undefined, execAcceptBase.value))
 }
 const toggleArchived = () => act(() => (idea.value!.archived ? api.unarchiveIdea(props.id) : api.archiveIdea(props.id)))
 const review = () => act(async () => {
@@ -282,6 +283,10 @@ const saveSettings = () => act(async () => {
         <label v-if="executable" class="row small" style="gap: 4px; margin-left: 8px">
           <input v-model="execUrgent" type="checkbox" :disabled="!executable" />
           Urgente: omitir pruebas al publicar tasks
+        </label>
+        <label v-if="executable" class="row small" style="gap: 4px; margin-left: 8px" title="Si la rama base avanzó desde que se escribió el plan, la ejecución se detiene antes de crear la rama de la historia">
+          <input v-model="execAcceptBase" type="checkbox" />
+          Aceptar cambios de la rama base posteriores al plan
         </label>
       </div>
       <div v-if="task" class="row small" style="margin-top: 8px">
