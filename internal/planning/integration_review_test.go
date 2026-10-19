@@ -1,6 +1,7 @@
 package planning_test
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/planning"
+	"dor/internal/workflow"
 	"dor/pkg/contracts"
 )
 
@@ -197,4 +199,67 @@ func TestRecordIdeaSynced(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, contracts.MergeOpSyncTarget, report.Operation)
 	assert.Contains(t, report.ContentMD, "sincronización con el destino")
+}
+
+// redGate is the circuit of a task whose integration gate failed its tests on
+// the candidate: it shows that evidence and takes note of the overrides it is
+// asked for, instead of applying them.
+type redGate struct {
+	planning.Tasks
+	candidate string
+	overrides []circuit.IntegrationOverrideRequest
+}
+
+func (r *redGate) Get(ctx context.Context, id string) (contracts.TaskView, error) {
+	view, err := r.Tasks.Get(ctx, id)
+	view.Checks = append(view.Checks,
+		contracts.CheckEvidence{CheckID: "unit-tests", Type: workflow.CheckUnit, Scope: workflow.ScopeIntegration, Status: contracts.CheckFailed, Commit: r.candidate},
+		contracts.CheckEvidence{CheckID: "old-tests", Type: workflow.CheckUnit, Scope: workflow.ScopeIntegration, Status: contracts.CheckFailed, Commit: "0ther0000000"})
+	return view, err
+}
+
+func (r *redGate) OverrideIntegration(ctx context.Context, id string, req circuit.IntegrationOverrideRequest) (contracts.TaskView, error) {
+	r.overrides = append(r.overrides, req)
+	return r.Tasks.Get(ctx, id)
+}
+
+// F3.R11 (the planning half): integrating a candidate whose tests failed is
+// refused, naming the checks, unless the person acknowledges the failing
+// tests; with the acknowledgement the override reaches the circuit with its
+// reason and author. A failure of another commit does not count.
+func TestOverrideOfACandidateWithFailingTestsNeedsAnAcknowledgement(t *testing.T) {
+	e := setupImpl(t)
+	idea, _, op := e.readyCandidate()
+	gate := &redGate{Tasks: e.tasks, candidate: candidateSHA}
+	e.svc.SetTasks(gate)
+	_, err := e.pool.Exec(e.ctx, `UPDATE integration_operations SET status = 'failed', checkpoint = 'candidate_created', reason = 'check unit-tests failed',
+		completed_at = now(), revision = revision + 1 WHERE id = $1`, op.ID)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(e.ctx, `UPDATE ideas SET status = 'READY_TO_INTEGRATE' WHERE id = $1`, idea.ID)
+	require.NoError(t, err)
+	failed := e.operation(idea.ID, op.ID)
+	req := contracts.OverrideIntegrationRequest{CandidateSHA: candidateSHA, ExpectedRevision: failed.Revision, Reason: "ya lo he revisado", Author: "ana"}
+
+	_, err = e.svc.OverrideIntegration(e.ctx, idea.ID, op.ID, req, false, "")
+	require.ErrorIs(t, err, planning.ErrConflict)
+	assert.Contains(t, err.Error(), "unit-tests", "it names the tests that failed")
+	assert.Contains(t, err.Error(), "acknowledge_failing_tests")
+	assert.NotContains(t, err.Error(), "old-tests", "the evidence of another commit is not the candidate's")
+	assert.Empty(t, gate.overrides, "the circuit was not asked")
+	got := e.operation(idea.ID, op.ID)
+	assert.Equal(t, contracts.IntegrationOpFailed, got.Status)
+	assert.Nil(t, got.Override, "nothing stays recorded")
+	list, err := e.svc.IntegrationComments(e.ctx, idea.ID, op.ID)
+	require.NoError(t, err)
+	assert.Empty(t, list)
+
+	req.AcknowledgeFailingTests = true
+	_, err = e.svc.OverrideIntegration(e.ctx, idea.ID, op.ID, req, false, "")
+	require.NoError(t, err)
+	require.Len(t, gate.overrides, 1, "the override reached the circuit")
+	assert.Equal(t, circuit.IntegrationOverrideRequest{OperationID: op.ID, Candidate: candidateSHA, By: "ana", Reason: "ya lo he revisado"}, gate.overrides[0])
+	got = e.operation(idea.ID, op.ID)
+	require.NotNil(t, got.Override)
+	assert.Equal(t, "ana", got.Override.By)
+	assert.Equal(t, "ya lo he revisado", got.Override.Reason)
 }
