@@ -141,3 +141,19 @@ WHERE st.space_id = ANY(@ids::uuid[]) ORDER BY lower(t.name);
 
 -- name: SpacesWithTag :many
 SELECT space_id FROM space_tag WHERE tag_id = @tag_id;
+
+-- name: SetSpaceElaborationPrompt :exec
+UPDATE space SET elaboration_prompt_key = sqlc.narg(elaboration_prompt_key)::text, updated_at = @updated_at WHERE id = @id;
+
+-- ResolveSpaceElaborationPrompt returns the elaboration prompt key of the
+-- closest notebook, from the space up through its ancestors, that sets one;
+-- no row when none does.
+-- name: ResolveSpaceElaborationPrompt :one
+WITH RECURSIVE anc (id, parent_id, elaboration_prompt_key, depth) AS (
+    SELECT s.id, s.parent_id, s.elaboration_prompt_key, 0 FROM space s WHERE s.id = @id
+    UNION ALL
+    SELECT p.id, p.parent_id, p.elaboration_prompt_key, a.depth + 1 FROM space p JOIN anc a ON p.id = a.parent_id
+) CYCLE id SET is_cycle USING path
+SELECT elaboration_prompt_key::text AS elaboration_prompt_key FROM anc
+WHERE elaboration_prompt_key IS NOT NULL AND NOT is_cycle
+ORDER BY depth LIMIT 1;
