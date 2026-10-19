@@ -34,3 +34,6 @@ SELECT * FROM prompt_templates WHERE key = @key FOR UPDATE;
 
 -- name: LatestPromptVersionNumber :one
 SELECT COALESCE(max(version), 0)::int AS version FROM prompt_versions WHERE key = @key;
+
+-- name: LatestPublishedPromptVersion :one
+SELECT * FROM prompt_versions WHERE key = @key AND status = 'published' ORDER BY version DESC LIMIT 1;

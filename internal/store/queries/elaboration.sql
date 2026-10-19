@@ -75,3 +75,13 @@ SELECT * FROM idea_chat_drafts WHERE chat_id = @chat_id ORDER BY created_at, id;
 
 -- name: MarkChatDraftApplied :exec
 UPDATE idea_chat_drafts SET applied_version = @applied_version WHERE id = @id;
+
+-- The conversation goes before the runs of the idea: its messages point at them.
+-- name: DeleteIdeaChatByIdea :exec
+DELETE FROM idea_chats WHERE idea_id = @idea_id;
+
+-- name: StartChatMessageByRun :exec
+UPDATE idea_chat_messages SET status = 'running' WHERE run_id = @run_id AND status = 'pending';
+
+-- name: RequeueChatMessageByRun :exec
+UPDATE idea_chat_messages SET status = 'pending' WHERE run_id = @run_id AND status = 'running';

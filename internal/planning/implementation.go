@@ -614,7 +614,7 @@ func reportView(r db.ImplementationReport) contracts.ImplementationReportView {
 // ListRuns returns the runs of every idea, newest first, optionally of one
 // kind, one idea and one task.
 func (s *Service) ListRuns(ctx context.Context, kind, ideaID, taskID string, limit int) ([]contracts.RunListItem, error) {
-	if kind != "" && kind != contracts.KindPlan && kind != contracts.KindReview && kind != contracts.KindImplementation {
+	if kind != "" && kind != contracts.KindPlan && kind != contracts.KindReview && kind != contracts.KindImplementation && kind != contracts.KindElaborate {
 		return nil, invalidf("unknown run type %q", kind)
 	}
 	if limit <= 0 || limit > 500 {

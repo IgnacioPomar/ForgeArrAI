@@ -59,7 +59,17 @@ type Config struct {
 	MaxBudgetUSD       float64
 	PlanTimeout        time.Duration
 	ReviewTimeout      time.Duration
-	ItemMaxAttempts    int
+	// ElaborateModels are the models allowed to elaborate a story, per tool
+	// (contracts.ChatTools): claude takes PlanModels and codex ReviewModels
+	// unless set. "" is the CLI default. DefaultElaborateModel is the one a
+	// claude conversation starts with (a Sonnet when allowed, to keep turns
+	// cheap); codex starts with DefaultReviewModel when allowed.
+	ElaborateModels       map[string][]string
+	DefaultElaborateModel string
+	// ElaborateMaxBudgetUSD and ElaborateTimeout bound one turn.
+	ElaborateMaxBudgetUSD float64
+	ElaborateTimeout      time.Duration
+	ItemMaxAttempts       int
 	// HeartbeatGrace is how long an implementation step may go without a
 	// heartbeat after its lease expired before its run fails.
 	HeartbeatGrace  time.Duration
@@ -74,17 +84,19 @@ type Config struct {
 // DefaultConfig is the configuration used when the server sets nothing.
 func DefaultConfig() Config {
 	return Config{
-		PlanModels:       []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-5-5"},
-		DefaultModel:     "claude-opus-5-5",
-		ReviewModels:     []string{""},
-		DefaultMaxRounds: 5,
-		DefaultRoundMode: contracts.RoundModeResume,
-		MaxBudgetUSD:     10,
-		PlanTimeout:      45 * time.Minute,
-		ReviewTimeout:    30 * time.Minute,
-		ItemMaxAttempts:  2,
-		HeartbeatGrace:   5 * time.Minute,
-		DisallowedTools:  []string{"Edit", "Write", "NotebookEdit"},
+		PlanModels:            []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-5-5"},
+		DefaultModel:          "claude-opus-5-5",
+		ReviewModels:          []string{""},
+		DefaultMaxRounds:      5,
+		DefaultRoundMode:      contracts.RoundModeResume,
+		MaxBudgetUSD:          10,
+		PlanTimeout:           45 * time.Minute,
+		ReviewTimeout:         30 * time.Minute,
+		ElaborateMaxBudgetUSD: 3,
+		ElaborateTimeout:      15 * time.Minute,
+		ItemMaxAttempts:       2,
+		HeartbeatGrace:        5 * time.Minute,
+		DisallowedTools:       []string{"Edit", "Write", "NotebookEdit"},
 	}
 }
 
@@ -120,6 +132,13 @@ func New(pool *pgxpool.Pool, queue *work.Queue, cfg Config, clock func() time.Ti
 	}
 	if cfg.ReviewTimeout <= 0 {
 		cfg.ReviewTimeout = def.ReviewTimeout
+	}
+	cfg.ElaborateModels = elaborateModels(cfg)
+	if cfg.DefaultElaborateModel == "" {
+		cfg.DefaultElaborateModel = defaultElaborateModel(cfg.ElaborateModels[contracts.ChatToolClaude])
+	}
+	if cfg.ElaborateTimeout <= 0 {
+		cfg.ElaborateTimeout = def.ElaborateTimeout
 	}
 	if cfg.ItemMaxAttempts <= 0 {
 		cfg.ItemMaxAttempts = def.ItemMaxAttempts
@@ -162,6 +181,9 @@ func (s *Service) Config(ctx context.Context) (contracts.PlanningConfigView, err
 		DefaultMaxRounds:         s.cfg.DefaultMaxRounds,
 		DefaultRoundMode:         s.cfg.DefaultRoundMode,
 		AuthRequired:             s.cfg.AuthRequired,
+		ElaborateModels:          s.cfg.ElaborateModels,
+		ElaborateModelsAvailable: s.elaborateAvailable(caps),
+		DefaultElaborateModels:   s.defaultElaborateModels(),
 	}, nil
 }
 
@@ -410,26 +432,34 @@ func (s *Service) AddVersion(ctx context.Context, id string, req contracts.NewId
 		if err := checkOpen(idea); err != nil {
 			return err
 		}
-		current, err := q.GetIdeaVersion(ctx, db.GetIdeaVersionParams{IdeaID: id, Version: idea.CurrentVersion})
-		if err != nil {
-			return err
-		}
-		if current.BodyMd == body {
-			return nil // nothing changed
-		}
-		now := s.now()
-		p := ideaParams(idea)
-		p.CurrentVersion++
-		p.UpdatedAt = now
-		if err := q.InsertIdeaVersion(ctx, db.InsertIdeaVersionParams{IdeaID: id, Version: p.CurrentVersion, BodyMd: body, CreatedAt: now}); err != nil {
-			return err
-		}
-		return q.UpdateIdea(ctx, p)
+		_, err = s.addVersion(ctx, q, idea, body)
+		return err
 	})
 	if err != nil {
 		return contracts.IdeaView{}, err
 	}
 	return s.GetIdea(ctx, id)
+}
+
+// addVersion stores body as the next version of a locked, open idea and
+// returns the current version afterwards; a text equal to the current one
+// stores nothing.
+func (s *Service) addVersion(ctx context.Context, q *db.Queries, idea db.Idea, body string) (int32, error) {
+	current, err := q.GetIdeaVersion(ctx, db.GetIdeaVersionParams{IdeaID: idea.ID, Version: idea.CurrentVersion})
+	if err != nil {
+		return 0, err
+	}
+	if current.BodyMd == body {
+		return idea.CurrentVersion, nil // nothing changed
+	}
+	now := s.now()
+	p := ideaParams(idea)
+	p.CurrentVersion++
+	p.UpdatedAt = now
+	if err := q.InsertIdeaVersion(ctx, db.InsertIdeaVersionParams{IdeaID: idea.ID, Version: p.CurrentVersion, BodyMd: body, CreatedAt: now}); err != nil {
+		return 0, err
+	}
+	return p.CurrentVersion, q.UpdateIdea(ctx, p)
 }
 
 // CancelIdea drops an idea that is not going to be pursued. The history is
@@ -489,6 +519,7 @@ func (s *Service) DeleteIdea(ctx context.Context, id string) error {
 			func() error { return q.DeleteRunEventsByIdea(ctx, id) },
 			func() error { return q.DeleteStepAttemptsByIdea(ctx, id) },
 			func() error { return q.DeleteReportsByIdea(ctx, id) },
+			func() error { return q.DeleteIdeaChatByIdea(ctx, id) },
 			func() error { return q.DeleteRunsByIdea(ctx, id) },
 			func() error { return q.DeleteWorkResults(ctx, items) },
 			func() error { return q.DeleteWorkItems(ctx, items) },

@@ -44,7 +44,17 @@ func checkOpen(idea db.Idea) error {
 	return nil
 }
 
+// checkNoActiveRun refuses to go on while a run of the idea is active. A turn
+// of the elaboration conversation counts: it reads the same checkout as the
+// planner and the reviewer.
 func checkNoActiveRun(ctx context.Context, q *db.Queries, ideaID string) error {
+	turn, err := q.HasActiveChatTurn(ctx, ideaID)
+	if err != nil {
+		return err
+	}
+	if turn {
+		return conflictf("a turn of the elaboration conversation is still running: wait for it or cancel it")
+	}
 	n, err := q.CountActiveRunsByIdea(ctx, ideaID)
 	if err != nil {
 		return err

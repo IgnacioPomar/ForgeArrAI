@@ -34,6 +34,16 @@ func (q *Queries) CompleteChatMessage(ctx context.Context, arg CompleteChatMessa
 	return err
 }
 
+const deleteIdeaChatByIdea = `-- name: DeleteIdeaChatByIdea :exec
+DELETE FROM idea_chats WHERE idea_id = $1
+`
+
+// The conversation goes before the runs of the idea: its messages point at them.
+func (q *Queries) DeleteIdeaChatByIdea(ctx context.Context, ideaID string) error {
+	_, err := q.db.Exec(ctx, deleteIdeaChatByIdea, ideaID)
+	return err
+}
+
 const getActiveChatTurn = `-- name: GetActiveChatTurn :one
 SELECT id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at FROM idea_chat_messages WHERE chat_id = $1 AND role = 'assistant' AND status IN ('pending', 'running')
 `
@@ -414,6 +424,15 @@ func (q *Queries) NextChatMessageSeq(ctx context.Context, chatID string) (int32,
 	return seq, err
 }
 
+const requeueChatMessageByRun = `-- name: RequeueChatMessageByRun :exec
+UPDATE idea_chat_messages SET status = 'pending' WHERE run_id = $1 AND status = 'running'
+`
+
+func (q *Queries) RequeueChatMessageByRun(ctx context.Context, runID *string) error {
+	_, err := q.db.Exec(ctx, requeueChatMessageByRun, runID)
+	return err
+}
+
 const setChatMessageRun = `-- name: SetChatMessageRun :exec
 UPDATE idea_chat_messages SET run_id = $1, status = $2 WHERE id = $3
 `
@@ -515,5 +534,14 @@ type SetIdeaChatSessionParams struct {
 
 func (q *Queries) SetIdeaChatSession(ctx context.Context, arg SetIdeaChatSessionParams) error {
 	_, err := q.db.Exec(ctx, setIdeaChatSession, arg.SessionID, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const startChatMessageByRun = `-- name: StartChatMessageByRun :exec
+UPDATE idea_chat_messages SET status = 'running' WHERE run_id = $1 AND status = 'pending'
+`
+
+func (q *Queries) StartChatMessageByRun(ctx context.Context, runID *string) error {
+	_, err := q.db.Exec(ctx, startChatMessageByRun, runID)
 	return err
 }

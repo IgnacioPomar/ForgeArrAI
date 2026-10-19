@@ -35,6 +35,7 @@ func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
 	if err != nil {
 		s.log.Warn("run not marked as running", "work_item_id", lease.WorkItemID, "error", err)
 	}
+	s.chatTurnLeased(ctx, lease.WorkItemID)
 }
 
 // ResultAccepted applies a stored result. It is idempotent: a result for a
@@ -66,9 +67,12 @@ func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output 
 		if err != nil {
 			return err
 		}
-		if r.Kind == contracts.KindPlan {
+		switch r.Kind {
+		case contracts.KindPlan:
 			invalidErr = s.applyPlan(ctx, q, idea, r, output)
-		} else {
+		case contracts.KindElaborate:
+			invalidErr = s.applyElaborate(ctx, q, idea, r, output)
+		default:
 			invalidErr = s.applyReview(ctx, q, idea, r, output)
 		}
 		if invalidErr != nil {
@@ -234,6 +238,9 @@ func (s *Service) FailureRecorded(ctx context.Context, sub work.FailureSubmissio
 		if store.IsNoRows(err) {
 			return nil
 		}
+		if err == nil {
+			s.chatTurnRequeued(ctx, sub.WorkItemID)
+		}
 		return err
 	}
 	cancelled := sub.ErrorKind == "cancelled" && item.CancelRequested
@@ -269,6 +276,9 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 			BranchHead: r.BranchHead, ModelsUsed: r.ModelsUsed, ErrorKind: kind, Message: message, EndedAt: &now,
 		}); err != nil {
 			return err
+		}
+		if r.Kind == contracts.KindElaborate {
+			return s.chatTurnEnded(ctx, q, r, status, kind, message)
 		}
 		if r.Kind != contracts.KindPlan {
 			return nil
