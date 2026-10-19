@@ -498,8 +498,13 @@ type ProgressTaskView struct {
 	Status  string `json:"status"`
 	Current bool   `json:"current"`
 	// Round is the correction round of the unit.
-	Round int                `json:"round,omitempty"`
-	Steps []ProgressStepView `json:"steps"`
+	Round int `json:"round,omitempty"`
+	// Selection, Legacy and Budget are those of the unit in the execution
+	// task; absent before it runs.
+	Selection *SelectionSnapshot `json:"selection,omitempty"`
+	Legacy    bool               `json:"legacy,omitempty"`
+	Budget    *UnitBudgetView    `json:"budget,omitempty"`
+	Steps     []ProgressStepView `json:"steps"`
 }
 
 // ProgressStageView is a block of steps outside the tasks: the final stage

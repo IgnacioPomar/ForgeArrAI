@@ -187,3 +187,14 @@ func TestProgressPreviewSkipsStepsWithAFalsePredicate(t *testing.T) {
 	b.risk = ""
 	assert.Equal(t, "pending", statuses("high", b)["risky"], "unknown risk is not evaluable")
 }
+
+// The budget, selection and legacy mark of the unit reach the task of the view.
+func TestProgressTaskCarriesBudgetAndSelection(t *testing.T) {
+	b := progressBuilder{def: progressDef(t), withLines: map[int64]bool{}}
+	budget := &contracts.UnitBudgetView{}
+	sel := &contracts.SelectionSnapshot{BudgetEnforce: true}
+	v := b.task(nil, 0, progressUnit{id: "a", status: contracts.UnitPending, budget: budget, selection: sel, legacy: true})
+	assert.Same(t, budget, v.Budget)
+	assert.Same(t, sel, v.Selection)
+	assert.True(t, v.Legacy)
+}

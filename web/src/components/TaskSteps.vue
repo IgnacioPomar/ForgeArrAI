@@ -48,6 +48,7 @@ function stepClass(s: TaskExecution): string {
 </script>
 
 <template>
+  <p v-if="task.idea_id" class="small">El seguimiento de las tasks y de sus pasos está en la pestaña Tasks de la <router-link :to="`/ideas/${task.idea_id}`">historia</router-link>.</p>
   <p v-if="!groups.length" class="muted">Ningún paso todavía.</p>
   <div v-for="g in groups" :key="g.key" class="card stack" style="padding: 0; margin-bottom: 12px">
     <div class="steps-head">

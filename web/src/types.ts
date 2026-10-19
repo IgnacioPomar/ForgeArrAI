@@ -295,6 +295,7 @@ export interface RunEvent {
   line: string
   // The step (work item) that published the line; a task run has several.
   work_item_id?: string
+  step_attempt_id?: number
 }
 
 export interface RunEventsPage {
@@ -338,6 +339,9 @@ export interface ProgressTaskView {
   status: string
   current: boolean
   round?: number
+  selection?: SelectionSnapshot
+  legacy?: boolean
+  budget?: UnitBudgetView
   steps: ProgressStepView[]
 }
 

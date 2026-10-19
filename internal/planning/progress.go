@@ -152,6 +152,9 @@ type progressUnit struct {
 	round                                    int
 	// complexity is the one of the unit in the approved plan; empty is unknown.
 	complexity string
+	selection  *contracts.SelectionSnapshot
+	legacy     bool
+	budget     *contracts.UnitBudgetView
 }
 
 // progressUnits lists the tasks in order: those of the execution task, or
@@ -174,7 +177,7 @@ func (s *Service) progressUnits(ctx context.Context, q *db.Queries, idea db.Idea
 	if task != nil && len(task.Units) > 0 {
 		out := make([]progressUnit, len(task.Units))
 		for i, u := range task.Units {
-			out[i] = progressUnit{id: u.ID, title: u.Title, model: u.Model, effort: u.Effort, commit: u.Commit, status: u.Status, round: u.Round, complexity: complexity[u.ID]}
+			out[i] = progressUnit{id: u.ID, title: u.Title, model: u.Model, effort: u.Effort, commit: u.Commit, status: u.Status, round: u.Round, complexity: complexity[u.ID], selection: u.Selection, legacy: u.Legacy, budget: u.Budget}
 		}
 		return out, nil
 	}
@@ -269,7 +272,7 @@ func (b progressBuilder) liveUnit(task *contracts.TaskView, i int) bool {
 // task builds one task of the view: live steps for the current one, the
 // kept ones for a closed one, previewed for a future one (see preview).
 func (b progressBuilder) task(task *contracts.TaskView, i int, u progressUnit) contracts.ProgressTaskView {
-	v := contracts.ProgressTaskView{ID: u.id, Title: u.title, Model: u.model, Effort: u.effort, Commit: u.commit, Status: u.status, Round: u.round, Steps: []contracts.ProgressStepView{}}
+	v := contracts.ProgressTaskView{ID: u.id, Title: u.title, Model: u.model, Effort: u.effort, Commit: u.commit, Status: u.status, Round: u.round, Selection: u.selection, Legacy: u.legacy, Budget: u.budget, Steps: []contracts.ProgressStepView{}}
 	if b.def == nil {
 		return v
 	}

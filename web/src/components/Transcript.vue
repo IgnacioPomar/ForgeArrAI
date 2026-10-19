@@ -2,10 +2,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
 import type { RunEvent } from '../types'
-import { matchesTranscriptFilters, originOf, stepHeader, unitOf, type Origin } from '../transcript'
+import { matchesOrigin, originOf, stepHeader, type Origin } from '../transcript'
 
-// The transcript of a run, or (integration) the one of an integration operation of an idea.
-const props = defineProps<{ runId?: string; integration?: { ideaId: string; operationId: string } }>()
+// The transcript of a run, of one attempt of a step, or (legacy integration) the one of an integration operation of an idea.
+const props = defineProps<{ runId?: string; attempt?: { taskId: string; attemptId: number }; integration?: { ideaId: string; operationId: string } }>()
 // activity carries the time of the newest line, e.g. for "última actividad".
 const emit = defineEmits<{ done: []; activity: [ts: string] }>()
 
@@ -14,7 +14,6 @@ const done = ref(false)
 const raw = ref(false)
 const showSubagents = ref(true)
 const follow = ref(true)
-const selectedUnit = ref('all')
 const selectedOrigin = ref('all')
 function originLabel(origin: Origin): string {
   return origin === 'llm' ? 'LLM' : origin === 'runner' ? 'Runner' : 'Otro'
@@ -27,9 +26,11 @@ let timer: number | undefined
 async function poll() {
   try {
     for (;;) {
-      const page = props.integration
-        ? await api.integrationTranscript(props.integration.ideaId, props.integration.operationId, cursor, 1000)
-        : await api.runEvents(props.runId!, cursor, 1000)
+      const page = props.attempt
+        ? await api.attemptTranscript(props.attempt.taskId, props.attempt.attemptId, cursor, 1000)
+        : props.integration
+          ? await api.integrationTranscript(props.integration.ideaId, props.integration.operationId, cursor, 1000)
+          : await api.runEvents(props.runId!, cursor, 1000)
       events.value.push(...page.events)
       if (page.events.length) emit('activity', page.events[page.events.length - 1].ts)
       cursor = page.next
@@ -138,13 +139,9 @@ function toolRows(e: RunEvent, base: Omit<Row, 'kind' | 'text'>): Row[] {
   return text.trim() ? [{ ...base, kind, text }] : []
 }
 
-const units = computed(() => [...new Set(events.value.map(unitOf).filter(Boolean))]
-  .sort((a, b) => Number(a) - Number(b)))
-const hasGeneralEvents = computed(() => events.value.some(e => !unitOf(e)))
-const visibleEvents = computed(() => events.value.filter(e =>
-  matchesTranscriptFilters(e, selectedUnit.value, selectedOrigin.value)))
+const visibleEvents = computed(() => events.value.filter(e => matchesOrigin(e, selectedOrigin.value)))
 
-function changeUnit() {
+function changeOrigin() {
   follow.value = false
   box.value?.scrollTo({ top: 0 })
 }
@@ -154,7 +151,8 @@ const rows = computed(() => {
   const out: Row[] = []
   let last = ''
   for (const e of visibleEvents.value) {
-    const header = stepHeader(e)
+    // An attempt is a single step: no header. A run shows one per lease.
+    const header = props.attempt ? '' : stepHeader(e)
     if (header && header !== last) out.push({ key: -e.id, kind: 'step', sub: false, text: header, stream: e.stream, origin: originOf(e) })
     if (header) last = header
     out.push(...rowsOf(e).filter((r) => showSubagents.value || !r.sub))
@@ -179,17 +177,9 @@ watch(() => events.value.length, async () => {
         <label class="row"><input v-model="raw" type="checkbox" /> JSON en bruto</label>
       </div>
     </div>
-    <div v-if="units.length" class="row" style="margin-bottom: 8px">
-      <label for="transcript-unit">Task</label>
-      <select id="transcript-unit" v-model="selectedUnit" @change="changeUnit">
-        <option value="all">Todas las tasks</option>
-        <option v-for="unit in units" :key="unit" :value="unit">Task {{ unit }}</option>
-        <option v-if="hasGeneralEvents" value="">Pasos generales</option>
-      </select>
-    </div>
     <div class="row origin-controls" style="margin-bottom: 8px">
       <label>Origen
-        <select v-model="selectedOrigin" @change="changeUnit">
+        <select v-model="selectedOrigin" @change="changeOrigin">
           <option value="all">Todos los orígenes</option>
           <option value="llm">LLM · agente y sus herramientas</option>
           <option value="runner">Runner · coordinación y pruebas directas</option>

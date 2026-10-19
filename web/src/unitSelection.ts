@@ -147,7 +147,7 @@ export function isLegacyUnit(u: { legacy?: boolean; selection?: { legacy?: boole
 }
 
 // Line of the pinned selection of a unit; empty for legacy units and units without one.
-export function snapshotSummary(u: TaskUnit | undefined): string {
+export function snapshotSummary(u: Pick<TaskUnit, 'selection' | 'legacy'> | undefined): string {
   const s = u?.selection
   if (!u || !s || isLegacyUnit(u)) return ''
   const parts = [`Selección fijada · política v${s.policy_version}`, `total ${s.total}`, `${s.model ?? ''} · ${s.effort ?? ''}`]

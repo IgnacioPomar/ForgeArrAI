@@ -14,6 +14,7 @@ import ReportSection from '../components/ReportSection.vue'
 import ReviewsTab from '../components/ReviewsTab.vue'
 import TaskPausePanel from '../components/TaskPausePanel.vue'
 import RunsTab from '../components/RunsTab.vue'
+import TasksTab from '../components/TasksTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { defaultTab, effectiveTab, phaseKey, type StoryTab, type TabChoice } from '../ideaPhase'
@@ -321,8 +322,8 @@ const saveSettings = () => act(async () => {
     <QuestionsTab v-else-if="tab === 'questions'" :idea="idea" :busy="!!active" @changed="load" />
     <ReviewsTab v-else-if="tab === 'reviews'" :idea="idea" :busy="!!active" @changed="load" />
     <IdeaTab v-else-if="tab === 'idea'" :idea="idea" @changed="load" />
-    <!-- Provisional: the Tasks tab shows the run history until its own component exists. -->
-    <RunsTab v-else-if="tab === 'tasks' || tab === 'runs'" :idea="idea" />
+    <TasksTab v-else-if="tab === 'tasks'" :idea="idea" @go-plan="selectTab('plan')" />
+    <RunsTab v-else-if="tab === 'runs'" :idea="idea" />
     <template v-else-if="tab === 'impl_report'">
       <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
       <p v-else class="muted">Todavía no hay informe de implementación.</p>
