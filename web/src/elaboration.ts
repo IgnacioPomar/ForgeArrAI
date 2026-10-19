@@ -143,3 +143,11 @@ export function incomingDraftAction(loaded: string | undefined, edited: string, 
   const norm = (t: string) => t.replace(/\r\n/g, '\n').trim()
   return norm(edited) === norm(loaded ?? '') || norm(edited) === norm(next) ? 'load' : 'ask'
 }
+
+// Keep the requested action in the conversation for retries and model changes.
+export function elaborationMessage(text: string, mode: 'reply' | 'improve'): string {
+  const instruction = mode === 'improve'
+    ? 'Desarrolla o mejora el borrador actual de la historia siguiendo estas indicaciones. Devuelve el cuerpo completo actualizado en draft_md y explica los cambios en reply_md.'
+    : 'Responde sobre el borrador actual de la historia sin modificarlo. Devuelve la respuesta en reply_md y draft_md como null.'
+  return instruction + '\n\n' + text.trim()
+}

@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import {
   activeTurn,
+  elaborationMessage,
   adjustPrefix,
   canRunWith,
   canUpdatePrompt,
@@ -32,6 +33,8 @@ const cfg = useSession().config!
 const sendKey = useIdempotencyKey()
 const retryKey = useIdempotencyKey()
 const text = ref('')
+const mode = ref<'reply' | 'improve'>('improve')
+const draftEditor = ref<InstanceType<typeof ElaborationDraft>>()
 const tool = ref(props.chat.tool)
 const model = ref(props.chat.model)
 const error = ref('')
@@ -66,7 +69,8 @@ async function act(fn: () => Promise<IdeaChatView>) {
 }
 
 const send = () => act(async () => {
-  const v = await api.postChatMessage(props.idea.id, await sendKey.ensure(), { content_md: text.value, tool: tool.value, model: model.value })
+  await draftEditor.value?.ensureDraft()
+  const v = await api.postChatMessage(props.idea.id, await sendKey.ensure(), { content_md: elaborationMessage(text.value, mode.value), tool: tool.value, model: model.value })
   text.value = ''
   await sendKey.refresh()
   return v
@@ -87,6 +91,7 @@ const saveOverride = () => act(async () => {
 const messageBox = ref<HTMLTextAreaElement>()
 // Leads the user to the message box, ready to say what to adjust.
 async function askAdjust() {
+  mode.value = 'improve'
   if (!text.value.includes(adjustPrefix)) text.value = text.value.trim() ? `${text.value.trimEnd()}\n\n${adjustPrefix}` : adjustPrefix
   await nextTick()
   messageBox.value?.scrollIntoView({ block: 'center', behavior: 'smooth' })
@@ -136,7 +141,7 @@ function startOverride() {
     <div v-if="isLongHistory(chat)" class="alert warn">La conversación es larga: cada turno sin sesión reenvía el historial completo y cuesta más.</div>
     <div v-if="chat.read_only" class="alert warn">La historia está cerrada: la conversación es de solo lectura.</div>
 
-    <p v-if="!chat.messages.length" class="muted">Describe qué quieres aclarar o desarrollar de la historia.</p>
+    <p v-if="!chat.messages.length" class="muted">La IA usará el cuerpo de la historia que aparece abajo. Escribe solo lo que quieres que desarrolle, mejore o responda.</p>
     <div v-for="m in chat.messages" :key="m.id" class="msg" :class="m.role">
       <template v-if="m.role === 'system'">
         <div class="small muted">{{ m.content_md }} · {{ dateTime(m.created_at) }}</div>
@@ -172,12 +177,19 @@ function startOverride() {
       </div>
     </div>
 
-    <ElaborationDraft v-if="chat.draft || !chat.read_only" :idea="idea" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @adjust="askAdjust" @finished="emit('finished')" />
+    <ElaborationDraft ref="draftEditor" v-if="chat.draft || !chat.read_only" :idea="idea" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @adjust="askAdjust" @finished="emit('finished')" />
 
     <div v-if="error" class="alert bad">{{ error }}</div>
 
     <div v-if="!chat.read_only" class="card stack">
-      <textarea ref="messageBox" v-model="text" rows="4" placeholder="Escribe un mensaje…" :disabled="chat.busy" />
+      <label class="field">Qué quieres pedir a la IA
+        <select v-model="mode" :disabled="acting || chat.busy">
+          <option value="improve">Desarrollar o mejorar el borrador</option>
+          <option value="reply">Responder sin cambiar el borrador</option>
+        </select>
+      </label>
+      <p class="small muted">Se enviará el cuerpo del editor junto con tu mensaje. Los cambios del editor se guardan antes de enviarlo.</p>
+      <textarea ref="messageBox" v-model="text" rows="4" placeholder="Indica qué desarrollar, qué cambiar o qué quieres preguntar…" :disabled="acting || chat.busy" />
       <div class="row spread">
         <div class="row">
           <ModelPicker v-model:tool="tool" v-model:model="model" :config="cfg" :disabled="chat.busy" />

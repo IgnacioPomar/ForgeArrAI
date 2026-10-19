@@ -108,3 +108,17 @@ test('a new draft loads unless the editor has edits of its own', () => {
   assert.equal(el.incomingDraftAction('a\nb', 'a\r\nb ', 'new'), 'load')
   assert.equal(el.incomingDraftAction('old', 'new', 'new'), 'load') // our own save came back
 })
+
+test('improving a saved draft only needs additional instructions', () => {
+  const message = el.elaborationMessage('  Añade criterios de aceptación.  ', 'improve')
+  assert.match(message, /borrador actual/)
+  assert.match(message, /cuerpo completo actualizado en draft_md/)
+  assert.ok(message.endsWith('\n\nAñade criterios de aceptación.'))
+})
+
+test('asking a question explicitly preserves the working draft', () => {
+  const message = el.elaborationMessage('¿Qué falta por aclarar?', 'reply')
+  assert.match(message, /sin modificarlo/)
+  assert.match(message, /draft_md como null/)
+  assert.ok(message.endsWith('\n\n¿Qué falta por aclarar?'))
+})

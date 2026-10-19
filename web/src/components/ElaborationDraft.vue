@@ -11,7 +11,8 @@ const props = defineProps<{ idea: IdeaView; chat: IdeaChatView }>()
 // adjust: ask the assistant to rework the draft; finished: the story was saved.
 const emit = defineEmits<{ chat: [IdeaChatView]; changed: []; adjust: []; finished: [] }>()
 
-const edited = ref(props.chat.draft?.content_md ?? '')
+const story = computed(() => props.idea.versions.find((v) => v.version === props.idea.current_version)?.body_md ?? '')
+const edited = ref(props.chat.draft?.content_md ?? story.value)
 const showDiff = ref(true)
 const acting = ref(false)
 const error = ref('')
@@ -20,25 +21,25 @@ const notice = ref('')
 // The draft the editor was last loaded from. A new draft (the assistant's or
 // another save) replaces the editor only if it holds no edits of its own;
 // otherwise the user chooses.
-let loaded = props.chat.draft?.content_md
+let loaded = props.chat.draft?.content_md ?? story.value
 const incoming = ref<string | null>(null)
 function load(text: string) {
   loaded = text
   edited.value = text
   incoming.value = null
 }
-watch(() => props.chat.draft?.id, () => {
-  const next = props.chat.draft?.content_md ?? ''
+watch(() => [props.chat.draft?.id, story.value], () => {
+  const next = props.chat.draft?.content_md ?? story.value
   if (incomingDraftAction(loaded, edited.value, next) === 'load') load(next)
   else incoming.value = next
 })
 
-const story = computed(() => props.idea.versions.find((v) => v.version === props.idea.current_version)?.body_md ?? '')
 const state = computed(() => draftState(story.value, props.chat.draft?.content_md, edited.value))
 const block = computed(() => draftBlock(props.chat, edited.value, state.value))
 
 // The id of the draft that holds the edited text, saving it if needed.
 async function ensureDraft(): Promise<string> {
+  if (!edited.value.trim()) throw new Error('La redacción está vacía.')
   if (!state.value.unsaved && props.chat.draft) return props.chat.draft.id
   const v = await api.saveChatDraft(props.idea.id, edited.value)
   emit('chat', v)
@@ -72,9 +73,14 @@ const saveStory = () => act(async () => {
   emit('finished')
 })
 const adjust = () => act(async () => {
-  if (state.value.unsaved && edited.value.trim()) emit('chat', await api.saveChatDraft(props.idea.id, edited.value))
+  await ensureDraft()
   emit('adjust')
 })
+const saveDraft = () => act(async () => {
+  await ensureDraft()
+  notice.value = 'Borrador guardado.'
+})
+defineExpose({ ensureDraft })
 </script>
 
 <template>
@@ -87,7 +93,7 @@ const adjust = () => act(async () => {
       </span>
     </div>
     <p v-if="!chat.draft && chat.read_only" class="muted">La conversación no llegó a proponer una redacción.</p>
-    <p v-else-if="!chat.draft" class="small muted">Aún no hay redacción. Pídesela al asistente («redacta la historia») o escríbela aquí.</p>
+    <p v-else-if="!chat.draft" class="small muted">Este es el cuerpo guardado de la historia. Puedes editarlo o pedir a la IA que lo desarrolle con las indicaciones de tu mensaje.</p>
     <template v-if="!chat.read_only || chat.draft">
       <MarkdownEditor v-model="edited" :rows="14" placeholder="Texto completo de la historia" />
       <div class="row">
@@ -106,6 +112,7 @@ const adjust = () => act(async () => {
     <div v-if="error" class="alert bad">{{ error }}</div>
     <div v-if="notice" class="alert ok small">{{ notice }}</div>
     <div v-if="!chat.read_only" class="row">
+      <button :disabled="acting || chat.busy || !edited.trim()" @click="saveDraft">Guardar borrador</button>
       <button :disabled="acting || chat.busy || !edited.trim()" @click="adjust">Pedir ajustes</button>
       <button :disabled="acting || !!block" :title="block" @click="applyDraft">Aplicar como nueva versión</button>
       <button class="primary" :disabled="acting || chat.busy || !edited.trim()" title="Aplica la redacción si cambia la historia y la deja en borrador, sin planificar" @click="saveStory">Guardar historia elaborada</button>
