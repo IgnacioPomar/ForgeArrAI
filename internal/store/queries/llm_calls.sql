@@ -139,3 +139,29 @@ SELECT * FROM command_runs WHERE step_attempt_id = @step_attempt_id ORDER BY sta
 
 -- name: DeleteCommandRunsByIdea :exec
 DELETE FROM command_runs WHERE run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = @idea_id);
+
+-- name: ListUntrackedRuns :many
+-- The finished runs of an idea (or of a task, when task_id is not empty) that
+-- have no call and no command: they ran before the traceability, so only the
+-- total of the run is known.
+SELECT r.id, r.kind, r.task_id, r.cost_usd, r.duration_ms, r.started_at, r.ended_at
+FROM runs r
+WHERE r.idea_id = @idea_id AND (@task_id::text = '' OR r.task_id = @task_id::text)
+  AND r.ended_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM llm_calls c WHERE c.run_id = r.id)
+  AND NOT EXISTS (SELECT 1 FROM command_runs c WHERE c.run_id = r.id)
+ORDER BY r.created_at, r.id;
+
+-- name: ListUnitBudgetEventsByIdea :many
+SELECT * FROM unit_budget_events WHERE idea_id = @idea_id ORDER BY task_id, seq;
+
+-- name: GetTaskReq :one
+SELECT req FROM tasks WHERE id = @id;
+
+-- name: GetTaskIdea :one
+-- The idea of a task, from the task or, failing that, from its runs.
+SELECT idea_id::text AS idea_id FROM (
+    SELECT idea_id, 0 AS ord FROM tasks WHERE tasks.id = @task_id
+    UNION ALL
+    SELECT idea_id, 1 AS ord FROM runs WHERE runs.task_id = @task_id
+) t ORDER BY ord LIMIT 1;

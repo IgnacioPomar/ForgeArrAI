@@ -45,6 +45,11 @@ type PlanningService interface {
 	// StepAttemptTranscript reads the transcript of one attempt of a step of a
 	// task, by the identity of the attempt.
 	StepAttemptTranscript(ctx context.Context, taskID string, attemptID, after int64, limit int) (contracts.RunEventsPage, error)
+	// IdeaTrace and TaskTrace are the read-only trace of the calls and
+	// commands of an idea or a task; PromptBlob a template or schema by hash.
+	IdeaTrace(ctx context.Context, ideaID string, f contracts.TraceFilter) (contracts.IdeaTraceView, error)
+	TaskTrace(ctx context.Context, taskID string, f contracts.TraceFilter) (contracts.TaskTraceView, error)
+	PromptBlob(ctx context.Context, sha string) (contracts.PromptBlobView, error)
 	// IdeaProgress is how far the development of an idea is, by task and step.
 	IdeaProgress(ctx context.Context, ideaID string) (contracts.IdeaProgressView, error)
 	CancelRun(ctx context.Context, runID string) error
@@ -90,6 +95,7 @@ const CodeConflict = "conflict"
 
 func (a *api) planningRoutes(mux *http.ServeMux) {
 	a.elaborationRoutes(mux)
+	a.registerTrace(mux)
 	mux.HandleFunc("GET /api/v1/config", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		cfg, err := a.deps.Planning.Config(r.Context())
 		if err == nil {

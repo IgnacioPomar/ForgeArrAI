@@ -29,6 +29,33 @@ func (q *Queries) DeleteLLMCallsByIdea(ctx context.Context, ideaID string) error
 	return err
 }
 
+const getTaskIdea = `-- name: GetTaskIdea :one
+SELECT idea_id::text AS idea_id FROM (
+    SELECT idea_id, 0 AS ord FROM tasks WHERE tasks.id = $1
+    UNION ALL
+    SELECT idea_id, 1 AS ord FROM runs WHERE runs.task_id = $1
+) t ORDER BY ord LIMIT 1
+`
+
+// The idea of a task, from the task or, failing that, from its runs.
+func (q *Queries) GetTaskIdea(ctx context.Context, taskID string) (string, error) {
+	row := q.db.QueryRow(ctx, getTaskIdea, taskID)
+	var idea_id string
+	err := row.Scan(&idea_id)
+	return idea_id, err
+}
+
+const getTaskReq = `-- name: GetTaskReq :one
+SELECT req FROM tasks WHERE id = $1
+`
+
+func (q *Queries) GetTaskReq(ctx context.Context, id string) (json.RawMessage, error) {
+	row := q.db.QueryRow(ctx, getTaskReq, id)
+	var req json.RawMessage
+	err := row.Scan(&req)
+	return req, err
+}
+
 const insertCommandRun = `-- name: InsertCommandRun :exec
 INSERT INTO command_runs (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id,
     unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic,
@@ -601,6 +628,101 @@ func (q *Queries) ListLLMCallsByTask(ctx context.Context, taskID string) ([]LlmC
 			&i.PromptSha256,
 			&i.InputRefs,
 			&i.FindingsCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnitBudgetEventsByIdea = `-- name: ListUnitBudgetEventsByIdea :many
+SELECT task_id, seq, idea_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at FROM unit_budget_events WHERE idea_id = $1 ORDER BY task_id, seq
+`
+
+func (q *Queries) ListUnitBudgetEventsByIdea(ctx context.Context, ideaID string) ([]UnitBudgetEvent, error) {
+	rows, err := q.db.Query(ctx, listUnitBudgetEventsByIdea, ideaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnitBudgetEvent
+	for rows.Next() {
+		var i UnitBudgetEvent
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.Seq,
+			&i.IdeaID,
+			&i.UnitID,
+			&i.Kind,
+			&i.Dimension,
+			&i.Threshold,
+			&i.SpentUsd,
+			&i.LimitUsd,
+			&i.ElapsedMs,
+			&i.LimitMinutes,
+			&i.Author,
+			&i.Payload,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUntrackedRuns = `-- name: ListUntrackedRuns :many
+SELECT r.id, r.kind, r.task_id, r.cost_usd, r.duration_ms, r.started_at, r.ended_at
+FROM runs r
+WHERE r.idea_id = $1 AND ($2::text = '' OR r.task_id = $2::text)
+  AND r.ended_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM llm_calls c WHERE c.run_id = r.id)
+  AND NOT EXISTS (SELECT 1 FROM command_runs c WHERE c.run_id = r.id)
+ORDER BY r.created_at, r.id
+`
+
+type ListUntrackedRunsParams struct {
+	IdeaID string
+	TaskID string
+}
+
+type ListUntrackedRunsRow struct {
+	ID         string
+	Kind       string
+	TaskID     string
+	CostUsd    *float64
+	DurationMs *int64
+	StartedAt  *time.Time
+	EndedAt    *time.Time
+}
+
+// The finished runs of an idea (or of a task, when task_id is not empty) that
+// have no call and no command: they ran before the traceability, so only the
+// total of the run is known.
+func (q *Queries) ListUntrackedRuns(ctx context.Context, arg ListUntrackedRunsParams) ([]ListUntrackedRunsRow, error) {
+	rows, err := q.db.Query(ctx, listUntrackedRuns, arg.IdeaID, arg.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUntrackedRunsRow
+	for rows.Next() {
+		var i ListUntrackedRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.TaskID,
+			&i.CostUsd,
+			&i.DurationMs,
+			&i.StartedAt,
+			&i.EndedAt,
 		); err != nil {
 			return nil, err
 		}
