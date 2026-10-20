@@ -162,6 +162,7 @@ func (w *Worker) Run(ctx context.Context) error {
 
 func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	log := w.log.With("work_item_id", action.ID, "attempt", action.Attempt, "task_id", action.TaskID, "idea_id", action.IdeaID, "step", action.StepID)
+	started := time.Now()
 	progress := newProgress(log, w.cfg.Progress, w.cfg.ProgressInterval, time.Now)
 	progress.Start("kind", action.Kind, "lease_expires_at", action.LeaseExpiresAt)
 	status := "failed"
@@ -223,6 +224,7 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	var (
 		output any
 		err    error
+		est    *contracts.TokenEstimate
 	)
 	switch {
 	case action.Kind == "tool" && action.Tool != nil && len(action.Tool.Command) > 0:
@@ -242,6 +244,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		var out contracts.AgentOutput
 		out, err = w.runAgent(execCtx, action, sink)
 		sink.Close()
+		est = sink.Estimate()
+		out.Estimate = est
 		output = out
 		if err == nil {
 			w.hub.UpdateStatus(func(s *Status) {
@@ -257,6 +261,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		var out contracts.PlanOutput
 		out, err = w.runPlan(execCtx, action, sink)
 		sink.Close()
+		est = sink.Estimate()
+		out.Metrics.Estimate = est
 		output = out
 		w.agentDone(err, "plan "+out.Result.Status)
 	case action.Kind == contracts.KindElaborate && action.Elaborate != nil:
@@ -264,6 +270,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		var out contracts.ElaborateOutput
 		out, err = w.runElaborate(execCtx, action, sink)
 		sink.Close()
+		est = sink.Estimate()
+		out.Metrics.Estimate = est
 		output = out
 		w.agentDone(err, "elaboración: verificación "+out.Result.Verification.Status)
 	case action.Kind == contracts.KindReview && action.Review != nil:
@@ -271,6 +279,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		var out contracts.ReviewOutput
 		out, err = w.runReview(execCtx, action, sink)
 		sink.Close()
+		est = sink.Estimate()
+		out.Metrics.Estimate = est
 		output = out
 		w.agentDone(err, fmt.Sprintf("revisión: %d hallazgos", len(out.Result.Findings)))
 	case action.Kind == contracts.KindIntegrate && action.Integrate != nil:
@@ -375,6 +385,8 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		var out contracts.ResolveConflictsOutput
 		out, err = w.runResolveConflicts(execCtx, action, sink)
 		sink.Close()
+		est = sink.Estimate()
+		out.Estimate = est
 		output = out
 		w.agentDone(err, "resolución de conflictos: "+out.Outcome)
 	case action.Kind == contracts.KindIntegrationAdopt && action.IntegrationAdopt != nil:
@@ -425,6 +437,12 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		var mErr *meteredError
 		if errors.As(err, &mErr) {
 			metrics = mErr.metrics
+		}
+		if est != nil {
+			if metrics == nil {
+				metrics = &contracts.FailureMetrics{DurationMS: time.Since(started).Milliseconds()}
+			}
+			metrics.Estimate = est
 		}
 		w.publishFailure(action, dErr.kind, false, dErr.msg, log, metrics)
 	case ctx.Err() != nil:

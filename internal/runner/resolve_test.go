@@ -246,3 +246,22 @@ func TestTheResolverChecksItsSpec(t *testing.T) {
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "unsupported_action", de.kind)
 }
+
+// The invocation registers its prompt on the sink and the estimate counts
+// the stream that goes through it: what worker.go publishes as `estimate`.
+func TestTheResolverFeedsTheTokenEstimate(t *testing.T) {
+	i, prep := conflictedIdea(t)
+	spec := resolveSpec(i, prep, 1)
+	t.Setenv("FAKE_RESOLVE", "theirs")
+	fake, err := filepath.Abs("testdata/fake-resolver.sh")
+	require.NoError(t, err)
+	w := &Worker{cfg: Config{Workdir: i.r.workdir, RepoRoot: i.r.clone, ClaudeBin: fake}, hub: NewHub()}
+	sink := newBareSink()
+	_, err = w.runResolveConflicts(context.Background(), &contracts.RunnerAction{ID: "wi-est", Kind: contracts.KindResolveConflicts,
+		TaskID: "T-1", StepID: "resolve_conflicts", Attempt: 1, Workspace: i.ws(), ResolveConflicts: &spec}, sink)
+	require.NoError(t, err)
+	e := sink.Estimate()
+	require.NotNil(t, e)
+	assert.Equal(t, contracts.TokenEstimateMethod, e.Method)
+	assert.Positive(t, e.InputTokens)
+}

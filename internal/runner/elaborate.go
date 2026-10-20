@@ -75,7 +75,7 @@ func (w *Worker) runElaborate(ctx context.Context, action *contracts.RunnerActio
 	var result contracts.ElaborationOutput
 	run, err := w.runClaudeReadOnly(ctx, sink, claudeReadOnly{
 		who: "assistant", model: spec.Model, dir: dir, base: base, log: logFile,
-		sessionID: spec.SessionID, resume: spec.Resume, prompt: spec.Prompt, statelessPrompt: spec.StatelessPrompt,
+		sessionID: spec.SessionID, resume: spec.Resume, prompt: spec.Prompt, systemPrompt: spec.SystemPrompt, statelessPrompt: spec.StatelessPrompt,
 		timeoutSeconds: spec.TimeoutSeconds,
 		acc:            acc,
 		header: func(label, sessionID string) string {
@@ -156,6 +156,7 @@ func (w *Worker) runElaborateCodex(ctx context.Context, action *contracts.Runner
 		if attempt > 1 {
 			stdin += "\n\n---\n\nYour previous final message was rejected by the platform: " + verr.Error() + "\nAnswer again with only a JSON object that matches the output schema."
 		}
+		sink.AddPrompt("", stdin)
 		t := newCodexTranscript()
 		w.hub.Line(PanelAgent, fmt.Sprintf("━━ elaboración · historia %s · mensaje %d · codex %s · intento %d", action.IdeaID, action.Round, spec.Model, attempt))
 		runnerEvent(sink, map[string]any{"invocation": fmt.Sprintf("elaborate-%d", attempt), "model": spec.Model, "dir": dir, "base_commit": base})
@@ -178,6 +179,7 @@ func (w *Worker) runElaborateCodex(ctx context.Context, action *contracts.Runner
 		}
 		out.Metrics.NumTurns += t.turns
 		raw, rerr := os.ReadFile(lastPath)
+		sink.AddFinalText(string(raw))
 		result = contracts.ElaborationOutput{}
 		switch {
 		case rerr != nil:

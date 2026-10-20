@@ -426,6 +426,7 @@ func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model, effort st
 	if enf != nil {
 		stream.capUSD = enf.MaxBudgetUSD
 	}
+	sink.AddPrompt("", prompt)
 	stdout := &lineWriter{hub: w.hub, panel: PanelAgent, file: log, transform: stream.render, observe: func(line string) { sink.Add("claude", line) }}
 	var stderr strings.Builder
 	cmd.Stdout = stdout

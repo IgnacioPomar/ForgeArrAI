@@ -178,7 +178,7 @@ func (w *Worker) runPlan(ctx context.Context, action *contracts.RunnerAction, si
 	var result contracts.PlanResult
 	run, err := w.runClaudeReadOnly(ctx, sink, claudeReadOnly{
 		who: "planner", model: spec.Model, dir: dir, base: base, log: logFile,
-		sessionID: spec.SessionID, resume: spec.Resume, prompt: spec.Prompt, statelessPrompt: spec.StatelessPrompt,
+		sessionID: spec.SessionID, resume: spec.Resume, prompt: spec.Prompt, systemPrompt: spec.SystemPrompt, statelessPrompt: spec.StatelessPrompt,
 		timeoutSeconds: spec.TimeoutSeconds,
 		acc:            acc,
 		header: func(label, sessionID string) string {
@@ -223,6 +223,7 @@ type claudeReadOnly struct {
 	sessionID       string
 	resume          bool
 	prompt          string
+	systemPrompt    string
 	statelessPrompt string // the whole context, for the fallback
 	timeoutSeconds  int    // only to name the limit in the error; ctx already carries it
 	acc             *metricsAcc
@@ -253,6 +254,7 @@ func (w *Worker) runClaudeReadOnly(ctx context.Context, sink *eventSink, p claud
 		stream := &claudeStream{hub: w.hub}
 		w.hub.Line(PanelAgent, p.header(label, sessionID))
 		runnerEvent(sink, map[string]any{"invocation": label, "session_id": sessionID, "resume": resume, "model": p.model, "dir": p.dir, "base_commit": p.base})
+		sink.AddPrompt(p.systemPrompt, prompt)
 		err := w.runCLI(ctx, w.cfg.ClaudeBin, p.args(sessionID, resume), p.dir, strings.NewReader(prompt), stream.render, func(line string) {
 			t.add(line)
 			run.all.add(line)
@@ -356,6 +358,7 @@ func (w *Worker) runReview(ctx context.Context, action *contracts.RunnerAction, 
 			args = append(args, "-m", spec.Model)
 		}
 		args = append(args, spec.Prompt)
+		sink.AddPrompt("", spec.Prompt+"\n"+spec.Input)
 		t := newCodexTranscript()
 		w.hub.Line(PanelAgent, fmt.Sprintf("━━ revisión adversaria · idea %s · plan v%d · codex %s · intento %d", action.IdeaID, action.Round, spec.Model, attempt))
 		runnerEvent(sink, map[string]any{"invocation": fmt.Sprintf("review-%d", attempt), "model": spec.Model, "dir": dir, "base_commit": base})
@@ -378,6 +381,7 @@ func (w *Worker) runReview(ctx context.Context, action *contracts.RunnerAction, 
 		}
 		out.Metrics.NumTurns += t.turns
 		raw, rerr := os.ReadFile(lastPath)
+		sink.AddFinalText(string(raw))
 		var res contracts.ReviewResult
 		switch {
 		case rerr != nil:

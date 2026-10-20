@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"dor/internal/runner/estimate"
 	"dor/pkg/client"
 	"dor/pkg/contracts"
 )
@@ -49,6 +50,10 @@ type eventSink struct {
 	wake     chan struct{}
 	done     chan struct{}
 	cancel   context.CancelFunc
+	// est counts the LLM content of the attempt (chars4-v1); llm is true once
+	// a prompt was registered, i.e. the attempt called an LLM.
+	est estimate.Counter
+	llm bool
 }
 
 func newEventSink(api *client.Runner, runnerID string, action *contracts.RunnerAction, log *slog.Logger, tee func(stream, line string)) *eventSink {
@@ -66,6 +71,11 @@ func (s *eventSink) Add(stream, line string) {
 	}
 	if s.tee != nil {
 		s.tee(stream, line)
+	}
+	if stream == "claude" || stream == "codex" {
+		s.mu.Lock()
+		s.est.AddLine(line)
+		s.mu.Unlock()
 	}
 	if len(line) > eventMaxLine {
 		line = line[:eventMaxLine] + "…[truncated by the runner]"
@@ -189,4 +199,44 @@ func (s *eventSink) isStopped() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.stopped
+}
+
+// AddPrompt registers the prompts of an LLM invocation as input of the
+// estimate. A nil sink drops it.
+func (s *eventSink) AddPrompt(systemPrompt, prompt string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.est.AddPrompt(systemPrompt, prompt)
+	s.llm = true
+	s.mu.Unlock()
+}
+
+// AddFinalText counts the final message of a CLI whose lines the estimate
+// could not parse (codex) as output; it does nothing when they were.
+func (s *eventSink) AddFinalText(text string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if !s.est.Parsed() {
+		s.est.AddOutput(text)
+	}
+	s.mu.Unlock()
+}
+
+// Estimate is the chars4-v1 estimate of the LLM content of the attempt, nil
+// when it called no LLM.
+func (s *eventSink) Estimate() *contracts.TokenEstimate {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.llm {
+		return nil
+	}
+	e := s.est.Estimate()
+	return &e
 }

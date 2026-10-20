@@ -591,7 +591,8 @@ type ResolveConflictsOutput struct {
 	DurationMS     *int64               `json:"duration_ms,omitempty"`
 	NumTurns       *int                 `json:"num_turns,omitempty"`
 	// Usage is the token usage of the last result event of the CLI.
-	Usage json.RawMessage `json:"usage,omitempty"`
+	Usage    json.RawMessage `json:"usage,omitempty"`
+	Estimate *TokenEstimate  `json:"estimate,omitempty"`
 }
 
 // IntegrationAdoptSpec asks the runner holding the branch of an idea to adopt
@@ -924,6 +925,7 @@ type AgentOutput struct {
 	// subagents. The circuit checks them against the selection.
 	ModelUsage json.RawMessage `json:"model_usage,omitempty"`
 	Usage      json.RawMessage `json:"usage,omitempty"`
+	Estimate   *TokenEstimate  `json:"estimate,omitempty"`
 	ModelsUsed []string        `json:"models_used,omitempty"`
 	// Delegations counts the calls of the agent to the tools that launch
 	// subagents (DelegationTools). Models outside the selection count as a
@@ -1045,6 +1047,7 @@ type FailureMetrics struct {
 	NumTurns   *int            `json:"num_turns,omitempty"`
 	ModelUsage json.RawMessage `json:"model_usage,omitempty"`
 	Usage      json.RawMessage `json:"usage,omitempty"`
+	Estimate   *TokenEstimate  `json:"estimate,omitempty"`
 	ModelsUsed []string        `json:"models_used,omitempty"`
 	// Delegations and SubagentModels: see AgentOutput.
 	Delegations    int      `json:"delegations,omitempty"`
