@@ -83,7 +83,7 @@ func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output 
 	if errors.Is(invalidErr, contracts.ErrInvalidPlanResult) {
 		// The runner validates before publishing; this is the server-side
 		// guard. The run fails, the stored work result is kept for analysis.
-		return s.runFailed(ctx, workItemID, "invalid_output", invalidErr.Error(), false)
+		return s.runFailed(ctx, workItemID, "invalid_output", invalidErr.Error(), false, outputMetrics(output))
 	}
 	return err
 }
@@ -148,6 +148,9 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 	if err := q.FinishRun(ctx, finishParams(r, contracts.RunSucceeded, out.SessionID, out.ModeUsed, out.Fallback, out.BaseCommit, out.BranchHead, out.Metrics, subagents, raw, ptr32(int(r.Round)), now)); err != nil {
 		return err
 	}
+	if err := s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), nil, now); err != nil {
+		return err
+	}
 
 	p := ideaParams(idea)
 	if out.SessionID != "" {
@@ -201,6 +204,10 @@ func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Idea, 
 	if err := q.FinishRun(ctx, finishParams(r, contracts.RunSucceeded, out.ThreadID, "", "", out.BaseCommit, "", out.Metrics, nil, raw, nil, now)); err != nil {
 		return err
 	}
+	findings := len(out.Result.Findings)
+	if err := s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), &findings, now); err != nil {
+		return err
+	}
 	p := ideaParams(idea)
 	p.UpdatedAt = now
 	return q.UpdateIdea(ctx, p)
@@ -244,13 +251,13 @@ func (s *Service) FailureRecorded(ctx context.Context, sub work.FailureSubmissio
 		return err
 	}
 	cancelled := sub.ErrorKind == "cancelled" && item.CancelRequested
-	return s.runFailed(ctx, sub.WorkItemID, sub.ErrorKind, message, cancelled)
+	return s.runFailed(ctx, sub.WorkItemID, sub.ErrorKind, message, cancelled, sub.Metrics)
 }
 
 // runFailed ends an active run as failed or cancelled. A failed planner
 // round marks the idea FAILED (a technical failure, not a plan with
 // questions); a cancelled one restores the status of the latest plan.
-func (s *Service) runFailed(ctx context.Context, workItemID, kind, message string, cancelled bool) error {
+func (s *Service) runFailed(ctx context.Context, workItemID, kind, message string, cancelled bool, metrics json.RawMessage) error {
 	return s.tx(ctx, func(q *db.Queries) error {
 		r, err := q.GetRunByWorkItemForUpdate(ctx, workItemID)
 		if store.IsNoRows(err) {
@@ -275,6 +282,9 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 			ID: r.ID, Status: status, SessionID: r.SessionID, ModeUsed: r.ModeUsed, Fallback: r.Fallback, BaseCommit: r.BaseCommit,
 			BranchHead: r.BranchHead, ModelsUsed: r.ModelsUsed, ErrorKind: kind, Message: message, EndedAt: &now,
 		}); err != nil {
+			return err
+		}
+		if err := s.recordRunCall(ctx, q, r, status, kind, metricsOfFailure(metrics), nil, now); err != nil {
 			return err
 		}
 		if r.Kind == contracts.KindElaborate {
@@ -336,7 +346,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			if item.CancelRequested {
 				kind, msg = "cancelled", "cancelled by the user"
 			}
-			errs = append(errs, s.runFailed(ctx, r.WorkItemID, kind, msg, item.CancelRequested))
+			errs = append(errs, s.runFailed(ctx, r.WorkItemID, kind, msg, item.CancelRequested, nil))
 		case work.ItemLeased:
 			if r.Status == contracts.RunQueued {
 				s.Leased(ctx, &work.Lease{WorkItemID: item.ID, RunnerID: item.RunnerID, Attempt: item.AttemptCount})

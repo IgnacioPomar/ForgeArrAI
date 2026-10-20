@@ -814,7 +814,10 @@ func (s *Service) applyElaborate(ctx context.Context, q *db.Queries, idea db.Ide
 	msg, err := q.GetChatMessageByRun(ctx, &r.ID)
 	if store.IsNoRows(err) {
 		// The run has no message (its conversation is gone): just end it.
-		return q.FinishRun(ctx, finishParams(r, contracts.RunSucceeded, out.SessionID, out.ModeUsed, out.Fallback, out.BaseCommit, "", out.Metrics, nil, raw, nil, now))
+		if err := q.FinishRun(ctx, finishParams(r, contracts.RunSucceeded, out.SessionID, out.ModeUsed, out.Fallback, out.BaseCommit, "", out.Metrics, nil, raw, nil, now)); err != nil {
+			return err
+		}
+		return s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), nil, now)
 	}
 	if err != nil {
 		return err
@@ -840,6 +843,9 @@ func (s *Service) applyElaborate(ctx context.Context, q *db.Queries, idea db.Ide
 		}
 	}
 	if err := q.FinishRun(ctx, finishParams(r, contracts.RunSucceeded, out.SessionID, out.ModeUsed, out.Fallback, out.BaseCommit, "", out.Metrics, nil, raw, nil, now)); err != nil {
+		return err
+	}
+	if err := s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), nil, now); err != nil {
 		return err
 	}
 	p := ideaParams(idea)

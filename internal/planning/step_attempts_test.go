@@ -294,6 +294,8 @@ func TestDeleteIdeaRemovesTheAttemptsOfItsTask(t *testing.T) {
 
 	// The traces of the attempt (a call and a command) reference its run and
 	// attempt: the idea deletion must remove them before those.
+	// The plan rounds of the idea already wrote their own calls.
+	planCalls := count("llm_calls")
 	attempt := e.attemptsOf(task.ID)[0]
 	_, err = e.pool.Exec(e.ctx, `INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt,
 		phase, role, step_id, status, started_at)
@@ -305,7 +307,7 @@ func TestDeleteIdeaRemovesTheAttemptsOfItsTask(t *testing.T) {
 		VALUES ($1, $2, $3, $4, $5, $6, $7, 'go test ./...', 'failed', $8, $8)`,
 		idea.ID, task.ID, attempt.RunID, attempt.ID, attempt.WorkItemID, attempt.LeaseAttempt, attempt.StepID, e.now)
 	require.NoError(t, err)
-	assert.Equal(t, 1, count("llm_calls"))
+	assert.Equal(t, planCalls+1, count("llm_calls"))
 	assert.Equal(t, 1, count("command_runs"))
 
 	require.NoError(t, e.svc.DeleteIdea(e.ctx, idea.ID))

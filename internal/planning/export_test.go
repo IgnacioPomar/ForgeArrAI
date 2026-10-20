@@ -15,3 +15,16 @@ func (s *Service) CheckRunnableAll(ctx context.Context, base string, models, req
 // CorrectionBand exposes the band that bounds a correction to the external
 // tests.
 var CorrectionBand = correctionBand
+
+// TokensOfUsage exposes tokensFromUsage as (input, output, cache read, cache creation); -1 is nil.
+func TokensOfUsage(usage, modelUsage []byte) [4]int64 {
+	t := tokensFromUsage(usage, modelUsage)
+	var out [4]int64
+	for i, p := range []*int64{t.Input, t.Output, t.CacheRead, t.CacheCreation} {
+		out[i] = -1
+		if p != nil {
+			out[i] = *p
+		}
+	}
+	return out
+}
