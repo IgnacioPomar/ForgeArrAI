@@ -1,4 +1,4 @@
-import type { ProgressCurrent, ProgressStepStatus, ProgressStepView, StepAttemptView } from './types'
+import type { ProgressCurrent, ProgressStepStatus, ProgressStepView, StepAttemptView, TraceCall, TracePlan, TracePlanUnit, TraceTokens } from './types'
 
 export const stepStatusLabel: Record<ProgressStepStatus, string> = {
   pending: 'pendiente',
@@ -87,4 +87,69 @@ export function seedIntegration(
 // A load answer is stale when the view is gone, a newer load started, or the story changed.
 export function isStaleLoad(disposed: boolean, mine: number, latest: number, loadedFor: string, currentIdea: string): boolean {
   return disposed || mine !== latest || loadedFor !== currentIdea
+}
+
+// attemptIds lists the step attempts of the steps of a task.
+export function attemptIds(steps: ProgressStepView[]): Set<number> {
+  return new Set(steps.flatMap((s) => s.attempts.map((a) => a.id)))
+}
+
+export interface CallSummary {
+  calls: number
+  cost_usd: number
+  tokens: TraceTokens
+}
+
+// orphanCalls are the calls of the unit of a task that have no step attempt
+// (their transcript is the one of the run). They are scoped to the tasks of
+// the task (its own id, plus the ones of the attempts of the unit), so that another task reusing the unit id does not
+// add to it; they are listed apart in the body and counted in the header.
+export function orphanCalls(calls: TraceCall[], steps: ProgressStepView[], unitId = '', taskId = ''): TraceCall[] {
+  if (unitId === '') return []
+  const taskIds = new Set(steps.flatMap((s) => s.attempts.map((a) => a.task_id)))
+  if (taskId) taskIds.add(taskId)
+  return calls.filter((c) => c.step_attempt_id == null && c.unit_id === unitId && (!c.task_id || taskIds.has(c.task_id)))
+}
+
+// summarizeCalls adds up the calls of the attempts of a task and its orphan calls.
+// With no calls the task predates the traceability: there is no summary.
+export function summarizeCalls(calls: TraceCall[], steps: ProgressStepView[], unitId = '', taskId = ''): CallSummary | undefined {
+  const ids = attemptIds(steps)
+  const mine = [...calls.filter((c) => c.step_attempt_id != null && ids.has(c.step_attempt_id)), ...orphanCalls(calls, steps, unitId, taskId)]
+  if (!mine.length) return undefined
+  const t: TraceTokens = {
+    cli_input_tokens: 0, cli_output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
+    est_input_tokens: 0, est_output_tokens: 0, input_tokens: 0, output_tokens: 0, estimated_calls: 0,
+  }
+  let cost = 0
+  for (const c of mine) {
+    cost += c.cost_usd ?? 0
+    for (const k of Object.keys(t) as (keyof TraceTokens)[]) t[k] += c.tokens?.[k] ?? 0
+  }
+  return { calls: mine.length, cost_usd: cost, tokens: t }
+}
+
+// splitByRole separates the calls of the executor, the adversary and the
+// resolver, so that each one is shown on its own.
+export function splitByRole(calls: TraceCall[]): { executor: TraceCall[]; adversary: TraceCall[]; resolver: TraceCall[] } {
+  const out = { executor: [] as TraceCall[], adversary: [] as TraceCall[], resolver: [] as TraceCall[] }
+  for (const c of calls) {
+    if (c.role === 'adversary') out.adversary.push(c)
+    else if (c.role === 'resolver') out.resolver.push(c)
+    else out.executor.push(c)
+  }
+  return out
+}
+
+// taskPlanView picks what the plan section of a task shows: the plan summary
+// or the spec of a direct task, and the unit of the task: the one its calls
+// name or, failing that, the only one of the plan. Without plan, or with
+// nothing to show, the task is untracked.
+export function taskPlanView(trace: { plan?: TracePlan; calls: TraceCall[] } | null | undefined): { plan?: TracePlan; unit?: TracePlanUnit; untracked: boolean } {
+  const p = trace?.plan
+  if (!p) return { untracked: true }
+  const unitId = trace?.calls.find((c) => c.unit_id)?.unit_id
+  const units = p.units ?? []
+  const unit = units.find((u) => u.id === unitId) ?? (units.length === 1 ? units[0] : undefined)
+  return { plan: p, unit, untracked: !p.summary && !p.spec && !unit }
 }

@@ -367,7 +367,7 @@ const saveSettings = () => act(async () => {
       </div>
       <IdeaTab :idea="idea" @changed="load" />
     </template>
-    <TasksTab v-else-if="tab === 'tasks'" :idea="idea" @go-plan="selectTab('plan')" />
+    <TasksTab v-else-if="tab === 'tasks'" :idea="idea" :trace="trace" @go-plan="selectTab('plan')" />
     <template v-else-if="tab === 'impl_report'">
       <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
       <p v-else class="muted">Todavía no hay informe de implementación.</p>

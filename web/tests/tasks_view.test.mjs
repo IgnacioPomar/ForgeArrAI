@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { attemptBody, attemptOpen, stepOpen, defaultAttempt, stepEmptyText } from '../src/tasksView.ts'
+import { orphanCalls, attemptBody, attemptOpen, stepOpen, defaultAttempt, stepEmptyText, summarizeCalls, splitByRole, taskPlanView } from '../src/tasksView.ts'
 
 const at = (id, ended) => ({ id, ended_at: ended })
 
@@ -100,4 +100,68 @@ test('isStaleLoad descarta respuestas de componentes desmontados, antiguas o de 
   assert.equal(isStaleLoad(true, 2, 2, 'i1', 'i1'), true)
   assert.equal(isStaleLoad(false, 1, 2, 'i1', 'i1'), true)
   assert.equal(isStaleLoad(false, 2, 2, 'i1', 'i2'), true)
+})
+
+const call = (id, attempt, role, cost, input, estimated = 0) => ({
+  id, step_attempt_id: attempt, role, phase: 'implementation', cost_usd: cost,
+  tokens: { input_tokens: input, output_tokens: 1, estimated_calls: estimated },
+})
+const steps = [{ attempts: [{ id: 1, task_id: 'T1' }, { id: 2, task_id: 'T1' }] }, { attempts: [{ id: 3, task_id: 'T1' }] }]
+
+test('the header of a task adds up only the calls of its attempts', () => {
+  const s = summarizeCalls([call(1, 1, 'executor', 0.5, 10), call(2, 3, 'adversary', 0.25, 5, 1), call(3, 9, 'executor', 9, 9)], steps)
+  assert.equal(s.calls, 2)
+  assert.equal(s.cost_usd, 0.75)
+  assert.equal(s.tokens.input_tokens, 15)
+  assert.equal(s.tokens.estimated_calls, 1)
+})
+
+test('a task without calls has no summary', () => {
+  assert.equal(summarizeCalls([], steps), undefined)
+  assert.equal(summarizeCalls([call(1, 9, 'executor', 1, 1)], steps), undefined)
+})
+
+test('calls are split by role, unknown roles count as executor', () => {
+  const r = splitByRole([call(1, 1, 'executor'), call(2, 1, 'adversary'), call(3, 1, 'resolver'), call(4, 1, 'other')])
+  assert.deepEqual([r.executor.length, r.adversary.length, r.resolver.length], [2, 1, 1])
+})
+
+test('the header counts the calls of the unit that have no attempt', () => {
+  const orphan = { ...call(4, undefined, 'executor', 1, 7), unit_id: 'U1' }
+  const other = { ...call(5, undefined, 'executor', 3, 7), unit_id: 'U2' }
+  const s = summarizeCalls([call(1, 1, 'executor', 0.5, 10), orphan, other], steps, 'U1')
+  assert.equal(s.calls, 2)
+  assert.equal(s.cost_usd, 1.5)
+  assert.equal(summarizeCalls([orphan], steps), undefined)
+})
+
+test('the plan of a task: unit named by its calls, the only unit, spec, none', () => {
+  const units = [{ id: 'U1', title: 'a' }, { id: 'U2', title: 'b' }]
+  const named = taskPlanView({ plan: { summary: 's', units }, calls: [{ unit_id: 'U2' }] })
+  assert.equal(named.unit.id, 'U2')
+  assert.equal(named.untracked, false)
+  assert.equal(taskPlanView({ plan: { units: [units[0]] }, calls: [] }).unit.id, 'U1')
+  assert.equal(taskPlanView({ plan: { units }, calls: [] }).untracked, true)
+  const direct = taskPlanView({ plan: { spec: 'do it' }, calls: [] })
+  assert.equal(direct.untracked, false)
+  assert.equal(direct.unit, undefined)
+  assert.equal(taskPlanView({ calls: [] }).untracked, true)
+  assert.equal(taskPlanView(null).untracked, true)
+})
+
+test('orphan calls of the same unit id from another task are not counted', () => {
+  const mine = { ...call(4, undefined, 'executor', 1, 7), unit_id: 'U1', task_id: 'T1' }
+  const foreign = { ...call(5, undefined, 'executor', 5, 7), unit_id: 'U1', task_id: 'T2' }
+  const s = summarizeCalls([mine, foreign], steps, 'U1')
+  assert.equal(s.calls, 1)
+  assert.equal(s.cost_usd, 1)
+  assert.deepEqual(orphanCalls([mine, foreign], steps, 'U1').map((c) => c.id), [4])
+})
+
+test('orphan calls of a task without attempts are scoped by the task id', () => {
+  const none = [{ attempts: [] }]
+  const mine = { ...call(4, undefined, 'executor', 1, 7), unit_id: 'U1', task_id: 'T1' }
+  const foreign = { ...call(5, undefined, 'executor', 5, 7), unit_id: 'U1', task_id: 'T2' }
+  assert.deepEqual(orphanCalls([mine, foreign], none, 'U1', 'T1').map((c) => c.id), [4])
+  assert.equal(summarizeCalls([mine, foreign], none, 'U1', 'T1').cost_usd, 1)
 })
