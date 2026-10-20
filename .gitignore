@@ -1,5 +1,6 @@
 .env
 .devcontainer/.env
+.forgearr/
 core.*
 web/node_modules/
 bin/

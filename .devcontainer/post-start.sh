@@ -7,6 +7,7 @@ set -euo pipefail
 for dir in \
   /home/vscode/.cache /home/vscode/.cache/go-build /home/vscode/.cache/go-mod /home/vscode/.cache/gopls \
   /home/vscode/.config \
+  /home/vscode/.forgearr \
   /home/vscode/.vscode-server \
   /home/vscode/.claude/projects \
   /home/vscode/.codex \

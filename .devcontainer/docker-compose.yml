@@ -10,6 +10,8 @@ services:
       - "${SERVER_WEB_PORT:-28000}:${SERVER_WEB_PORT:-28000}"
     volumes:
       - ..:/workspaces/ForgeArrAI:cached
+      # Keep runner worktrees, logs and handoffs across container recreation.
+      - ../.forgearr:/home/vscode/.forgearr
       - go-mod-cache:/home/vscode/.cache/go-mod
       - go-build-cache:/home/vscode/.cache/go-build
       - gopls-cache:/home/vscode/.cache/gopls
