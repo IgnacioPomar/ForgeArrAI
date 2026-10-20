@@ -1,7 +1,7 @@
 // Tabs of the story detail and the one shown by default for each phase.
 import type { IdeaStatus } from './types'
 
-export type StoryTab = 'idea' | 'elaboration' | 'plan' | 'questions' | 'reviews' | 'tasks' | 'impl_report' | 'integration_report' | 'runs'
+export type StoryTab = 'idea' | 'elaboration' | 'plan' | 'questions' | 'reviews' | 'tasks' | 'impl_report' | 'integration_report'
 
 export interface PhaseInput {
   status: IdeaStatus

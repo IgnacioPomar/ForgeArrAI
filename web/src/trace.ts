@@ -176,3 +176,49 @@ export function transcriptTarget(c: TraceCall): { attempt?: { taskId: string; at
   if (c.step_attempt_id != null && c.task_id) return { attempt: { taskId: c.task_id, attemptId: c.step_attempt_id } }
   return { runId: c.run_id }
 }
+
+// forTurn returns the elaboration calls of one chat turn (message_seq).
+export function forTurn(calls: TraceCall[], seq: number): TraceCall[] {
+  return sortedCalls(calls.filter(c => c.phase === 'elaboration' && c.input_refs?.message_seq === seq))
+}
+
+// callsOfVersion is what the breakdown of a plan version lists: the plan and
+// review calls of the version, then the plan calls that started from it and
+// produced none, each once and in order.
+export function callsOfVersion(calls: TraceCall[], version: number): TraceCall[] {
+  const own = forPlanVersion(calls, version)
+  const ids = new Set(own.map(c => c.id))
+  return [...own, ...failedAfterVersion(calls, version).filter(c => !ids.has(c.id))]
+}
+
+// Questions, answers and notes of a plan version: the planner of round v asks
+// the questions of round v; the answers and notes it used are the ones whose
+// used_in_round is v.
+export function questionsAskedIn<Q extends { round: number }>(questions: Q[], version: number): Q[] {
+  return questions.filter(q => q.round === version)
+}
+
+export function answeredIn<Q extends { answer?: { used_in_round?: number } }>(questions: Q[], version: number): Q[] {
+  return questions.filter(q => q.answer?.used_in_round === version)
+}
+
+export function notesUsedIn<N extends { used_in_round?: number }>(notes: N[], version: number): N[] {
+  return notes.filter(n => n.used_in_round === version)
+}
+
+const PHASE_LABELS: Record<string, string> = {
+  elaboration: 'Elaboración',
+  plan: 'Plan',
+  review: 'Revisión',
+  implementation: 'Implementación',
+  integration: 'Integración',
+}
+
+export function phaseLabel(phase: string): string {
+  return PHASE_LABELS[phase] ?? phase
+}
+
+// phaseTotalsText: "Plan: $1.20 · 3 llamadas · ≈4k entrada · …" for the header.
+export function phaseTotalsText(g: { key: string; cost_usd: number; calls: number; tokens: TraceTokens }): string {
+  return `${phaseLabel(g.key)}: ${costText(g.cost_usd)} · ${g.calls} ${g.calls === 1 ? 'llamada' : 'llamadas'} · ${tokensText(g.tokens, g.calls)}`
+}

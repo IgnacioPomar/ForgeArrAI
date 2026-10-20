@@ -90,3 +90,50 @@ test('calls are ordered by instant, with mixed fractions and offsets', () => {
   const calls = [at(1, '2026-01-01T00:00:05Z'), at(2, '2026-01-01T00:00:05.5Z'), at(3, '2026-01-01T00:00:04.9Z'), at(4, '2026-01-01T01:00:04+01:00')]
   assert.deepEqual(sortedCalls(calls).map(c => c.id), [4, 3, 1, 2])
 })
+
+test('turn and round filters keep their phase and order', async () => {
+  const { forTurn, callsOfVersion, questionsAskedIn, answeredIn, notesUsedIn, phaseTotalsText } = await import('../src/trace.ts')
+  const calls = [
+    call(3, { phase: 'elaboration', input_refs: { message_seq: 2 } }),
+    call(1, { phase: 'elaboration', input_refs: { message_seq: 2 } }),
+    call(2, { phase: 'plan', input_refs: { message_seq: 2 } }),
+    call(4, { phase: 'review', round: 2 }),
+    call(5, { round: 2 }),
+    call(6, { round: 1 }),
+  ]
+  assert.deepEqual(forTurn(calls, 2).map(c => c.id), [1, 3])
+  assert.deepEqual(forTurn(calls, 1), [])
+  const qs = [{ round: 1, answer: { used_in_round: 2 } }, { round: 2 }, { round: 1 }]
+  assert.deepEqual(questionsAskedIn(qs, 1), [qs[0], qs[2]])
+  assert.deepEqual(answeredIn(qs, 2), [qs[0]])
+  assert.deepEqual(answeredIn(qs, 1), [])
+  assert.deepEqual(notesUsedIn([{ used_in_round: 2 }, {}], 2).length, 1)
+  assert.equal(phaseTotalsText({ key: 'plan', cost_usd: 1.2, calls: 1, tokens: tokens(1000, 200) }), 'Plan: $1.20 · 1 llamada · 1k entrada · 200 salida')
+})
+
+test('a plan version lists its calls and the failed ones that started from it, once', async () => {
+  const { callsOfVersion } = await import('../src/trace.ts')
+  const calls = [
+    call(5, { input_refs: { previous_plan_version: 1 } }), // failed revision of v1
+    call(1, { input_refs: { plan_version: 1 } }),
+    call(2, { phase: 'review', role: 'reviewer', input_refs: { plan_version: 1 } }),
+    call(3, { phase: 'review', role: 'reviewer', input_refs: { plan_version: 2 } }),
+    call(4, { input_refs: { plan_version: 2, previous_plan_version: 1 } }), // produced v2: not a failure of v1
+    call(6, { phase: 'implementation', input_refs: { plan_version: 1 } }),
+  ]
+  assert.deepEqual(callsOfVersion(calls, 1).map(c => c.id), [1, 2, 5])
+  assert.deepEqual(callsOfVersion(calls, 2).map(c => c.id), [3, 4])
+  assert.deepEqual(callsOfVersion(calls, 3), [])
+})
+
+test('answers and notes belong to the round that used them, questions to the one that asked', async () => {
+  const { questionsAskedIn, answeredIn, notesUsedIn } = await import('../src/trace.ts')
+  const q = (id, round, used) => ({ id, round, answer: used === undefined ? undefined : { used_in_round: used } })
+  const qs = [q('a', 1, 2), q('b', 1), q('c', 2, 3), q('d', 2, 3)]
+  assert.deepEqual(questionsAskedIn(qs, 2).map(x => x.id), ['c', 'd'])
+  assert.deepEqual(answeredIn(qs, 2).map(x => x.id), ['a'])
+  assert.deepEqual(answeredIn(qs, 3).map(x => x.id), ['c', 'd'])
+  const notes = [{ id: 1, round: 1, used_in_round: 2 }, { id: 2, round: 2 }, { id: 3, round: 1, used_in_round: 3 }]
+  assert.deepEqual(notesUsedIn(notes, 2).map(n => n.id), [1])
+  assert.deepEqual(notesUsedIn(notes, 1), [])
+})
