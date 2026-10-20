@@ -21,6 +21,7 @@
 # --help. FAKE_CLAUDE_SLEEP=<seconds> waits before doing anything (a time
 # limit); FAKE_CLAUDE_MODE=over-budget ends with error_max_budget_usd;
 # FAKE_CLAUDE_MODEL_USAGE=<json> is the modelUsage of the result event.
+# FAKE_CLAUDE_USAGE=<json> is the usage of the result events.
 # FAKE_CLAUDE_COST=<usd> is the total_cost_usd of the result events.
 # FAKE_CLAUDE_MODE=crash ends with an error and no result event.
 # FAKE_CLAUDE_DIRTY=1 leaves wip.txt uncommitted before anything else (the
@@ -86,6 +87,9 @@ fi
 usage=""
 if [[ -n "${FAKE_CLAUDE_MODEL_USAGE:-}" ]]; then
   usage=",\"modelUsage\":$FAKE_CLAUDE_MODEL_USAGE"
+fi
+if [[ -n "${FAKE_CLAUDE_USAGE:-}" ]]; then
+  usage="$usage,\"usage\":$FAKE_CLAUDE_USAGE"
 fi
 if [[ -n "${FAKE_CLAUDE_COST:-}" ]]; then
   usage="$usage,\"total_cost_usd\":$FAKE_CLAUDE_COST"

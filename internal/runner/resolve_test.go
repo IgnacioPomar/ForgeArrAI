@@ -85,6 +85,7 @@ func TestTheRunnerCommitsAResolutionThatHolds(t *testing.T) {
 	assert.Equal(t, "conflict-resolver@1", out.PromptRef)
 	assert.Equal(t, spec.SessionID, out.SessionID)
 	assert.FileExists(t, out.LogsRef)
+	assert.JSONEq(t, `{"input_tokens":11,"output_tokens":7}`, string(out.Usage))
 	assert.Equal(t, []string{i.r.candidateDir("IO-1")}, out.Cleaned)
 	assert.NoDirExists(t, i.r.candidateDir("IO-1"))
 

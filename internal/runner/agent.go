@@ -322,7 +322,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		}
 		if stream.done {
 			out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
-			out.ModelUsage, out.ModelsUsed, out.Delegations, out.SubagentModels = stream.modelUsage, stream.models, stream.delegations, stream.subagentModels
+			out.ModelUsage, out.Usage, out.ModelsUsed, out.Delegations, out.SubagentModels = stream.modelUsage, stream.usage, stream.models, stream.delegations, stream.subagentModels
 		}
 		return out, nil
 	}
@@ -372,7 +372,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 	if stream.done {
 		out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
-		out.ModelUsage, out.ModelsUsed, out.Delegations, out.SubagentModels = stream.modelUsage, stream.models, stream.delegations, stream.subagentModels
+		out.ModelUsage, out.Usage, out.ModelsUsed, out.Delegations, out.SubagentModels = stream.modelUsage, stream.usage, stream.models, stream.delegations, stream.subagentModels
 	}
 	return out, nil
 }
@@ -476,6 +476,7 @@ type claudeStream struct {
 	killed     bool    // the process was killed at the time limit
 	subtype    string
 	modelUsage json.RawMessage
+	usage      json.RawMessage
 	models     []string
 	// wipCommit is where the worktree was left after a run cut at a limit
 	// (see commitWIP) and unitBase the base of its unit.
@@ -498,6 +499,7 @@ type claudeEvent struct {
 	CostUSD    float64         `json:"total_cost_usd"`
 	DurationMS int64           `json:"duration_ms"`
 	ModelUsage json.RawMessage `json:"modelUsage"`
+	Usage      json.RawMessage `json:"usage"`
 	// ParentToolUseID marks the events of a subagent: the call of the
 	// delegation tool that launched it.
 	ParentToolUseID string `json:"parent_tool_use_id"`
@@ -555,7 +557,7 @@ func (s *claudeStream) render(line string) (string, bool) {
 	case "result":
 		s.isError = ev.IsError || ev.Subtype != "success"
 		s.done, s.costUSD, s.durationMS, s.numTurns = true, ev.CostUSD, ev.DurationMS, ev.NumTurns
-		s.subtype, s.modelUsage, s.models = ev.Subtype, ev.ModelUsage, modelNames(ev.ModelUsage)
+		s.subtype, s.modelUsage, s.usage, s.models = ev.Subtype, ev.ModelUsage, ev.Usage, modelNames(ev.ModelUsage)
 		if s.isError {
 			s.lastError = ev.Subtype + " " + ev.Result
 		}
@@ -796,7 +798,7 @@ func (s *claudeStream) spent() string {
 // before reporting one.
 func (s *claudeStream) failureMetrics() *contracts.FailureMetrics {
 	if s.done {
-		return &contracts.FailureMetrics{CostUSD: &s.costUSD, CostCapUSD: s.capUSD, DurationMS: s.durationMS, NumTurns: &s.numTurns, ModelUsage: s.modelUsage, ModelsUsed: s.models,
+		return &contracts.FailureMetrics{CostUSD: &s.costUSD, CostCapUSD: s.capUSD, DurationMS: s.durationMS, NumTurns: &s.numTurns, ModelUsage: s.modelUsage, Usage: s.usage, ModelsUsed: s.models,
 			WIPCommit: s.wipCommit, UnitBase: s.unitBase, Delegations: s.delegations, SubagentModels: s.subagentModels}
 	}
 	if s.elapsedMS == 0 {
