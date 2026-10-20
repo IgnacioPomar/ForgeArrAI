@@ -226,6 +226,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		}
 		prompt = implementPrompt(action, handoffPath) + "\n\nOriginal pinned step prompt:\n" + prompt +
 			"\n\nRECOVERY of failed execution. Continue ONLY the current step/unit. Completed units and their tests remain valid. Inspect staged, unstaged and untracked work and partial commits before editing. Preserve that work; do not reset, clean, discard or redo completed units. Finish and validate the partial implementation.\nCurrent HEAD: " + before + "\nWorktree status:\n" + status
+		prompt += "\nIf the preserved commits already complete this step/unit, validate them and write a fresh handoff at the requested path naming the current HEAD. In recovery a new commit is not required when HEAD already advances the saved step/unit base; do not create an empty commit merely to deliver."
 		runnerEvent(sink, map[string]any{"msg": "Recuperación: se conserva el trabajo parcial en " + before, "recovery": true, "head": before, "worktree_status": status, "session_id": spec.SessionID})
 	}
 	// A retried first attempt continues the session it already created.
@@ -329,7 +330,14 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 
 	// A step that outputs findings (an adversary) may find nothing to commit.
 	reviewer := spec.Output == outputFindings
-	if after == before && !reviewer {
+	// Recovery can deliver work committed before this invocation. Compare it
+	// with the saved step/unit base, never with the invocation's starting HEAD.
+	recoveryBase := action.InputGitCommit
+	if spec.Unit != nil {
+		recoveryBase = spec.UnitBase
+	}
+	recoveredCommit := spec.Recovery && recoveryBase != "" && !sameCommit(after, recoveryBase)
+	if after == before && !reviewer && !recoveredCommit {
 		return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", "the agent did not create a new commit"}
 	}
 	if dirty, err := dirtyFiles(ctx, dir); err != nil || dirty != "" {
@@ -353,7 +361,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	// One commit per unit: the commits of the unit are squashed into one on
 	// top of its base, and the handoff names the new commit. A unit on a
 	// branch of its own keeps its commits: it is published as one commit.
-	if spec.Unit != nil && after != before && !tw.unit() {
+	if spec.Unit != nil && (after != before || (!reviewer && recoveredCommit)) && !tw.unit() {
 		squashed, err := squashUnit(ctx, dir, unitBase)
 		if err != nil {
 			return contracts.AgentOutput{}, err

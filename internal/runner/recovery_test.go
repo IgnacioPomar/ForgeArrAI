@@ -136,3 +136,58 @@ printf '{"type":"result","subtype":"success","session_id":"recovered","total_cos
 		})
 	}
 }
+
+// A timed-out invocation may already have committed all the required work.
+// Recovery must still validate a fresh handoff and a clean worktree.
+func TestRecoveryDeliversPreservedCommit(t *testing.T) {
+	for _, lifecycle := range []string{"legacy", "unit-branch"} {
+		t.Run(lifecycle, func(t *testing.T) {
+			for _, mode := range []string{"valid", "no-progress", "dirty", "bad-handoff", "missing-handoff", "normal"} {
+				t.Run(mode, func(t *testing.T) {
+					r := newRunnerRepo(t)
+					ctx := context.Background()
+					ws := r.ws("T-recovery")
+					unit := &contracts.AgentUnit{ID: "current", Index: 1, Total: 2}
+					if lifecycle == "unit-branch" {
+						ws = r.unitWS(1, "current")
+					}
+					tw, err := prepareTaskWorkspace(ctx, r.workdir, r.clone, "T-recovery", ws)
+					require.NoError(t, err)
+					base := mustGit(t, tw.dir, "rev-parse", "HEAD")
+					if mode != "no-progress" {
+						require.NoError(t, os.WriteFile(filepath.Join(tw.dir, "finished.txt"), []byte("finished\n"), 0644))
+						mustGit(t, tw.dir, "add", "finished.txt")
+						mustGit(t, tw.dir, "commit", "-qm", "preserved implementation")
+					}
+					head := mustGit(t, tw.dir, "rev-parse", "HEAD")
+					t.Setenv("RECOVERY_DELIVERY_MODE", mode)
+					cli := filepath.Join(t.TempDir(), "agent")
+					require.NoError(t, os.WriteFile(cli, []byte(`#!/bin/sh
+case "$RECOVERY_DELIVERY_MODE" in
+ dirty) echo dirty > untracked.txt ;;
+esac
+if [ "$RECOVERY_DELIVERY_MODE" != missing-handoff ]; then
+ commit=$(git rev-parse HEAD)
+ [ "$RECOVERY_DELIVERY_MODE" != bad-handoff ] || commit=invalid
+ printf '{"summary":"verified preserved work","commit":"%s"}' "$commit" > "$FORGE_HANDOFF_PATH"
+fi
+printf '{"type":"result","subtype":"success","session_id":"recovered","num_turns":1}\n'
+`), 0755))
+					w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: cli}, hub: NewHub()}
+					spec := &contracts.AgentSpec{Unit: unit, UnitBase: base, SessionID: "old", Recovery: mode != "normal", Resume: true}
+					out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", TaskID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base, Agent: spec}, nil)
+					if mode == "valid" {
+						require.NoError(t, err)
+						assert.Equal(t, contracts.OutcomeDelivered, out.Outcome)
+						assert.Equal(t, head, out.Commit)
+						assert.Equal(t, base, out.UnitBase)
+					} else {
+						want := map[string]string{"no-progress": "did not create a new commit", "normal": "did not create a new commit", "dirty": "uncommitted changes", "bad-handoff": "handoff needs a summary and commit", "missing-handoff": "handoff not written"}
+						require.ErrorContains(t, err, want[mode])
+					}
+					assert.Equal(t, head, mustGit(t, tw.dir, "rev-parse", "HEAD"))
+				})
+			}
+		})
+	}
+}
