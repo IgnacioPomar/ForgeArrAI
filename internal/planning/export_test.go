@@ -28,3 +28,9 @@ func TokensOfUsage(usage, modelUsage []byte) [4]int64 {
 	}
 	return out
 }
+
+// StepRole exposes stepRole to the external tests.
+var StepRole = stepRole
+
+// RecordCommandRun exposes recordCommandRun to the external tests.
+var RecordCommandRun = recordCommandRun

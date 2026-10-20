@@ -45,6 +45,7 @@ func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
 func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output json.RawMessage) error {
 	if taskID := s.taskOf(workItemID); taskID != "" {
 		s.endStepAttempts(ctx, workItemID)
+		s.recordTaskResult(ctx, taskID, workItemID, output)
 		return s.syncTask(ctx, taskID)
 	}
 	if handled, err := s.cleanupResult(ctx, workItemID, output); handled {
@@ -228,6 +229,7 @@ func finishParams(r db.Run, status, sessionID, modeUsed, fallback, baseCommit, b
 func (s *Service) FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error {
 	if taskID := s.taskOf(sub.WorkItemID); taskID != "" {
 		s.endStepAttempts(ctx, sub.WorkItemID)
+		s.recordTaskFailure(ctx, taskID, sub)
 		return s.syncTask(ctx, taskID)
 	}
 	if handled, err := s.cleanupFailed(ctx, sub.WorkItemID, sub.ErrorKind, message); handled {
