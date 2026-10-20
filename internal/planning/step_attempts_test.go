@@ -292,9 +292,27 @@ func TestDeleteIdeaRemovesTheAttemptsOfItsTask(t *testing.T) {
 	_, err = e.svc.CancelIdea(e.ctx, idea.ID)
 	require.NoError(t, err)
 
+	// The traces of the attempt (a call and a command) reference its run and
+	// attempt: the idea deletion must remove them before those.
+	attempt := e.attemptsOf(task.ID)[0]
+	_, err = e.pool.Exec(e.ctx, `INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt,
+		phase, role, step_id, status, started_at)
+		VALUES ($1, $2, $3, $4, $5, $6, 'implementation', 'executor', $7, 'succeeded', $8)`,
+		idea.ID, task.ID, attempt.RunID, attempt.ID, attempt.WorkItemID, attempt.LeaseAttempt, attempt.StepID, e.now)
+	require.NoError(t, err)
+	_, err = e.pool.Exec(e.ctx, `INSERT INTO command_runs (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt,
+		step_id, command, outcome, started_at, ended_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'go test ./...', 'failed', $8, $8)`,
+		idea.ID, task.ID, attempt.RunID, attempt.ID, attempt.WorkItemID, attempt.LeaseAttempt, attempt.StepID, e.now)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count("llm_calls"))
+	assert.Equal(t, 1, count("command_runs"))
+
 	require.NoError(t, e.svc.DeleteIdea(e.ctx, idea.ID))
 	_, err = e.svc.GetIdea(e.ctx, idea.ID)
 	assert.ErrorIs(t, err, planning.ErrNotFound)
 	assert.Zero(t, count("step_attempts"))
 	assert.Zero(t, count("run_events"))
+	assert.Zero(t, count("llm_calls"))
+	assert.Zero(t, count("command_runs"))
 }

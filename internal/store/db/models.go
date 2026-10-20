@@ -167,6 +167,28 @@ type Answer struct {
 	CreatedAt   time.Time
 }
 
+type CommandRun struct {
+	ID             int64
+	IdeaID         string
+	TaskID         string
+	RunID          string
+	StepAttemptID  int64
+	WorkItemID     string
+	LeaseAttempt   int32
+	StepID         string
+	UnitID         string
+	OperationID    string
+	Command        string
+	Dir            string
+	TargetCommit   string
+	ExitCode       *int32
+	Outcome        string
+	Classification string
+	Diagnostic     string
+	StartedAt      time.Time
+	EndedAt        *time.Time
+}
+
 type Devcontainer struct {
 	ID        string
 	FirstSeen time.Time
@@ -362,6 +384,45 @@ type IntegrationOperation struct {
 	OverrideBy     string
 	OverrideAt     *time.Time
 	OverrideReason string
+}
+
+type LlmCall struct {
+	ID                  int64
+	IdeaID              *string
+	TaskID              string
+	RunID               string
+	StepAttemptID       *int64
+	WorkItemID          string
+	LeaseAttempt        int32
+	Phase               string
+	Role                string
+	StepID              string
+	UnitID              string
+	OperationID         string
+	Round               *int32
+	Provider            string
+	Model               string
+	ModelsUsed          []string
+	Status              string
+	ErrorKind           string
+	CostUsd             *float64
+	NumTurns            *int32
+	DurationMs          *int64
+	StartedAt           time.Time
+	EndedAt             *time.Time
+	CreatedAt           time.Time
+	Usage               json.RawMessage
+	ModelUsage          json.RawMessage
+	InputTokens         *int64
+	OutputTokens        *int64
+	CacheReadTokens     *int64
+	CacheCreationTokens *int64
+	EstInputTokens      *int64
+	EstOutputTokens     *int64
+	EstMethod           string
+	PromptSha256        *string
+	InputRefs           json.RawMessage
+	FindingsCount       *int32
 }
 
 type MergeReport struct {

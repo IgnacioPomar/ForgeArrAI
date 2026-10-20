@@ -517,6 +517,8 @@ func (s *Service) DeleteIdea(ctx context.Context, id string) error {
 			func() error { return q.DeleteQuestionsByIdea(ctx, id) },
 			func() error { return q.DeletePlanVersionsByIdea(ctx, id) },
 			func() error { return q.DeleteRunEventsByIdea(ctx, id) },
+			func() error { return q.DeleteLLMCallsByIdea(ctx, id) },
+			func() error { return q.DeleteCommandRunsByIdea(ctx, id) },
 			func() error { return q.DeleteStepAttemptsByIdea(ctx, id) },
 			func() error { return q.DeleteReportsByIdea(ctx, id) },
 			func() error { return q.DeleteIdeaChatByIdea(ctx, id) },
