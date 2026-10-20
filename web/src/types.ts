@@ -1447,3 +1447,177 @@ export interface BudgetExtension {
   extra_usd?: number
   extra_minutes?: number
 }
+
+// Trace of an idea or a task (GET /api/v1/{ideas,tasks}/{id}/trace).
+export interface TraceTokens {
+  cli_input_tokens: number
+  cli_output_tokens: number
+  cache_read_tokens: number
+  cache_creation_tokens: number
+  est_input_tokens: number
+  est_output_tokens: number
+  input_tokens: number
+  output_tokens: number
+  estimated_calls: number
+}
+
+export interface TraceTotals {
+  cost_usd: number
+  tokens: TraceTokens
+  calls: number
+  commands: number
+  duration_ms: number
+}
+
+export interface TraceGroup extends TraceTotals {
+  key: string
+}
+
+export interface TraceLinks {
+  transcript?: string
+  prompt?: string
+  run?: string
+}
+
+export interface TraceCall {
+  id: number
+  idea_id?: string
+  task_id?: string
+  run_id: string
+  step_attempt_id?: number
+  work_item_id: string
+  lease_attempt: number
+  phase: string
+  role: string
+  step_id?: string
+  unit_id?: string
+  operation_id?: string
+  round?: number
+  provider?: string
+  model?: string
+  models_used?: string[]
+  status: string
+  error_kind?: string
+  cost_usd?: number
+  num_turns?: number
+  duration_ms?: number
+  started_at: string
+  ended_at?: string
+  usage?: Record<string, unknown>
+  model_usage?: Record<string, unknown>
+  tokens: TraceTokens
+  cli_reported: boolean
+  est_method?: string
+  prompt_sha256?: string
+  input_refs?: Record<string, unknown>
+  findings_count?: number
+  links: TraceLinks
+}
+
+export interface TraceCommand {
+  id: number
+  idea_id?: string
+  task_id?: string
+  run_id: string
+  step_attempt_id: number
+  work_item_id: string
+  lease_attempt: number
+  step_id?: string
+  unit_id?: string
+  operation_id?: string
+  command: string
+  dir?: string
+  target_commit?: string
+  exit_code?: number
+  outcome: string
+  classification?: string
+  diagnostic?: string
+  started_at: string
+  ended_at?: string
+  links: TraceLinks
+}
+
+export interface TraceCommandFailure {
+  classification?: string
+  exit_code?: number
+  count: number
+}
+
+export interface TraceTokenGap {
+  calls: number
+  cli_tokens: number
+  est_tokens: number
+  diff: number
+}
+
+export interface TraceDeviation {
+  task_id?: string
+  step_id?: string
+  attempts: number
+  retries: number
+  failures?: Record<string, number>
+  feedback_chains?: string[][]
+  adversary_findings: number
+  failed_commands?: TraceCommandFailure[]
+  budget_events?: Record<string, number>
+  cost_usd: number
+  median_cost_usd?: number
+  cost_ratio?: number
+  token_gap: TraceTokenGap
+}
+
+export interface TracePlanUnit {
+  id: string
+  title: string
+  goal?: string
+  scope_md?: string
+  assessment?: UnitAssessment
+}
+
+export interface TracePlan {
+  idea_id?: string
+  plan_version?: number
+  summary?: string
+  spec?: string
+  units?: TracePlanUnit[]
+}
+
+export interface TraceUntracked {
+  run_id: string
+  kind: string
+  task_id?: string
+  cost_usd?: number
+  duration_ms?: number
+  started_at?: string
+  ended_at?: string
+}
+
+export interface IdeaTraceView {
+  idea_id?: string
+  task_id?: string
+  plan?: TracePlan
+  totals: TraceTotals
+  by_phase: TraceGroup[]
+  by_task: TraceGroup[]
+  by_step: TraceGroup[]
+  by_role: TraceGroup[]
+  by_model: TraceGroup[]
+  calls: TraceCall[]
+  commands: TraceCommand[]
+  deviations: { by_task: TraceDeviation[]; by_step: TraceDeviation[] }
+  untracked: TraceUntracked[]
+}
+
+export type TaskTraceView = IdeaTraceView
+
+export interface TraceFilter {
+  task_id?: string
+  phase?: string
+  role?: string
+}
+
+export interface PromptBlobView {
+  sha256: string
+  name: string
+  content: string
+}
