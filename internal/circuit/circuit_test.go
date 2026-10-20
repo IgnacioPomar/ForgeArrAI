@@ -191,6 +191,7 @@ func TestNonRetryableFailureBlocks(t *testing.T) {
 	assert.Equal(t, contracts.TaskBlockedFailure, got.Status)
 	assert.Equal(t, "agent_delivery_invalid", got.Executions[0].ErrorKind)
 	assert.Equal(t, "no commit", got.Executions[0].Message)
+	assert.Contains(t, got.BlockedReason, "agent_delivery_invalid: no commit")
 }
 
 func TestCreateValidates(t *testing.T) {
@@ -387,7 +388,7 @@ func TestIntegrateFailureBlocksTheTask(t *testing.T) {
 	got, err := c.Get(ctx, task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.TaskBlockedFailure, got.Status)
-	assert.Equal(t, "integrate failed: repo_mismatch", got.BlockedReason)
+	assert.Equal(t, "integrate failed: repo_mismatch: origin differs", got.BlockedReason)
 }
 
 func TestNoIntegrateWithoutTheFlag(t *testing.T) {

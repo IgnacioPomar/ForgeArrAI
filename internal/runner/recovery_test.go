@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -175,8 +176,16 @@ printf '{"type":"result","subtype":"success","session_id":"recovered","num_turns
 `), 0755))
 					w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: cli}, hub: NewHub()}
 					spec := &contracts.AgentSpec{Unit: unit, UnitBase: base, SessionID: "old", Recovery: mode != "normal", Resume: true}
-					out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", TaskID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base, Agent: spec}, nil)
+					sink := &eventSink{}
+					out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", TaskID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base, Agent: spec}, sink)
+					require.NotEmpty(t, sink.pending)
+					last := sink.pending[len(sink.pending)-1]
+					assert.Equal(t, "runner", last.Stream)
+					var event map[string]any
+					require.NoError(t, json.Unmarshal([]byte(last.Line), &event))
 					if mode == "valid" {
+						assert.Equal(t, "accepted", event["delivery_status"])
+						assert.Equal(t, head, event["commit"])
 						require.NoError(t, err)
 						assert.Equal(t, contracts.OutcomeDelivered, out.Outcome)
 						assert.Equal(t, head, out.Commit)
@@ -184,6 +193,9 @@ printf '{"type":"result","subtype":"success","session_id":"recovered","num_turns
 					} else {
 						want := map[string]string{"no-progress": "did not create a new commit", "normal": "did not create a new commit", "dirty": "uncommitted changes", "bad-handoff": "handoff needs a summary and commit", "missing-handoff": "handoff not written"}
 						require.ErrorContains(t, err, want[mode])
+						assert.Equal(t, "rejected", event["delivery_status"])
+						assert.Equal(t, "agent_delivery_invalid", event["error_kind"])
+						assert.Contains(t, event["msg"], want[mode])
 					}
 					assert.Equal(t, head, mustGit(t, tw.dir, "rev-parse", "HEAD"))
 				})

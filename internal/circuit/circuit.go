@@ -425,6 +425,9 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 		}
 		t.view.Status = contracts.TaskBlockedFailure
 		t.view.BlockedReason = fmt.Sprintf("%s failed: %s", ex.stepID, sub.ErrorKind)
+		if strings.TrimSpace(message) != "" {
+			t.view.BlockedReason += ": " + message
+		}
 		if st := t.flowStep(t.ownerStep(ex)); st != nil {
 			st.Status = string(workflow.StepFailed)
 		}

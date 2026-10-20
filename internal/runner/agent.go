@@ -128,10 +128,16 @@ func (h handoff) validFindings() ([]contracts.Finding, error) {
 var findingSeverities = []string{"blocker", "should", "nit"}
 
 // runAgent runs one agent intervention (implementation or correction) and
-// validates its delivery: a new commit on the task branch, a clean worktree
-// and a handoff whose commit is HEAD. Output on stdout is never parsed to
+// validates its delivery: a new or recovered commit on the task branch, a
+// clean worktree and a handoff whose commit is HEAD. Output on stdout is never parsed to
 // detect a delivery.
 func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (_ contracts.AgentOutput, retErr error) {
+	defer func() {
+		var de *deliveryError
+		if errors.As(retErr, &de) && de.kind == "agent_delivery_invalid" {
+			runnerEvent(sink, map[string]any{"delivery_status": "rejected", "error_kind": de.kind, "msg": "Entrega rechazada por el runner: " + de.msg})
+		}
+	}()
 	spec := action.Agent
 	if spec.Recovery {
 		// A missing checkout must never silently become a fresh implementation.
@@ -374,6 +380,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ entrega: commit %s — %s", short(after), h.Summary))
+	runnerEvent(sink, map[string]any{"delivery_status": "accepted", "commit": after, "msg": fmt.Sprintf("Entrega aceptada por el runner: commit %s — %s", short(after), h.Summary)})
 	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings, IdeaBranch: tw.ideaBranch, UnitBranch: tw.unitBranch}
 	if spec.Unit != nil {
 		out.UnitBase = unitBase
