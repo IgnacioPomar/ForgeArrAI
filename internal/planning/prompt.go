@@ -33,6 +33,12 @@ func (b blob) ref() contracts.PromptRef {
 	return contracts.PromptRef{Name: b.name, SHA256: hex.EncodeToString(sum[:])}
 }
 
+// refString is how a call names the prompt it carried: the name of the
+// embedded text and the start of its hash (the embedded prompts have no version).
+func (b blob) refString() string {
+	return b.name + "@" + b.ref().SHA256[:12]
+}
+
 var (
 	planPromptBlob   = blob{"planMode.md", planModePrompt}
 	planSchemaBlob   = blob{"plan_output.schema.json", planSchema}

@@ -61,6 +61,17 @@ func (q *Queries) DeleteLLMCallsByIdea(ctx context.Context, ideaID string) error
 	return err
 }
 
+const getLLMCallIDByRun = `-- name: GetLLMCallIDByRun :one
+SELECT id FROM llm_calls WHERE run_id = $1 ORDER BY id LIMIT 1
+`
+
+func (q *Queries) GetLLMCallIDByRun(ctx context.Context, runID *string) (int64, error) {
+	row := q.db.QueryRow(ctx, getLLMCallIDByRun, runID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getTaskIdea = `-- name: GetTaskIdea :one
 SELECT idea_id::text AS idea_id FROM (
     SELECT idea_id, 0 AS ord FROM tasks WHERE tasks.id = $1
@@ -211,7 +222,7 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     input_refs = CASE WHEN EXCLUDED.input_refs = '{}'::jsonb THEN llm_calls.input_refs ELSE EXCLUDED.input_refs END,
     findings_count = COALESCE(EXCLUDED.findings_count, llm_calls.findings_count),
     agent_session_id = COALESCE(NULLIF(EXCLUDED.agent_session_id, ''), llm_calls.agent_session_id),
-    previous_call_id = COALESCE(EXCLUDED.previous_call_id, llm_calls.previous_call_id),
+    previous_call_id = CASE WHEN $45::boolean THEN NULL ELSE COALESCE(EXCLUDED.previous_call_id, llm_calls.previous_call_id) END,
     resumed = EXCLUDED.resumed OR llm_calls.resumed,
     fallback = EXCLUDED.fallback OR llm_calls.fallback,
     prompt_sent = CASE WHEN EXCLUDED.prompt_sent = 'none' THEN llm_calls.prompt_sent ELSE EXCLUDED.prompt_sent END,
@@ -266,6 +277,7 @@ type InsertLLMCallParams struct {
 	SkillRef            string
 	SourceRef           json.RawMessage
 	RespondsToCallID    *int64
+	ClearPrevious       bool
 }
 
 // The write is an upsert by lease. A resend overwrites the fields it carries
@@ -321,6 +333,7 @@ func (q *Queries) InsertLLMCall(ctx context.Context, arg InsertLLMCallParams) er
 		arg.SkillRef,
 		arg.SourceRef,
 		arg.RespondsToCallID,
+		arg.ClearPrevious,
 	)
 	return err
 }
@@ -394,6 +407,62 @@ func (q *Queries) InsertRunningLLMCall(ctx context.Context, arg InsertRunningLLM
 		arg.SkillRef,
 		arg.SourceRef,
 		arg.RespondsToCallID,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const latestLLMCallByRole = `-- name: LatestLLMCallByRole :one
+SELECT id FROM llm_calls
+WHERE idea_id = $1 AND role = $2 AND work_item_id <> $3 AND started_at <= $4
+ORDER BY started_at DESC, id DESC LIMIT 1
+`
+
+type LatestLLMCallByRoleParams struct {
+	IdeaID     *string
+	Role       string
+	WorkItemID string
+	Before     time.Time
+}
+
+// The latest call of a role in an idea, before the given moment and not the
+// one of the work item itself.
+func (q *Queries) LatestLLMCallByRole(ctx context.Context, arg LatestLLMCallByRoleParams) (int64, error) {
+	row := q.db.QueryRow(ctx, latestLLMCallByRole,
+		arg.IdeaID,
+		arg.Role,
+		arg.WorkItemID,
+		arg.Before,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const latestLLMCallBySession = `-- name: LatestLLMCallBySession :one
+SELECT id FROM llm_calls
+WHERE idea_id = $1 AND agent_session_id = $2::text AND $2::text <> ''
+  AND work_item_id <> $3 AND started_at <= $4
+ORDER BY started_at DESC, id DESC LIMIT 1
+`
+
+type LatestLLMCallBySessionParams struct {
+	IdeaID     *string
+	SessionID  string
+	WorkItemID string
+	Before     time.Time
+}
+
+// The latest call of an idea that spoke in the agent session, before the
+// given moment and not the one of the work item itself: the call a resumed
+// call continues.
+func (q *Queries) LatestLLMCallBySession(ctx context.Context, arg LatestLLMCallBySessionParams) (int64, error) {
+	row := q.db.QueryRow(ctx, latestLLMCallBySession,
+		arg.IdeaID,
+		arg.SessionID,
+		arg.WorkItemID,
+		arg.Before,
 	)
 	var id int64
 	err := row.Scan(&id)

@@ -53,7 +53,7 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     input_refs = CASE WHEN EXCLUDED.input_refs = '{}'::jsonb THEN llm_calls.input_refs ELSE EXCLUDED.input_refs END,
     findings_count = COALESCE(EXCLUDED.findings_count, llm_calls.findings_count),
     agent_session_id = COALESCE(NULLIF(EXCLUDED.agent_session_id, ''), llm_calls.agent_session_id),
-    previous_call_id = COALESCE(EXCLUDED.previous_call_id, llm_calls.previous_call_id),
+    previous_call_id = CASE WHEN @clear_previous::boolean THEN NULL ELSE COALESCE(EXCLUDED.previous_call_id, llm_calls.previous_call_id) END,
     resumed = EXCLUDED.resumed OR llm_calls.resumed,
     fallback = EXCLUDED.fallback OR llm_calls.fallback,
     prompt_sent = CASE WHEN EXCLUDED.prompt_sent = 'none' THEN llm_calls.prompt_sent ELSE EXCLUDED.prompt_sent END,
@@ -210,3 +210,22 @@ SELECT idea_id::text AS idea_id FROM (
     UNION ALL
     SELECT idea_id, 1 AS ord FROM runs WHERE runs.task_id = @task_id
 ) t ORDER BY ord LIMIT 1;
+
+-- name: LatestLLMCallBySession :one
+-- The latest call of an idea that spoke in the agent session, before the
+-- given moment and not the one of the work item itself: the call a resumed
+-- call continues.
+SELECT id FROM llm_calls
+WHERE idea_id = @idea_id AND agent_session_id = @session_id::text AND @session_id::text <> ''
+  AND work_item_id <> @work_item_id AND started_at <= @before
+ORDER BY started_at DESC, id DESC LIMIT 1;
+
+-- name: LatestLLMCallByRole :one
+-- The latest call of a role in an idea, before the given moment and not the
+-- one of the work item itself.
+SELECT id FROM llm_calls
+WHERE idea_id = @idea_id AND role = @role AND work_item_id <> @work_item_id AND started_at <= @before
+ORDER BY started_at DESC, id DESC LIMIT 1;
+
+-- name: GetLLMCallIDByRun :one
+SELECT id FROM llm_calls WHERE run_id = @run_id ORDER BY id LIMIT 1;
