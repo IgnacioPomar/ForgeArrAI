@@ -332,6 +332,7 @@ type ReviewOutput struct {
 	Outcome    string       `json:"outcome"` // reviewed
 	Result     ReviewResult `json:"result"`
 	ThreadID   string       `json:"thread_id,omitempty"`
+	Invocation *Invocation  `json:"invocation,omitempty"`
 	Model      string       `json:"model,omitempty"`
 	BaseCommit string       `json:"base_commit,omitempty"`
 	Metrics    RunMetrics   `json:"metrics"`

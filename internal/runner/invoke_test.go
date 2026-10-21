@@ -230,3 +230,159 @@ func TestInvokeKeepsTheSessionOfAFailedCall(t *testing.T) {
 	assert.Equal(t, sid, out.Invocation.SessionID)
 	assert.Equal(t, sid, out.SessionID)
 }
+
+func invokeFakeCodex(t *testing.T, mode string, wantResume bool) (Outcome, error, string) {
+	t.Helper()
+	fake, err := filepath.Abs("testdata/fake-codex.sh")
+	require.NoError(t, err)
+	log := filepath.Join(t.TempDir(), "codex.log")
+	t.Setenv("FAKE_CODEX_MODE", mode)
+	t.Setenv("FAKE_CODEX_LOG", log)
+	w := &Worker{cfg: Config{Workdir: t.TempDir(), CodexBin: fake}, hub: NewHub(), log: slog.New(slog.DiscardHandler)}
+	logFile, err := os.Create(filepath.Join(t.TempDir(), "x.jsonl"))
+	require.NoError(t, err)
+	defer logFile.Close()
+	runDir := t.TempDir()
+	fam := &codexFamily{model: "gpt-5", schemaPath: filepath.Join(runDir, "s.json"), runDir: runDir, prompt: "Answer the last message of the conversation on stdin."}
+	out, err := w.Invoke(context.Background(), nil, Request{
+		Family: fam, Model: "gpt-5", Dir: t.TempDir(), Log: logFile,
+		SessionID: "ignored", WantResume: wantResume, DeltaPrompt: "delta", FullPrompt: "full context",
+		Acc:    &metricsAcc{start: time.Now()},
+		Header: func(label, sid string) string { return label },
+		Parse: func(Transcript) (bool, error) {
+			raw, rerr := os.ReadFile(fam.lastPath)
+			var res contracts.ElaborationOutput
+			if err := decodeFinal(raw, rerr, &res); err != nil {
+				return true, err
+			}
+			return true, res.Validate()
+		},
+	})
+	calls, _ := os.ReadFile(log)
+	return out, err, string(calls)
+}
+
+func TestInvokeCodexNeverResumes(t *testing.T) {
+	out, err, calls := invokeFakeCodex(t, "", true)
+	require.NoError(t, err)
+	require.NoError(t, out.ParseErr)
+	inv := out.Invocation
+	assert.Equal(t, "codex", inv.Family)
+	assert.True(t, inv.RequestedResume)
+	assert.False(t, inv.Resumed)
+	assert.False(t, inv.Fallback, "a family that cannot resume does not fall back")
+	assert.Equal(t, contracts.PromptSentFull, inv.PromptSent)
+	assert.Equal(t, "thread-elab", inv.SessionID)
+	assert.Equal(t, 1, strings.Count(calls, "\n"))
+}
+
+func TestInvokeCodexRepairsWithTheValidationError(t *testing.T) {
+	out, err, calls := invokeFakeCodex(t, "invalid-once", false)
+	require.NoError(t, err)
+	require.NoError(t, out.ParseErr)
+	assert.True(t, out.Invocation.Repaired)
+	require.Len(t, out.Invocation.Invocations, 2)
+	step := out.Invocation.Invocations[1]
+	assert.Equal(t, "repair", step.Label)
+	assert.False(t, step.Resumed)
+	assert.Equal(t, contracts.PromptSentFull, step.PromptSent)
+	assert.Equal(t, 2, strings.Count(calls, "\n"))
+}
+
+func TestInvokeCodexInvalidAfterRepairLeavesTheParseError(t *testing.T) {
+	out, err, _ := invokeFakeCodex(t, "invalid", false)
+	require.NoError(t, err)
+	require.Error(t, out.ParseErr)
+	assert.True(t, out.Invocation.Repaired)
+}
+
+func TestInvokeCodexFailedRepairIsACLIFailure(t *testing.T) {
+	out, err, _ := invokeFakeCodex(t, "fail-repair", false)
+	require.NoError(t, err)
+	require.Error(t, out.RepairErr)
+	require.Error(t, out.ParseErr, "the first output stays")
+	require.Len(t, out.Invocation.Invocations, 2)
+	assert.Equal(t, "repair", out.Invocation.Invocations[1].Label)
+	assert.NotEmpty(t, out.Invocation.Invocations[1].Error)
+}
+
+func codexWorker(t *testing.T) *Worker {
+	fake, err := filepath.Abs("testdata/fake-codex.sh")
+	require.NoError(t, err)
+	return &Worker{cfg: Config{Workdir: t.TempDir(), CodexBin: fake}, hub: NewHub(), log: slog.New(slog.DiscardHandler)}
+}
+
+func TestRunReviewRepairsWithTheErrorAndFillsTheInvocation(t *testing.T) {
+	t.Setenv("FAKE_CODEX_MODE", "invalid-once")
+	w := codexWorker(t)
+	action := &contracts.RunnerAction{ID: "wi3", IdeaID: "idea1", Attempt: 1, Round: 1, Review: &contracts.ReviewSpec{
+		Provider: "codex", Model: "gpt-5", Prompt: "Review the plan.", Input: "# Plan to review\nx",
+	}}
+	out, err := w.runReview(context.Background(), action, nil)
+	require.NoError(t, err)
+	require.NotNil(t, out.Invocation)
+	inv := out.Invocation
+	assert.Equal(t, "codex", inv.Family)
+	assert.True(t, inv.Repaired)
+	assert.False(t, inv.Resumed)
+	assert.Equal(t, contracts.PromptSentFull, inv.PromptSent)
+	require.Len(t, inv.Invocations, 2)
+	assert.Equal(t, "main", inv.Invocations[0].Label)
+	assert.Equal(t, "repair", inv.Invocations[1].Label)
+	assert.Equal(t, "thread-fake", out.ThreadID)
+	assert.Len(t, out.Result.Findings, 2)
+	raw, _ := json.Marshal(contracts.ReviewOutput{})
+	assert.NotContains(t, string(raw), "invocation")
+}
+
+func TestRunReviewFailedRepairIsAgentFailed(t *testing.T) {
+	t.Setenv("FAKE_CODEX_MODE", "fail-repair")
+	w := codexWorker(t)
+	action := &contracts.RunnerAction{ID: "wi4", IdeaID: "idea1", Attempt: 1, Round: 1, Review: &contracts.ReviewSpec{
+		Provider: "codex", Model: "gpt-5", Prompt: "Review the plan.", Input: "# Plan to review\nx",
+	}}
+	_, err := w.runReview(context.Background(), action, nil)
+	var de *deliveryError
+	require.ErrorAs(t, err, &de)
+	assert.Equal(t, "agent_failed", de.kind)
+}
+
+func TestRunElaborateCodexFillsTheInvocation(t *testing.T) {
+	t.Setenv("FAKE_CODEX_MODE", "invalid-once")
+	w := codexWorker(t)
+	action := &contracts.RunnerAction{ID: "wi5", IdeaID: "idea1", Attempt: 1, Round: 1, Elaborate: &contracts.ElaborateSpec{
+		Tool: contracts.ChatToolCodex, Model: "gpt-5", Prompt: "hola", StatelessPrompt: "hola",
+	}}
+	out, err := w.runElaborate(context.Background(), action, nil)
+	require.NoError(t, err)
+	require.NotNil(t, out.Invocation)
+	assert.Equal(t, "codex", out.Invocation.Family)
+	assert.True(t, out.Invocation.Repaired)
+	assert.True(t, out.Repaired)
+	assert.Equal(t, contracts.PromptSentFull, out.Invocation.PromptSent)
+	assert.Equal(t, contracts.RoundModeStateless, out.ModeUsed)
+	require.Len(t, out.Invocation.Invocations, 2)
+}
+
+func TestInvokeClaudeFailedRepairKeepsTheParseError(t *testing.T) {
+	out, err, _ := invokeFake(t, "fail-repair", false, "00000001-0000-4000-8000-000000000000")
+	require.NoError(t, err)
+	require.Error(t, out.ParseErr)
+	require.Error(t, out.RepairErr)
+	require.Len(t, out.Invocation.Invocations, 2)
+}
+
+func TestRunPlanFailedRepairIsInvalidOutput(t *testing.T) {
+	fake, err := filepath.Abs("testdata/fake-claude-plan.sh")
+	require.NoError(t, err)
+	t.Setenv("FAKE_PLAN_MODE", "fail-repair")
+	w := &Worker{cfg: Config{Workdir: t.TempDir(), ClaudeBin: fake}, hub: NewHub(), log: slog.New(slog.DiscardHandler)}
+	action := &contracts.RunnerAction{ID: "wi6", IdeaID: "idea1", Attempt: 1, Round: 1, MaxCorrections: 3, Plan: &contracts.PlanSpec{
+		Model: "claude-opus-5-5", Mode: contracts.RoundModeStateless, SessionID: "00000001-0000-4000-8000-000000000000",
+		Prompt: "full", StatelessPrompt: "full", PermissionMode: "plan",
+	}}
+	_, err = w.runPlan(context.Background(), action, nil)
+	var de *deliveryError
+	require.ErrorAs(t, err, &de)
+	assert.Equal(t, "invalid_output", de.kind)
+}

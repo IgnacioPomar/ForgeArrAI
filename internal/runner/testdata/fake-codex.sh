@@ -13,6 +13,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 input="$(cat)"
+if [[ "${FAKE_CODEX_MODE:-}" == fail-repair && "$input" == *"rejected by the platform"* ]]; then echo "fake-codex: repair failed" >&2; exit 1; fi
 if [[ "$arg" == *"last message of the conversation"* ]]; then
   mode="${FAKE_CODEX_MODE:-}"
   if [[ -n "${FAKE_CODEX_LOG:-}" ]]; then
@@ -23,7 +24,7 @@ if [[ "$arg" == *"last message of the conversation"* ]]; then
   [[ "$mode" == write ]] && echo oops > written-by-elaborator.txt
   echo '{"type":"thread.started","thread_id":"thread-elab"}'
   echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}'
-  if [[ "$mode" == invalid || ( "$mode" == invalid-once && "$input" != *"rejected by the platform"* ) ]]; then
+  if [[ "$mode" == invalid || ( ( "$mode" == invalid-once || "$mode" == fail-repair ) && "$input" != *"rejected by the platform"* ) ]]; then
     echo 'not json' > "$out"
   else
     draft=null
@@ -39,7 +40,7 @@ echo '{"type":"thread.started","thread_id":"thread-fake"}'
 echo '{"type":"turn.started"}'
 echo '{"type":"item.started","item":{"type":"command_execution","command":"cat sum.go"}}'
 echo '{"type":"item.completed","item":{"type":"command_execution","command":"cat sum.go","exit_code":0}}'
-if [[ "${FAKE_CODEX_MODE:-}" == invalid ]]; then
+if [[ "${FAKE_CODEX_MODE:-}" == invalid || ( ( "${FAKE_CODEX_MODE:-}" == invalid-once || "${FAKE_CODEX_MODE:-}" == fail-repair ) && "$input" != *"rejected by the platform"* ) ]]; then
   echo 'not json' > "$out"
 else
   cat > "$out" <<'JSON'

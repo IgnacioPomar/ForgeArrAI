@@ -15,6 +15,12 @@ func newClaudeReadOnlyFamily(args func(sessionID string, resume bool) []string) 
 func (f *claudeFamily) Name() string    { return "claude" }
 func (f *claudeFamily) CanResume() bool { return true }
 
+func (f *claudeFamily) Bin(cfg *Config) string { return cfg.ClaudeBin }
+
+func (f *claudeFamily) Render(w *Worker) func(string) (string, bool) {
+	return (&claudeStream{hub: w.hub}).render
+}
+
 func (f *claudeFamily) Args(_ *Request, resume bool, sessionID string) []string {
 	return f.args(sessionID, resume)
 }

@@ -287,11 +287,11 @@ func (w *Worker) runClaudeReadOnly(ctx context.Context, sink *eventSink, p claud
 }
 
 // runReview runs the adversarial review with Codex on the read-only
-// checkout. The pinned input goes on stdin; the final message must match
-// the output schema. An invalid output is retried once.
+// checkout, through Invoke. The pinned input goes on stdin; the final message
+// must match the output schema. An invalid output gets one repair turn with
+// the validation error.
 func (w *Worker) runReview(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.ReviewOutput, error) {
 	spec := action.Review
-	start := time.Now()
 	if spec.Provider != "codex" {
 		return contracts.ReviewOutput{}, &deliveryError{"unsupported_action", "review provider " + spec.Provider}
 	}
@@ -299,89 +299,40 @@ func (w *Worker) runReview(ctx context.Context, action *contracts.RunnerAction, 
 	if err != nil {
 		return contracts.ReviewOutput{}, workspaceError(err)
 	}
-	if spec.TimeoutSeconds > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(spec.TimeoutSeconds)*time.Second)
-		defer cancel()
-	}
+	ctx, cancel := withTimeout(ctx, spec.TimeoutSeconds)
+	defer cancel()
 	logFile, logPath, err := w.openLog(action, "review")
 	if err != nil {
 		return contracts.ReviewOutput{}, err
 	}
 	defer logFile.Close()
-	runDir := filepath.Join(w.cfg.Workdir, "runs", fmt.Sprintf("%s-a%d", action.ID, action.Attempt))
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		return contracts.ReviewOutput{}, err
-	}
-	schemaPath := filepath.Join(runDir, "review_output.schema.json")
-	if err := os.WriteFile(schemaPath, spec.OutputSchema, 0o644); err != nil {
-		return contracts.ReviewOutput{}, err
-	}
 
 	out := contracts.ReviewOutput{Outcome: contracts.OutcomeReviewed, Model: spec.Model, BaseCommit: base, LogsRef: logPath}
-	usage := []map[string]any{}
-	var verr error
-	for attempt := 1; attempt <= 2; attempt++ {
-		lastPath := filepath.Join(runDir, fmt.Sprintf("last-message-%d.json", attempt))
-		args := []string{"exec", "--json"}
-		args = append(args, w.cfg.CodexArgs...)
-		args = append(args, "--skip-git-repo-check", "--ephemeral", "--output-schema", schemaPath, "-o", lastPath)
-		if spec.Model != "" {
-			args = append(args, "-m", spec.Model)
-		}
-		args = append(args, spec.Prompt)
-		sink.AddPrompt("", spec.Prompt+"\n"+spec.Input)
-		t := newCodexTranscript()
-		w.hub.Line(PanelAgent, fmt.Sprintf("━━ revisión adversaria · idea %s · plan v%d · codex %s · intento %d", action.IdeaID, action.Round, spec.Model, attempt))
-		runnerEvent(sink, map[string]any{"invocation": fmt.Sprintf("review-%d", attempt), "model": spec.Model, "dir": dir, "base_commit": base})
-		err := w.runCLI(ctx, w.cfg.CodexBin, args, dir, strings.NewReader(spec.Input), renderCodex, func(line string) {
-			t.add(line)
-			sink.Add("codex", line)
-		}, logFile)
-		usage = append(usage, map[string]any{"invocation": attempt, "usage": t.usage, "turns": t.turns, "errors": t.errors})
-		if t.threadID != "" {
-			out.ThreadID = t.threadID
-		}
-		if ctx.Err() != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return out, &deliveryError{"timeout", fmt.Sprintf("the reviewer did not finish in %ds", spec.TimeoutSeconds)}
+	var result contracts.ReviewResult
+	run, err := w.runCodexReadOnly(ctx, sink, codexReadOnly{
+		who: "reviewer", model: spec.Model, dir: dir, base: base, log: logFile,
+		runDir:     filepath.Join(w.cfg.Workdir, "runs", fmt.Sprintf("%s-a%d", action.ID, action.Attempt)),
+		schemaName: "review_output.schema.json", schema: spec.OutputSchema,
+		prompt: spec.Prompt, systemPrompt: spec.Prompt, input: spec.Input, timeoutSeconds: spec.TimeoutSeconds,
+		header: func(label, _ string) string {
+			return fmt.Sprintf("━━ revisión adversaria · idea %s · plan v%d · codex %s · %s", action.IdeaID, action.Round, spec.Model, label)
+		},
+		parse: func(raw []byte, rerr error) error {
+			result = contracts.ReviewResult{}
+			if err := decodeFinal(raw, rerr, &result); err != nil {
+				return err
 			}
-			return out, ctx.Err()
-		}
-		if err != nil {
-			return out, &deliveryError{"agent_failed", err.Error()}
-		}
-		out.Metrics.NumTurns += t.turns
-		raw, rerr := os.ReadFile(lastPath)
-		sink.AddFinalText(string(raw))
-		var res contracts.ReviewResult
-		switch {
-		case rerr != nil:
-			verr = fmt.Errorf("%w: no final message", contracts.ErrInvalidPlanResult)
-		case json.Unmarshal(raw, &res) != nil:
-			verr = fmt.Errorf("%w: final message is not the expected JSON", contracts.ErrInvalidPlanResult)
-		default:
-			verr = res.Validate()
-		}
-		if verr == nil {
-			if res.Findings == nil {
-				res.Findings = []contracts.ReviewFinding{}
-			}
-			out.Result = res
-			break
-		}
-		w.hub.Line(PanelAgent, "⚠ salida inválida del revisor: "+verr.Error())
+			return result.Validate()
+		},
+	})
+	out.ThreadID, out.Metrics, out.Invocation = run.sessionID, run.metrics, &run.invocation
+	if err != nil {
+		return out, err
 	}
-	if err := checkReadOnly(ctx, dir, base); err != nil {
-		return out, &deliveryError{"readonly_violation", err.Error()}
+	if result.Findings == nil {
+		result.Findings = []contracts.ReviewFinding{}
 	}
-	if verr != nil {
-		return out, &deliveryError{"invalid_output", verr.Error()}
-	}
-	raw, _ := json.Marshal(usage)
-	out.Metrics.Usage = raw
-	out.Metrics.DurationMS = time.Since(start).Milliseconds()
-	out.Metrics.ModelsUsed = []string{}
+	out.Result = result
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ revisión: %d hallazgos", len(out.Result.Findings)))
 	return out, nil
 }

@@ -27,6 +27,10 @@ type Transcript interface {
 type Family interface {
 	Name() string
 	CanResume() bool
+	// Bin is the executable of the CLI.
+	Bin(cfg *Config) string
+	// Render shows a line of the CLI stream in the agent panel.
+	Render(w *Worker) func(line string) (string, bool)
 	Args(req *Request, resume bool, sessionID string) []string
 	NewTranscript() Transcript
 	// Repair returns the prompt of a repair turn for an invalid output, or
@@ -64,6 +68,7 @@ type Outcome struct {
 	All        Transcript // every invocation together
 	Last       Transcript // the one whose output was parsed
 	ParseErr   error      // the output is still invalid after the repair
+	RepairErr  error      // the repair turn could not run; ParseErr is then the first output's
 	Repairable bool
 	Invocation contracts.Invocation
 }
@@ -78,11 +83,10 @@ func (w *Worker) Invoke(ctx context.Context, sink *eventSink, req Request) (Outc
 
 	run := func(label, sessionID string, resume bool, prompt, kind string) (Transcript, error) {
 		t := fam.NewTranscript()
-		stream := &claudeStream{hub: w.hub}
 		w.hub.Line(PanelAgent, req.Header(label, sessionID))
 		runnerEvent(sink, map[string]any{"invocation": label, "session_id": sessionID, "resume": resume, "model": req.Model, "dir": req.Dir, "base_commit": req.Base})
 		sink.AddPrompt(req.SystemPrompt, prompt)
-		err := w.runCLI(ctx, w.cfg.ClaudeBin, fam.Args(&req, resume, sessionID), req.Dir, strings.NewReader(prompt), stream.render, func(line string) {
+		err := w.runCLI(ctx, fam.Bin(&w.cfg), fam.Args(&req, resume, sessionID), req.Dir, strings.NewReader(prompt), fam.Render(w), func(line string) {
 			t.add(line)
 			out.All.add(line)
 			sink.Add(fam.Name(), line)
@@ -145,13 +149,23 @@ func (w *Worker) Invoke(ctx context.Context, sink *eventSink, req Request) (Outc
 	if out.ParseErr != nil && out.Repairable {
 		if rp, ok := fam.Repair(&req, out.ParseErr); ok {
 			w.hub.Line(PanelAgent, "⚠ salida inválida, turno de reparación: "+out.ParseErr.Error())
-			t2, err := run("repair", sessionID, true, rp, contracts.PromptSentDelta)
+			// A family that cannot resume repairs on a new session: its repair
+			// prompt carries the whole context.
+			kind := contracts.PromptSentDelta
+			if !fam.CanResume() {
+				kind = contracts.PromptSentFull
+			}
+			t2, err := run("repair", sessionID, fam.CanResume(), rp, kind)
 			if err == nil {
 				out.Last = t2
 				out.Repairable, out.ParseErr = req.Parse(t2)
 				inv.Repaired = true
 			} else if ctx.Err() != nil {
 				return out, ctx.Err()
+			} else {
+				// The first output stays as ParseErr; the caller decides whether a
+				// repair that could not run is fatal.
+				out.RepairErr = err
 			}
 		}
 	}
