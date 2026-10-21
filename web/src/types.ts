@@ -1479,7 +1479,42 @@ export interface TraceLinks {
   run?: string
 }
 
+export type TraceCallKind = 'call' | 'operation'
+
+export type TracePendingKind = 'questions' | 'findings' | 'chat' | 'task_pause' | 'integration'
+
+export interface TraceSource {
+  kind: 'idea' | 'plan' | string
+  version: number
+  sent: boolean
+  link?: string
+}
+
+export interface TraceRoundInput {
+  answer_ids: number[]
+  note_ids: number[]
+}
+
+export interface TraceResult {
+  kind: 'plan' | 'review' | 'draft' | 'story' | 'message' | 'integration_report' | string
+  id?: string
+  version?: number
+}
+
+export interface TracePending {
+  kind: TracePendingKind
+  count: number
+}
+
+export interface TracePendingSummary {
+  count: number
+  oldest_call_id?: number
+  oldest_operation_id?: string
+}
+
 export interface TraceCall {
+  // 'operation' is an integration operation that made no call (id is 0).
+  kind: TraceCallKind
   id: number
   idea_id?: string
   task_id?: string
@@ -1512,6 +1547,19 @@ export interface TraceCall {
   input_refs?: Record<string, unknown>
   findings_count?: number
   links: TraceLinks
+  session?: string
+  previous_call_id?: number
+  resumed: boolean
+  fallback: boolean
+  prompt_sent?: 'full' | 'delta' | 'none' | string
+  prompt_ref?: string
+  skill_ref?: string
+  source?: TraceSource
+  responds_to_call_id?: number
+  round_input?: TraceRoundInput
+  result?: TraceResult
+  pending?: TracePending
+  read_only: boolean
 }
 
 export interface TraceCommand {
@@ -1604,6 +1652,7 @@ export interface IdeaTraceView {
   by_model: TraceGroup[]
   calls: TraceCall[]
   commands: TraceCommand[]
+  pending_summary: TracePendingSummary
   deviations: { by_task: TraceDeviation[]; by_step: TraceDeviation[] }
   untracked: TraceUntracked[]
 }
@@ -1614,6 +1663,7 @@ export interface TraceFilter {
   task_id?: string
   phase?: string
   role?: string
+  pending?: boolean
 }
 
 export interface PromptBlobView {

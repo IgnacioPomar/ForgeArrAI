@@ -179,7 +179,7 @@ func commandPhase(c db.CommandRun) string {
 
 func commandMatches(c db.CommandRun, f contracts.TraceFilter) bool {
 	// A command is made by no role.
-	return f.Role == "" && (f.TaskID == "" || c.TaskID == f.TaskID) && (f.Phase == "" || commandPhase(c) == f.Phase)
+	return f.Role == "" && !f.Pending && (f.TaskID == "" || c.TaskID == f.TaskID) && (f.Phase == "" || commandPhase(c) == f.Phase)
 }
 
 func i32int(p *int32) *int {
@@ -242,16 +242,19 @@ func traceCall(c db.LlmCall) contracts.TraceCall {
 		runID, runLink = *c.RunID, "/api/v1/runs/"+*c.RunID
 	}
 	tc := contracts.TraceCall{
-		ID: c.ID, TaskID: c.TaskID, RunID: runID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID, LeaseAttempt: int(c.LeaseAttempt),
+		Kind: contracts.TraceKindCall, ID: c.ID, TaskID: c.TaskID, RunID: runID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID, LeaseAttempt: int(c.LeaseAttempt),
 		Phase: c.Phase, Role: c.Role, StepID: c.StepID, UnitID: c.UnitID, OperationID: c.OperationID, Round: i32int(c.Round),
 		Provider: c.Provider, Model: c.Model, ModelsUsed: c.ModelsUsed, Status: c.Status, ErrorKind: c.ErrorKind, CostUSD: c.CostUsd,
 		NumTurns: i32int(c.NumTurns), DurationMS: c.DurationMs, StartedAt: c.StartedAt, EndedAt: c.EndedAt, Usage: c.Usage, ModelUsage: c.ModelUsage,
 		Tokens: callTokens(c), CLIReported: c.InputTokens != nil || c.OutputTokens != nil, EstMethod: c.EstMethod,
 		InputRefs: c.InputRefs, FindingsCount: i32int(c.FindingsCount),
-		Links: contracts.TraceLinks{Transcript: attemptTranscript(c.TaskID, c.StepAttemptID, runID), Run: runLink},
+		Links:   contracts.TraceLinks{Transcript: attemptTranscript(c.TaskID, c.StepAttemptID, runID), Run: runLink},
+		Session: c.AgentSessionID, PreviousCallID: c.PreviousCallID, Resumed: c.Resumed, Fallback: c.Fallback, PromptSent: c.PromptSent,
+		PromptRef: c.PromptRef, SkillRef: c.SkillRef, RespondsToCallID: c.RespondsToCallID,
 	}
 	if c.IdeaID != nil {
 		tc.IdeaID = *c.IdeaID
+		tc.Source = traceSource(*c.IdeaID, c.SourceRef)
 	}
 	if c.PromptSha256 != nil {
 		tc.PromptSha256 = *c.PromptSha256
@@ -322,9 +325,20 @@ func addCommand(t *contracts.TraceTotals, c contracts.TraceCommand) {
 
 func (s *Service) buildTrace(ctx context.Context, q *db.Queries, ideaID string, f contracts.TraceFilter, calls []db.LlmCall, cmds []db.CommandRun, events []db.UnitBudgetEvent) (contracts.IdeaTraceView, error) {
 	v := contracts.IdeaTraceView{Calls: []contracts.TraceCall{}, Commands: []contracts.TraceCommand{}, Untracked: []contracts.TraceUntracked{}}
+	ann, err := s.annotateCalls(ctx, q, ideaID, calls)
+	if err != nil {
+		return v, err
+	}
 	for _, c := range calls {
-		if callMatches(c, f) {
-			v.Calls = append(v.Calls, traceCall(c))
+		if !callMatches(c, f) {
+			continue
+		}
+		tc := traceCall(c)
+		if e := ann.byCall[c.ID]; e != nil {
+			tc.Result, tc.RoundInput, tc.Pending, tc.ReadOnly = e.result, e.input, e.pending, e.readOnly
+		}
+		if !f.Pending || tc.Pending != nil {
+			v.Calls = append(v.Calls, tc)
 		}
 	}
 	for _, c := range cmds {
@@ -350,6 +364,16 @@ func (s *Service) buildTrace(ctx context.Context, q *db.Queries, ideaID string, 
 	v.ByRole = traceGroups(v.Calls, nil, func(c contracts.TraceCall) string { return c.Role }, nil)
 	v.ByModel = traceGroups(v.Calls, nil, func(c contracts.TraceCall) string { return c.Model }, nil)
 	v.Deviation = deviations(v.Calls, v.Commands, events, f)
+
+	// An integration operation that made no call has a row of its own, so its
+	// actions have somewhere to live. It is not a call: no total counts it.
+	for _, op := range ann.operation {
+		if f.TaskID == "" && (f.Phase == "" || f.Phase == op.Phase) && (f.Role == "" || f.Role == op.Role) && (!f.Pending || op.Pending != nil) {
+			v.Calls = append(v.Calls, op)
+		}
+	}
+	sort.SliceStable(v.Calls, func(i, j int) bool { return v.Calls[i].StartedAt.Before(v.Calls[j].StartedAt) })
+	v.PendingSummary = summarizePending(v.Calls)
 
 	// What ran before the traceability has no breakdown: only its total.
 	if f.Phase == "" && f.Role == "" {

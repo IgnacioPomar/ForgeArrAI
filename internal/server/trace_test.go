@@ -70,9 +70,12 @@ func TestTraceAPI(t *testing.T) {
 	assert.Equal(t, "/api/v1/tasks/T-1/attempts/"+strconv.FormatInt(a.ID, 10)+"/transcript", v.Calls[0].Links.Transcript)
 	assert.Equal(t, "/api/v1/prompt-blobs/p", v.Calls[0].Links.Prompt)
 	assert.JSONEq(t, `[]`, string(mustField(t, rec.Body.Bytes(), "commands")))
+	assert.JSONEq(t, `{"count":0}`, string(mustField(t, rec.Body.Bytes(), "pending_summary")))
+	assert.Equal(t, contracts.TraceKindCall, v.Calls[0].Kind)
+	assert.False(t, v.Calls[0].ReadOnly)
 	assert.JSONEq(t, `[]`, string(mustField(t, rec.Body.Bytes(), "untracked")))
 
-	for query, want := range map[string]int{"?role=executor": 1, "?role=adversary": 0, "?phase=plan": 0, "?task_id=T-1": 1, "?task_id=T-2": 0} {
+	for query, want := range map[string]int{"?role=executor": 1, "?role=adversary": 0, "?phase=plan": 0, "?task_id=T-1": 1, "?task_id=T-2": 0, "?pending=true": 0, "?pending=false": 1} {
 		rec = do(t, h, http.MethodGet, "/api/v1/ideas/I-1/trace"+query, "", nil)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		assert.Len(t, decodeAs[contracts.IdeaTraceView](t, rec.Body.Bytes()).Calls, want, query)

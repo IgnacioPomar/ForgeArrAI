@@ -23,6 +23,9 @@ import (
 type Tasks interface {
 	Create(ctx context.Context, req contracts.CreateTaskRequest) (contracts.TaskView, error)
 	Get(ctx context.Context, id string) (contracts.TaskView, error)
+	// WaitingHuman tells, without building the view, whether a task waits for
+	// a person.
+	WaitingHuman(id string) bool
 	// TaskOfItem returns the task that owns a work item, or "".
 	TaskOfItem(workItemID string) string
 	// PinnedFlow returns the flow pinned in a task, nil if it has none.

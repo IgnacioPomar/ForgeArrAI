@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"dor/internal/store/db"
+	"dor/pkg/contracts"
 )
 
 // CheckRunnableAll exposes the runner check of a set of models and
@@ -34,3 +35,11 @@ var StepRole = stepRole
 
 // RecordCommandRun exposes recordCommandRun to the external tests.
 var RecordCommandRun = recordCommandRun
+
+// PickPauseCall exposes the choice of the call a task paused at: its id.
+func PickPauseCall(calls []db.LlmCall, p *contracts.TaskPause) int64 {
+	if c := pickPauseCall(calls, p); c != nil {
+		return c.ID
+	}
+	return 0
+}
