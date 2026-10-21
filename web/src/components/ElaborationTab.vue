@@ -19,13 +19,17 @@ import {
 } from '../elaboration'
 import { dateTime, modelLabel } from '../format'
 import { useSession } from '../stores/session'
-import type { IdeaChatView, IdeaView } from '../types'
+import { forTurn } from '../trace'
+import type { IdeaChatView, IdeaTraceView, IdeaView } from '../types'
+import CallBreakdown from './CallBreakdown.vue'
 import ElaborationDraft from './ElaborationDraft.vue'
 import Markdown from './Markdown.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 import ModelPicker from './ModelPicker.vue'
 
-const props = defineProps<{ idea: IdeaView; chat: IdeaChatView }>()
+const props = defineProps<{ idea: IdeaView; chat: IdeaChatView; trace?: IdeaTraceView | null }>()
+const shownCalls = ref<Record<string, boolean>>({})
+const turnCalls = (seq: number) => forTurn(props.trace?.calls ?? [], seq)
 // Every call answers with the whole conversation.
 const emit = defineEmits<{ chat: [IdeaChatView]; changed: []; finished: [] }>()
 
@@ -174,6 +178,10 @@ function startOverride() {
         </template>
         <div v-else-if="m.status === 'pending' || m.status === 'running'" class="row small"><span class="pulse" /> {{ m.status === 'pending' ? 'Esperando a un runner…' : 'El asistente está leyendo el código y respondiendo…' }}</div>
         <div v-if="m.error" class="alert bad small">{{ m.error }}</div>
+        <div v-if="m.role === 'assistant' && trace && m.status !== 'pending'" class="small">
+          <button class="small link" @click="shownCalls[m.id] = !shownCalls[m.id]">{{ shownCalls[m.id] ? '▾' : '▸' }} Llamada del turno</button>
+          <CallBreakdown v-if="shownCalls[m.id]" :calls="turnCalls(m.seq)" />
+        </div>
       </div>
     </div>
 

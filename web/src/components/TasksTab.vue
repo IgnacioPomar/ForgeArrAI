@@ -3,13 +3,15 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { shortSha } from '../format'
 import { canFollow, followOnEntry, freezeOpen, taskOpenFollow, turnOn } from '../follow'
-import { defaultAttempt } from '../tasksView'
-import type { IdeaProgressView, IdeaView, ProgressTaskView } from '../types'
+import { defaultAttempt, summarizeCalls, orphanCalls } from '../tasksView'
+import { costText, tokensText } from '../trace'
+import type { IdeaProgressView, IdeaTraceView, IdeaView, ProgressTaskView } from '../types'
 import { STATUS_LABEL, snapshotSummary } from '../unitSelection'
 import BudgetBar from './BudgetBar.vue'
+import CallBreakdown from './CallBreakdown.vue'
 import StepList from './StepList.vue'
 
-const props = defineProps<{ idea: IdeaView }>()
+const props = defineProps<{ idea: IdeaView; trace?: IdeaTraceView | null }>()
 defineEmits<{ 'go-plan': [] }>()
 
 const progress = ref<IdeaProgressView | null>(null)
@@ -57,6 +59,12 @@ function taskOpen(t: ProgressTaskView): boolean {
 const taskStatusLabel: Record<string, string> = {
   pending: 'pendiente', implementing: 'implementando', testing: 'tests', correcting: 'corrigiendo', publishing: 'publicando', waiting: 'en pausa', done: 'hecha', failed: 'fallida',
 }
+function taskOrphans(t: ProgressTaskView) {
+  return orphanCalls(props.trace?.calls ?? [], t.steps, t.id, progress.value?.task_id)
+}
+function taskSummary(t: ProgressTaskView) {
+  return summarizeCalls(props.trace?.calls ?? [], t.steps, t.id, progress.value?.task_id)
+}
 const hasTasks = computed(() => !!progress.value?.has_tasks && progress.value.tasks.length > 0)
 </script>
 
@@ -82,7 +90,10 @@ const hasTasks = computed(() => !!progress.value?.has_tasks && progress.value.ta
               <span v-if="t.current" class="badge accent">actual</span>
               <span v-if="t.legacy" class="badge accent">{{ STATUS_LABEL.legacy }}</span>
             </span>
+            <span class="row" style="gap: 8px">
+            <span v-if="taskSummary(t)" class="small muted" title="≈ contenido que entra y sale, no tokens facturados">{{ costText(taskSummary(t)!.cost_usd) }} · {{ tokensText(taskSummary(t)!.tokens, taskSummary(t)!.calls) }}</span>
             <span class="badge" :class="t.status === 'done' ? 'ok' : t.status === 'failed' ? 'bad' : t.status === 'pending' ? '' : 'accent'">{{ taskStatusLabel[t.status] ?? t.status }}</span>
+            </span>
           </div>
           <div v-if="taskOpen(t)" class="task-body">
             <dl class="kv small">
@@ -93,14 +104,18 @@ const hasTasks = computed(() => !!progress.value?.has_tasks && progress.value.ta
               <template v-if="snapshotSummary(t)"><dt>Selección</dt><dd>{{ snapshotSummary(t) }}</dd></template>
               <template v-if="t.budget"><dt>Presupuesto</dt><dd><BudgetBar :budget="t.budget" /></dd></template>
             </dl>
-            <StepList :steps="t.steps" :scope="t.id" :current="progress.current" :following="following" :open-steps="openSteps" :open-attempts="openAttempts" @manual="manual" />
+            <StepList :steps="t.steps" :scope="t.id" :current="progress.current" :following="following" :open-steps="openSteps" :open-attempts="openAttempts" :calls="trace?.calls" :commands="trace?.commands" @manual="manual" />
+            <template v-if="taskOrphans(t).length">
+              <p class="small muted">Sin intento (cuentan en la cabecera)</p>
+              <CallBreakdown :calls="taskOrphans(t)" />
+            </template>
           </div>
         </div>
       </div>
     </template>
     <template v-if="progress.final?.steps.length">
       <h3>Etapa final</h3>
-      <div class="card"><StepList :steps="progress.final.steps" scope="" :current="progress.current" :following="following" :open-steps="openSteps" :open-attempts="openAttempts" @manual="manual" /></div>
+      <div class="card"><StepList :steps="progress.final.steps" scope="" :current="progress.current" :following="following" :open-steps="openSteps" :open-attempts="openAttempts" :calls="trace?.calls" :commands="trace?.commands" @manual="manual" /></div>
     </template>
   </template>
 </template>

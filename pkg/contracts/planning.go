@@ -277,6 +277,20 @@ type RunMetrics struct {
 	ModelUsage   json.RawMessage `json:"model_usage,omitempty"`
 	ModelsUsed   []string        `json:"models_used"`
 	ResultEvents int             `json:"result_events"`
+	// Estimate is the runner's own count of the content of the calls.
+	Estimate *TokenEstimate `json:"estimate,omitempty"`
+}
+
+// TokenEstimateMethod names the heuristic of TokenEstimate: ceil(runes/4)
+// over the content that goes in and out (not the billed tokens).
+const TokenEstimateMethod = "chars4-v1"
+
+// TokenEstimate is the estimate of the tokens of an LLM call that the runner
+// computes from the prompt and the transcript, next to what the CLI reports.
+type TokenEstimate struct {
+	Method       string `json:"method"`
+	InputTokens  int64  `json:"input_tokens"`
+	OutputTokens int64  `json:"output_tokens"`
 }
 
 // SubagentUse is a subagent launched by the planner, extracted from the

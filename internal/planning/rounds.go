@@ -673,7 +673,7 @@ func (s *Service) CancelRun(ctx context.Context, runID string) error {
 		return err
 	}
 	if immediate {
-		return s.runFailed(ctx, r.WorkItemID, "cancelled", "cancelled by the user before a runner took it", true)
+		return s.runFailed(ctx, r.WorkItemID, "cancelled", "cancelled by the user before a runner took it", true, nil)
 	}
 	return nil
 }

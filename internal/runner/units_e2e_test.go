@@ -284,6 +284,25 @@ func TestFlowWithFormatterAndAdversaryEndToEnd(t *testing.T) {
 	assert.Equal(t, "sum.go", review.Findings[0].File)
 	assert.Empty(t, clean.Findings)
 
+	// Every call of an agent reports what the server writes in llm_calls: the
+	// cost of the CLI and the own estimate of its tokens (the formatter and
+	// the tests are commands, not calls).
+	agents := 0
+	for _, ex := range view.Executions {
+		if ex.Kind != "agent" {
+			continue
+		}
+		agents++
+		var out contracts.AgentOutput
+		require.NoError(t, json.Unmarshal(ex.Output, &out))
+		require.NotNil(t, out.CostUSD, ex.StepID)
+		require.NotNil(t, out.Estimate, ex.StepID)
+		assert.Equal(t, contracts.TokenEstimateMethod, out.Estimate.Method)
+		assert.Positive(t, out.Estimate.InputTokens, ex.StepID)
+		assert.Equal(t, ex.PromptRef != "", ex.PromptSha256 != "", "the prompt template is identified by ref and hash together")
+	}
+	assert.Equal(t, 5, agents)
+
 	// Corrections resume the session of implement; the adversary has its own.
 	session := func(i int) string {
 		var out contracts.AgentOutput

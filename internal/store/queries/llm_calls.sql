@@ -1,0 +1,167 @@
+-- name: InsertLLMCall :exec
+-- The write is an upsert by lease. A resend overwrites the fields it carries
+-- and keeps the stored value where it carries NULL or the empty default: a
+-- nullable field, an empty text field (task, step, unit, operation, provider,
+-- model, error kind, estimate method), an empty models_used or an empty
+-- input_refs. So a complete result written after an incomplete one is not lost.
+-- The start keeps the earliest of the two writes (LEAST), so a later resend
+-- cannot move it forward.
+INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role,
+    step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd,
+    num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens,
+    cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256,
+    input_refs, findings_count)
+VALUES (@idea_id, @task_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @phase, @role,
+    @step_id, @unit_id, @operation_id, @round, @provider, @model, COALESCE(@models_used::text[], '{}'),
+    @status, @error_kind, @cost_usd, @num_turns, @duration_ms, @started_at, @ended_at, @created_at, @usage,
+    @model_usage, @input_tokens, @output_tokens, @cache_read_tokens, @cache_creation_tokens, @est_input_tokens,
+    @est_output_tokens, @est_method, @prompt_sha256, COALESCE(@input_refs::jsonb, '{}'), @findings_count)
+ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
+    idea_id = COALESCE(EXCLUDED.idea_id, llm_calls.idea_id),
+    task_id = COALESCE(NULLIF(EXCLUDED.task_id, ''), llm_calls.task_id),
+    run_id = EXCLUDED.run_id,
+    step_attempt_id = COALESCE(EXCLUDED.step_attempt_id, llm_calls.step_attempt_id),
+    phase = EXCLUDED.phase,
+    role = EXCLUDED.role,
+    step_id = COALESCE(NULLIF(EXCLUDED.step_id, ''), llm_calls.step_id),
+    unit_id = COALESCE(NULLIF(EXCLUDED.unit_id, ''), llm_calls.unit_id),
+    operation_id = COALESCE(NULLIF(EXCLUDED.operation_id, ''), llm_calls.operation_id),
+    round = COALESCE(EXCLUDED.round, llm_calls.round),
+    provider = COALESCE(NULLIF(EXCLUDED.provider, ''), llm_calls.provider),
+    model = COALESCE(NULLIF(EXCLUDED.model, ''), llm_calls.model),
+    models_used = CASE WHEN cardinality(EXCLUDED.models_used) = 0 THEN llm_calls.models_used ELSE EXCLUDED.models_used END,
+    status = EXCLUDED.status,
+    error_kind = COALESCE(NULLIF(EXCLUDED.error_kind, ''), llm_calls.error_kind),
+    cost_usd = COALESCE(EXCLUDED.cost_usd, llm_calls.cost_usd),
+    num_turns = COALESCE(EXCLUDED.num_turns, llm_calls.num_turns),
+    duration_ms = COALESCE(EXCLUDED.duration_ms, llm_calls.duration_ms),
+    started_at = LEAST(llm_calls.started_at, EXCLUDED.started_at),
+    ended_at = COALESCE(EXCLUDED.ended_at, llm_calls.ended_at),
+    usage = COALESCE(EXCLUDED.usage, llm_calls.usage),
+    model_usage = COALESCE(EXCLUDED.model_usage, llm_calls.model_usage),
+    input_tokens = COALESCE(EXCLUDED.input_tokens, llm_calls.input_tokens),
+    output_tokens = COALESCE(EXCLUDED.output_tokens, llm_calls.output_tokens),
+    cache_read_tokens = COALESCE(EXCLUDED.cache_read_tokens, llm_calls.cache_read_tokens),
+    cache_creation_tokens = COALESCE(EXCLUDED.cache_creation_tokens, llm_calls.cache_creation_tokens),
+    est_input_tokens = COALESCE(EXCLUDED.est_input_tokens, llm_calls.est_input_tokens),
+    est_output_tokens = COALESCE(EXCLUDED.est_output_tokens, llm_calls.est_output_tokens),
+    est_method = COALESCE(NULLIF(EXCLUDED.est_method, ''), llm_calls.est_method),
+    prompt_sha256 = COALESCE(EXCLUDED.prompt_sha256, llm_calls.prompt_sha256),
+    input_refs = CASE WHEN EXCLUDED.input_refs = '{}'::jsonb THEN llm_calls.input_refs ELSE EXCLUDED.input_refs END,
+    findings_count = COALESCE(EXCLUDED.findings_count, llm_calls.findings_count);
+
+-- name: ListLLMCallsByIdea :many
+SELECT * FROM llm_calls WHERE idea_id = @idea_id ORDER BY started_at, id;
+
+-- name: ListLLMCallsByTask :many
+SELECT * FROM llm_calls WHERE task_id = @task_id ORDER BY started_at, id;
+
+-- name: ListLLMCallsByRun :many
+SELECT * FROM llm_calls WHERE run_id = @run_id ORDER BY started_at, id;
+
+-- name: ListLLMCallsByStepAttempt :many
+SELECT * FROM llm_calls WHERE step_attempt_id = @step_attempt_id ORDER BY started_at, id;
+
+-- name: SumLLMCallsByIdea :one
+-- The combined tokens use the value of the CLI when it exists and the estimate
+-- otherwise. estimated_calls counts the calls where either token column falls
+-- back to the estimate.
+SELECT count(*)::bigint AS calls,
+    count(*) FILTER (WHERE (input_tokens IS NULL OR output_tokens IS NULL) AND est_method <> '')::bigint AS estimated_calls,
+    COALESCE(sum(cost_usd), 0)::double precision AS cost_usd,
+    COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(sum(output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(sum(cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
+    COALESCE(sum(est_input_tokens), 0)::bigint AS est_input_tokens,
+    COALESCE(sum(est_output_tokens), 0)::bigint AS est_output_tokens,
+    COALESCE(sum(COALESCE(input_tokens, est_input_tokens)), 0)::bigint AS combined_input_tokens,
+    COALESCE(sum(COALESCE(output_tokens, est_output_tokens)), 0)::bigint AS combined_output_tokens,
+    COALESCE(sum(duration_ms), 0)::bigint AS duration_ms
+FROM llm_calls WHERE idea_id = @idea_id;
+
+-- name: SumLLMCallsByTask :one
+-- Same totals as SumLLMCallsByIdea, for the calls of a task.
+SELECT count(*)::bigint AS calls,
+    count(*) FILTER (WHERE (input_tokens IS NULL OR output_tokens IS NULL) AND est_method <> '')::bigint AS estimated_calls,
+    COALESCE(sum(cost_usd), 0)::double precision AS cost_usd,
+    COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(sum(output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(sum(cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
+    COALESCE(sum(est_input_tokens), 0)::bigint AS est_input_tokens,
+    COALESCE(sum(est_output_tokens), 0)::bigint AS est_output_tokens,
+    COALESCE(sum(COALESCE(input_tokens, est_input_tokens)), 0)::bigint AS combined_input_tokens,
+    COALESCE(sum(COALESCE(output_tokens, est_output_tokens)), 0)::bigint AS combined_output_tokens,
+    COALESCE(sum(duration_ms), 0)::bigint AS duration_ms
+FROM llm_calls WHERE task_id = @task_id;
+
+-- name: DeleteLLMCallsByIdea :exec
+DELETE FROM llm_calls WHERE run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = @idea_id);
+
+-- name: InsertCommandRun :exec
+-- The write is an upsert by lease. A resend overwrites command, outcome and
+-- classification, and keeps the stored value where it carries NULL (exit code)
+-- or the empty default (task, step, unit, operation, dir, target commit and
+-- diagnostic), and keeps the earliest start, as InsertLLMCall does.
+INSERT INTO command_runs (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id,
+    unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic,
+    started_at, ended_at)
+VALUES (@idea_id, @task_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @step_id,
+    @unit_id, @operation_id, @command, @dir, @target_commit, @exit_code, @outcome, @classification, @diagnostic,
+    @started_at, @ended_at)
+ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
+    idea_id = EXCLUDED.idea_id,
+    task_id = COALESCE(NULLIF(EXCLUDED.task_id, ''), command_runs.task_id),
+    run_id = EXCLUDED.run_id,
+    step_attempt_id = EXCLUDED.step_attempt_id,
+    step_id = COALESCE(NULLIF(EXCLUDED.step_id, ''), command_runs.step_id),
+    unit_id = COALESCE(NULLIF(EXCLUDED.unit_id, ''), command_runs.unit_id),
+    operation_id = COALESCE(NULLIF(EXCLUDED.operation_id, ''), command_runs.operation_id),
+    command = EXCLUDED.command,
+    dir = COALESCE(NULLIF(EXCLUDED.dir, ''), command_runs.dir),
+    target_commit = COALESCE(NULLIF(EXCLUDED.target_commit, ''), command_runs.target_commit),
+    exit_code = COALESCE(EXCLUDED.exit_code, command_runs.exit_code),
+    outcome = EXCLUDED.outcome,
+    classification = EXCLUDED.classification,
+    diagnostic = COALESCE(NULLIF(EXCLUDED.diagnostic, ''), command_runs.diagnostic),
+    started_at = LEAST(command_runs.started_at, EXCLUDED.started_at),
+    ended_at = COALESCE(EXCLUDED.ended_at, command_runs.ended_at);
+
+-- name: ListCommandRunsByIdea :many
+SELECT * FROM command_runs WHERE idea_id = @idea_id ORDER BY started_at, id;
+
+-- name: ListCommandRunsByTask :many
+SELECT * FROM command_runs WHERE task_id = @task_id ORDER BY started_at, id;
+
+-- name: ListCommandRunsByStepAttempt :many
+SELECT * FROM command_runs WHERE step_attempt_id = @step_attempt_id ORDER BY started_at, id;
+
+-- name: DeleteCommandRunsByIdea :exec
+DELETE FROM command_runs WHERE run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = @idea_id);
+
+-- name: ListUntrackedRuns :many
+-- The finished runs of an idea (or of a task, when task_id is not empty) that
+-- have no call and no command: they ran before the traceability, so only the
+-- total of the run is known.
+SELECT r.id, r.kind, r.task_id, r.cost_usd, r.duration_ms, r.started_at, r.ended_at
+FROM runs r
+WHERE r.idea_id = @idea_id AND (@task_id::text = '' OR r.task_id = @task_id::text)
+  AND r.ended_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM llm_calls c WHERE c.run_id = r.id)
+  AND NOT EXISTS (SELECT 1 FROM command_runs c WHERE c.run_id = r.id)
+ORDER BY r.created_at, r.id;
+
+-- name: ListUnitBudgetEventsByIdea :many
+SELECT * FROM unit_budget_events WHERE idea_id = @idea_id ORDER BY task_id, seq;
+
+-- name: GetTaskReq :one
+SELECT req FROM tasks WHERE id = @id;
+
+-- name: GetTaskIdea :one
+-- The idea of a task, from the task or, failing that, from its runs.
+SELECT idea_id::text AS idea_id FROM (
+    SELECT idea_id, 0 AS ord FROM tasks WHERE tasks.id = @task_id
+    UNION ALL
+    SELECT idea_id, 1 AS ord FROM runs WHERE runs.task_id = @task_id
+) t ORDER BY ord LIMIT 1;

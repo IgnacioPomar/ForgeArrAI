@@ -46,6 +46,7 @@ func main() {
 	reviewTimeout := flag.Duration("review-timeout", def.ReviewTimeout, "maximum duration of a review run")
 	heartbeatGrace := flag.Duration("heartbeat-grace", def.HeartbeatGrace, "how long an implementation step may go without heartbeats after its lease expired before its run fails")
 	apiToken := flag.String("api-token", os.Getenv("FORGE_API_TOKEN"), "bearer token required on /api/v1 (env FORGE_API_TOKEN)")
+	readOnlyAPIToken := flag.String("api-read-token", os.Getenv("FORGE_API_READ_TOKEN"), "bearer token accepted on GET and HEAD of /api/v1 only (env FORGE_API_READ_TOKEN)")
 	runnerToken := flag.String("runner-token", os.Getenv("FORGE_RUNNER_TOKEN"), "bearer token required on /runner/v1 (env FORGE_RUNNER_TOKEN)")
 	runnerHeartbeat := flag.Duration("runner-heartbeat-interval", registry.DefaultConfig().HeartbeatInterval, "how often runners report they are alive; three missed heartbeats make a runner offline")
 	resolverModel := flag.String("conflict-resolver-model", "", "model of the agent that resolves the conflicts of an integration (empty: "+registry.ConflictResolver.DefaultModel+", the default of its role)")
@@ -56,7 +57,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	deps := server.Deps{Logger: logger, NewRequestID: newRequestID, APIToken: *apiToken, RunnerToken: *runnerToken}
+	deps := server.Deps{Logger: logger, NewRequestID: newRequestID, APIToken: *apiToken, ReadOnlyAPIToken: *readOnlyAPIToken, RunnerToken: *runnerToken}
 	var (
 		queue   *work.Queue
 		pool    *pgxpool.Pool
@@ -90,7 +91,7 @@ func main() {
 		cfg.MaxBudgetUSD, cfg.PlanTimeout, cfg.ReviewTimeout = *budget, *planTimeout, *reviewTimeout
 		cfg.HeartbeatGrace = *heartbeatGrace
 		cfg.ConflictResolverModel = *resolverModel
-		cfg.AuthRequired = *apiToken != ""
+		cfg.AuthRequired = authRequired(*apiToken, *readOnlyAPIToken)
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
 		deps.Selection = plans
@@ -175,6 +176,12 @@ func spa(dir string) http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+// authRequired reports whether the web UI must ask for a token: the API is
+// protected when either the full or the read-only API token is configured.
+func authRequired(apiToken, readOnlyAPIToken string) bool {
+	return apiToken != "" || readOnlyAPIToken != ""
 }
 
 func envOr(name, fallback string) string {

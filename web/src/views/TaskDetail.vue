@@ -1,19 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api } from '../api'
 import StatusBadge from '../components/StatusBadge.vue'
 import TaskChecks from '../components/TaskChecks.vue'
 import TaskPausePanel from '../components/TaskPausePanel.vue'
 import TaskSteps from '../components/TaskSteps.vue'
 import UrgentSwitch from '../components/UrgentSwitch.vue'
+import CallBreakdown from '../components/CallBreakdown.vue'
 import Transcript from '../components/Transcript.vue'
 import { dateTime, duration, integrationStatusLabel, integrationText, lifecycleLabel, money, shortSha } from '../format'
-import type { RunListItem, TaskView } from '../types'
+import { splitByRole, taskPlanView } from '../tasksView'
+import { UNTRACKED_TEXT, sortedCalls } from '../trace'
+import type { RunListItem, TaskTraceView, TaskView } from '../types'
 
 const props = defineProps<{ id: string }>()
 const task = ref<TaskView | null>(null)
 // The implementation run of the task (the newest), if it has one.
 const run = ref<RunListItem | null>(null)
+const trace = ref<TaskTraceView | null>(null)
 const loaded = ref(false)
 const error = ref('')
 const lastActivity = ref('')
@@ -25,12 +29,22 @@ const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', '
 const runActive = computed(() => run.value?.status === 'queued' || run.value?.status === 'running')
 const active = computed(() => !loaded.value || taskRunning.value || runActive.value)
 
+// The breakdown is read apart so a slow trace never delays the page; a trace
+// of another task is never shown.
+async function loadTrace() {
+  const id = props.id
+  const t = await api.taskTrace(id).catch(() => (trace.value?.task_id === id ? trace.value : null))
+  if (id === props.id) trace.value = t
+}
+watch(() => props.id, () => { trace.value = null })
+
 async function load() {
   try {
     task.value = await api.task(props.id)
     // Tasks without an idea have no run: the list is simply empty.
     const runs = await api.runs('implementation', '', props.id)
     run.value = runs[0] ?? null
+    void loadTrace()
     loaded.value = true
     error.value = ''
   } catch (e) {
@@ -69,6 +83,9 @@ const activity = computed(() => {
   const ts = lastActivity.value || run.value?.started_at
   return ts ? ago(ts) : '—'
 })
+
+const byRole = computed(() => splitByRole(sortedCalls(trace.value?.calls ?? [])))
+const planUnit = computed(() => taskPlanView(trace.value))
 
 async function transcriptDone() {
   window.clearTimeout(timer)
@@ -122,6 +139,29 @@ async function transcriptDone() {
     <TaskSteps :task="task" />
 
     <TaskChecks :task="task" />
+
+    <h2>Plan de la tarea</h2>
+    <div v-if="planUnit.untracked" class="small muted">{{ UNTRACKED_TEXT }}</div>
+    <div v-else class="card">
+      <p v-if="planUnit.plan!.summary" class="small">{{ planUnit.plan!.summary }}</p>
+      <pre v-if="planUnit.plan!.spec" class="small" style="white-space: pre-wrap">{{ planUnit.plan!.spec }}</pre>
+      <template v-if="planUnit.unit">
+        <strong>{{ planUnit.unit.title }}</strong>
+        <p v-if="planUnit.unit.goal" class="small">{{ planUnit.unit.goal }}</p>
+        <pre v-if="planUnit.unit.scope_md" class="small" style="white-space: pre-wrap">{{ planUnit.unit.scope_md }}</pre>
+      </template>
+    </div>
+
+    <h2>Llamadas</h2>
+    <h3>Ejecutor</h3>
+    <CallBreakdown :calls="byRole.executor" :commands="trace?.commands ?? []" />
+    <h3>Adversario</h3>
+    <p class="small muted">El adversario no ejecuta comandos: los comandos son del ejecutor.</p>
+    <CallBreakdown :calls="byRole.adversary" empty-text="Sin llamadas del adversario" />
+    <template v-if="byRole.resolver.length">
+      <h3>Resolutor</h3>
+      <CallBreakdown :calls="byRole.resolver" />
+    </template>
 
     <h2>Ejecución</h2>
     <div v-if="!run" class="alert warn">Sin ejecución registrada.</div>

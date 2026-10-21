@@ -1,9 +1,11 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -274,4 +276,99 @@ func TestFailure(t *testing.T) {
 
 	rec = do(t, h, http.MethodPost, "/runner/v1/failure", `{"runner_id":"r1","work_item_id":"w1"}`, headers)
 	assertError(t, rec, http.StatusBadRequest, server.CodeInvalidRequest)
+}
+
+// The read-only token passes GET and HEAD under /api/v1 and nothing else;
+// the full API token and the runner token keep their scope.
+func TestReadOnlyAPIToken(t *testing.T) {
+	var logs bytes.Buffer
+	h := server.NewHandler(server.Deps{
+		RunnerToken:      "rt",
+		APIToken:         "at",
+		ReadOnlyAPIToken: "ro",
+		Tasks:            fakeTasks{},
+		Logger:           slog.New(slog.NewTextHandler(&logs, nil)),
+		NewRequestID:     func() string { return "req-1" },
+	})
+	ro := map[string]string{"Authorization": "Bearer ro"}
+	full := map[string]string{"Authorization": "Bearer at"}
+	runner := map[string]string{"Authorization": "Bearer rt"}
+
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rec := do(t, h, method, "/api/v1/tasks", "", ro)
+		assert.Equal(t, http.StatusOK, rec.Code, method)
+	}
+	assert.Contains(t, logs.String(), "principal=api-token-ro")
+
+	// Unnormalized paths pass the prefix check, but the mux answers them with a
+	// redirect to the clean path and never with API content.
+	for _, path := range []string{"/api/v1/../v1/tasks", "/api/v1//tasks", "/api/v1/./tasks", "/api/v1/tasks/.."} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			assert.Equal(t, http.StatusTemporaryRedirect, do(t, h, method, path, "", ro).Code, method+" "+path)
+		}
+		assertError(t, do(t, h, http.MethodPost, path, "{}", ro), http.StatusForbidden, server.CodeForbidden)
+	}
+	assert.Contains(t, logs.String(), "path=/api/v1/tasks")
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		assertError(t, do(t, h, method, "/api/v1/tasks", "{}", ro), http.StatusForbidden, server.CodeForbidden)
+	}
+	assertError(t, do(t, h, http.MethodGet, "/api/x", "", ro), http.StatusForbidden, server.CodeForbidden)
+	assertError(t, do(t, h, http.MethodGet, "/runner/v1/next-action", "", ro), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, h, http.MethodPost, "/api/v1/tasks", "{}", map[string]string{"Authorization": "Bearer nope"}), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, h, http.MethodPost, "/api/v1/tasks", "{}", nil), http.StatusUnauthorized, server.CodeUnauthorized)
+
+	rec := do(t, h, http.MethodPost, "/api/v1/tasks", "{}", full)
+	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rec.Code)
+	rec = do(t, h, http.MethodPost, "/runner/v1/next-action", "{}", runner)
+	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rec.Code)
+	assert.NotEqual(t, http.StatusUnauthorized, do(t, h, http.MethodGet, "/api/v1/config", "", nil).Code)
+}
+
+// Without any API token the /api/v1 routes stay open, and an empty bearer
+// value never matches an unset token.
+func TestAPIAuthUnsetTokens(t *testing.T) {
+	open := server.NewHandler(server.Deps{NewRequestID: func() string { return "req-1" }})
+	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, do(t, open, http.MethodPost, "/api/v1/tasks", "{}", nil).Code)
+
+	onlyRO := server.NewHandler(server.Deps{ReadOnlyAPIToken: "ro", NewRequestID: func() string { return "req-1" }})
+	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/tasks", "", map[string]string{"Authorization": "Bearer "}), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/tasks", "", nil), http.StatusUnauthorized, server.CodeUnauthorized)
+}
+
+// fakeTasks serves an empty task list; the other operations are not reached
+// by these tests.
+type fakeTasks struct{}
+
+func (fakeTasks) Create(context.Context, contracts.CreateTaskRequest) (contracts.TaskView, error) {
+	return contracts.TaskView{}, errors.New("not used")
+}
+
+func (fakeTasks) Get(context.Context, string) (contracts.TaskView, error) {
+	return contracts.TaskView{}, errors.New("not used")
+}
+
+func (fakeTasks) List(context.Context) []contracts.TaskView { return []contracts.TaskView{} }
+
+func (fakeTasks) ResultAccepted(context.Context, string, json.RawMessage) error {
+	return errors.New("not used")
+}
+
+func (fakeTasks) FailureRecorded(context.Context, work.FailureSubmission, string) error {
+	return errors.New("not used")
+}
+
+func (fakeTasks) Respond(context.Context, string, contracts.TaskHumanResponse) (contracts.TaskView, error) {
+	return contracts.TaskView{}, errors.New("not used")
+}
+
+// Without a Deps.Logger the read-only path still answers and logs nothing
+// visible; the handler must not panic on the log call.
+func TestReadOnlyAPITokenWithoutLogger(t *testing.T) {
+	h := server.NewHandler(server.Deps{
+		ReadOnlyAPIToken: "ro",
+		Tasks:            fakeTasks{},
+		NewRequestID:     func() string { return "req-1" },
+	})
+	rec := do(t, h, http.MethodGet, "/api/v1/tasks", "", map[string]string{"Authorization": "Bearer ro"})
+	assert.Equal(t, http.StatusOK, rec.Code)
 }

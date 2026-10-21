@@ -27,7 +27,7 @@ scripts/demo-plan.sh          # servidor + web + runner; abre http://localhost:$
 scripts/spike-plan-mode.sh    # los CLI sin servidor
 ```
 
-Flags útiles: servidor `--db-schema`, `--plan-models`, `--review-models`, `--max-rounds`, `--plan-budget-usd`, `--plan-timeout`, `--heartbeat-grace`, `--api-token`, `--runner-token`; runner `--claude-bin`/`--codex-bin` (autodetectados si se omiten), `--claude-models`, `--codex-models`, `--codex-args` (por defecto `--sandbox read-only`), `--plan-claude-args`, `--token`, `--progress=events|heartbeat|quiet` (lo que cuenta la consola mientras trabaja: eventos resumidos y latido, solo latido o solo inicio y fin), `--progress-interval` (silencio tras el que se escribe `still running`, 30 s), `--tool-output-limit` (bytes de salida de los tests que se suben al transcript por paso, 2 MiB). Desarrollo de la web: `cd web && npm run dev` (proxy de `/api` a `:$SERVER_API_PORT`). Puertos y arranque: [doc/uso_puertos_y_arranque.md](doc/uso_puertos_y_arranque.md).
+Flags útiles: servidor `--db-schema`, `--plan-models`, `--review-models`, `--max-rounds`, `--plan-budget-usd`, `--plan-timeout`, `--heartbeat-grace`, `--api-token`, `--api-read-token` (env `FORGE_API_READ_TOKEN`), `--runner-token`; runner `--claude-bin`/`--codex-bin` (autodetectados si se omiten), `--claude-models`, `--codex-models`, `--codex-args` (por defecto `--sandbox read-only`), `--plan-claude-args`, `--token`, `--progress=events|heartbeat|quiet` (lo que cuenta la consola mientras trabaja: eventos resumidos y latido, solo latido o solo inicio y fin), `--progress-interval` (silencio tras el que se escribe `still running`, 30 s), `--tool-output-limit` (bytes de salida de los tests que se suben al transcript por paso, 2 MiB). Desarrollo de la web: `cd web && npm run dev` (proxy de `/api` a `:$SERVER_API_PORT`). Puertos y arranque: [doc/uso_puertos_y_arranque.md](doc/uso_puertos_y_arranque.md).
 
 Los tests de `internal/store`, `internal/planning` y los e2e de planificación de `internal/runner` necesitan `DATABASE_URL` (cada test crea y borra un esquema `test_*`); sin ella se omiten. Para usar el PostgreSQL compartido de la LAN: `DATABASE_URL="$FORGEARRAI_DATABASE_URL" scripts/demo-plan.sh` (no lances los tests contra él).
 
@@ -140,6 +140,10 @@ En la web, el panel de integración (preparar, integrar, cancelar, responder al 
 
 Los tests de extremo a extremo con repositorios git reales (`internal/runner/idea_e2e_test.go`) recorren una idea desde sus unidades hasta la copia local limpia, con fallos inyectados: destino movido, destino con cambios locales, candidata obsoleta, cancelación, conflicto con el resolutor y urgencia. Diseño y decisiones: [doc/handoffs/ramas_idea_integracion_explicita.md](doc/handoffs/ramas_idea_integracion_explicita.md).
 
+
+## Trazabilidad de las llamadas
+
+Cada llamada a un LLM y cada comando de herramienta queda en `llm_calls` y `command_runs`, con coste, tokens (los del CLI y una estimación `chars4-v1`, por separado), su rol, su intento y sus referencias. Se consulta por `GET /api/v1/ideas/{id}/trace` y `GET /api/v1/tasks/{id}/trace`, con un token de solo lectura (`--api-read-token`). Solo cubre lo ejecutado tras el despliegue. Detalle, endpoints y límites de la estimación: [doc/trazabilidad.md](doc/trazabilidad.md).
 
 ## Elaboración de historias con IA
 

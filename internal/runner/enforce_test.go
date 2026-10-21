@@ -174,6 +174,7 @@ func TestRunAgentImposesTheSpecAndReportsModelUsage(t *testing.T) {
 			argsLog := filepath.Join(t.TempDir(), "args.log")
 			t.Setenv("FAKE_CLAUDE_ARGS_LOG", argsLog)
 			t.Setenv("FAKE_CLAUDE_MODEL_USAGE", usage)
+			t.Setenv("FAKE_CLAUDE_USAGE", `{"input_tokens":5,"output_tokens":3}`)
 			want := contracts.OutcomeDelivered
 			if mode == "ask" {
 				t.Setenv("FAKE_CLAUDE_MODE", "ask")
@@ -185,6 +186,7 @@ func TestRunAgentImposesTheSpecAndReportsModelUsage(t *testing.T) {
 			assert.Equal(t, want, out.Outcome)
 			assert.Equal(t, []string{"claude-haiku-5-5", "claude-sonnet-5-5"}, out.ModelsUsed)
 			assert.JSONEq(t, usage, string(out.ModelUsage))
+			assert.JSONEq(t, `{"input_tokens":5,"output_tokens":3}`, string(out.Usage))
 			logged, err := os.ReadFile(argsLog)
 			require.NoError(t, err)
 			assert.Contains(t, string(logged), "--max-budget-usd 2 --disallowedTools Task,Agent")
@@ -311,6 +313,7 @@ func TestRunAgentDeliveryFailuresCarryTheMetrics(t *testing.T) {
 	r := newRunnerRepo(t)
 	t.Setenv("FAKE_CLAUDE_MODE", "no-commit")
 	t.Setenv("FAKE_CLAUDE_COST", "0.3")
+	t.Setenv("FAKE_CLAUDE_USAGE", `{"input_tokens":9}`)
 	t.Setenv("FAKE_CLAUDE_MODEL_USAGE", `{"claude-haiku-5-5":{"costUSD":0.3}}`)
 	w, action := agentAction(t, r, &contracts.AgentEnforcement{MaxBudgetUSD: 2})
 	_, err := w.runAgent(context.Background(), action, nil)
@@ -323,6 +326,7 @@ func TestRunAgentDeliveryFailuresCarryTheMetrics(t *testing.T) {
 	require.NotNil(t, me.metrics.CostUSD)
 	assert.Equal(t, 0.3, *me.metrics.CostUSD)
 	assert.Equal(t, 2.0, me.metrics.CostCapUSD)
+	assert.JSONEq(t, `{"input_tokens":9}`, string(me.metrics.Usage))
 	assert.Equal(t, []string{"claude-haiku-5-5"}, me.metrics.ModelsUsed)
 }
 

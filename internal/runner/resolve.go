@@ -109,6 +109,7 @@ func (w *Worker) runResolveConflicts(ctx context.Context, action *contracts.Runn
 	}
 	if stream != nil && stream.done {
 		out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
+		out.Usage = stream.usage
 	}
 	// Whatever the agent did, it must not have touched other refs.
 	if gerr := guard.check(); gerr != nil {

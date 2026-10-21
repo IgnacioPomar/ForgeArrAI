@@ -45,6 +45,11 @@ type PlanningService interface {
 	// StepAttemptTranscript reads the transcript of one attempt of a step of a
 	// task, by the identity of the attempt.
 	StepAttemptTranscript(ctx context.Context, taskID string, attemptID, after int64, limit int) (contracts.RunEventsPage, error)
+	// IdeaTrace and TaskTrace are the read-only trace of the calls and
+	// commands of an idea or a task; PromptBlob a template or schema by hash.
+	IdeaTrace(ctx context.Context, ideaID string, f contracts.TraceFilter) (contracts.IdeaTraceView, error)
+	TaskTrace(ctx context.Context, taskID string, f contracts.TraceFilter) (contracts.TaskTraceView, error)
+	PromptBlob(ctx context.Context, sha string) (contracts.PromptBlobView, error)
 	// IdeaProgress is how far the development of an idea is, by task and step.
 	IdeaProgress(ctx context.Context, ideaID string) (contracts.IdeaProgressView, error)
 	CancelRun(ctx context.Context, runID string) error
@@ -90,6 +95,7 @@ const CodeConflict = "conflict"
 
 func (a *api) planningRoutes(mux *http.ServeMux) {
 	a.elaborationRoutes(mux)
+	a.registerTrace(mux)
 	mux.HandleFunc("GET /api/v1/config", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		cfg, err := a.deps.Planning.Config(r.Context())
 		if err == nil {
@@ -601,19 +607,29 @@ func decodeOptional(r *http.Request, v any) error {
 
 // authenticate requires the configured bearer tokens: the runner token on
 // /runner/v1 and the API token on /api/v1, except GET /api/v1/config that
-// tells the UI whether to ask for one.
+// tells the UI whether to ask for one. The read-only API token is accepted
+// on /api/v1 only for GET and HEAD; any other method answers 403.
 func (a *api) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var want string
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/runner/"):
-			want = a.deps.RunnerToken
+			if a.deps.RunnerToken != "" && !bearerIs(r, a.deps.RunnerToken) {
+				a.fail(w, http.StatusUnauthorized, CodeUnauthorized)
+				return
+			}
 		case strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/v1/config":
-			want = a.deps.APIToken
-		}
-		if want != "" {
-			got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+			if a.deps.APIToken == "" && a.deps.ReadOnlyAPIToken == "" {
+				break
+			}
+			switch {
+			case bearerIs(r, a.deps.APIToken):
+			case bearerIs(r, a.deps.ReadOnlyAPIToken):
+				if !strings.HasPrefix(r.URL.Path, "/api/v1/") || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+					a.fail(w, http.StatusForbidden, CodeForbidden)
+					return
+				}
+				a.log.Info("read-only api request", "principal", PrincipalReadOnlyToken, "method", r.Method, "path", r.URL.Path)
+			default:
 				a.fail(w, http.StatusUnauthorized, CodeUnauthorized)
 				return
 			}
@@ -621,5 +637,16 @@ func (a *api) authenticate(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// bearerIs reports whether the request carries the bearer token want. An
+// empty want matches nothing, so an unset token never admits a caller.
+func bearerIs(r *http.Request, want string) bool {
+	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return ok && want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+// PrincipalReadOnlyToken is the principal recorded in the log of every request
+// authenticated with the read-only API token.
+const PrincipalReadOnlyToken = "api-token-ro"
 
 const CodeUnauthorized = "unauthorized"

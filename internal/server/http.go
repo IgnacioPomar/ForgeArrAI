@@ -76,9 +76,11 @@ type Deps struct {
 	TaskModels []string
 	Logger     *slog.Logger
 	// RunnerToken and APIToken, when set, are required as bearer tokens on
-	// /runner/v1 and /api/v1 respectively.
-	RunnerToken string
-	APIToken    string
+	// /runner/v1 and /api/v1 respectively. ReadOnlyAPIToken, when set, is
+	// accepted on /api/v1 for GET and HEAD only (the analyst's token).
+	RunnerToken      string
+	APIToken         string
+	ReadOnlyAPIToken string
 	// Web serves the user interface on every path outside the APIs.
 	Web http.Handler
 	// NewRequestID returns the id echoed in X-Request-ID and error bodies.

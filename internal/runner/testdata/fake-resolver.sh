@@ -36,7 +36,7 @@ if [[ -n "${FAKE_CLAUDE_PROMPT_LOG:-}" ]]; then
   printf '%s\n=====\n' "$prompt" >> "$FAKE_CLAUDE_PROMPT_LOG"
 fi
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$session\",\"model\":\"fake\"}"
-result="{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"session_id\":\"$session\"}"
+result="{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"total_cost_usd\":0.02,\"usage\":{\"input_tokens\":11,\"output_tokens\":7},\"session_id\":\"$session\"}"
 
 mode="${FAKE_RESOLVE:-theirs}"
 conflicted="$(git diff --name-only --diff-filter=U)"

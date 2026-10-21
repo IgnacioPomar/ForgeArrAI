@@ -13,7 +13,6 @@ import QuestionsTab from '../components/QuestionsTab.vue'
 import ReportSection from '../components/ReportSection.vue'
 import ReviewsTab from '../components/ReviewsTab.vue'
 import TaskPausePanel from '../components/TaskPausePanel.vue'
-import RunsTab from '../components/RunsTab.vue'
 import TasksTab from '../components/TasksTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -21,7 +20,8 @@ import { defaultTab, effectiveTab, phaseKey, type StoryTab, type TabChoice } fro
 import { chatAfterRead, pollInterval } from '../elaboration'
 import { cleanupLabel, lifecycleLabel, money, modelLabel, shortSha, since } from '../format'
 import { useSession } from '../stores/session'
-import type { IdeaChatView, IdeaView, RoundMode, SpaceRef, TaskView } from '../types'
+import { phaseTotalsText } from '../trace'
+import type { IdeaChatView, IdeaTraceView, IdeaView, RoundMode, SpaceRef, TaskView } from '../types'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -43,6 +43,8 @@ const execUrgent = ref(false)
 const execAcceptBase = ref(false)
 const task = ref<TaskView | null>(null)
 const chat = ref<IdeaChatView | null>(null)
+// Breakdown of the calls of the story; a failed read keeps the previous one.
+const trace = ref<IdeaTraceView | null>(null)
 // Bumped each time an action replaces the conversation, to discard older reads.
 let chatGen = 0
 const setChat = (c: IdeaChatView | null) => { chatGen++; chat.value = c }
@@ -58,6 +60,14 @@ watch(
   },
 )
 
+// The breakdown is read apart so that a slow trace never delays the page; a
+// failed read keeps the previous one, and an answer for another story is dropped.
+async function loadTrace() {
+  const id = props.id
+  const t = await api.ideaTrace(id).catch(() => (trace.value?.idea_id === id ? trace.value : null))
+  if (id === props.id) trace.value = t
+}
+
 async function load() {
   try {
     // Both are assigned together so the phase is never computed from a half-loaded pair.
@@ -70,6 +80,7 @@ async function load() {
     const loadedChat = await api.chat(props.id).catch(() => chat.value)
     chat.value = chatAfterRead(chat.value, loadedChat, gen, chatGen)
     idea.value = loaded
+    void loadTrace()
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
@@ -82,6 +93,7 @@ onMounted(load)
 onUnmounted(() => window.clearTimeout(timer))
 watch(() => props.id, () => {
   setChat(null)
+  trace.value = null
   load()
 })
 
@@ -331,6 +343,9 @@ const saveSettings = () => act(async () => {
       <span>Hay {{ openQuestions }} pregunta{{ openQuestions === 1 ? '' : 's' }} pendiente{{ openQuestions === 1 ? '' : 's' }} de respuesta.</span>
       <button @click="selectTab('questions')">Ver preguntas</button>
     </div>
+    <div v-if="trace?.by_phase.length" class="small muted" style="margin-top: 12px" title="≈ contenido que entra y sale, no tokens facturados">
+      <span v-for="g in trace.by_phase" :key="g.key" style="margin-right: 16px">{{ phaseTotalsText(g) }}</span>
+    </div>
     <nav class="tabs" style="margin-top: 20px">
       <button :class="{ active: tab === 'idea' }" @click="selectTab('idea')">Historia (v{{ idea.current_version }})</button>
       <button v-if="chat" :class="{ active: tab === 'elaboration' }" @click="selectTab('elaboration')">Elaboración</button>
@@ -340,10 +355,9 @@ const saveSettings = () => act(async () => {
       <button :class="{ active: tab === 'tasks' }" @click="selectTab('tasks')">Tasks</button>
       <button :class="{ active: tab === 'impl_report' }" @click="selectTab('impl_report')">Informe de implementación</button>
       <button :class="{ active: tab === 'integration_report' }" @click="selectTab('integration_report')">Informe de integración</button>
-      <button :class="{ active: tab === 'runs' }" @click="selectTab('runs')">Ejecuciones de agentes ({{ idea.runs.length }})</button>
     </nav>
-    <ElaborationTab v-if="tab === 'elaboration' && chat" :idea="idea" :chat="chat" @chat="setChat" @changed="load" @finished="selectTab('idea')" />
-    <PlanTab v-else-if="tab === 'plan'" :idea="idea" @changed="load" />
+    <ElaborationTab v-if="tab === 'elaboration' && chat" :idea="idea" :chat="chat" :trace="trace" @chat="setChat" @changed="load" @finished="selectTab('idea')" />
+    <PlanTab v-else-if="tab === 'plan'" :idea="idea" :trace="trace" @changed="load" />
     <QuestionsTab v-else-if="tab === 'questions'" :idea="idea" :busy="!!active" @changed="load" />
     <ReviewsTab v-else-if="tab === 'reviews'" :idea="idea" :busy="!!active" @changed="load" />
     <template v-else-if="tab === 'idea'">
@@ -353,8 +367,7 @@ const saveSettings = () => act(async () => {
       </div>
       <IdeaTab :idea="idea" @changed="load" />
     </template>
-    <TasksTab v-else-if="tab === 'tasks'" :idea="idea" @go-plan="selectTab('plan')" />
-    <RunsTab v-else-if="tab === 'runs'" :idea="idea" />
+    <TasksTab v-else-if="tab === 'tasks'" :idea="idea" :trace="trace" @go-plan="selectTab('plan')" />
     <template v-else-if="tab === 'impl_report'">
       <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
       <p v-else class="muted">Todavía no hay informe de implementación.</p>
