@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   askFlags, findingsEditable, needsLooseQuestions, callKey, canAddNote, chatTurn, clearedFilter, findFocusTask, pendingKey, pendingText, phaseIcon, resultText, statusText, statusTone, turnSeqOf,
-  callTitle, callOpen, distinctOf, hostsPause, liveAttemptIds, pauseForcesOpen, pauseHeaderVisible, pauseHosted, taskCalls, taskCommands, filterCalls, isExecutionCall, oldestPending, pendingNoticeText, promptText, roundsOfTask, sourceText, storyTimeline,
+  callTitle, callOpen, focusUnhandled, focusRowKey, INTEGRATION_FOCUS, integrationBoxVisible, integrationRowOpen, readOnlyBadge, integrationHasActions, integrationHostKey, integrationNeedsAttention, distinctOf, hostsPause, liveAttemptIds, pauseForcesOpen, pauseHeaderVisible, pauseHosted, taskCalls, taskCommands, filterCalls, isExecutionCall, oldestPending, pendingNoticeText, promptText, roundsOfTask, sourceText, storyTimeline,
 } from '../src/callList.ts'
 
 const at = n => `2026-01-01T00:00:${String(n).padStart(2, '0')}Z`
@@ -233,4 +233,95 @@ test('pauseForcesOpen and liveAttemptIds and callOpen', () => {
   assert.equal(callOpen(exec(3, 'T'), null), false)
   assert.equal(callOpen(exec(3, 'T', { pending: { kind: 'questions', count: 1 } }), null), true)
   assert.equal(callOpen(exec(3, 'T', { pending: { kind: 'questions', count: 1 } }), false), false)
+})
+
+test('integrationHostKey puts the actions of an operation on its latest call, or on its own row', () => {
+  const calls = [
+    call(3, { phase: 'integration', role: 'resolver', operation_id: 'OP-1' }),
+    call(7, { phase: 'integration', role: 'resolver', operation_id: 'OP-1' }),
+    call(9, { phase: 'integration', role: 'resolver', operation_id: 'OP-2' }),
+    call(0, { kind: 'operation', operation_id: 'OP-3', phase: 'integration' }),
+  ]
+  assert.equal(integrationHostKey(calls, 'OP-1'), 'c7')
+  assert.equal(integrationHostKey(calls, 'OP-3'), 'op:OP-3')
+  assert.equal(integrationHostKey(calls, 'OP-9'), undefined)
+  assert.equal(integrationHostKey(calls, undefined), undefined)
+})
+
+test('integrationHostKey takes the greatest id whatever the order of the list', () => {
+  const calls = [call(12, { operation_id: 'OP-1' }), call(9, { operation_id: 'OP-1' }), call(10, { operation_id: 'OP-1' })]
+  assert.equal(integrationHostKey(calls, 'OP-1'), 'c12')
+  // A call beats the row of an operation that also has one.
+  assert.equal(integrationHostKey([call(0, { kind: 'operation', operation_id: 'OP-1' }), call(2, { operation_id: 'OP-1' })], 'OP-1'), 'c2')
+})
+
+const itask = (status, extra = {}) => ({ lifecycle: 'idea_branch_v1', idea_integration: status ? { operation_id: 'OP-1', status } : undefined, ...extra })
+
+test('integrationBoxVisible shows the actions in a box only when no row of the list holds them', () => {
+  const withCall = [call(4, { phase: 'integration', role: 'resolver', operation_id: 'OP-1' })]
+  const withRow = [call(0, { kind: 'operation', operation_id: 'OP-1', phase: 'integration' })]
+  // No trace yet (no calls): the actions do not go missing.
+  assert.equal(integrationBoxVisible([], [], itask('ready'), 'READY_TO_INTEGRATE'), true)
+  // No operation yet, story ready to integrate.
+  assert.equal(integrationBoxVisible([], [], itask(), 'READY_TO_INTEGRATE'), true)
+  // The task has the operation and the trace is behind: no row for it.
+  assert.equal(integrationBoxVisible([call(1)], [call(1)], itask('ready'), 'READY_TO_INTEGRATE'), true)
+  // An operation with a call, and a git-only operation (its own row): the row holds them.
+  assert.equal(integrationBoxVisible(withCall, withCall, itask('failed'), 'READY_TO_INTEGRATE'), false)
+  assert.equal(integrationBoxVisible(withRow, withRow, itask('ready'), 'READY_TO_INTEGRATE'), false)
+  // Nothing to act on: not ready, no operation; no task; another lifecycle.
+  assert.equal(integrationBoxVisible([], [], itask(), 'APPROVED'), false)
+  assert.equal(integrationBoxVisible([], [], null, 'READY_TO_INTEGRATE'), false)
+  assert.equal(integrationBoxVisible([], [], itask('ready', { lifecycle: 'legacy_integrate' }), 'READY_TO_INTEGRATE'), false)
+  // Integrated: the operation stays, its comments too.
+  assert.equal(integrationHasActions(itask('integrated'), 'INTEGRATED'), true)
+})
+
+test('integrationNeedsAttention opens the row of an operation the person acts on, pending or not', () => {
+  for (const s of ['failed', 'stale', 'cancelled', 'ready', 'resolving']) assert.equal(integrationNeedsAttention(itask(s), 'READY_TO_INTEGRATE'), true, s)
+  for (const s of ['preparing', 'publishing', 'integrated']) assert.equal(integrationNeedsAttention(itask(s), 'READY_TO_INTEGRATE'), false, s)
+  assert.equal(integrationNeedsAttention(itask('failed'), 'INTEGRATING'), false)
+  assert.equal(integrationNeedsAttention(itask(), 'READY_TO_INTEGRATE'), false)
+})
+
+test('integrationBoxVisible brings the box back when a filter hides the host row', () => {
+  const host = call(4, { phase: 'integration', role: 'resolver', operation_id: 'OP-1' })
+  const other = call(1)
+  const calls = [other, host]
+  assert.equal(integrationBoxVisible(calls, calls, itask('failed'), 'READY_TO_INTEGRATE'), false)
+  assert.equal(integrationBoxVisible(calls, filterCalls(calls, { ...clearedFilter(), pending: true }), itask('failed'), 'READY_TO_INTEGRATE'), true)
+  assert.equal(integrationBoxVisible(calls, filterCalls(calls, { ...clearedFilter(), role: 'resolver' }), itask('failed'), 'READY_TO_INTEGRATE'), false)
+})
+
+test('focusRowKey resolves the integration focus to the host row, or to nothing', () => {
+  assert.equal(focusRowKey(INTEGRATION_FOCUS, 'c7'), 'c7')
+  assert.equal(focusRowKey(INTEGRATION_FOCUS, undefined), undefined)
+  assert.equal(focusRowKey('c3', 'c7'), 'c3')
+  assert.equal(focusRowKey(undefined, 'c7'), undefined)
+})
+
+test('integrationRowOpen opens the host row that needs attention, unless the person closed it', () => {
+  const c = call(5, { status: 'failed' })
+  assert.equal(integrationRowOpen(c, null, true, true), true)
+  assert.equal(integrationRowOpen(c, false, true, true), false)
+  assert.equal(integrationRowOpen(c, true, false, false), true)
+  assert.equal(integrationRowOpen(c, null, false, true), false, 'a row that does not host the integration is unaffected')
+  assert.equal(integrationRowOpen(c, null, true, false), false)
+  assert.equal(integrationRowOpen(call(6, { status: 'running' }), false, false, false), true, 'a running call stays open')
+  assert.equal(integrationRowOpen(call(7, { pending: { kind: 'questions', count: 1 } }), null, false, false), true)
+})
+
+test('readOnlyBadge is not shown on the row that holds the actions', () => {
+  assert.equal(readOnlyBadge(call(1, { read_only: true }), false), true)
+  assert.equal(readOnlyBadge(call(1, { read_only: true }), true), false)
+  assert.equal(readOnlyBadge(call(1), false), false)
+})
+
+test('focusUnhandled applies a focus once, even if the row remounts or the box reappears', () => {
+  assert.equal(focusUnhandled(3, 0), 3)
+  assert.equal(focusUnhandled(3, 3), 0, 'already handled')
+  assert.equal(focusUnhandled(3, 5), 0)
+  assert.equal(focusUnhandled(4, 3), 4, 'a newer focus is applied')
+  assert.equal(focusUnhandled(undefined, 0), 0)
+  assert.equal(focusUnhandled(0, 0), 0)
 })

@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { api } from '../api'
 import {
-  askFlags, callKey, callOpen, callTitle, chatTurn, findingsEditable, pendingText, phaseIcon, promptText, resultText, sourceText, statusText, statusTone, turnSeqOf,
+  askFlags, callKey, callTitle, integrationRowOpen, chatTurn, findingsEditable, pendingText, phaseIcon, promptText, readOnlyBadge, resultText, sourceText, statusText, statusTone, turnSeqOf,
 } from '../callList'
 import { dateTime } from '../format'
 import {
@@ -12,6 +12,7 @@ import type { IdeaChatView, IdeaView, PromptBlobView, TaskView, TraceCall } from
 import CallChatComposer from './CallChatComposer.vue'
 import CallChatTurn from './CallChatTurn.vue'
 import CallFindings from './CallFindings.vue'
+import CallIntegrationActions from './CallIntegrationActions.vue'
 import CallQuestions from './CallQuestions.vue'
 import TaskPausePanel from './TaskPausePanel.vue'
 import Transcript from './Transcript.vue'
@@ -19,14 +20,15 @@ import Transcript from './Transcript.vue'
 // One call of the list: closed, a line with what it cost; open, what it was
 // sent, what it produced and, while it waits for a person, the actions.
 // Without an idea (the page of a task) only the calls of a task can be shown; the task
-// lets a pause be answered from its call.
-const props = defineProps<{ call: TraceCall; idea?: IdeaView; chat: IdeaChatView | null; busy: boolean; focusNonce?: number; task?: TaskView | null }>()
-const emit = defineEmits<{ changed: []; chat: [IdeaChatView]; finished: []; 'open-tab': [tab: 'integration_report']; 'task-changed': [task: TaskView] }>()
+// lets a pause be answered from its call. The row that hosts the integration
+// of the story (its latest call or operation) carries its actions.
+const props = defineProps<{ call: TraceCall; idea?: IdeaView; chat: IdeaChatView | null; busy: boolean; focusNonce?: number; task?: TaskView | null; hostsIntegration?: boolean; integrationOpen?: boolean }>()
+const emit = defineEmits<{ changed: []; chat: [IdeaChatView]; finished: []; 'task-changed': [task: TaskView]; focused: [nonce: number] }>()
 
 const c = computed(() => props.call)
 const manual = ref<boolean | null>(null)
 // Pending and running calls come open: they are what the user looks for.
-const open = computed(() => callOpen(c.value, manual.value))
+const open = computed(() => integrationRowOpen(c.value, manual.value, !!props.hostsIntegration, !!props.integrationOpen))
 const el = ref<HTMLElement>()
 const showTranscript = ref(false)
 const prompt = ref<PromptBlobView | string>()
@@ -34,6 +36,7 @@ const prompt = ref<PromptBlobView | string>()
 watch(() => props.focusNonce, async (n) => {
   if (!n) return
   manual.value = true
+  emit('focused', n)
   await nextTick()
   el.value?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }, { immediate: true })
@@ -90,7 +93,7 @@ async function togglePrompt() {
     <div v-if="open" class="card stack body">
       <div class="row spread">
         <strong>{{ callTitle(c) }}</strong>
-        <span v-if="c.read_only" class="badge" title="Respondida o superada: las respuestas y notas no se editan">solo lectura</span>
+        <span v-if="readOnlyBadge(c, !!hostsIntegration)" class="badge" title="Respondida o superada: las respuestas y notas no se editan">solo lectura</span>
       </div>
       <div v-if="c.pending" class="alert bad small">Espera a una persona: {{ pendingText(c.pending) }}.</div>
 
@@ -118,10 +121,7 @@ async function togglePrompt() {
         </template>
       </dl>
 
-      <template v-if="idea && (isOperation || c.pending?.kind === 'integration')">
-        <p class="small muted">Las acciones de la operación de integración están en el informe de integración.</p>
-        <div><button class="small" @click="emit('open-tab', 'integration_report')">Ir al informe de integración</button></div>
-      </template>
+      <CallIntegrationActions v-if="idea && task && hostsIntegration" :idea="idea" :task="task" @changed="emit('changed')" />
 
       <TaskPausePanel v-if="c.pending?.kind === 'task_pause' && task" :task="task" @changed="emit('task-changed', $event)" />
 

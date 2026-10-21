@@ -14,7 +14,7 @@ import TaskPausePanel from '../components/TaskPausePanel.vue'
 import TasksTab from '../components/TasksTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import { oldestPending, pauseHeaderVisible, pendingKey, pendingNoticeText, type CallFilter } from '../callList'
+import { INTEGRATION_FOCUS, oldestPending, pauseHeaderVisible, pendingKey, pendingNoticeText, type CallFilter } from '../callList'
 import { defaultTab, effectiveTab, phaseKey, type StoryTab, type TabChoice } from '../ideaPhase'
 import { chatAfterRead, pollInterval } from '../elaboration'
 import { cleanupLabel, lifecycleLabel, money, modelLabel, shortSha, since } from '../format'
@@ -132,6 +132,12 @@ function goPending() {
   if (t?.tab === 'tasks') return openTask(t)
   callPreset.value = undefined
   callFocus.value = t ? { key: pendingKey(t), nonce: ++focusSeq } : undefined
+  selectTab('calls')
+}
+function goIntegrationActions() {
+  callPreset.value = undefined
+  // Resolved by the list, which knows the row or the box once the trace is there.
+  callFocus.value = { key: INTEGRATION_FOCUS, nonce: ++focusSeq }
   selectTab('calls')
 }
 function goPlanCalls(version: number) {
@@ -388,11 +394,11 @@ const saveSettings = () => act(async () => {
       :busy="!!active"
       :focus="callFocus"
       :preset="callPreset"
+      :task="task"
       @chat="setChat"
       @changed="load"
       @finished="selectTab('idea')"
       @open-task="openTask"
-      @open-tab="selectTab"
     />
     <PlanTab v-else-if="tab === 'plan'" :idea="idea" :trace="trace" @changed="load" @go-calls="goPlanCalls" />
     <template v-else-if="tab === 'idea'">
@@ -407,7 +413,7 @@ const saveSettings = () => act(async () => {
       <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
       <p v-else class="muted">Todavía no hay informe de implementación.</p>
     </template>
-    <IntegrationReportTab v-else :idea="idea" :task="task" @changed="load" />
+    <IntegrationReportTab v-else :idea="idea" :task="task" @go-actions="goIntegrationActions" />
   </template>
 </template>
 

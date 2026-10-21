@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import {
-  callKey, clearedFilter, distinctOf, filterCalls, needsLooseQuestions, pendingNoticeText, storyTimeline, type CallFilter, type TaskBlock,
+  callKey, clearedFilter, distinctOf, filterCalls, focusRowKey, focusUnhandled, INTEGRATION_FOCUS, integrationBoxVisible, integrationHostKey, integrationNeedsAttention, needsLooseQuestions, pendingNoticeText, storyTimeline, type CallFilter, type TaskBlock,
 } from '../callList'
 import { dateTime } from '../format'
 import { UNTRACKED_TEXT, costText, phaseLabel, roleLabel } from '../trace'
-import type { IdeaChatView, IdeaTraceView, IdeaView } from '../types'
+import type { IdeaChatView, IdeaTraceView, IdeaView, TaskView } from '../types'
 import CallChatComposer from './CallChatComposer.vue'
 import CallFindings from './CallFindings.vue'
+import CallIntegrationActions from './CallIntegrationActions.vue'
 import CallQuestions from './CallQuestions.vue'
 import CallRow from './CallRow.vue'
 
@@ -19,6 +20,8 @@ const props = defineProps<{
   trace: IdeaTraceView | null
   chat: IdeaChatView | null
   busy: boolean
+  // The execution of the story: the integration it holds is acted on from its call.
+  task?: TaskView | null
   // Row to open and scroll to; the nonce makes the same row work twice.
   focus?: { key: string; nonce: number }
   // Filter to apply from outside (a link from the plan).
@@ -29,7 +32,6 @@ const emit = defineEmits<{
   chat: [IdeaChatView]
   finished: []
   'open-task': [target: { taskId: string; unitId?: string }]
-  'open-tab': [tab: 'integration_report']
 }>()
 
 const filter = reactive<CallFilter>(clearedFilter())
@@ -41,7 +43,8 @@ watch(() => props.preset?.nonce, () => {
 watch(() => props.focus?.nonce, (n) => { if (n) clear() })
 
 const calls = computed(() => props.trace?.calls ?? [])
-const shown = computed(() => storyTimeline(filterCalls(calls.value, filter)))
+const filtered = computed(() => filterCalls(calls.value, filter))
+const shown = computed(() => storyTimeline(filtered.value))
 const phases = computed(() => distinctOf(calls.value, 'phase'))
 const roles = computed(() => distinctOf(calls.value, 'role'))
 const tasks = computed(() => distinctOf(calls.value, 'task_id'))
@@ -68,8 +71,26 @@ const chatHosted = computed(() => shown.value.some((e) => e.kind === 'call' && e
 const showChat = ref(false)
 watch(() => props.chat?.id ?? props.idea.id, () => { showChat.value = props.idea.status === 'DRAFT' }, { immediate: true })
 
+// The actions of the integration live in the row of its operation. Without a
+// row (no operation yet, or the trace has not got it) they come in a box of their own.
+const integrationHost = computed(() => integrationHostKey(calls.value, props.task?.idea_integration?.operation_id))
+const integrationBox = computed(() => integrationBoxVisible(calls.value, filtered.value, props.task, props.idea.status))
+const integrationOpen = computed(() => integrationNeedsAttention(props.task, props.idea.status))
+
 const blockTitle = (b: TaskBlock) => `Tarea ${b.unitId ?? b.taskId}`
-const focusOf = (key: string) => (props.focus?.key === key ? props.focus.nonce : 0)
+// The focus is applied once (see focusUnhandled): the row or the box that acts on it says so.
+let handledFocus = 0
+const focusOf = (key: string) => (focusRowKey(props.focus?.key, integrationHost.value) === key ? focusUnhandled(props.focus?.nonce, handledFocus) : 0)
+// A focus on the integration that finds no row goes to its box, also when the
+// trace arrives after the tab is shown (the box is there before the row).
+const boxEl = ref<HTMLElement>()
+const boxFocus = computed(() => (props.focus?.key === INTEGRATION_FOCUS && integrationBox.value ? focusUnhandled(props.focus.nonce, handledFocus) : 0))
+watch(boxFocus, async (n) => {
+  if (!n) return
+  handledFocus = n
+  await nextTick()
+  boxEl.value?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+}, { immediate: true, flush: 'post' })
 </script>
 
 <template>
@@ -111,10 +132,13 @@ const focusOf = (key: string) => (props.focus?.key === key ? props.focus.nonce :
           :chat="chat"
           :busy="busy"
           :focus-nonce="focusOf(callKey(e.call))"
+          :task="task"
+          :hosts-integration="callKey(e.call) === integrationHost"
+          :integration-open="integrationOpen"
+          @focused="handledFocus = $event"
           @changed="emit('changed')"
           @chat="emit('chat', $event)"
           @finished="emit('finished')"
-          @open-tab="emit('open-tab', $event)"
         />
         <li v-else class="call task-block">
           <div class="row head">
@@ -129,6 +153,11 @@ const focusOf = (key: string) => (props.focus?.key === key ? props.focus.nonce :
         </li>
       </template>
     </ul>
+
+    <div v-if="task && integrationBox" ref="boxEl" class="card stack">
+      <strong>Integración en {{ task.base_ref || 'el destino' }}</strong>
+      <CallIntegrationActions :idea="idea" :task="task" @changed="emit('changed')" />
+    </div>
 
     <div v-if="chat && !chatHosted" class="card stack">
       <button class="link" @click="showChat = !showChat">{{ showChat ? '▾' : '▸' }} Conversación de elaboración</button>

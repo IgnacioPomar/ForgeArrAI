@@ -265,6 +265,70 @@ export function callKey(c: TraceCall): string {
   return c.kind === 'operation' ? `op:${c.operation_id ?? ''}` : `c${c.id}`
 }
 
+// integrationHostKey is the row (see callKey) that holds the actions of an
+// integration operation: its latest call, or its own row when it made none.
+// Only one row per operation has them, so they are never twice on the list.
+export function integrationHostKey(calls: TraceCall[], operationId?: string): string | undefined {
+  if (!operationId) return undefined
+  const mine = calls.filter(c => c.operation_id === operationId)
+  const latest = mine.filter(c => c.kind !== 'operation').reduce<TraceCall | undefined>((a, c) => (!a || c.id > a.id ? c : a), undefined)
+  const host = latest ?? mine.find(c => c.kind === 'operation')
+  return host ? callKey(host) : undefined
+}
+
+type IntegrationTask = { lifecycle?: string; idea_integration?: { operation_id: string; status: string } | null } | null | undefined
+
+// integrationHasActions says whether the integration of the story can be acted
+// on: it has an operation, or it is ready to integrate and none exists yet.
+// Mirrors what CallIntegrationActions shows.
+export function integrationHasActions(task: IntegrationTask, ideaStatus: string): boolean {
+  return !!task && task.lifecycle === 'idea_branch_v1' && (ideaStatus === 'READY_TO_INTEGRATE' || !!task.idea_integration)
+}
+
+// integrationBoxVisible: the actions come in a box of their own when no row
+// shown holds them: the trace has not arrived, fails or is behind the task (a
+// new operation), or a filter hides the row. `shown` are the calls that pass
+// the filters, `calls` all of them (the host is the latest call of the whole trace).
+export function integrationBoxVisible(calls: TraceCall[], shown: TraceCall[], task: IntegrationTask, ideaStatus: string): boolean {
+  if (!integrationHasActions(task, ideaStatus)) return false
+  const host = integrationHostKey(calls, task?.idea_integration?.operation_id)
+  return host === undefined || !shown.some(c => callKey(c) === host)
+}
+
+// INTEGRATION_FOCUS is the focus key that means "wherever the actions of the
+// integration are": their row if there is one, else their box.
+export const INTEGRATION_FOCUS = 'integration'
+
+// focusRowKey is the row a focus key points to; INTEGRATION_FOCUS resolves to the host row.
+export function focusRowKey(key: string | undefined, hostKey: string | undefined): string | undefined {
+  return key === INTEGRATION_FOCUS ? hostKey : key
+}
+
+// focusUnhandled: a focus (its nonce) is applied once. IdeaDetail keeps it until
+// the tab is left, so a row that remounts, or a box that appears when a filter
+// changes, must not act on one the list already handled. 0 means nothing to do.
+export function focusUnhandled(nonce: number | undefined, handled: number): number {
+  return nonce && nonce > handled ? nonce : 0
+}
+
+// integrationRowOpen: the row of the integration comes open when the person has
+// to act on it, unless they chose otherwise; a running call cannot be closed.
+export function integrationRowOpen(c: TraceCall, manual: boolean | null, hostsIntegration: boolean, needsAttention: boolean): boolean {
+  return callOpen(c, manual ?? (hostsIntegration && needsAttention ? true : null))
+}
+
+// readOnlyBadge: a row that holds the actions of the integration has buttons, so it is not "solo lectura".
+export function readOnlyBadge(c: TraceCall, hostsIntegration: boolean): boolean {
+  return c.read_only && !hostsIntegration
+}
+
+// integrationNeedsAttention: the story waits to be integrated and the operation
+// is in a state the person acts on. Its row comes open, as a pending one does,
+// even if the server does not mark it (a failed or stale operation is not pending).
+export function integrationNeedsAttention(task: IntegrationTask, ideaStatus: string): boolean {
+  return integrationHasActions(task, ideaStatus) && ideaStatus === 'READY_TO_INTEGRATE' && ['failed', 'stale', 'cancelled', 'ready', 'resolving'].includes(task?.idea_integration?.status ?? '')
+}
+
 const PHASE_ICONS: Record<string, string> = { elaboration: '✎', plan: '▤', review: '⚖', implementation: '⚙', integration: '⇄' }
 
 export function phaseIcon(phase: string): string {
