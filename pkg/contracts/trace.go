@@ -120,8 +120,9 @@ type TraceCommandFailure struct {
 }
 
 // TraceTokenGap compares the tokens of the CLI with the estimate over the
-// calls that have both. Diff is Est - CLI; the estimate does not count cache
-// rereads, so a negative gap is expected.
+// calls that have both. Diff is Est - CLI; the estimate counts the full prompt
+// while the CLI counts only the uncached input and the output, so with cache a
+// positive gap is expected (a negative one deserves review).
 type TraceTokenGap struct {
 	Calls     int   `json:"calls"`
 	CLITokens int64 `json:"cli_tokens"`
