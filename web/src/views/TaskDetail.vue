@@ -6,10 +6,11 @@ import TaskChecks from '../components/TaskChecks.vue'
 import TaskPausePanel from '../components/TaskPausePanel.vue'
 import TaskSteps from '../components/TaskSteps.vue'
 import UrgentSwitch from '../components/UrgentSwitch.vue'
-import CallBreakdown from '../components/CallBreakdown.vue'
+import TaskCallList from '../components/TaskCallList.vue'
 import Transcript from '../components/Transcript.vue'
+import { pauseHosted } from '../callList'
 import { dateTime, duration, integrationStatusLabel, integrationText, lifecycleLabel, money, shortSha } from '../format'
-import { splitByRole, taskPlanView } from '../tasksView'
+import { taskPlanView } from '../tasksView'
 import { UNTRACKED_TEXT, sortedCalls } from '../trace'
 import type { RunListItem, TaskTraceView, TaskView } from '../types'
 
@@ -84,7 +85,6 @@ const activity = computed(() => {
   return ts ? ago(ts) : '—'
 })
 
-const byRole = computed(() => splitByRole(sortedCalls(trace.value?.calls ?? [])))
 const planUnit = computed(() => taskPlanView(trace.value))
 
 async function transcriptDone() {
@@ -111,7 +111,7 @@ async function transcriptDone() {
     <div v-if="error" class="alert bad" style="margin: 8px 0">{{ error }}</div>
     <div v-if="task.blocked_reason" class="alert bad" style="margin: 8px 0">{{ task.blocked_reason }}</div>
 
-    <TaskPausePanel :task="task" @changed="(t) => { task = t; load() }" />
+    <TaskPausePanel v-if="!pauseHosted(trace?.calls ?? [])" :task="task" @changed="(t) => { task = t; load() }" />
 
     <div class="card">
       <dl class="kv">
@@ -153,15 +153,7 @@ async function transcriptDone() {
     </div>
 
     <h2>Llamadas</h2>
-    <h3>Ejecutor</h3>
-    <CallBreakdown :calls="byRole.executor" :commands="trace?.commands ?? []" />
-    <h3>Adversario</h3>
-    <p class="small muted">El adversario no ejecuta comandos: los comandos son del ejecutor.</p>
-    <CallBreakdown :calls="byRole.adversary" empty-text="Sin llamadas del adversario" />
-    <template v-if="byRole.resolver.length">
-      <h3>Resolutor</h3>
-      <CallBreakdown :calls="byRole.resolver" />
-    </template>
+    <TaskCallList :calls="sortedCalls(trace?.calls ?? [])" :commands="trace?.commands ?? []" :task="task" @task-changed="(t) => { task = t; load() }" />
 
     <h2>Ejecución</h2>
     <div v-if="!run" class="alert warn">Sin ejecución registrada.</div>

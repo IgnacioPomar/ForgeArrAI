@@ -9,27 +9,20 @@ import {
   canRunWith,
   canUpdatePrompt,
   isLongHistory,
-  messageStatusLabel,
   promptSourceLabel,
-  referenceText,
   retryable,
   sendBlock,
-  toolLabel,
-  verificationLabel,
 } from '../elaboration'
-import { dateTime, modelLabel } from '../format'
+import { dateTime } from '../format'
 import { useSession } from '../stores/session'
-import { forTurn } from '../trace'
-import type { IdeaChatView, IdeaTraceView, IdeaView } from '../types'
-import CallBreakdown from './CallBreakdown.vue'
+import type { IdeaChatView, IdeaView } from '../types'
 import ElaborationDraft from './ElaborationDraft.vue'
-import Markdown from './Markdown.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 import ModelPicker from './ModelPicker.vue'
 
-const props = defineProps<{ idea: IdeaView; chat: IdeaChatView; trace?: IdeaTraceView | null }>()
-const shownCalls = ref<Record<string, boolean>>({})
-const turnCalls = (seq: number) => forTurn(props.trace?.calls ?? [], seq)
+// The next message of the conversation: the prompt in force, the draft of the
+// story and the box that sends the next call.
+const props = defineProps<{ idea: IdeaView; chat: IdeaChatView }>()
 // Every call answers with the whole conversation.
 const emit = defineEmits<{ chat: [IdeaChatView]; changed: []; finished: [] }>()
 
@@ -50,6 +43,7 @@ const editingOverride = ref(false)
 // The picker follows the conversation until the user changes it.
 watch(() => [props.chat.tool, props.chat.model] as const, ([t, m]) => { tool.value = t; model.value = m })
 
+const systemMessages = computed(() => props.chat.messages.filter((m) => m.role === 'system'))
 const turn = computed(() => activeTurn(props.chat))
 const failed = computed(() => retryable(props.chat))
 const switching = computed(() => tool.value !== props.chat.tool || model.value !== props.chat.model)
@@ -146,44 +140,10 @@ function startOverride() {
     <div v-if="chat.read_only" class="alert warn">La historia está cerrada: la conversación es de solo lectura.</div>
 
     <p v-if="!chat.messages.length" class="muted">La IA usará el cuerpo de la historia que aparece abajo. Escribe solo lo que quieres que desarrolle, mejore o responda.</p>
-    <div v-for="m in chat.messages" :key="m.id" class="msg" :class="m.role">
-      <template v-if="m.role === 'system'">
-        <div class="small muted">{{ m.content_md }} · {{ dateTime(m.created_at) }}</div>
-      </template>
-      <div v-else class="card stack">
-        <div class="row spread small muted">
-          <span><strong>{{ m.role === 'user' ? 'Tú' : 'Asistente' }}</strong> · {{ dateTime(m.created_at) }}</span>
-          <span v-if="m.role === 'assistant'" class="row">
-            <span>{{ toolLabel[m.tool ?? ''] ?? m.tool }} · {{ modelLabel(m.model_used || m.model_requested) }}</span>
-            <span class="badge" :class="{ ok: m.status === 'done', bad: m.status === 'failed', warn: m.status === 'cancelled' }">{{ messageStatusLabel[m.status] ?? m.status }}</span>
-            <router-link v-if="m.run_id" :to="`/runs/${m.run_id}`">Ver transcript</router-link>
-          </span>
-        </div>
-        <template v-if="m.role === 'user'"><Markdown :source="m.content_md" /></template>
-        <template v-else-if="m.output">
-          <Markdown :source="m.output.reply_md" />
-          <div class="small">
-            <span class="badge" :class="{ ok: m.output.verification.status === 'verified', warn: m.output.verification.status === 'partial', bad: m.output.verification.status === 'not_possible' }">{{ verificationLabel[m.output.verification.status] }}</span>
-            <span v-if="m.output.verification.note" class="muted"> {{ m.output.verification.note }}</span>
-          </div>
-          <ul v-if="m.output.references.length" class="small refs">
-            <li v-for="(r, i) in m.output.references" :key="i"><span class="badge">{{ r.kind }}</span> <span class="mono">{{ referenceText(r) }}</span><span v-if="r.note" class="muted"> — {{ r.note }}</span></li>
-          </ul>
-          <div class="classes small">
-            <div v-if="m.output.classification.confirmed.length"><strong>Confirmado</strong><ul><li v-for="(c, i) in m.output.classification.confirmed" :key="i">{{ c }}</li></ul></div>
-            <div v-if="m.output.classification.suggestions.length"><strong>Sugerencias</strong><ul><li v-for="(c, i) in m.output.classification.suggestions" :key="i">{{ c }}</li></ul></div>
-            <div v-if="m.output.classification.open_questions.length"><strong>Preguntas abiertas</strong><ul><li v-for="(c, i) in m.output.classification.open_questions" :key="i">{{ c }}</li></ul></div>
-          </div>
-          <div v-if="m.output.draft_md" class="small muted">Incluye una propuesta de redacción de la historia.</div>
-        </template>
-        <div v-else-if="m.status === 'pending' || m.status === 'running'" class="row small"><span class="pulse" /> {{ m.status === 'pending' ? 'Esperando a un runner…' : 'El asistente está leyendo el código y respondiendo…' }}</div>
-        <div v-if="m.error" class="alert bad small">{{ m.error }}</div>
-        <div v-if="m.role === 'assistant' && trace && m.status !== 'pending'" class="small">
-          <button class="small link" @click="shownCalls[m.id] = !shownCalls[m.id]">{{ shownCalls[m.id] ? '▾' : '▸' }} Llamada del turno</button>
-          <CallBreakdown v-if="shownCalls[m.id]" :calls="turnCalls(m.seq)" />
-        </div>
-      </div>
-    </div>
+    <details v-if="systemMessages.length" class="small muted">
+      <summary>Avisos de la conversación ({{ systemMessages.length }})</summary>
+      <div v-for="m in systemMessages" :key="m.id">{{ m.content_md }} · {{ dateTime(m.created_at) }}</div>
+    </details>
 
     <ElaborationDraft ref="draftEditor" v-if="chat.draft || !chat.read_only" :idea="idea" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @adjust="askAdjust" @finished="emit('finished')" />
 
@@ -215,12 +175,6 @@ function startOverride() {
 </template>
 
 <style scoped>
-.msg.user .card { border-left: 3px solid var(--accent); }
-.refs, .classes ul { margin: 4px 0; padding-left: 18px; }
-.classes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .prompt { max-height: 320px; overflow: auto; white-space: pre-wrap; }
 textarea { width: 100%; box-sizing: border-box; }
-.pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: .3; } }
-@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
 </style>

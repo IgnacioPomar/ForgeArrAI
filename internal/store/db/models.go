@@ -390,7 +390,7 @@ type LlmCall struct {
 	ID                  int64
 	IdeaID              *string
 	TaskID              string
-	RunID               string
+	RunID               *string
 	StepAttemptID       *int64
 	WorkItemID          string
 	LeaseAttempt        int32
@@ -423,6 +423,15 @@ type LlmCall struct {
 	PromptSha256        *string
 	InputRefs           json.RawMessage
 	FindingsCount       *int32
+	AgentSessionID      string
+	PreviousCallID      *int64
+	Resumed             bool
+	Fallback            bool
+	PromptSent          string
+	PromptRef           string
+	SkillRef            string
+	SourceRef           json.RawMessage
+	RespondsToCallID    *int64
 }
 
 type MergeReport struct {

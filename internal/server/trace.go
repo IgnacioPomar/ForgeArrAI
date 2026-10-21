@@ -8,7 +8,7 @@ import (
 
 func traceFilter(r *http.Request) contracts.TraceFilter {
 	q := r.URL.Query()
-	return contracts.TraceFilter{TaskID: q.Get("task_id"), Phase: q.Get("phase"), Role: q.Get("role")}
+	return contracts.TraceFilter{TaskID: q.Get("task_id"), Phase: q.Get("phase"), Role: q.Get("role"), Pending: q.Get("pending") == "true"}
 }
 
 // registerTrace serves the trace of the calls and commands: read-only.

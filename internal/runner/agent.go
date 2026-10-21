@@ -1,18 +1,17 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"dor/pkg/contracts"
@@ -213,31 +212,42 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 	handoffPath := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, name)
 	_ = os.Remove(handoffPath)
-	prompt := implementPrompt(action, handoffPath)
+	// What a resumed session is sent (delta) and what a new one is (full):
+	// the whole specification, plus the feedback when the step is a correction.
+	full := implementPrompt(action, handoffPath)
+	delta := full
 	switch {
 	case spec.Prompt != "":
-		prompt = withOutputRules(serverPrompt(spec.Prompt, handoffPath), spec, handoffPath)
+		delta = withOutputRules(serverPrompt(spec.Prompt, handoffPath), spec, handoffPath)
 		if tw.unit() {
-			prompt += "\n\n" + unitBranchRules
+			delta += "\n\n" + unitBranchRules
+		}
+		if spec.Resume {
+			// A pinned correction (or reply) holds only the feedback: a new
+			// session also needs the specification.
+			full += lostSessionNote + delta
+		} else {
+			full = delta
 		}
 	case spec.Resume && spec.HumanReply != "":
-		prompt = replyPrompt(action, handoffPath)
+		delta = replyPrompt(action, handoffPath)
+		full += lostSessionNote + delta
 	case spec.Resume:
-		prompt = fixPrompt(action, handoffPath)
+		delta = fixPrompt(action, handoffPath)
+		full += lostSessionNote + delta
 	}
 	if spec.Recovery {
 		status, statusErr := dirtyFiles(ctx, dir)
 		if statusErr != nil {
 			return contracts.AgentOutput{}, workspaceError(statusErr)
 		}
-		prompt = implementPrompt(action, handoffPath) + "\n\nOriginal pinned step prompt:\n" + prompt +
+		recovery := implementPrompt(action, handoffPath) + "\n\nOriginal pinned step prompt:\n" + delta +
 			"\n\nRECOVERY of failed execution. Continue ONLY the current step/unit. Completed units and their tests remain valid. Inspect staged, unstaged and untracked work and partial commits before editing. Preserve that work; do not reset, clean, discard or redo completed units. Finish and validate the partial implementation.\nCurrent HEAD: " + before + "\nWorktree status:\n" + status
-		prompt += "\nIf the preserved commits already complete this step/unit, validate them and write a fresh handoff at the requested path naming the current HEAD. In recovery a new commit is not required when HEAD already advances the saved step/unit base; do not create an empty commit merely to deliver."
+		recovery += "\nIf the preserved commits already complete this step/unit, validate them and write a fresh handoff at the requested path naming the current HEAD. In recovery a new commit is not required when HEAD already advances the saved step/unit base; do not create an empty commit merely to deliver."
+		// The recovery prompt already carries the whole context.
+		full, delta = recovery, recovery
 		runnerEvent(sink, map[string]any{"msg": "Recuperación: se conserva el trabajo parcial en " + before, "recovery": true, "head": before, "worktree_status": status, "session_id": spec.SessionID})
 	}
-	// A retried first attempt continues the session it already created.
-	resume := spec.Resume || action.Attempt > 1
-
 	logPath := filepath.Join(w.cfg.Workdir, "logs", fmt.Sprintf("%s-a%d.agent.jsonl", action.ID, action.Attempt))
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return contracts.AgentOutput{}, err
@@ -256,20 +266,27 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		verb = "corrección"
 	}
 	w.hub.Line(PanelAgent, "")
-	w.hub.Line(PanelAgent, agentHeader(verb, action))
-
-	runnerEvent(sink, map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "session_id": spec.SessionID, "resume": resume, "model": spec.Model, "effort": spec.Effort, "unit": unitLabel(spec.Unit), "dir": dir, "base_commit": before})
-	stream, err := w.runClaude(ctx, dir, spec.SessionID, spec.Model, spec.Effort, resume, prompt, handoffPath, logFile, sink, spec.Enforcement)
-	// Only a positively identified missing provider session permits a fresh one.
-	// Usage limits and arbitrary failures never trigger an automatic invocation.
-	if spec.Recovery && err != nil && missingAgentSession(err.Error()) && ctx.Err() == nil {
-		runnerEvent(sink, map[string]any{"msg": "Sesión original inexistente: se abre otra con el contexto de recuperación completo", "recovery_session_fallback": true, "reason": err.Error()})
-		stream, err = w.runClaude(ctx, dir, newSessionID(), spec.Model, spec.Effort, false, prompt, handoffPath, logFile, sink, spec.Enforcement)
-	}
+	stream, res, err := w.invokeAgent(ctx, agentCall{
+		dir: dir, model: spec.Model, effort: spec.Effort, sessionID: spec.SessionID,
+		// A retried first attempt continues the session it already created.
+		resume: spec.Resume || action.Attempt > 1, delta: delta, full: full,
+		handoffPath: handoffPath, log: logFile, sink: sink, enforcement: spec.Enforcement, baseCommit: before,
+		header: func(label, sessionID string) string {
+			if label == "main" {
+				return agentHeader(verb, action)
+			}
+			return fmt.Sprintf("━━ %s · nueva sesión %s", verb, short(sessionID))
+		},
+		event: map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "effort": spec.Effort, "unit": unitLabel(spec.Unit)},
+	})
+	invocation := &res.Invocation
 	// Whatever fails from here on, the CLI has run and spent: its metrics go
 	// with the failure.
 	defer func() { retErr = metered(retErr, stream) }()
 	sessionID := stream.sessionID
+	if sessionID == "" {
+		sessionID = cmp.Or(res.SessionID, spec.SessionID)
+	}
 	if tw.guard != nil {
 		// Whatever the agent did, it must not have touched other refs.
 		if gerr := tw.guard.check(); gerr != nil {
@@ -299,9 +316,6 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		}
 		return contracts.AgentOutput{}, &deliveryError{"agent_failed", err.Error()}
 	}
-	if sessionID == "" {
-		sessionID = spec.SessionID
-	}
 
 	after, err := headCommit(ctx, dir)
 	if err != nil {
@@ -323,7 +337,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", err.Error()}
 		}
 		w.hub.Line(PanelAgent, "⏸ el agente necesita a una persona: "+needsHumanLine(ask))
-		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask, IdeaBranch: tw.ideaBranch, UnitBranch: tw.unitBranch}
+		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask, IdeaBranch: tw.ideaBranch, UnitBranch: tw.unitBranch, Invocation: invocation}
 		if spec.Unit != nil {
 			out.UnitBase = unitBase
 		}
@@ -381,7 +395,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ entrega: commit %s — %s", short(after), h.Summary))
 	runnerEvent(sink, map[string]any{"delivery_status": "accepted", "commit": after, "msg": fmt.Sprintf("Entrega aceptada por el runner: commit %s — %s", short(after), h.Summary)})
-	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings, IdeaBranch: tw.ideaBranch, UnitBranch: tw.unitBranch}
+	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings, IdeaBranch: tw.ideaBranch, UnitBranch: tw.unitBranch, Invocation: invocation}
 	if spec.Unit != nil {
 		out.UnitBase = unitBase
 	}
@@ -392,86 +406,40 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	return out, nil
 }
 
-// runClaude runs Claude Code headless in dir and streams its progress to the
-// agent panel and to sink. The stream it returns holds the session id and the
-// metrics reported by the CLI.
-func (w *Worker) runClaude(ctx context.Context, dir, sessionID, model, effort string, resume bool, prompt, handoffPath string, log *os.File, sink *eventSink, enf *contracts.AgentEnforcement) (*claudeStream, error) {
-	args := []string{"-p", prompt, "--output-format", "stream-json", "--verbose"}
-	if resume {
-		args = append(args, "--resume", sessionID)
-	} else {
-		args = append(args, "--session-id", sessionID)
-	}
-	if model != "" {
-		args = append(args, "--model", model)
-	}
-	if effort != "" {
-		args = append(args, effortArgs(w.claudeHelp(ctx), effort)...)
-	}
-	var budgetArgs, toolArgs []string
-	if enf != nil {
-		help := w.claudeHelp(ctx)
-		if err := checkEnforcement(help, enf); err != nil {
-			return &claudeStream{hub: w.hub}, err
-		}
-		budgetArgs, toolArgs = enforcementArgs(help, enf)
-	}
-	args = append(args, budgetArgs...)
-	args = append(args, w.cfg.ClaudeArgs...)
-	args = append(args, toolArgs...)
+// agentCall is one logical call to Claude in agent mode: the executor, the
+// adversary or the conflict resolver in their worktree.
+type agentCall struct {
+	dir, model, effort string
+	sessionID          string
+	// resume asks to continue sessionID with delta; a new session, or one
+	// that fell back, gets full.
+	resume      bool
+	delta, full string
+	handoffPath string
+	log         *os.File
+	sink        *eventSink
+	enforcement *contracts.AgentEnforcement
+	header      func(label, sessionID string) string
+	event       map[string]any
+	baseCommit  string
+}
 
-	// The time limit kills the process; the parent context tells a stop of
-	// the runner from the limit.
-	parent := ctx
-	if enf != nil && enf.TimeoutSeconds > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(enf.TimeoutSeconds)*time.Second)
-		defer cancel()
-	}
-
-	cmd := exec.CommandContext(ctx, w.cfg.ClaudeBin, args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "FORGE_HANDOFF_PATH="+handoffPath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = 15 * time.Second
-
-	started := time.Now()
-	stream := &claudeStream{hub: w.hub}
-	if enf != nil {
-		stream.capUSD = enf.MaxBudgetUSD
-	}
-	sink.AddPrompt("", prompt)
-	stdout := &lineWriter{hub: w.hub, panel: PanelAgent, file: log, transform: stream.render, observe: func(line string) { sink.Add("claude", line) }}
-	var stderr strings.Builder
-	cmd.Stdout = stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	stdout.Flush()
-	stream.elapsedMS = time.Since(started).Milliseconds()
-	if msg := strings.TrimSpace(stderr.String()); msg != "" {
-		for _, line := range strings.Split(tail(msg, 4096), "\n") {
-			w.hub.Line(PanelAgent, "stderr: "+line)
-		}
-	}
-	if err != nil && parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		stream.killed = true
-		return stream, &deliveryError{"time_limit", fmt.Sprintf("the agent reached the time limit of the unit (%ds) and was stopped%s", enf.TimeoutSeconds, stream.spent())}
-	}
-	if enf != nil && enf.MaxBudgetUSD > 0 && stream.budgetExhausted() {
-		return stream, &deliveryError{"budget_exhausted", fmt.Sprintf("the agent reached the cost cap of the invocation ($%g, an estimate of the CLI) and stopped%s", enf.MaxBudgetUSD, stream.spent())}
-	}
+// invokeAgent runs the call through Invoke. The stream it returns holds the
+// session id and the metrics of the CLI, added up over the invocations; it
+// is never nil. A non-nil error is a delivery error (a limit, a CLI that
+// cannot impose the controls of the unit) or the failure of the CLI.
+func (w *Worker) invokeAgent(ctx context.Context, c agentCall) (*claudeStream, Outcome, error) {
+	fam, err := w.newClaudeAgentFamily(ctx, c.effort, c.handoffPath, c.enforcement)
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return stream, fmt.Errorf("claude exited with code %d: %s %s", exitErr.ExitCode(), stream.lastError, tail(stderr.String(), 2048))
-		}
-		return stream, err
+		return &claudeStream{hub: w.hub}, Outcome{}, err
 	}
-	if stream.isError {
-		return stream, fmt.Errorf("claude reported an error: %s", stream.lastError)
-	}
-	return stream, nil
+	res, err := w.Invoke(ctx, c.sink, Request{
+		Family: fam, Model: c.model, Dir: c.dir, Base: c.baseCommit, Log: c.log,
+		SessionID: c.sessionID, WantResume: c.resume, DeltaPrompt: c.delta, FullPrompt: c.full,
+		Acc: &metricsAcc{start: time.Now()}, Event: c.event, Header: c.header,
+		Parse: func(Transcript) (bool, error) { return false, nil },
+	})
+	return fam.agent.summary(), res, err
 }
 
 // claudeStream renders `--output-format stream-json` events for the panel.
@@ -850,3 +818,7 @@ func (w *Worker) commitWIP(ctx context.Context, dir, stepID, kind string) string
 	}
 	return head
 }
+
+// lostSessionNote introduces the feedback on a new session that replaces the
+// one of the step: it has the specification but not the conversation.
+const lostSessionNote = "\n\n## Earlier work on this step\n\nThe session that did the earlier work is not available, so you start from the specification above. The worktree keeps what was delivered so far: inspect git log and git status before editing. What follows is the platform's feedback on that work.\n\n"

@@ -164,7 +164,7 @@ func (f *fakeTrace) item(task, kind string, cost float64, op string) {
 		return
 	}
 	idea := f.idea
-	require.NoError(f.e.t, q.InsertLLMCall(ctx, db.InsertLLMCallParams{IdeaID: &idea, TaskID: task, RunID: run, StepAttemptID: &a.ID, WorkItemID: wi, LeaseAttempt: 1,
+	require.NoError(f.e.t, q.InsertLLMCall(ctx, db.InsertLLMCallParams{IdeaID: &idea, TaskID: task, RunID: &run, StepAttemptID: &a.ID, WorkItemID: wi, LeaseAttempt: 1,
 		Phase: "implementation", Role: "executor", StepID: kind, UnitID: f.unitID(), Status: "succeeded", CostUsd: &cost, StartedAt: f.e.now, CreatedAt: f.e.now}))
 }
 

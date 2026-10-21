@@ -632,8 +632,11 @@ type chatTurnContext struct {
 	ContextRepos []contracts.ContextRepo
 	Draft        string
 	DraftSource  string
-	History      []chatLine
-	New          []chatLine
+	// Initial is the first turn of the conversation: the story is not shown
+	// as a section but enters as the first question, its body only.
+	Initial bool
+	History []chatLine
+	New     []chatLine
 	// StoryChanged and DraftChanged tell what a resumed session has not seen.
 	StoryChanged bool
 	DraftChanged bool
@@ -708,6 +711,10 @@ func (s *Service) enqueueTurn(ctx context.Context, q *db.Queries, idea db.Idea, 
 	}
 	if tc.Repo == "" {
 		tc.Repo = src.RepoURL
+	}
+	if lastDone == nil {
+		tc.Initial = true
+		tc.New = append([]chatLine{{Role: contracts.ChatRoleUser, Content: strings.TrimSpace(story.BodyMd)}}, tc.New...)
 	}
 	draftID := ""
 	latest, err := q.GetLatestChatDraft(ctx, chat.ID)
@@ -817,7 +824,7 @@ func (s *Service) applyElaborate(ctx context.Context, q *db.Queries, idea db.Ide
 		if err := q.FinishRun(ctx, finishParams(r, contracts.RunSucceeded, out.SessionID, out.ModeUsed, out.Fallback, out.BaseCommit, "", out.Metrics, nil, raw, nil, now)); err != nil {
 			return err
 		}
-		return s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), nil, now)
+		return s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), nil, infoOfInvocation(out.Invocation, out.SessionID, out.ModeUsed, out.Fallback), now)
 	}
 	if err != nil {
 		return err
@@ -845,7 +852,7 @@ func (s *Service) applyElaborate(ctx context.Context, q *db.Queries, idea db.Ide
 	if err := q.FinishRun(ctx, finishParams(r, contracts.RunSucceeded, out.SessionID, out.ModeUsed, out.Fallback, out.BaseCommit, "", out.Metrics, nil, raw, nil, now)); err != nil {
 		return err
 	}
-	if err := s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), nil, now); err != nil {
+	if err := s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), nil, infoOfInvocation(out.Invocation, out.SessionID, out.ModeUsed, out.Fallback), now); err != nil {
 		return err
 	}
 	p := ideaParams(idea)

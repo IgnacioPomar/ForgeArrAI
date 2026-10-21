@@ -46,7 +46,7 @@ func TestPlanRunWritesItsLLMCall(t *testing.T) {
 	require.Len(t, calls, 1)
 	c := calls[0]
 	run := e.get(idea.ID).Runs[0]
-	assert.Equal(t, run.ID, c.RunID)
+	assert.Equal(t, run.ID, derefStr(c.RunID))
 	assert.Equal(t, "plan", c.Phase)
 	assert.Equal(t, "planner", c.Role)
 	assert.Equal(t, "succeeded", c.Status)
@@ -274,4 +274,407 @@ func TestFailedReviewWritesItsLLMCall(t *testing.T) {
 	assert.Equal(t, "failed", failed[0].Status)
 	assert.Equal(t, "timeout", failed[0].ErrorKind)
 	assert.Nil(t, failed[0].CostUsd)
+}
+
+func derefStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// expireLease makes the lease of a work item expire.
+func (e *env) expireLease(workItemID string) {
+	e.t.Helper()
+	_, err := e.pool.Exec(e.ctx, `UPDATE work_items SET lease_expires_at = now() - interval '1 minute' WHERE id = $1`, workItemID)
+	require.NoError(e.t, err)
+}
+
+func (e *env) callOfLease(workItemID string, attempt int32) db.LlmCall {
+	e.t.Helper()
+	var c db.LlmCall
+	for _, row := range e.allCalls(workItemID) {
+		if row.LeaseAttempt == attempt {
+			c = row
+		}
+	}
+	require.Equal(e.t, attempt, c.LeaseAttempt, "a call for attempt %d", attempt)
+	return c
+}
+
+func (e *env) allCalls(workItemID string) []db.LlmCall {
+	e.t.Helper()
+	rows, err := e.pool.Query(e.ctx, `SELECT id FROM llm_calls WHERE work_item_id = $1 ORDER BY lease_attempt`, workItemID)
+	require.NoError(e.t, err)
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		require.NoError(e.t, rows.Scan(&id))
+		ids = append(ids, id)
+	}
+	var out []db.LlmCall
+	for _, id := range ids {
+		var c db.LlmCall
+		require.NoError(e.t, e.pool.QueryRow(e.ctx, `SELECT status, error_kind, lease_attempt, run_id, agent_session_id, previous_call_id, responds_to_call_id, resumed, fallback, prompt_sent, prompt_ref, source_ref, ended_at, id FROM llm_calls WHERE id = $1`, id).
+			Scan(&c.Status, &c.ErrorKind, &c.LeaseAttempt, &c.RunID, &c.AgentSessionID, &c.PreviousCallID, &c.RespondsToCallID, &c.Resumed, &c.Fallback, &c.PromptSent, &c.PromptRef, &c.SourceRef, &c.EndedAt, &c.ID))
+		out = append(out, c)
+	}
+	return out
+}
+
+func TestLeaseRegistersARunningCallThatTheResultCloses(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+
+	calls := e.callsOf(idea.ID)
+	require.Len(t, calls, 1)
+	running := calls[0]
+	assert.Equal(t, "running", running.Status)
+	assert.Nil(t, running.RunID, "the run of a running call is set when it closes")
+	assert.Nil(t, running.EndedAt)
+	assert.Equal(t, "plan", running.Phase)
+	assert.NotEmpty(t, running.AgentSessionID, "the session the round asks for")
+	var src map[string]any
+	require.NoError(t, json.Unmarshal(running.SourceRef, &src))
+	assert.Equal(t, "idea", src["kind"])
+	assert.EqualValues(t, 1, src["version"])
+
+	// A second lease write (the reconciler) keeps the same row.
+	e.svc.Leased(e.ctx, lease)
+	assert.Len(t, e.callsOf(idea.ID), 1)
+
+	out := planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion)
+	out.Invocation = &contracts.Invocation{Family: "claude", SessionID: "s1", PromptSent: contracts.PromptSentFull}
+	e.publish(lease, out)
+
+	calls = e.callsOf(idea.ID)
+	require.Len(t, calls, 1, "the same row is closed")
+	c := calls[0]
+	assert.Equal(t, running.ID, c.ID)
+	assert.Equal(t, "succeeded", c.Status)
+	assert.Equal(t, e.get(idea.ID).Runs[0].ID, derefStr(c.RunID))
+	assert.Equal(t, "s1", c.AgentSessionID)
+	assert.Equal(t, "full", c.PromptSent)
+	assert.False(t, c.Resumed)
+	assert.False(t, c.Fallback)
+	require.NoError(t, json.Unmarshal(c.SourceRef, &src))
+	assert.Equal(t, true, src["sent"])
+}
+
+func TestResumedRoundLinksItsPreviousAndAnsweredCalls(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	first := planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion)
+	first.Invocation = &contracts.Invocation{Family: "claude", SessionID: "s1", PromptSent: contracts.PromptSentFull}
+	e.publish(lease, first)
+	firstCall := e.callsOf(idea.ID)[0]
+	require.NoError(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}))
+
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease2, action := e.claim(contracts.KindPlan)
+	require.True(t, action.Plan.Resume)
+	second := e.callOfLease(lease2.WorkItemID, 1)
+	assert.Equal(t, "running", second.Status)
+	assert.Equal(t, "s1", second.AgentSessionID)
+	require.NotNil(t, second.PreviousCallID)
+	assert.Equal(t, firstCall.ID, *second.PreviousCallID, "it continues the call that spoke in the session")
+	require.NotNil(t, second.RespondsToCallID)
+	assert.Equal(t, firstCall.ID, *second.RespondsToCallID, "it answers the questions of that plan")
+	var src map[string]any
+	require.NoError(t, json.Unmarshal(second.SourceRef, &src))
+	assert.Equal(t, false, src["sent"], "a resumed session already has the story")
+
+	done := planOutput("s1", contracts.PlanReady)
+	done.ModeUsed = contracts.RoundModeResume
+	e.publish(lease2, done) // a runner without Invocation: deduced from ModeUsed
+	closed := e.callOfLease(lease2.WorkItemID, 1)
+	assert.Equal(t, "succeeded", closed.Status)
+	assert.True(t, closed.Resumed)
+	assert.Equal(t, "delta", closed.PromptSent)
+}
+
+func TestFallbackOfTheInvocationIsKept(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	out := planOutput("s2", contracts.PlanReady)
+	out.Fallback = "session not found"
+	out.Invocation = &contracts.Invocation{Family: "claude", SessionID: "s2", RequestedResume: true, Fallback: true, FallbackReason: "session not found", PromptSent: contracts.PromptSentFull}
+	e.publish(lease, out)
+	c := e.callOfLease(lease.WorkItemID, 1)
+	assert.True(t, c.Fallback)
+	assert.False(t, c.Resumed)
+	assert.Equal(t, "s2", c.AgentSessionID)
+	assert.Equal(t, "full", c.PromptSent)
+}
+
+func TestRetryableFailureClosesItsCallAndTheNextAttemptOpensItsOwn(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	cost := 0.4
+	metrics, _ := json.Marshal(contracts.FailureMetrics{CostUSD: &cost, DurationMS: 300})
+	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt, ErrorKind: "tool_crashed", Retryable: true, Metrics: metrics}
+	require.NoError(t, e.queue.Fail(e.ctx, sub))
+	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "crashed"))
+
+	calls := e.allCalls(lease.WorkItemID)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "failed", calls[0].Status)
+	assert.Equal(t, "tool_crashed", calls[0].ErrorKind)
+	require.NotNil(t, calls[0].EndedAt)
+	assert.Equal(t, contracts.RunQueued, e.get(idea.ID).Runs[0].Status, "the run goes back to the queue")
+
+	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "crashed"))
+	assert.Len(t, e.allCalls(lease.WorkItemID), 1, "a replay adds nothing")
+
+	lease2, _ := e.claim(contracts.KindPlan)
+	require.Equal(t, 2, lease2.Attempt)
+	calls = e.allCalls(lease.WorkItemID)
+	require.Len(t, calls, 2)
+	assert.Equal(t, "failed", calls[0].Status)
+	assert.Equal(t, "running", calls[1].Status)
+	e.publish(lease2, planOutput("s1", contracts.PlanReady))
+	calls = e.allCalls(lease.WorkItemID)
+	assert.Equal(t, "succeeded", calls[1].Status)
+	assert.Equal(t, "failed", calls[0].Status)
+}
+
+func TestExpiredLeaseClosesTheCallOfThePreviousAttempt(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+
+	e.expireLease(lease.WorkItemID)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	calls := e.allCalls(lease.WorkItemID)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "failed", calls[0].Status, "the reconciler closes a call whose lease expired")
+	assert.Equal(t, "lease_lost", calls[0].ErrorKind)
+
+	lease2, _ := e.claim(contracts.KindPlan)
+	require.Equal(t, 2, lease2.Attempt)
+	calls = e.allCalls(lease.WorkItemID)
+	require.Len(t, calls, 2)
+	assert.Equal(t, "failed", calls[0].Status)
+	assert.Equal(t, "running", calls[1].Status)
+}
+
+func TestReclaimedLeaseClosesTheOrphanCallWithoutReconciling(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	e.expireLease(lease.WorkItemID)
+	lease2, _ := e.claim(contracts.KindPlan)
+	require.Equal(t, 2, lease2.Attempt)
+	calls := e.allCalls(lease.WorkItemID)
+	require.Len(t, calls, 2)
+	assert.Equal(t, "failed", calls[0].Status)
+	assert.Equal(t, "lease_lost", calls[0].ErrorKind)
+	assert.Equal(t, "running", calls[1].Status)
+}
+
+func TestCancelledLeasedRunClosesItsCallAsCancelled(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	run, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	require.NoError(t, e.svc.CancelRun(e.ctx, run.ID))
+	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt, ErrorKind: "cancelled"}
+	require.NoError(t, e.queue.Fail(e.ctx, sub))
+	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "cancelled"))
+	calls := e.allCalls(lease.WorkItemID)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "cancelled", calls[0].Status)
+	assert.Equal(t, "cancelled", calls[0].ErrorKind)
+}
+
+func TestFinalFailureAfterALostLeaseLeavesNoRunningCall(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	e.expireLease(lease.WorkItemID)
+	lease2, _ := e.claim(contracts.KindPlan)
+	sub := work.FailureSubmission{WorkItemID: lease2.WorkItemID, RunnerID: lease2.RunnerID, Attempt: lease2.Attempt, ErrorKind: "invalid_input"}
+	require.NoError(t, e.queue.Fail(e.ctx, sub))
+	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "bad"))
+	for _, c := range e.allCalls(lease.WorkItemID) {
+		assert.Equal(t, "failed", c.Status)
+	}
+}
+
+func TestElaborationLeaseRegistersARunningCallAndLinksTheTurn(t *testing.T) {
+	e := setupElab(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartChat(e.ctx, idea.ID, contracts.StartChatRequest{})
+	require.NoError(t, err)
+	e.turn(idea.ID, "More", "s-1", "Sure.", nil)
+	first := e.callsOf(idea.ID)[0]
+
+	_, err = e.svc.PostMessage(e.ctx, idea.ID, "", contracts.PostChatMessageRequest{ContentMD: "again"})
+	require.NoError(t, err)
+	lease, _ := e.claimTurn()
+	second := e.callOfLease(lease.WorkItemID, 1)
+	assert.Equal(t, "running", second.Status)
+	assert.NotEmpty(t, second.PromptRef)
+	require.NotNil(t, second.RespondsToCallID)
+	assert.Equal(t, first.ID, *second.RespondsToCallID)
+	assert.Equal(t, "s-1", second.AgentSessionID)
+	require.NotNil(t, second.PreviousCallID)
+	assert.Equal(t, first.ID, *second.PreviousCallID)
+}
+
+func TestPlanAndReviewCallsCarryTheirPromptRef(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	e.planRound(idea.ID, "", contracts.PlanReady)
+	_, err := e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindReview)
+	for _, c := range e.callsOf(idea.ID) {
+		switch c.Phase {
+		case "plan":
+			assert.Regexp(t, `^planMode\.md@[0-9a-f]{12}$`, c.PromptRef)
+		case "review":
+			assert.Equal(t, "running", c.Status)
+			assert.Regexp(t, `^reviewMode\.md@[0-9a-f]{12}$`, c.PromptRef, "the running row already has it")
+		}
+	}
+	e.publish(lease, contracts.ReviewOutput{Outcome: contracts.OutcomeReviewed, Model: "gpt-x", ThreadID: "th-1",
+		Result: contracts.ReviewResult{Summary: "ok"}, Metrics: contracts.RunMetrics{CostUSD: 0.1}})
+	for _, c := range e.callsOf(idea.ID) {
+		if c.Phase == "review" {
+			assert.Regexp(t, `^reviewMode\.md@`, c.PromptRef)
+		}
+	}
+}
+
+func TestReviewRowIsClosedWithItsSessionSourceAndFindings(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	e.planRound(idea.ID, "", contracts.PlanReady)
+	_, err := e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindReview)
+	var running db.LlmCall
+	for _, c := range e.callsOf(idea.ID) {
+		if c.Phase == "review" {
+			running = c
+		}
+	}
+	assert.Equal(t, "running", running.Status)
+	assert.Nil(t, running.FindingsCount)
+	var src map[string]any
+	require.NoError(t, json.Unmarshal(running.SourceRef, &src))
+	assert.Equal(t, "plan", src["kind"])
+	assert.EqualValues(t, 1, src["version"])
+	assert.Equal(t, true, src["sent"])
+
+	e.publish(lease, contracts.ReviewOutput{
+		Outcome: contracts.OutcomeReviewed, Model: "gpt-x", ThreadID: "th-1",
+		Invocation: &contracts.Invocation{Family: "codex", SessionID: "th-1", PromptSent: contracts.PromptSentFull},
+		Result:     contracts.ReviewResult{Summary: "ok", Findings: []contracts.ReviewFinding{{ID: "F1", Severity: "minor", Title: "t", Detail: "d"}}},
+		Metrics:    contracts.RunMetrics{CostUSD: 0.4, NumTurns: 1},
+	})
+	closed := e.callOfLease(lease.WorkItemID, 1)
+	assert.Equal(t, running.ID, closed.ID, "the same row is closed")
+	assert.Equal(t, "succeeded", closed.Status)
+	assert.Equal(t, "th-1", closed.AgentSessionID)
+	assert.Equal(t, "full", closed.PromptSent)
+	assert.False(t, closed.Resumed)
+	assert.NotEmpty(t, derefStr(closed.RunID))
+	var row db.LlmCall
+	for _, c := range e.callsOf(idea.ID) {
+		if c.ID == running.ID {
+			row = c
+		}
+	}
+	require.NotNil(t, row.FindingsCount)
+	assert.EqualValues(t, 1, *row.FindingsCount)
+}
+
+func TestExpiredReviewLeaseIsClosedByTheReconcilerWithoutANewRow(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	e.planRound(idea.ID, "", contracts.PlanReady)
+	_, err := e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindReview)
+	e.expireLease(lease.WorkItemID)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	calls := e.allCalls(lease.WorkItemID)
+	require.Len(t, calls, 1, "the expired lease is not leased again by the reconciler")
+	assert.Equal(t, "failed", calls[0].Status)
+	assert.Equal(t, "lease_lost", calls[0].ErrorKind)
+}
+
+func TestFallbackToANewSessionDropsThePreviousCallLink(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	first := planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion)
+	first.Invocation = &contracts.Invocation{Family: "claude", SessionID: "s1", PromptSent: contracts.PromptSentFull}
+	e.publish(lease, first)
+	firstCall := e.callsOf(idea.ID)[0]
+	require.NoError(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}))
+
+	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease2, _ := e.claim(contracts.KindPlan)
+	running := e.callOfLease(lease2.WorkItemID, 1)
+	require.NotNil(t, running.PreviousCallID, "while it runs it asks to continue the session")
+
+	out := planOutput("s2", contracts.PlanReady)
+	out.Fallback = "session not found"
+	out.Invocation = &contracts.Invocation{Family: "claude", SessionID: "s2", RequestedResume: true, Fallback: true, FallbackReason: "session not found", SessionLost: true, PromptSent: contracts.PromptSentFull}
+	e.publish(lease2, out)
+	c := e.callOfLease(lease2.WorkItemID, 1)
+	assert.True(t, c.Fallback)
+	assert.False(t, c.Resumed)
+	assert.Equal(t, "s2", c.AgentSessionID)
+	assert.Nil(t, c.PreviousCallID, "it fell back to a new session: it continues nothing")
+	require.NotNil(t, c.RespondsToCallID)
+	assert.Equal(t, firstCall.ID, *c.RespondsToCallID, "it still answers the questions of the plan")
+}
+
+func TestInvalidOutputKeepsTheInvocationOfItsCall(t *testing.T) {
+	e := setup(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	lease, _ := e.claim(contracts.KindPlan)
+	bad := planOutput("s9", contracts.PlanNeedsAnswers) // needs_answers without questions
+	bad.ModeUsed = contracts.RoundModeStateless
+	bad.Invocation = &contracts.Invocation{Family: "claude", SessionID: "s9", RequestedResume: true, Fallback: true, FallbackReason: "x", Repaired: true, PromptSent: contracts.PromptSentFull}
+	e.publish(lease, bad)
+
+	c := e.callOfLease(lease.WorkItemID, 1)
+	assert.Equal(t, "failed", c.Status)
+	assert.Equal(t, "invalid_output", c.ErrorKind)
+	assert.Equal(t, "s9", c.AgentSessionID, "the session the call ended in")
+	assert.True(t, c.Fallback)
+	assert.Equal(t, "full", c.PromptSent)
+	assert.NotEmpty(t, derefStr(c.RunID))
 }

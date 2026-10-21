@@ -576,3 +576,23 @@ func TestChatTurnFailuresFollowTheQueue(t *testing.T) {
 	assert.Equal(t, contracts.IdeaDraft, view.Status)
 	assert.Equal(t, contracts.RunFailed, view.Runs[0].Status)
 }
+
+// The initial note of the story (its body, without the title) enters the
+// first turn as the first question; later turns show the story as a section.
+func TestFirstTurnCarriesTheInitialNoteAsAQuestionWithoutTitle(t *testing.T) {
+	e := setupElab(t)
+	idea := e.idea(5)
+	_, err := e.svc.StartChat(e.ctx, idea.ID, contracts.StartChatRequest{})
+	require.NoError(t, err)
+
+	spec, _ := e.turn(idea.ID, "Make it about subtraction too", "s-1", "Sure.", nil)
+	p := spec.StatelessPrompt
+	assert.Contains(t, p, "## To answer now\n\n### user\n\nAdd a Sub function and a CLI.\n\n### user\n\nMake it about subtraction too")
+	assert.Equal(t, 1, strings.Count(p, "Add a Sub function and a CLI."), "the body is not repeated as a section")
+	assert.NotContains(t, p, "Title:")
+	assert.NotContains(t, p, "CLI\n\nAdd a Sub", "no title in front of the body")
+
+	spec, _ = e.turn(idea.ID, "second question", "s-1", "Done.", nil)
+	assert.Contains(t, spec.StatelessPrompt, "Title: CLI", "after the first answer the story is a section again")
+	assert.NotContains(t, spec.StatelessPrompt, "## To answer now\n\n### user\n\nAdd a Sub function")
+}

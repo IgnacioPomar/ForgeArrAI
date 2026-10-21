@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
+import { integrationHasActions } from '../callList'
 import { isStaleLoad, seedIntegration, showLegacyTranscript, type IntegrationSeed } from '../tasksView'
 import type { IdeaProgressView, IdeaView, TaskView } from '../types'
 import IntegrationPanel from './IntegrationPanel.vue'
@@ -8,11 +9,13 @@ import MergeReports from './MergeReports.vue'
 import StepList from './StepList.vue'
 import Transcript from './Transcript.vue'
 
-// Report of the integration of a story: status, result and actions (the
-// panel), the steps of the operation with their attempts, and the merge
-// reports. Integration is not a task: its steps come apart from the tasks.
+// Report of the integration of a story: status and result (the panel), the
+// steps of the operation with their attempts, and the merge reports. Its
+// actions are in the call of the integration, in Llamadas. Integration is not
+// a task: its steps come apart from the tasks.
 const props = defineProps<{ idea: IdeaView; task: TaskView | null }>()
-defineEmits<{ changed: [] }>()
+defineEmits<{ 'go-actions': [] }>()
+const hasActions = computed(() => integrationHasActions(props.task, props.idea.status))
 
 const progress = ref<IdeaProgressView | null>(null)
 // Choices live in openSteps (StepList writes them); seen only drives the defaults.
@@ -56,7 +59,8 @@ const legacy = computed(() => showLegacyTranscript(!!props.task?.idea_integratio
 </script>
 
 <template>
-  <IntegrationPanel v-if="task" :idea="idea" :task="task" :transcript="false" @changed="$emit('changed')" />
+  <div v-if="task && hasActions" class="row" style="margin-top: 12px"><button @click="$emit('go-actions')">Ir a las acciones de la integración</button><span class="small muted">Están en la llamada de integración, en Llamadas.</span></div>
+  <IntegrationPanel v-if="task" :idea="idea" :task="task" />
   <p v-else class="muted">Todavía no hay integración.</p>
   <section v-if="integration" class="card stack" style="margin-top: 12px">
     <h3>Pasos de la integración</h3>

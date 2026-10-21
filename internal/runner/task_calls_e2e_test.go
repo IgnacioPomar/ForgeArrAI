@@ -221,6 +221,16 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 		assert.Equal(t, "implementation", c.Phase)
 		assert.Equal(t, "succeeded", c.Status)
 		require.NotNil(t, c.StepAttemptID, c.WorkItemID)
+		// The row was opened at the lease and closed with the Invocation of the runner.
+		assert.NotNil(t, c.EndedAt, c.WorkItemID)
+		assert.NotEmpty(t, c.PromptRef, c.WorkItemID)
+		assert.NotEmpty(t, c.AgentSessionID, c.WorkItemID)
+		assert.Equal(t, map[bool]string{true: contracts.PromptSentDelta, false: contracts.PromptSentFull}[c.Resumed], c.PromptSent, c.WorkItemID)
+		if c.Role == "adversary" {
+			assert.Equal(t, "fake-review@1", c.SkillRef)
+		} else {
+			assert.Empty(t, c.SkillRef, c.WorkItemID)
+		}
 		assert.Equal(t, byItem[c.WorkItemID].ID, *c.StepAttemptID)
 		require.NotNil(t, c.CostUsd, c.WorkItemID)
 		total += *c.CostUsd
@@ -239,7 +249,14 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 		assert.Equal(t, byItem[c.WorkItemID].ID, c.StepAttemptID)
 	}
 
-	require.Equal(t, run.ID, calls[0].RunID)
+	require.Equal(t, run.ID, derefStr(calls[0].RunID))
 	require.NotNil(t, run.CostUsd)
 	assert.InDelta(t, *run.CostUsd, total, 1e-9, "the calls add up to the cost of the implementation run")
+}
+
+func derefStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

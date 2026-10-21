@@ -269,7 +269,7 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 		MaxBudgetUSD: s.cfg.MaxBudgetUSD, TimeoutSeconds: int(s.cfg.PlanTimeout.Seconds()),
 	}
 	action := contracts.RunnerAction{IdeaID: ideaID, Round: round, MaxCorrections: int(idea.MaxRounds), Plan: spec, Workspace: workspaceAt("", src)}
-	input := map[string]any{"context": rc, "resume": resume, "session_id": sessionID, "prompt": prompt, "stateless_prompt": spec.StatelessPrompt}
+	input := map[string]any{"context": rc, "resume": resume, "session_id": sessionID, "prompt": prompt, "stateless_prompt": spec.StatelessPrompt, "prompt_ref": planPromptBlob.refString()}
 	run, err := s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
 		ID: runID, IdeaID: ideaID, Kind: contracts.KindPlan, Round: int32(round), RequestKey: keyPtr(requestKey),
 		Provider: "claude", Model: model, Mode: mode, IdeaVersion: idea.CurrentVersion,
@@ -614,7 +614,7 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 		run, err = s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
 			ID: runID, IdeaID: ideaID, Kind: contracts.KindReview, Round: plan.Version, RequestKey: keyPtr(requestKey),
 			Provider: "codex", Model: model, IdeaVersion: plan.IdeaVersion, PlanVersion: ptr32(int(plan.Version)),
-		}, reviewPromptBlob, reviewSchemaBlob, reviewItemSchema, contracts.ModelCapability(contracts.CapabilityReviewCodex, model), map[string]any{"input": input, "plan_version": plan.Version})
+		}, reviewPromptBlob, reviewSchemaBlob, reviewItemSchema, contracts.ModelCapability(contracts.CapabilityReviewCodex, model), map[string]any{"input": input, "plan_version": plan.Version, "prompt_ref": reviewPromptBlob.refString()})
 		return err
 	})
 	if err != nil {
@@ -673,7 +673,7 @@ func (s *Service) CancelRun(ctx context.Context, runID string) error {
 		return err
 	}
 	if immediate {
-		return s.runFailed(ctx, r.WorkItemID, "cancelled", "cancelled by the user before a runner took it", true, nil)
+		return s.runFailed(ctx, r.WorkItemID, "cancelled", "cancelled by the user before a runner took it", true, nil, callInfo{})
 	}
 	return nil
 }

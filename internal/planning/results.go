@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -25,6 +26,9 @@ func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
 		if _, _, err := s.RegisterStepAttempt(ctx, lease.WorkItemID, lease.Attempt); err != nil {
 			s.log.Warn("step attempt not registered", "work_item_id", lease.WorkItemID, "attempt", lease.Attempt, "error", err)
 		}
+		if err := s.startTaskCall(ctx, taskID, lease); err != nil {
+			s.log.Warn("task call not registered as running", "work_item_id", lease.WorkItemID, "attempt", lease.Attempt, "error", err)
+		}
 		err := s.q().MarkTaskRunLeased(ctx, db.MarkTaskRunLeasedParams{TaskID: taskID, RunnerID: lease.RunnerID, Attempt: int32(lease.Attempt), StartedAt: ptrTime(s.now())})
 		if err != nil {
 			s.log.Warn("implementation run not marked as running", "work_item_id", lease.WorkItemID, "error", err)
@@ -34,6 +38,9 @@ func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
 	err := s.q().MarkRunLeased(ctx, db.MarkRunLeasedParams{ID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: int32(lease.Attempt), StartedAt: ptrTime(s.now())})
 	if err != nil {
 		s.log.Warn("run not marked as running", "work_item_id", lease.WorkItemID, "error", err)
+	}
+	if err := s.startRunCall(ctx, lease); err != nil {
+		s.log.Warn("call not registered as running", "work_item_id", lease.WorkItemID, "attempt", lease.Attempt, "error", err)
 	}
 	s.chatTurnLeased(ctx, lease.WorkItemID)
 }
@@ -84,7 +91,7 @@ func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output 
 	if errors.Is(invalidErr, contracts.ErrInvalidPlanResult) {
 		// The runner validates before publishing; this is the server-side
 		// guard. The run fails, the stored work result is kept for analysis.
-		return s.runFailed(ctx, workItemID, "invalid_output", invalidErr.Error(), false, outputMetrics(output))
+		return s.runFailed(ctx, workItemID, "invalid_output", invalidErr.Error(), false, outputMetrics(output), outputInfo(output))
 	}
 	return err
 }
@@ -149,7 +156,7 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 	if err := q.FinishRun(ctx, finishParams(r, contracts.RunSucceeded, out.SessionID, out.ModeUsed, out.Fallback, out.BaseCommit, out.BranchHead, out.Metrics, subagents, raw, ptr32(int(r.Round)), now)); err != nil {
 		return err
 	}
-	if err := s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), nil, now); err != nil {
+	if err := s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), nil, infoOfInvocation(out.Invocation, out.SessionID, out.ModeUsed, out.Fallback), now); err != nil {
 		return err
 	}
 
@@ -206,7 +213,7 @@ func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Idea, 
 		return err
 	}
 	findings := len(out.Result.Findings)
-	if err := s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), &findings, now); err != nil {
+	if err := s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), &findings, infoOfInvocation(out.Invocation, out.ThreadID, "", ""), now); err != nil {
 		return err
 	}
 	p := ideaParams(idea)
@@ -243,23 +250,46 @@ func (s *Service) FailureRecorded(ctx context.Context, sub work.FailureSubmissio
 		return err
 	}
 	if item.Status != work.ItemFailed {
-		err := s.q().RequeueRun(ctx, db.RequeueRunParams{ID: sub.WorkItemID, ErrorKind: sub.ErrorKind, Message: message})
+		return s.runRequeued(ctx, sub, message)
+	}
+	cancelled := sub.ErrorKind == "cancelled" && item.CancelRequested
+	return s.runFailed(ctx, sub.WorkItemID, sub.ErrorKind, message, cancelled, sub.Metrics, callInfo{})
+}
+
+// runRequeued puts the run of a retryable failure back in the queue. The
+// attempt that failed still made a call: its row is closed as failed, with
+// what the failure reports, and the next attempt opens its own.
+func (s *Service) runRequeued(ctx context.Context, sub work.FailureSubmission, message string) error {
+	requeued := false
+	err := s.tx(ctx, func(q *db.Queries) error {
+		r, err := q.GetRunByWorkItemForUpdate(ctx, sub.WorkItemID)
 		if store.IsNoRows(err) {
 			return nil
 		}
-		if err == nil {
-			s.chatTurnRequeued(ctx, sub.WorkItemID)
+		if err != nil {
+			return err
 		}
-		return err
+		if err := q.RequeueRun(ctx, db.RequeueRunParams{ID: sub.WorkItemID, ErrorKind: sub.ErrorKind, Message: message}); store.IsNoRows(err) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		requeued = true
+		if r.Kind == contracts.KindImplementation {
+			return nil
+		}
+		return s.recordRunCall(ctx, q, r, contracts.RunFailed, sub.ErrorKind, metricsOfFailure(sub.Metrics), nil, callInfo{}, s.now())
+	})
+	if requeued {
+		s.chatTurnRequeued(ctx, sub.WorkItemID)
 	}
-	cancelled := sub.ErrorKind == "cancelled" && item.CancelRequested
-	return s.runFailed(ctx, sub.WorkItemID, sub.ErrorKind, message, cancelled, sub.Metrics)
+	return err
 }
 
 // runFailed ends an active run as failed or cancelled. A failed planner
 // round marks the idea FAILED (a technical failure, not a plan with
 // questions); a cancelled one restores the status of the latest plan.
-func (s *Service) runFailed(ctx context.Context, workItemID, kind, message string, cancelled bool, metrics json.RawMessage) error {
+func (s *Service) runFailed(ctx context.Context, workItemID, kind, message string, cancelled bool, metrics json.RawMessage, info callInfo) error {
 	return s.tx(ctx, func(q *db.Queries) error {
 		r, err := q.GetRunByWorkItemForUpdate(ctx, workItemID)
 		if store.IsNoRows(err) {
@@ -286,7 +316,15 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 		}); err != nil {
 			return err
 		}
-		if err := s.recordRunCall(ctx, q, r, status, kind, metricsOfFailure(metrics), nil, now); err != nil {
+		if err := s.recordRunCall(ctx, q, r, status, kind, metricsOfFailure(metrics), nil, info, now); err != nil {
+			return err
+		}
+		// Earlier attempts that never reported (a lease that expired) end with the run.
+		staleStatus, staleKind := contracts.RunFailed, errLeaseLost
+		if cancelled {
+			staleStatus, staleKind = contracts.RunCancelled, "cancelled"
+		}
+		if err := s.closeStaleCalls(ctx, q, workItemID, math.MaxInt32, staleStatus, staleKind); err != nil {
 			return err
 		}
 		if r.Kind == contracts.KindElaborate {
@@ -348,8 +386,13 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			if item.CancelRequested {
 				kind, msg = "cancelled", "cancelled by the user"
 			}
-			errs = append(errs, s.runFailed(ctx, r.WorkItemID, kind, msg, item.CancelRequested, nil))
+			errs = append(errs, s.runFailed(ctx, r.WorkItemID, kind, msg, item.CancelRequested, nil, callInfo{}))
 		case work.ItemLeased:
+			// A lease that expired lost its call: the runner can no longer report it.
+			if !s.now().Before(item.LeaseExpiresAt) {
+				errs = append(errs, s.closeStaleCalls(ctx, q, r.WorkItemID, int32(item.AttemptCount)+1, contracts.RunFailed, errLeaseLost))
+				continue
+			}
 			if r.Status == contracts.RunQueued {
 				s.Leased(ctx, &work.Lease{WorkItemID: item.ID, RunnerID: item.RunnerID, Attempt: item.AttemptCount})
 			}

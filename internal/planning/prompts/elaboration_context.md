@@ -4,11 +4,14 @@ You are elaborating a story with the user. This message carries everything you n
 
 ## Story
 
-Title: {{.Title}}
 Version: v{{.StoryVersion}}
+{{if .Initial}}
+This is the first turn: the initial note of the story, its body only, is the first message below.
+{{else}}
+Title: {{.Title}}
 
 {{.Story}}
-
+{{end}}
 ## Repository
 
 {{if .HasCode}}The current directory is a read-only checkout of `{{.Repo}}`{{if .Branch}}, branch `{{.Branch}}`{{end}}. Check the claims of the story against the code and the docs before affirming them, and never modify files.

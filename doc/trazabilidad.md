@@ -2,27 +2,39 @@
 
 Cada invocación de un LLM y cada ejecución de una herramienta de la plataforma queda en una fila consultable, enlazada con su run, con su intento (`step_attempts`) y con su tarea. Antes había que reconstruir esa información a partir de `runs`, de `tasks.executions` y de `run_events`; ahora está en dos tablas y se lee por la API de traza.
 
-Alcance: solo se traza lo que se ejecuta **después** del despliegue de la migración `00028_llm_calls.sql`. No hay backfill. Las historias y tareas anteriores muestran solo el total de su `runs` y se marcan como «sin desglose (anterior a la trazabilidad)». Fuera de alcance: facturación real, tokenizadores exactos, desglose por turno o subagente, retención de transcripciones y comandos git internos de la integración.
+Alcance: solo se traza lo que se ejecuta **después** del despliegue de la migración `00028_llm_calls.sql` (y de `00029_llm_calls_lifecycle.sql` para el ciclo de vida y las columnas nuevas). No hay backfill. Las historias y tareas anteriores muestran solo el total de su `runs` y se marcan como «sin desglose (anterior a la trazabilidad)». Fuera de alcance: facturación real, tokenizadores exactos, desglose por turno o subagente, retención de transcripciones y comandos git internos de la integración.
 
 ## Modelo de datos
 
 ### `llm_calls`
 
-Una fila por invocación de un LLM: elaboración, plan, revisión, ejecutor, adversario y resolutor, con la misma forma para todos. La escribe el servidor al aceptar un resultado o un fallo, con upsert idempotente por (`work_item_id`, `lease_attempt`): un reintento o una recuperación no registran la misma llamada dos veces.
+Una fila por invocación de un LLM: elaboración, plan, revisión, ejecutor, adversario y resolutor, con la misma forma para todos.
+
+**Ciclo de vida.** La fila nace cuando se arrienda el trabajo (`status = running`) y la misma fila se cierra al llegar el resultado o el fallo. Así la lista de llamadas puede mostrar una llamada en curso. El upsert es idempotente por (`work_item_id`, `lease_attempt`): un reintento o una recuperación no registran la misma llamada dos veces.
+
+- Los fallos reintentables (plan, revisión y elaboración) también cierran su fila.
+- Si un intento caduca, se cancela o se reencola, sus filas `running` se cierran con `CloseRunningLLMCalls`: `failed` con `lease_lost`, o `cancelled`. Una fila `running` no debe quedar abierta indefinidamente.
 
 | Grupo | Columnas |
 |---|---|
-| Identidad y enlaces | `id`, `idea_id`, `task_id` (`''` si no es de una tarea), `run_id` → `runs`, `step_attempt_id` → `step_attempts` (NULL si no hay intento), `work_item_id`, `lease_attempt` |
+| Identidad y enlaces | `id`, `idea_id`, `task_id` (`''` si no es de una tarea), `run_id` → `runs` (NULL mientras la llamada está `running`, porque el run se crea con el resultado), `step_attempt_id` → `step_attempts` (NULL si no hay intento), `work_item_id`, `lease_attempt` |
 | Contexto | `phase` (`elaboration`, `plan`, `review`, `implementation`, `integration`), `role` (`elaborator`, `planner`, `reviewer`, `executor`, `adversary`, `resolver`), `step_id`, `unit_id`, `operation_id`, `round` |
-| Modelo y resultado | `provider`, `model`, `models_used`, `status` (`succeeded`, `failed`, `cancelled`), `error_kind` |
+| Modelo y resultado | `provider`, `model`, `models_used`, `status` (`running`, `succeeded`, `failed`, `cancelled`), `error_kind` |
 | Coste y tiempo | `cost_usd`, `num_turns`, `duration_ms`, `started_at`, `ended_at`, `created_at` |
 | Tokens del CLI | `usage`, `model_usage` (jsonb tal cual los informa el CLI), `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` (NULL si el CLI no los informó) |
 | Tokens estimados | `est_input_tokens`, `est_output_tokens`, `est_method` (`chars4-v1`); NULL si no hay estimación |
 | Entrada y hallazgos | `prompt_sha256` → `prompt_blobs`, `input_refs` (jsonb), `findings_count` |
+| Sesión y continuidad | `agent_session_id` (sesión del agente usada), `previous_call_id` → `llm_calls` (la llamada que esta continúa), `resumed` (el resultado vino de una sesión retomada), `fallback` (se cayó a sesión nueva) |
+| Prompt, skill y origen | `prompt_sent` (`full`, `delta` o `none`), `prompt_ref` (`clave@versión`), `skill_ref` (solo en el adversario), `source_ref` (jsonb `{kind, version, sent}`: qué versión de plan o historia leyó la llamada) |
+| Respuestas | `responds_to_call_id` → `llm_calls`: la llamada a la que contesta esta (p. ej. la que recoge las respuestas de una ronda) |
 
-Índices: (`idea_id`, `started_at`), `task_id`, `run_id` y `step_attempt_id`.
+Índices: (`idea_id`, `started_at`), (`idea_id`, `status`), `task_id`, `run_id` y `step_attempt_id`.
+
+La migración `00029` es aditiva y no hace backfill: las filas anteriores tienen los valores por defecto (`resumed = false`, `prompt_sent = 'none'`, `source_ref = {}`, etc.).
 
 `input_refs` guarda **referencias, no copias** de lo que recibió cada llamada. Según la fase, trae: `idea_version`, `round`, `plan_version` y `previous_plan_version`; `answer_ids` y `note_rounds`; `chat_id`, `message_id` y `message_seq` (elaboración); `findings_count` (revisión); `draft_id` y `resume`; `mode`; y los hashes `prompt_sha256` y `schema_sha256`. Las claves que no aplican a una fase no aparecen. El texto del prompt y del esquema se consulta por hash en `GET /api/v1/prompt-blobs/{sha}`. El texto completo de la entrada sigue en `runs.input`.
+
+**Invocation (opcional).** Los runners pueden devolver un bloque `contracts.Invocation` en su salida: `family` (`claude` | `codex`), `session_id`, `requested_resume`, `resumed`, `fallback`, `fallback_reason`, `session_lost`, `repaired`, `prompt_sent` (`full` | `delta`) e `invocations[]`, una entrada por invocación del CLI (`label`: `main` | `fallback-stateless` | `repair`, con su sesión, si retomó, el prompt enviado y el error). Los campos legados (`ModeUsed`, `Fallback`, `Repaired`, `SessionID`) se siguen rellenando. Un runner sin `Invocation` también sirve: el servidor deduce los datos de `ModeUsed` y `Resume`.
 
 ### `command_runs`
 
@@ -57,16 +69,24 @@ Todos son `GET`. Si hay tokens configurados, requieren el token de API (`APIToke
 | `GET /api/v1/tasks/{id}/trace` | Lo mismo para una tarea, más `plan`: el resumen del plan y la parte de su unidad (título, goal, `scope_md`, assessment). En tareas directas, `plan` es la especificación de la tarea |
 | `GET /api/v1/prompt-blobs/{sha}` | Nombre y contenido de una plantilla o esquema (`sha256`, `name`, `content`) |
 
-Filtros de los dos endpoints de traza: `?task_id=`, `?phase=` y `?role=`. Los filtros acotan `calls[]` y `commands[]`; las unidades del plan de `TaskTrace` se calculan siempre con todas las llamadas y comandos de la tarea.
+Filtros de los dos endpoints de traza: `?task_id=`, `?phase=`, `?role=` y `?pending=true`. Cualquier otro valor de `pending` no filtra. Los filtros acotan `calls[]` y `commands[]`; las unidades del plan de `TaskTrace` se calculan siempre con todas las llamadas y comandos de la tarea. `?pending=true` devuelve solo las llamadas que esperan a una persona.
 
 ### Forma de `IdeaTraceView`
 
 - `totals`: `cost_usd`, `tokens` (con `cli_*`, `est_*` y los combinados `input_tokens`/`output_tokens`, más `cache_read_tokens`, `cache_creation_tokens` y `estimated_calls`), `calls`, `commands` y `duration_ms`.
+- `pending_summary`: `count` (llamadas que esperan a una persona), `oldest_call_id` (la más antigua; 0 si es una operación) y `oldest_operation_id`.
 - `by_phase[]`, `by_task[]`, `by_step[]`, `by_role[]` y `by_model[]`: agregados con la misma forma (`key`, coste, tokens, llamadas).
-- `calls[]`: cada llamada con `links`:
-  - `transcript`: la transcripción del intento, si la llamada tiene intento y tarea; si no, `/api/v1/runs/{run}/transcript`;
-  - `prompt`: `/api/v1/prompt-blobs/{sha}`, solo si la plantilla está en la biblioteca;
-  - `run`: `/api/v1/runs/{run}`.
+- `calls[]`: cada llamada, con `kind` (`call`, o `operation` para una operación de integración sin llamada LLM, que solo aporta sus acciones). Además de sus campos de coste y tokens:
+  - `status` (incluido `running`), `session`, `previous_call_id`, `responds_to_call_id`, `resumed` y `fallback`;
+  - `prompt_sent`, `prompt_ref` y `skill_ref`; `source`, con su enlace y `sent`;
+  - `round_input`: respuestas y notas de la ronda, por id;
+  - `result`: versión del plan o de la historia, revisión, borrador o informe;
+  - `pending`: `{kind, count}`, con `kind` = `questions`, `findings`, `chat`, `task_pause` o `integration`;
+  - `read_only`: la llamada está respondida o superada, así que sus respuestas y notas están fijas;
+  - `links`:
+    - `transcript`: la transcripción del intento, si la llamada tiene intento y tarea; si no, `/api/v1/runs/{run}/transcript`;
+    - `prompt`: `/api/v1/prompt-blobs/{sha}`, solo si la plantilla está en la biblioteca;
+    - `run`: `/api/v1/runs/{run}`.
 - `commands[]`: las ejecuciones de herramientas, con su `classification` y `exit_code`.
 - `deviations`: por tarea (`by_task`) y por paso (`by_step`):
   - `attempts` y `retries`;
@@ -99,18 +119,38 @@ curl -sH "Authorization: Bearer $FORGE_API_READ_TOKEN" \
 ## Cómo investigar una historia
 
 1. **Totales.** `GET /api/v1/ideas/{id}/trace` y mirar `totals`. Si hay entradas en `untracked`, revisar sus fechas y, con `GET /api/v1/runs/{run_id}`, su `status`: anteriores al despliegue, cancelados sin ejecución o cerrados por un rediseño es lo esperado; un run posterior, `succeeded` o `failed`, sin filas, es lo que hay que investigar (ver `untracked[]` arriba).
-2. **Dónde se gasta.** `by_phase` y `by_role`. Un coste alto en `resolver` o `adversary` suele indicar conflictos o revisiones con muchos hallazgos.
-3. **Desviaciones.** `deviations.by_task` y `deviations.by_step` vienen ordenados por `task_id` y `step_id`, no por gravedad: ordénalos tú por `cost_ratio`, `retries` o `failures` según la pregunta. Después, mirar el paso concreto en `by_step`.
-4. **Comandos.** `commands[]` filtrado por `classification`. Un `exit_code` 127 casi siempre es un ejecutable que no está en el `PATH` del runner.
-5. **Una llamada concreta.** Desde `calls[]`, seguir `links.transcript` para lo que hizo el agente y `links.prompt` para la plantilla exacta con la que se llamó. `input_refs` dice qué versión del plan, qué ronda y qué feedback recibió.
-6. **Una tarea.** `GET /api/v1/tasks/{id}/trace` o `?task_id=`: incluye `plan`, es decir, lo que la tarea debía implementar.
-7. **Lo que no cuadra.** Un `token_gap.diff` positivo es lo normal con caché (ver arriba). Lo que merece revisión es un `diff` negativo: la estimación cuenta menos que el CLI en su tramo no cacheado. Mirar entonces si la llamada tiene `est_method` y si el CLI informó tokens (`cli_reported`). Una llamada con `cli_reported: false` no entra en `token_gap`.
+2. **Llamadas pendientes.** `pending_summary` y `?pending=true` muestran qué espera a una persona. Una llamada `running` que lleva demasiado tiempo abierta puede ser un intento que no se cerró: comprobar su run y su intento.
+3. **Dónde se gasta.** `by_phase` y `by_role`. Un coste alto en `resolver` o `adversary` suele indicar conflictos o revisiones con muchos hallazgos.
+4. **Desviaciones.** `deviations.by_task` y `deviations.by_step` vienen ordenados por `task_id` y `step_id`, no por gravedad: ordénalos tú por `cost_ratio`, `retries` o `failures` según la pregunta. Después, mirar el paso concreto en `by_step`.
+5. **Comandos.** `commands[]` filtrado por `classification`. Un `exit_code` 127 casi siempre es un ejecutable que no está en el `PATH` del runner.
+6. **Una llamada concreta.** Desde `calls[]`, seguir `links.transcript` para lo que hizo el agente y `links.prompt` para la plantilla exacta con la que se llamó. `input_refs` dice qué versión del plan, qué ronda y qué feedback recibió; `previous_call_id` enlaza con la llamada que continúa y `resumed`/`fallback` dicen si retomó la sesión o cayó a una nueva.
+7. **Una tarea.** `GET /api/v1/tasks/{id}/trace` o `?task_id=`: incluye `plan`, es decir, lo que la tarea debía implementar.
+8. **Lo que no cuadra.** Un `token_gap.diff` positivo es lo normal con caché (ver arriba). Lo que merece revisión es un `diff` negativo: la estimación cuenta menos que el CLI en su tramo no cacheado. Mirar entonces si la llamada tiene `est_method` y si el CLI informó tokens (`cli_reported`). Una llamada con `cli_reported: false` no entra en `token_gap`.
 
 ## Interfaz
 
-- **Plan**: cada versión (v1, v2…) tiene un icono que despliega sus llamadas, con sus preguntas, respuestas y notas.
-- **Elaboración**: cada turno despliega su llamada.
-- **Tareas**: cada intento despliega sus llamadas y comandos; la cabecera de cada tarea muestra coste y tokens.
-- **Cabecera de la historia**: totales por fase.
+La traza se ve en una sola lista de llamadas, `CallList.vue` (filas en `CallRow.vue`), que se usa en dos sitios:
+
+- **Llamadas** (pestaña de la historia). Lista cronológica de elaboración, preguntas y notas, plan, revisión e integración. Filtros por fase, rol, tarea y pendientes. Las llamadas de ejecución aparecen como un bloque por tarea que enlaza a Tasks, así que no se duplican.
+- **Tasks**. Cada tarea despliega su lista (`TaskCallList.vue`), filtrada por `task_id` y agrupada por ronda: llamadas (implementador, tests, adversario) y comandos. La fila del paso en curso va abierta.
+
+Una fila cerrada muestra icono de fase y rol, modelo, fecha, estado, coste, tokens (con «≈» si son estimados), duración y la marca de pendiente. Una fila abierta muestra el título («Nueva llamada a X» o «Retomamos llamada a agente X»), el prompt `clave@versión` o «no reenviado», la skill (adversario), el origen, las preguntas de la ronda, el resultado, las decisiones pendientes y la transcripción (en vivo si la llamada está en curso).
+
+Las acciones se hacen dentro de la llamada, con subcomponentes que llaman a los mismos endpoints de `api.ts`:
+
+- `CallQuestions`: responder con opciones o texto libre, y añadir una nota.
+- `CallFindings`: triar hallazgos y abrir una nueva ronda.
+- `CallChatComposer`: el turno de elaboración.
+- `TaskPausePanel`: la pausa de una tarea.
+- `CallIntegrationActions`: todas las acciones de integración (preparar, responder, override, publicar, cancelar, corrección y comentarios). El informe de integración solo muestra el informe.
+
+Las llamadas respondidas o superadas son de solo lectura. Las llamadas anteriores a la trazabilidad se muestran como «sin desglose (anterior a la trazabilidad)».
+
+- **Plan**: no cambia su contenido. El desglose de cada versión es un enlace a Llamadas filtrada.
+- Se retiran las pestañas Elaboración, Preguntas y Revisiones de la historia. `StoryTab` incluye `calls`, y `defaultTab` (`ideaPhase.ts`) lo elige solo en borrador sin planes y con conversación de elaboración; el resto de estados abre sus pestañas de siempre (plan, tareas, informes).
+- **Cabecera de la historia.** Un aviso rojo «N llamada(s) esperan respuesta» (`pending_summary.count`) lleva a la llamada más antigua: si es de una tarea, abre esa tarea en Tasks; si no, abre la fila en Llamadas. Sustituye al antiguo «Ver preguntas».
+- **Totales por fase** en la cabecera.
 - La pestaña «Ejecuciones» de la historia se ha retirado: los runs siguen en las rutas globales `RunList` y `RunDetail`.
 - Los tokens estimados se muestran con «≈» y su método.
+
+La lógica pura de la lista (agrupación, pendientes, filtros, foco de integración) está en `web/src/callList.ts`, con tests `node:test` en `web/tests/call_list.test.mjs`.

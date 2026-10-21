@@ -593,6 +593,8 @@ type ResolveConflictsOutput struct {
 	// Usage is the token usage of the last result event of the CLI.
 	Usage    json.RawMessage `json:"usage,omitempty"`
 	Estimate *TokenEstimate  `json:"estimate,omitempty"`
+	// Invocation describes how the runner reached the CLI (optional).
+	Invocation *Invocation `json:"invocation,omitempty"`
 }
 
 // IntegrationAdoptSpec asks the runner holding the branch of an idea to adopt
@@ -951,6 +953,8 @@ type AgentOutput struct {
 	// NeedsHuman is set with OutcomeNeedsHuman. Commit is then the HEAD
 	// where the agent stopped, which may have no new commit.
 	NeedsHuman *NeedsHuman `json:"needs_human,omitempty"`
+	// Invocation describes how the runner reached the CLI (optional).
+	Invocation *Invocation `json:"invocation,omitempty"`
 }
 
 // IdeaBranchCreated is the branch of an idea as the runner created it: the

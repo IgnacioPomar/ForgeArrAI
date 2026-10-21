@@ -8,6 +8,10 @@
 # FAKE_PLAN_MODE:
 #   resume-fails  --resume exits with an error before loading the session
 #   invalid-once  the first output lacks structured output; the repair is valid
+#   resume-empty  --resume ends with an error result without any assistant message
+#   invalid-always every output lacks structured output (the repair fails too)
+#   fail-repair   the first output is invalid and the repair turn exits with an error
+#   modes may be combined, e.g. resume-fails+invalid-once
 #   write         modifies the checkout (read-only violation)
 #   slow          sleeps 30s before answering (for cancellation)
 set -euo pipefail
@@ -29,10 +33,15 @@ prompt="$(cat)" # the runner sends the prompt on stdin
 fake="${FAKE_PLAN_MODE:-}"
 echo "$fake $resume $session" >> "${FAKE_PLAN_LOG:-/dev/null}"
 
-if [[ "$fake" == resume-fails && $resume -eq 1 ]]; then
+if [[ "$fake" == *resume-fails* && $resume -eq 1 && "$prompt" != *"rejected by the platform"* ]]; then
   echo "No conversation found with session ID: $session" >&2
   exit 1
 fi
+if [[ "$fake" == *resume-empty* && $resume -eq 1 && "$prompt" != *"rejected by the platform"* ]]; then
+  printf '{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"%s","result":"nothing loaded"}\n' "$session"
+  exit 0
+fi
+[[ "$fake" == *fail-repair* && "$prompt" == *"rejected by the platform"* ]] && { echo "repair failed" >&2; exit 1; }
 [[ "$fake" == slow ]] && sleep 30
 [[ "$fake" == write ]] && echo "oops" > written-by-planner.txt
 
@@ -52,7 +61,7 @@ assessment() {
 sub_assessment=$(assessment 0 0 0 0)
 cli_assessment=$(assessment 1 1 0 1)
 
-if [[ "$fake" == invalid-once && "$prompt" != *"rejected by the platform"* ]]; then
+if [[ "$fake" == invalid-always || "$fake" == fail-repair || ( "$fake" == *invalid-once* && "$prompt" != *"rejected by the platform"* ) ]]; then
   output=null
 elif [[ "$prompt" == *"Answers to your questions"* || "$prompt" == *"Decisions of the user"* ]]; then
   output='{"status":"plan_ready","summary":"Final plan","plan_markdown":"# Plan\n\n1. Add Sub.\n2. Add the CLI.","questions":[],"assumptions":["int only"],"proposed_title":"Sub y CLI","proposed_branch":"sub_y_cli","units":[{"id":"sub","title":"Add Sub","goal":"Sub(a, b int) int in package demo","scope_md":"sum.go, sub_test.go","assessment":'"$sub_assessment"'},{"id":"calc_cli","title":"Add the calc CLI","goal":"cmd/calc prints Sum and Sub","scope_md":"cmd/calc/main.go","assessment":'"$cli_assessment"'}],"split_suggestions":[]}'

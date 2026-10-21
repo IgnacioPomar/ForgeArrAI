@@ -40,6 +40,7 @@ func TestTraceAPI(t *testing.T) {
 	_, err = pool.Exec(ctx, `INSERT INTO prompt_blobs (sha256, name, content) VALUES ('p', 'implementer@1', 'Implementa {{.Spec}}')`)
 	require.NoError(t, err)
 	q := db.New(pool)
+	runID := "R-1"
 	require.NoError(t, queue.Enqueue(ctx, work.WorkItem{ID: "T-1-u1-implement-r0", Kind: "agent"}))
 	require.NoError(t, q.InsertRun(ctx, db.InsertRunParams{
 		ID: "R-1", IdeaID: "I-1", Kind: contracts.KindImplementation, WorkItemID: "T-1-u1-implement-r0", Status: contracts.RunRunning,
@@ -51,7 +52,7 @@ func TestTraceAPI(t *testing.T) {
 	require.NoError(t, err)
 	idea, p := "I-1", "p"
 	require.NoError(t, q.InsertLLMCall(ctx, db.InsertLLMCallParams{
-		IdeaID: &idea, TaskID: "T-1", RunID: "R-1", StepAttemptID: &a.ID, WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: 1,
+		IdeaID: &idea, TaskID: "T-1", RunID: &runID, StepAttemptID: &a.ID, WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: 1,
 		Phase: "implementation", Role: "executor", StepID: "implement", UnitID: "u1", Status: "succeeded", CostUsd: f64p(0.5),
 		InputTokens: i64ptr(10), OutputTokens: i64ptr(5), EstInputTokens: i64ptr(12), EstOutputTokens: i64ptr(6), EstMethod: "chars4-v1",
 		PromptSha256: &p, StartedAt: now, CreatedAt: now,
@@ -69,9 +70,12 @@ func TestTraceAPI(t *testing.T) {
 	assert.Equal(t, "/api/v1/tasks/T-1/attempts/"+strconv.FormatInt(a.ID, 10)+"/transcript", v.Calls[0].Links.Transcript)
 	assert.Equal(t, "/api/v1/prompt-blobs/p", v.Calls[0].Links.Prompt)
 	assert.JSONEq(t, `[]`, string(mustField(t, rec.Body.Bytes(), "commands")))
+	assert.JSONEq(t, `{"count":0}`, string(mustField(t, rec.Body.Bytes(), "pending_summary")))
+	assert.Equal(t, contracts.TraceKindCall, v.Calls[0].Kind)
+	assert.False(t, v.Calls[0].ReadOnly)
 	assert.JSONEq(t, `[]`, string(mustField(t, rec.Body.Bytes(), "untracked")))
 
-	for query, want := range map[string]int{"?role=executor": 1, "?role=adversary": 0, "?phase=plan": 0, "?task_id=T-1": 1, "?task_id=T-2": 0} {
+	for query, want := range map[string]int{"?role=executor": 1, "?role=adversary": 0, "?phase=plan": 0, "?task_id=T-1": 1, "?task_id=T-2": 0, "?pending=true": 0, "?pending=false": 1} {
 		rec = do(t, h, http.MethodGet, "/api/v1/ideas/I-1/trace"+query, "", nil)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		assert.Len(t, decodeAs[contracts.IdeaTraceView](t, rec.Body.Bytes()).Calls, want, query)

@@ -240,6 +240,15 @@ func (c *Circuit) Get(ctx context.Context, id string) (contracts.TaskView, error
 	return c.viewLocked(ctx, t), nil
 }
 
+// WaitingHuman reports whether a task waits for a person. It reads the status
+// only: it builds no view, so it is cheap to ask for many tasks.
+func (c *Circuit) WaitingHuman(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[id]
+	return ok && t.view.Status == contracts.TaskWaitingHuman
+}
+
 // PinnedFlow returns the flow pinned in the task (its definition and
 // prompts), nil when the task runs the built-in flow.
 func (c *Circuit) PinnedFlow(id string) (*contracts.FlowRef, error) {

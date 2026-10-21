@@ -8,6 +8,7 @@ import (
 
 	"dor/internal/store"
 	"dor/internal/store/db"
+	"dor/internal/work"
 	"dor/pkg/contracts"
 )
 
@@ -163,11 +164,184 @@ func callPhaseRole(kind string) (phase, role string) {
 	}
 }
 
+// callInfo is how a call reached the provider, as the call row keeps it.
+type callInfo struct {
+	SessionID  string
+	Resumed    bool
+	Fallback   bool
+	PromptSent string // full | delta | none; empty: not known
+}
+
+// infoOfInvocation reads how a result reached the provider. A runner that
+// sends no Invocation is deduced from the older fields: the mode it used, the
+// fallback text and the session. A mode of resume sent only what is new.
+func infoOfInvocation(inv *contracts.Invocation, sessionID, modeUsed, fallback string) callInfo {
+	if inv != nil {
+		info := callInfo{SessionID: inv.SessionID, Resumed: inv.Resumed, Fallback: inv.Fallback || inv.FallbackReason != "", PromptSent: inv.PromptSent}
+		if info.SessionID == "" {
+			info.SessionID = sessionID
+		}
+		if info.PromptSent == "" {
+			info.PromptSent = promptSentOf(info.Resumed)
+		}
+		return info
+	}
+	resumed := modeUsed == contracts.RoundModeResume
+	return callInfo{SessionID: sessionID, Resumed: resumed, Fallback: fallback != "", PromptSent: promptSentOf(resumed)}
+}
+
+// outputInfo reads how an output reached the provider, valid or not: an
+// invalid output still cost what it cost and is the call most worth debugging.
+func outputInfo(output json.RawMessage) callInfo {
+	var o struct {
+		Invocation *contracts.Invocation `json:"invocation"`
+		SessionID  string                `json:"session_id"`
+		ThreadID   string                `json:"thread_id"`
+		ModeUsed   string                `json:"mode_used"`
+		Fallback   string                `json:"fallback"`
+	}
+	if json.Unmarshal(output, &o) != nil {
+		return callInfo{}
+	}
+	if o.SessionID == "" {
+		o.SessionID = o.ThreadID
+	}
+	if o.Invocation == nil && o.SessionID == "" && o.ModeUsed == "" && o.Fallback == "" {
+		return callInfo{}
+	}
+	return infoOfInvocation(o.Invocation, o.SessionID, o.ModeUsed, o.Fallback)
+}
+
+func promptSentOf(resumed bool) string {
+	if resumed {
+		return contracts.PromptSentDelta
+	}
+	return contracts.PromptSentFull
+}
+
+// callSource is what the call read: the story or the plan, by version. Sent
+// tells whether its text went in the prompt (a resumed session already had it).
+type callSource struct {
+	Kind    string `json:"kind"` // idea | plan
+	Version int32  `json:"version"`
+	Sent    bool   `json:"sent"`
+}
+
+func sourceOfRun(r db.Run, sent bool) json.RawMessage {
+	src := callSource{Kind: "idea", Version: r.IdeaVersion, Sent: sent}
+	if r.Kind == contracts.KindReview {
+		src = callSource{Kind: "plan", Version: deref32(r.PlanVersion), Sent: sent}
+	}
+	raw, _ := json.Marshal(src)
+	return raw
+}
+
+// callLinks finds the calls a call of a run is tied to: the one it continues
+// (the latest that spoke in the session it asks to resume) and the one it
+// answers (the plan round whose questions it carries, or the previous turn of
+// the conversation). Either may not exist.
+func callLinks(ctx context.Context, q *db.Queries, r db.Run, sessionID string, before time.Time) (previous, responds *int64, err error) {
+	ideaID := r.IdeaID
+	if sessionID != "" {
+		id, err := q.LatestLLMCallBySession(ctx, db.LatestLLMCallBySessionParams{IdeaID: &ideaID, SessionID: sessionID, WorkItemID: r.WorkItemID, Before: before})
+		if err == nil {
+			previous = &id
+		} else if !store.IsNoRows(err) {
+			return nil, nil, err
+		}
+	}
+	switch r.Kind {
+	case contracts.KindPlan:
+		var in struct {
+			Context struct {
+				PrevPlan *prevPlan `json:"previous_plan"`
+			} `json:"context"`
+		}
+		if json.Unmarshal(r.Input, &in) != nil || in.Context.PrevPlan == nil {
+			return previous, nil, nil
+		}
+		pv, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: r.IdeaID, Version: int32(in.Context.PrevPlan.Version)})
+		if store.IsNoRows(err) {
+			return previous, nil, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		id, err := q.GetLLMCallIDByRun(ctx, &pv.RunID)
+		if err == nil {
+			responds = &id
+		} else if !store.IsNoRows(err) {
+			return nil, nil, err
+		}
+	case contracts.KindElaborate:
+		id, err := q.LatestLLMCallByRole(ctx, db.LatestLLMCallByRoleParams{IdeaID: &ideaID, Role: "elaborator", WorkItemID: r.WorkItemID, Before: before})
+		if err == nil {
+			responds = &id
+		} else if !store.IsNoRows(err) {
+			return nil, nil, err
+		}
+	}
+	return previous, responds, nil
+}
+
+const errLeaseLost = "lease_lost"
+
+// startRunCall registers the call of a plan, review or elaborate run as
+// running when its work item is leased, and closes the calls that earlier
+// attempts of the work item left running (the lease expired or the work went
+// back to the queue). It is idempotent by lease. Work items that are not runs
+// of ideas register nothing.
+func (s *Service) startRunCall(ctx context.Context, lease *work.Lease) error {
+	q := s.q()
+	r, err := q.GetRunByWorkItem(ctx, lease.WorkItemID)
+	if store.IsNoRows(err) || (err == nil && r.Kind == contracts.KindImplementation) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.closeStaleCalls(ctx, q, lease.WorkItemID, int32(lease.Attempt), contracts.RunFailed, errLeaseLost); err != nil {
+		return err
+	}
+	now := s.now()
+	phase, role := callPhaseRole(r.Kind)
+	var in struct {
+		SessionID string `json:"session_id"`
+		Resume    bool   `json:"resume"`
+		PromptRef string `json:"prompt_ref"`
+	}
+	_ = json.Unmarshal(r.Input, &in)
+	previous, responds, err := callLinks(ctx, q, r, in.SessionID, now)
+	if err != nil {
+		return err
+	}
+	round := r.Round
+	ideaID := r.IdeaID
+	_, err = q.InsertRunningLLMCall(ctx, db.InsertRunningLLMCallParams{
+		IdeaID: &ideaID, WorkItemID: r.WorkItemID, LeaseAttempt: max(int32(lease.Attempt), 1), Phase: phase, Role: role,
+		Round: &round, Provider: r.Provider, Model: r.Model, StartedAt: now, CreatedAt: now,
+		AgentSessionID: in.SessionID, PreviousCallID: previous, PromptRef: in.PromptRef,
+		SourceRef: sourceOfRun(r, !in.Resume), RespondsToCallID: responds,
+	})
+	return err
+}
+
+// closeStaleCalls closes the running calls of a work item that belong to an
+// attempt before belowAttempt.
+func (s *Service) closeStaleCalls(ctx context.Context, q *db.Queries, workItemID string, belowAttempt int32, status, errorKind string) error {
+	_, err := q.CloseRunningLLMCalls(ctx, db.CloseRunningLLMCallsParams{
+		WorkItemID: workItemID, BelowAttempt: belowAttempt, Status: status, ErrorKind: errorKind, EndedAt: s.now(),
+	})
+	return err
+}
+
 // recordRunCall writes the llm_calls row of a plan, review or elaborate run
-// when it ends, in the transaction that ends it. It is an upsert by lease, so
-// a replayed result or failure does not duplicate the call. A run no runner
-// ever took made no call and writes nothing.
-func (s *Service) recordRunCall(ctx context.Context, q *db.Queries, r db.Run, status, errorKind string, m callMetrics, findings *int, now time.Time) error {
+// when it ends, in the transaction that ends it: it closes the row that
+// startRunCall registered as running, or writes it whole when there is none.
+// It is an upsert by lease, so a replayed result or failure does not
+// duplicate the call. A run no runner ever took made no call and writes
+// nothing.
+func (s *Service) recordRunCall(ctx context.Context, q *db.Queries, r db.Run, status, errorKind string, m callMetrics, findings *int, info callInfo, now time.Time) error {
 	if r.StartedAt == nil && m.CostUSD == nil && m.Usage == nil && m.Estimate == nil {
 		return nil
 	}
@@ -186,13 +360,31 @@ func (s *Service) recordRunCall(ctx context.Context, q *db.Queries, r db.Run, st
 		}
 	}
 	rawRefs, _ := json.Marshal(refs)
+	if info.PromptSent == "" {
+		// A failure carries no invocation: what was asked is all that is known.
+		resume, _ := refs["resume"].(bool)
+		info.PromptSent = promptSentOf(resume)
+	}
 	ideaID := r.IdeaID
 	round := r.Round
 	p := db.InsertLLMCallParams{
-		IdeaID: &ideaID, TaskID: r.TaskID, RunID: r.ID, WorkItemID: r.WorkItemID, LeaseAttempt: max(r.Attempt, 1),
+		IdeaID: &ideaID, TaskID: r.TaskID, RunID: &r.ID, WorkItemID: r.WorkItemID, LeaseAttempt: max(r.Attempt, 1),
 		Phase: phase, Role: role, Round: &round, Provider: r.Provider, Model: r.Model, ModelsUsed: m.ModelsUsed,
 		Status: status, ErrorKind: errorKind, StartedAt: started, EndedAt: &now, CreatedAt: now,
 		Usage: m.Usage, ModelUsage: m.ModelUsage, InputRefs: rawRefs, CostUsd: m.CostUSD, DurationMs: m.DurationMS,
+	}
+	p.AgentSessionID, p.Resumed, p.Fallback, p.PromptSent = info.SessionID, info.Resumed, info.Fallback, info.PromptSent
+	p.PromptRef, _ = refs["prompt_ref"].(string)
+	p.SourceRef = sourceOfRun(r, info.PromptSent == contracts.PromptSentFull)
+	var err error
+	if p.PreviousCallID, p.RespondsToCallID, err = callLinks(ctx, q, r, info.SessionID, started); err != nil {
+		return err
+	}
+	// A call that fell back to a new session continues nothing: the link the
+	// running row took from the session it asked for is dropped.
+	p.ClearPrevious = info.Fallback && !info.Resumed
+	if p.ClearPrevious {
+		p.PreviousCallID = nil
 	}
 	if r.PromptSha256 != "" {
 		p.PromptSha256 = &r.PromptSha256

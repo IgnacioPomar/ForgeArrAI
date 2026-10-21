@@ -2,16 +2,15 @@
 import { computed, ref, watch } from 'vue'
 import { api, selectionApi } from '../api'
 import { dateTime } from '../format'
-import { answeredIn, callsOfVersion, notesUsedIn, questionsAskedIn } from '../trace'
+import { forPlanVersion } from '../trace'
 import type { IdeaTraceView, IdeaView, SplitSuggestion, UnitSelectionView } from '../types'
 import { STATUS_CLASS, STATUS_LABEL } from '../unitSelection'
-import CallBreakdown from './CallBreakdown.vue'
 import DiffView from './DiffView.vue'
 import Markdown from './Markdown.vue'
 import UnitSelectionPanel from './UnitSelectionPanel.vue'
 
 const props = defineProps<{ idea: IdeaView; trace?: IdeaTraceView | null }>()
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: []; 'go-calls': [version: number] }>()
 const selected = ref(0)
 const compare = ref(false)
 
@@ -23,14 +22,9 @@ watch(latest, (v, old) => {
 const plan = computed(() => props.idea.plans.find((p) => p.version === selected.value))
 const previous = computed(() => props.idea.plans.find((p) => p.version === selected.value - 1))
 
-// Calls of the version (plan and review) and what it asked and was given.
-// Versions older than the traceability show no breakdown.
-const showCalls = ref(false)
-watch(selected, () => { showCalls.value = false })
-const versionCalls = computed(() => callsOfVersion(props.trace?.calls ?? [], selected.value))
-const versionQuestions = computed(() => questionsAskedIn(props.idea.questions, selected.value))
-const versionAnswers = computed(() => answeredIn(props.idea.questions, selected.value))
-const versionNotes = computed(() => notesUsedIn(props.idea.notes, selected.value))
+// Calls of the version (plan and review): listed in Llamadas, filtered. Versions
+// older than the traceability have none.
+const versionCalls = computed(() => forPlanVersion(props.trace?.calls ?? [], selected.value))
 
 // NOTE: the title/branch proposal piggybacks on the planner round for now.
 // If ideas are restructured (e.g. an idea tree), move it to wherever ideas
@@ -144,22 +138,7 @@ async function adoptTitle() {
           <router-link :to="`/runs/${plan.run_id}`">ejecución</router-link></span>
       </div>
       <div>
-        <button class="small link" :title="'Llamadas, preguntas, respuestas y notas de la versión'" @click="showCalls = !showCalls">{{ showCalls ? '▾' : '▸' }} Llamadas de v{{ plan.version }} ({{ versionCalls.length }})</button>
-        <div v-if="showCalls" class="stack" style="margin-top: 6px">
-          <CallBreakdown :calls="versionCalls" />
-          <div v-if="versionQuestions.length" class="small">
-            <strong>Preguntas</strong>
-            <ul><li v-for="q in versionQuestions" :key="q.id">{{ q.text }}</li></ul>
-          </div>
-          <div v-if="versionAnswers.length" class="small">
-            <strong>Respuestas usadas</strong>
-            <ul><li v-for="q in versionAnswers" :key="q.id">{{ q.text }} → {{ [...(q.answer?.selected ?? []), q.answer?.free_text].filter(Boolean).join(', ') || (q.answer?.assumed ? 'supuesto' : '—') }}</li></ul>
-          </div>
-          <div v-if="versionNotes.length" class="small">
-            <strong>Notas usadas</strong>
-            <ul><li v-for="n in versionNotes" :key="n.id">{{ n.text }}</li></ul>
-          </div>
-        </div>
+        <button class="small link" title="Las llamadas, preguntas, respuestas y notas de la versión, en Llamadas" :disabled="!versionCalls.length" @click="emit('go-calls', plan.version)">Ver las llamadas de v{{ plan.version }} ({{ versionCalls.length }}) →</button>
       </div>
       <p v-if="plan.summary"><strong>Resumen:</strong> {{ plan.summary }}</p>
       <div v-if="plan.proposed_title" class="row">

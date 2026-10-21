@@ -43,7 +43,7 @@ func traceFloat(v float64) *float64 { return &v }
 // estimated by the runner.
 func traceCall(lease int32, phase, role string, cost float64, estMethod string) db.InsertLLMCallParams {
 	p := db.InsertLLMCallParams{
-		IdeaID: traceString("I-1"), TaskID: "T-1", RunID: "R-1", WorkItemID: "W-1", LeaseAttempt: lease,
+		IdeaID: traceString("I-1"), TaskID: "T-1", RunID: traceString("R-1"), WorkItemID: "W-1", LeaseAttempt: lease,
 		Phase: phase, Role: role, Status: "succeeded", CostUsd: traceFloat(cost),
 		StartedAt: time.Now().UTC(), CreatedAt: time.Now().UTC(), InputRefs: json.RawMessage(`{}`),
 	}
@@ -296,6 +296,6 @@ func TestLLMCallCheckConstraintsPinTheAllowedValues(t *testing.T) {
 	assert.Error(t, q.InsertLLMCall(ctx, traceCall(lease, "deploy", "planner", 0, "")), "unknown phase")
 	assert.Error(t, q.InsertLLMCall(ctx, traceCall(lease, "plan", "wizard", 0, "")), "unknown role")
 	badStatus := traceCall(lease, "plan", "planner", 0, "")
-	badStatus.Status = "running"
+	badStatus.Status = "paused"
 	assert.Error(t, q.InsertLLMCall(ctx, badStatus), "unknown status")
 }
