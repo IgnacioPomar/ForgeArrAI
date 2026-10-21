@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -187,6 +188,9 @@ func (s *Service) syncTask(ctx context.Context, taskID string) error {
 			kind = "cancelled"
 		}
 	}
+	// The task ended: a call its runner never closed (the lease expired with no
+	// attempts left, or it was cancelled and the runner is gone) ends with it.
+	s.closeTaskCalls(ctx, view)
 	if outcome != contracts.ReportFailed {
 		kind = ""
 	}
@@ -486,7 +490,11 @@ func (s *Service) reconcileImplementation(ctx context.Context, r db.Run) error {
 		return nil
 	}
 	// Tell the runner to stop if it ever comes back.
+	status, callKind, _ := orphanedCallEnd(item, s.now())
 	if _, err := s.queue.Cancel(ctx, item.ID); err != nil {
+		return err
+	}
+	if err := s.closeStaleCalls(ctx, s.q(), item.ID, math.MaxInt32, status, callKind); err != nil {
 		return err
 	}
 	msg := fmt.Sprintf("no heartbeat from runner %s since %s", item.RunnerID, item.LeaseExpiresAt.UTC().Format(time.RFC3339))

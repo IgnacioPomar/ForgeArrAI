@@ -234,6 +234,14 @@ func TestResolverCallIsRecorded(t *testing.T) {
 
 	lease, resolve := e.claimResolver()
 	e.svc.Leased(e.ctx, lease)
+	for _, c := range e.callsOf(idea.ID) {
+		if c.Role == "resolver" {
+			assert.Equal(t, "running", c.Status, "the resolver call exists from the lease")
+			assert.Equal(t, "integration", c.Phase)
+			assert.Equal(t, op.ID, c.OperationID)
+			assert.Empty(t, c.SkillRef)
+		}
+	}
 	e.complete(lease, contracts.ResolveConflictsOutput{Outcome: contracts.OutcomeNeedsHuman, NeedsHuman: &contracts.NeedsHuman{Questions: []string{"Which timeout?"}},
 		Model: resolve.Model, CostUSD: f64(0.4), DurationMS: i64p(2500), NumTurns: intp(5),
 		Usage:    json.RawMessage(`{"input_tokens":10,"output_tokens":4}`),
@@ -493,4 +501,283 @@ func TestUnreadableToolOutputKeepsTheCommand(t *testing.T) {
 	require.Len(t, cmds, 1)
 	assert.Equal(t, "unreadable_output", cmds[0].Outcome)
 	assert.Nil(t, cmds[0].ExitCode)
+}
+
+// taskAtReview starts the task of an approved idea under the default flow
+// and leaves its executor delivered and its tests green, so that the next
+// agent to claim is the adversary.
+func (e *implEnv) taskAtReview() contracts.TaskView {
+	e.t.Helper()
+	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	e.svc.SetFlows(flowSvc)
+	publishV3Default(e.t, flowSvc)
+	task := e.execute(e.approvedIdea("").ID)
+	h := json.RawMessage(`{"summary":"hecho","commit":"abc123def456"}`)
+	e.complete(e.claimAgent(), contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "sess", Handoff: h})
+	tool, action := e.claimTool()
+	e.complete(tool, contracts.ToolOutput{Outcome: contracts.OutcomeTestsPassed, TargetCommit: "abc123def456", Command: action.Tool.Command, StartedAt: e.now, EndedAt: e.now})
+	return task
+}
+
+// The call of an agent step exists, running, from the lease: with its run,
+// its attempt, the prompt it was sent and, for the adversary, the skill. The
+// result closes that same row and says how the call reached the provider.
+func TestTaskCallIsRunningFromTheLease(t *testing.T) {
+	e := setupImpl(t)
+	task := e.taskAtReview()
+	calls := e.taskCalls(task.ID)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "", calls[0].SkillRef, "only the adversary carries a skill")
+
+	review := e.claimAgent()
+	calls = e.taskCalls(task.ID)
+	require.Len(t, calls, 2)
+	adv := calls[1]
+	assert.Equal(t, "running", adv.Status)
+	assert.Equal(t, "adversary", adv.Role)
+	assert.Nil(t, adv.EndedAt)
+	assert.Nil(t, adv.CostUsd)
+	require.NotNil(t, adv.RunID)
+	require.NotNil(t, adv.StepAttemptID)
+	assert.Equal(t, e.attemptsOf(task.ID)[2].ID, *adv.StepAttemptID)
+	assert.NotEmpty(t, adv.PromptRef)
+	assert.Equal(t, adv.PromptRef, adv.SkillRef)
+	var src map[string]any
+	require.NoError(t, json.Unmarshal(adv.SourceRef, &src))
+	assert.Equal(t, "plan", src["kind"])
+	assert.Equal(t, true, src["sent"])
+
+	// A second notification of the same lease keeps the one row.
+	e.svc.Leased(e.ctx, review)
+	require.Len(t, e.taskCalls(task.ID), 2)
+
+	h := json.RawMessage(`{"summary":"hecho","commit":"abc123def456"}`)
+	e.complete(review, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "rev", Handoff: h, CostUSD: f64(0.1),
+		Findings:   []contracts.Finding{{Severity: "minor", Title: "a"}},
+		Invocation: &contracts.Invocation{Family: "claude", SessionID: "rev", PromptSent: contracts.PromptSentFull}})
+	calls = e.taskCalls(task.ID)
+	require.Len(t, calls, 2)
+	closed := calls[1]
+	assert.Equal(t, adv.ID, closed.ID, "the result closes the row the lease opened")
+	assert.Equal(t, "succeeded", closed.Status)
+	require.NotNil(t, closed.EndedAt)
+	assert.Equal(t, "rev", closed.AgentSessionID)
+	assert.False(t, closed.Resumed)
+	assert.Equal(t, "full", closed.PromptSent)
+	assert.Equal(t, adv.SkillRef, closed.SkillRef)
+	assert.EqualValues(t, 1, *closed.FindingsCount)
+}
+
+// A correction resumes the session of the executor: its call continues that
+// call and, with the Invocation, says it resumed and sent only the delta. If
+// the runner fell back to a new session it continues nothing.
+func TestTaskCorrectionCallLinksToTheCallItContinues(t *testing.T) {
+	e := setupImpl(t)
+	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	e.svc.SetFlows(flowSvc)
+	publishV3Default(t, flowSvc)
+	task := e.execute(e.approvedIdea("").ID)
+	h := json.RawMessage(`{"summary":"hecho","commit":"abc123def456"}`)
+	first := e.claimAgent()
+	e.complete(first, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "sess", Handoff: h})
+	tool, action := e.claimTool()
+	e.complete(tool, contracts.ToolOutput{Outcome: contracts.OutcomeTestsFailed, ExitCode: 1, TargetCommit: "abc123def456", Command: action.Tool.Command, StartedAt: e.now, EndedAt: e.now})
+
+	fix := e.claimAgent()
+	calls := e.taskCalls(task.ID)
+	require.Len(t, calls, 2)
+	running := calls[1]
+	assert.Equal(t, "running", running.Status)
+	assert.Equal(t, "sess", running.AgentSessionID)
+	require.NotNil(t, running.PreviousCallID, "a correction continues the call of its session")
+	assert.Equal(t, calls[0].ID, *running.PreviousCallID)
+	assert.Equal(t, "implementer-fix@1", running.PromptRef)
+	assert.Equal(t, "", running.SkillRef)
+
+	e.complete(fix, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "def456abc123", SessionID: "sess", Handoff: h,
+		Invocation: &contracts.Invocation{Family: "claude", SessionID: "sess", RequestedResume: true, Resumed: true, PromptSent: contracts.PromptSentDelta}})
+	calls = e.taskCalls(task.ID)
+	require.Len(t, calls, 2)
+	assert.Equal(t, "succeeded", calls[1].Status)
+	assert.True(t, calls[1].Resumed)
+	assert.Equal(t, "delta", calls[1].PromptSent)
+	require.NotNil(t, calls[1].PreviousCallID)
+	assert.Equal(t, calls[0].ID, *calls[1].PreviousCallID)
+	var src map[string]any
+	require.NoError(t, json.Unmarshal(calls[1].SourceRef, &src))
+	assert.Equal(t, false, src["sent"], "a resumed session already had the plan")
+
+	// The next correction falls back to a new session: nothing continues.
+	tool, action = e.claimTool()
+	e.complete(tool, contracts.ToolOutput{Outcome: contracts.OutcomeTestsFailed, ExitCode: 1, TargetCommit: "def456abc123", Command: action.Tool.Command, StartedAt: e.now, EndedAt: e.now})
+	again := e.claimAgent()
+	e.complete(again, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "fedcba987654", SessionID: "other", Handoff: h,
+		Invocation: &contracts.Invocation{Family: "claude", SessionID: "other", RequestedResume: true, Fallback: true, FallbackReason: "session lost", PromptSent: contracts.PromptSentFull}})
+	calls = e.taskCalls(task.ID)
+	require.Len(t, calls, 3)
+	assert.True(t, calls[2].Fallback)
+	assert.False(t, calls[2].Resumed)
+	assert.Equal(t, "full", calls[2].PromptSent)
+	assert.Nil(t, calls[2].PreviousCallID)
+}
+
+// A lease that expires leaves its call running; the next lease of the work
+// item closes it as lost and opens its own, so there is one running call.
+func TestTaskCallOfAnExpiredLeaseIsClosedByTheNextLease(t *testing.T) {
+	e := setupImpl(t)
+	task := e.execute(e.approvedIdea("").ID)
+	lease := e.claimAgent()
+	require.Equal(t, "running", e.taskCalls(task.ID)[0].Status)
+
+	_, err := e.pool.Exec(e.ctx, `UPDATE work_items SET lease_expires_at = now() - interval '1 minute' WHERE id = $1`, lease.WorkItemID)
+	require.NoError(t, err)
+	next := e.claimAgent()
+	require.Equal(t, lease.WorkItemID, next.WorkItemID)
+	require.Greater(t, next.Attempt, lease.Attempt)
+	calls := e.taskCalls(task.ID)
+	require.Len(t, calls, 2)
+	assert.Equal(t, "failed", calls[0].Status)
+	assert.Equal(t, "lease_lost", calls[0].ErrorKind)
+	require.NotNil(t, calls[0].EndedAt)
+	assert.Equal(t, "running", calls[1].Status)
+	assert.EqualValues(t, next.Attempt, calls[1].LeaseAttempt)
+	// The retry resumes the session of the attempt that was lost: it continues that call.
+	require.NotNil(t, calls[1].PreviousCallID)
+	assert.Equal(t, calls[0].ID, *calls[1].PreviousCallID)
+	require.NotNil(t, calls[0].StepAttemptID)
+}
+
+// A runner that stops reporting leaves no running call behind: the task
+// that the reconciler fails for lack of a heartbeat closes it as lost.
+func TestTaskCallOfASilentRunnerIsClosedWithTheTask(t *testing.T) {
+	e := setupImpl(t)
+	task := e.execute(e.approvedIdea("").ID)
+	lease := e.claimAgent()
+	require.Equal(t, "running", e.taskCalls(task.ID)[0].Status)
+
+	e.now = lease.ExpiresAt.Add(10 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	calls := e.taskCalls(task.ID)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "failed", calls[0].Status)
+	assert.Equal(t, "lease_lost", calls[0].ErrorKind)
+	require.NotNil(t, calls[0].EndedAt)
+}
+
+// A step the user cancelled that its runner never reported ends cancelled.
+func TestTaskCallOfACancelledStepIsClosedAsCancelled(t *testing.T) {
+	e := setupImpl(t)
+	idea := e.approvedIdea("")
+	task := e.execute(idea.ID)
+	lease := e.claimAgent()
+	require.Equal(t, "running", e.taskCalls(task.ID)[0].Status)
+
+	require.NoError(t, e.svc.CancelRun(e.ctx, e.get(idea.ID).LastRunID))
+	// The runner is gone: nothing reports, the task ends by the reconciler.
+	e.now = lease.ExpiresAt.Add(10 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	calls := e.taskCalls(task.ID)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "cancelled", calls[0].Status)
+	assert.Equal(t, "cancelled", calls[0].ErrorKind)
+	require.NotNil(t, calls[0].EndedAt)
+}
+
+// The call of the conflict resolver exists, running, from the lease, with its
+// prompt and no skill (only the adversary has one), and the result closes that
+// same row with how the Invocation says it reached the provider. A retry
+// resumes the session of the attempt that was lost and continues its call; one
+// that fell back to a new session continues nothing.
+func TestResolverCallIsClosedInPlaceWithItsInvocation(t *testing.T) {
+	e := setupImpl(t)
+	idea, _ := e.readyIdea()
+	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "")
+	require.NoError(t, err)
+	lease, spec := e.claimPrepare()
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, IdeaTip: "abc123def456",
+		TargetTip: "m0ved0000000", Reason: "1 conflicto", Conflicts: []contracts.IntegrationConflict{{Path: "a.go", Kind: contracts.ConflictContent, Code: "UU"}}})
+	resolverCalls := func() []db.LlmCall {
+		var out []db.LlmCall
+		for _, c := range e.callsOf(idea.ID) {
+			if c.Role == "resolver" {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	expire := func(l *work.Lease) {
+		_, err := e.pool.Exec(e.ctx, `UPDATE work_items SET lease_expires_at = now() - interval '1 minute' WHERE id = $1`, l.WorkItemID)
+		require.NoError(t, err)
+	}
+
+	first, resolve := e.claimResolver()
+	e.svc.Leased(e.ctx, first)
+	calls := resolverCalls()
+	require.Len(t, calls, 1)
+	running := calls[0]
+	assert.Equal(t, "running", running.Status)
+	assert.Equal(t, op.ID, running.OperationID)
+	assert.Equal(t, "integration", running.Phase)
+	assert.Equal(t, resolve.PromptRef, running.PromptRef, "the call carries the prompt its action pinned")
+	assert.Empty(t, running.SkillRef)
+	assert.Equal(t, resolve.SessionID, running.AgentSessionID)
+	require.NotNil(t, running.RunID)
+	require.NotNil(t, running.StepAttemptID)
+
+	// The first attempt is lost; the second resumes the session and says so.
+	expire(first)
+	second, _ := e.claimResolver()
+	e.svc.Leased(e.ctx, second)
+	require.Equal(t, first.WorkItemID, second.WorkItemID)
+	calls = resolverCalls()
+	require.Len(t, calls, 2)
+	assert.Equal(t, "failed", calls[0].Status)
+	assert.Equal(t, "lease_lost", calls[0].ErrorKind)
+	require.NotNil(t, calls[1].PreviousCallID, "a retry continues the call of the attempt before")
+	assert.Equal(t, calls[0].ID, *calls[1].PreviousCallID)
+	e.complete(second, contracts.ResolveConflictsOutput{Outcome: contracts.OutcomeNeedsHuman, NeedsHuman: &contracts.NeedsHuman{Questions: []string{"Which timeout?"}},
+		Model: resolve.Model, SessionID: resolve.SessionID, CostUSD: f64(0.2),
+		Invocation: &contracts.Invocation{Family: "claude", SessionID: resolve.SessionID, RequestedResume: true, Resumed: true, PromptSent: contracts.PromptSentDelta}})
+	calls = resolverCalls()
+	require.Len(t, calls, 2)
+	closed := calls[1]
+	assert.Equal(t, "succeeded", closed.Status)
+	assert.True(t, closed.Resumed)
+	assert.False(t, closed.Fallback)
+	assert.Equal(t, "delta", closed.PromptSent)
+	assert.Equal(t, resolve.SessionID, closed.AgentSessionID)
+	require.NotNil(t, closed.PreviousCallID)
+	assert.Equal(t, calls[0].ID, *closed.PreviousCallID)
+	var src map[string]any
+	require.NoError(t, json.Unmarshal(closed.SourceRef, &src))
+	assert.Equal(t, false, src["sent"], "a resumed session already had the source")
+
+	// A person decides and the resolver runs again in a new work item. Its first
+	// attempt is lost, and the retry could not resume the session: it opens a
+	// new one with the whole prompt.
+	_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "x", By: "ana"})
+	require.NoError(t, err)
+	third, _ := e.claimResolver()
+	e.svc.Leased(e.ctx, third)
+	require.NotEqual(t, first.WorkItemID, third.WorkItemID)
+	expire(third)
+	fourth, _ := e.claimResolver()
+	e.svc.Leased(e.ctx, fourth)
+	require.Equal(t, third.WorkItemID, fourth.WorkItemID)
+	running = resolverCalls()[3]
+	assert.Equal(t, "running", running.Status)
+	require.NotNil(t, running.PreviousCallID, "it asked to resume the session of the attempt before")
+	e.complete(fourth, contracts.ResolveConflictsOutput{Outcome: contracts.OutcomeNeedsHuman, NeedsHuman: &contracts.NeedsHuman{Questions: []string{"And now?"}},
+		Model: resolve.Model, SessionID: "other-session", CostUSD: f64(0.3),
+		Invocation: &contracts.Invocation{Family: "claude", SessionID: "other-session", RequestedResume: true, Fallback: true, FallbackReason: "session lost", PromptSent: contracts.PromptSentFull}})
+	calls = resolverCalls()
+	require.Len(t, calls, 4)
+	fell := calls[3]
+	assert.Equal(t, running.ID, fell.ID, "the same row is closed")
+	assert.Equal(t, "succeeded", fell.Status)
+	assert.True(t, fell.Fallback)
+	assert.False(t, fell.Resumed)
+	assert.Equal(t, "full", fell.PromptSent)
+	assert.Equal(t, "other-session", fell.AgentSessionID)
+	assert.Nil(t, fell.PreviousCallID, "a fallback continues nothing")
 }

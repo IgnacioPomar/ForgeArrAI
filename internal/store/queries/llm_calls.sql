@@ -67,15 +67,19 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
 -- Registers the call when the work item is leased, before it has a run. It is
 -- idempotent by lease: a second lease write keeps the row and only fills what
 -- was empty, and never reopens a call that is already closed. Returns the id
--- of the call, so the next call can point to it.
-INSERT INTO llm_calls (idea_id, task_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
+-- of the call, so the next call can point to it. The step of a task already
+-- has its run and attempt at the lease, and its row carries them from the
+-- start (so the transcript of the call can be read while it runs).
+INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
     operation_id, round, provider, model, status, started_at, created_at, agent_session_id, previous_call_id,
     prompt_ref, skill_ref, source_ref, responds_to_call_id)
-VALUES (@idea_id, @task_id, @work_item_id, @lease_attempt, @phase, @role, @step_id, @unit_id,
+VALUES (@idea_id, @task_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @phase, @role, @step_id, @unit_id,
     @operation_id, @round, @provider, @model, 'running', @started_at, @created_at, @agent_session_id,
     @previous_call_id, @prompt_ref, @skill_ref, COALESCE(@source_ref::jsonb, '{}'), @responds_to_call_id)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     idea_id = COALESCE(llm_calls.idea_id, EXCLUDED.idea_id),
+    run_id = COALESCE(llm_calls.run_id, EXCLUDED.run_id),
+    step_attempt_id = COALESCE(llm_calls.step_attempt_id, EXCLUDED.step_attempt_id),
     provider = COALESCE(NULLIF(llm_calls.provider, ''), EXCLUDED.provider),
     model = COALESCE(NULLIF(llm_calls.model, ''), EXCLUDED.model),
     agent_session_id = COALESCE(NULLIF(llm_calls.agent_session_id, ''), EXCLUDED.agent_session_id),
@@ -229,3 +233,14 @@ ORDER BY started_at DESC, id DESC LIMIT 1;
 
 -- name: GetLLMCallIDByRun :one
 SELECT id FROM llm_calls WHERE run_id = @run_id ORDER BY id LIMIT 1;
+
+-- name: LatestLLMCallByWorkItem :one
+-- The latest call of a work item: the call a correction of that work item
+-- answers.
+SELECT id FROM llm_calls WHERE work_item_id = @work_item_id ORDER BY lease_attempt DESC, id DESC LIMIT 1;
+
+-- name: LatestLLMCallBeforeAttempt :one
+-- The call of the attempt before lease_attempt of a work item: the one a
+-- retry of that work item continues when it resumes the session.
+SELECT id FROM llm_calls WHERE work_item_id = @work_item_id AND lease_attempt < @lease_attempt
+ORDER BY lease_attempt DESC, id DESC LIMIT 1;

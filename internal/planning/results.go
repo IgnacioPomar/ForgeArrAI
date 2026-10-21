@@ -26,6 +26,9 @@ func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
 		if _, _, err := s.RegisterStepAttempt(ctx, lease.WorkItemID, lease.Attempt); err != nil {
 			s.log.Warn("step attempt not registered", "work_item_id", lease.WorkItemID, "attempt", lease.Attempt, "error", err)
 		}
+		if err := s.startTaskCall(ctx, taskID, lease); err != nil {
+			s.log.Warn("task call not registered as running", "work_item_id", lease.WorkItemID, "attempt", lease.Attempt, "error", err)
+		}
 		err := s.q().MarkTaskRunLeased(ctx, db.MarkTaskRunLeasedParams{TaskID: taskID, RunnerID: lease.RunnerID, Attempt: int32(lease.Attempt), StartedAt: ptrTime(s.now())})
 		if err != nil {
 			s.log.Warn("implementation run not marked as running", "work_item_id", lease.WorkItemID, "error", err)

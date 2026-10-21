@@ -339,14 +339,16 @@ func (q *Queries) InsertLLMCall(ctx context.Context, arg InsertLLMCallParams) er
 }
 
 const insertRunningLLMCall = `-- name: InsertRunningLLMCall :one
-INSERT INTO llm_calls (idea_id, task_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
+INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
     operation_id, round, provider, model, status, started_at, created_at, agent_session_id, previous_call_id,
     prompt_ref, skill_ref, source_ref, responds_to_call_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10, $11, $12, 'running', $13, $14, $15,
-    $16, $17, $18, COALESCE($19::jsonb, '{}'), $20)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+    $11, $12, $13, $14, 'running', $15, $16, $17,
+    $18, $19, $20, COALESCE($21::jsonb, '{}'), $22)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     idea_id = COALESCE(llm_calls.idea_id, EXCLUDED.idea_id),
+    run_id = COALESCE(llm_calls.run_id, EXCLUDED.run_id),
+    step_attempt_id = COALESCE(llm_calls.step_attempt_id, EXCLUDED.step_attempt_id),
     provider = COALESCE(NULLIF(llm_calls.provider, ''), EXCLUDED.provider),
     model = COALESCE(NULLIF(llm_calls.model, ''), EXCLUDED.model),
     agent_session_id = COALESCE(NULLIF(llm_calls.agent_session_id, ''), EXCLUDED.agent_session_id),
@@ -361,6 +363,8 @@ RETURNING id
 type InsertRunningLLMCallParams struct {
 	IdeaID           *string
 	TaskID           string
+	RunID            *string
+	StepAttemptID    *int64
 	WorkItemID       string
 	LeaseAttempt     int32
 	Phase            string
@@ -384,11 +388,15 @@ type InsertRunningLLMCallParams struct {
 // Registers the call when the work item is leased, before it has a run. It is
 // idempotent by lease: a second lease write keeps the row and only fills what
 // was empty, and never reopens a call that is already closed. Returns the id
-// of the call, so the next call can point to it.
+// of the call, so the next call can point to it. The step of a task already
+// has its run and attempt at the lease, and its row carries them from the
+// start (so the transcript of the call can be read while it runs).
 func (q *Queries) InsertRunningLLMCall(ctx context.Context, arg InsertRunningLLMCallParams) (int64, error) {
 	row := q.db.QueryRow(ctx, insertRunningLLMCall,
 		arg.IdeaID,
 		arg.TaskID,
+		arg.RunID,
+		arg.StepAttemptID,
 		arg.WorkItemID,
 		arg.LeaseAttempt,
 		arg.Phase,
@@ -408,6 +416,25 @@ func (q *Queries) InsertRunningLLMCall(ctx context.Context, arg InsertRunningLLM
 		arg.SourceRef,
 		arg.RespondsToCallID,
 	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const latestLLMCallBeforeAttempt = `-- name: LatestLLMCallBeforeAttempt :one
+SELECT id FROM llm_calls WHERE work_item_id = $1 AND lease_attempt < $2
+ORDER BY lease_attempt DESC, id DESC LIMIT 1
+`
+
+type LatestLLMCallBeforeAttemptParams struct {
+	WorkItemID   string
+	LeaseAttempt int32
+}
+
+// The call of the attempt before lease_attempt of a work item: the one a
+// retry of that work item continues when it resumes the session.
+func (q *Queries) LatestLLMCallBeforeAttempt(ctx context.Context, arg LatestLLMCallBeforeAttemptParams) (int64, error) {
+	row := q.db.QueryRow(ctx, latestLLMCallBeforeAttempt, arg.WorkItemID, arg.LeaseAttempt)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
@@ -464,6 +491,19 @@ func (q *Queries) LatestLLMCallBySession(ctx context.Context, arg LatestLLMCallB
 		arg.WorkItemID,
 		arg.Before,
 	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const latestLLMCallByWorkItem = `-- name: LatestLLMCallByWorkItem :one
+SELECT id FROM llm_calls WHERE work_item_id = $1 ORDER BY lease_attempt DESC, id DESC LIMIT 1
+`
+
+// The latest call of a work item: the call a correction of that work item
+// answers.
+func (q *Queries) LatestLLMCallByWorkItem(ctx context.Context, workItemID string) (int64, error) {
+	row := q.db.QueryRow(ctx, latestLLMCallByWorkItem, workItemID)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
