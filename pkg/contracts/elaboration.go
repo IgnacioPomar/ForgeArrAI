@@ -162,6 +162,7 @@ type ElaborateOutput struct {
 	ModeUsed   string            `json:"mode_used"`
 	Fallback   string            `json:"fallback,omitempty"` // why a resume became stateless
 	Repaired   bool              `json:"repaired,omitempty"` // a repair turn produced the output
+	Invocation *Invocation       `json:"invocation,omitempty"`
 	Model      string            `json:"model,omitempty"`
 	BaseCommit string            `json:"base_commit,omitempty"`
 	Metrics    RunMetrics        `json:"metrics"`

@@ -319,6 +319,7 @@ type PlanOutput struct {
 	ModeUsed   string        `json:"mode_used"`
 	Fallback   string        `json:"fallback,omitempty"` // why a resume became stateless
 	Repaired   bool          `json:"repaired,omitempty"` // a repair turn produced the output
+	Invocation *Invocation   `json:"invocation,omitempty"`
 	BaseCommit string        `json:"base_commit,omitempty"`
 	BranchHead string        `json:"branch_head,omitempty"`
 	Metrics    RunMetrics    `json:"metrics"`

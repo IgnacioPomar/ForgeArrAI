@@ -92,6 +92,7 @@ func (w *Worker) runElaborate(ctx context.Context, action *contracts.RunnerActio
 		},
 	})
 	out.Fallback, out.Repaired = run.fallback, run.repaired
+	out.Invocation = &run.invocation
 	if run.fallback != "" {
 		out.ModeUsed = contracts.RoundModeStateless
 	}

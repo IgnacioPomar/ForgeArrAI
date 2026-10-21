@@ -195,6 +195,7 @@ func (w *Worker) runPlan(ctx context.Context, action *contracts.RunnerAction, si
 		},
 	})
 	out.Fallback, out.Repaired = run.fallback, run.repaired
+	out.Invocation = &run.invocation
 	if run.fallback != "" {
 		out.ModeUsed = contracts.RoundModeStateless
 	}
@@ -237,44 +238,30 @@ type claudeReadOnly struct {
 }
 
 type claudeReadOnlyRun struct {
-	acc       *metricsAcc
-	all       *claudeTranscript
-	sessionID string
-	fallback  string // why a failed resume became a new stateless session
-	repaired  bool
+	acc        *metricsAcc
+	all        *claudeTranscript
+	sessionID  string
+	fallback   string // why a failed resume became a new stateless session
+	repaired   bool
+	invocation contracts.Invocation
 }
 
-// runClaudeReadOnly runs the CLI, falls back to a stateless session when a
-// resume loads nothing, asks once for a repaired output and checks that the
-// checkout was left untouched. The returned run is filled even on error.
+// runClaudeReadOnly runs the CLI through Invoke (resume, stateless fallback,
+// one repair turn) and checks that the checkout was left untouched. The
+// returned run is filled even on error.
 func (w *Worker) runClaudeReadOnly(ctx context.Context, sink *eventSink, p claudeReadOnly) (claudeReadOnlyRun, error) {
 	run := claudeReadOnlyRun{acc: p.acc, all: newClaudeTranscript()}
-	invoke := func(label, sessionID string, resume bool, prompt string) (*claudeTranscript, error) {
-		t := newClaudeTranscript()
-		stream := &claudeStream{hub: w.hub}
-		w.hub.Line(PanelAgent, p.header(label, sessionID))
-		runnerEvent(sink, map[string]any{"invocation": label, "session_id": sessionID, "resume": resume, "model": p.model, "dir": p.dir, "base_commit": p.base})
-		sink.AddPrompt(p.systemPrompt, prompt)
-		err := w.runCLI(ctx, w.cfg.ClaudeBin, p.args(sessionID, resume), p.dir, strings.NewReader(prompt), stream.render, func(line string) {
-			t.add(line)
-			run.all.add(line)
-			sink.Add("claude", line)
-		}, p.log)
-		run.acc.addClaude(label, t)
-		return t, err
-	}
-
-	sessionID := p.sessionID
-	t, err := invoke("main", sessionID, p.resume, p.prompt)
-	if p.resume && ctx.Err() == nil && !t.sawAssistant && (err != nil || t.last == nil || t.last.IsError) {
-		reason := "no conversation was loaded"
-		if err != nil {
-			reason = err.Error()
-		}
-		run.fallback = "resume of session " + sessionID + " failed: " + tail(reason, 500)
-		sessionID = newSessionID()
-		w.hub.Line(PanelAgent, "⚠ "+run.fallback+"; nueva sesión con el contexto completo")
-		t, err = invoke("fallback-stateless", sessionID, false, p.statelessPrompt)
+	res, err := w.Invoke(ctx, sink, Request{
+		Family: newClaudeReadOnlyFamily(p.args), Model: p.model, Dir: p.dir, Base: p.base, Log: p.log,
+		SystemPrompt: p.systemPrompt, SessionID: p.sessionID, WantResume: p.resume,
+		DeltaPrompt: p.prompt, FullPrompt: p.statelessPrompt, Acc: p.acc, Header: p.header,
+		Parse: func(t Transcript) (bool, error) { return p.parse(t.(*claudeTranscript).last) },
+	})
+	run.all = res.All.(*claudeTranscript)
+	run.sessionID, run.invocation = res.SessionID, res.Invocation
+	run.repaired = res.Invocation.Repaired
+	if res.Invocation.Fallback {
+		run.fallback = res.Invocation.FallbackReason
 	}
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -285,31 +272,16 @@ func (w *Worker) runClaudeReadOnly(ctx context.Context, sink *eventSink, p claud
 	if err != nil {
 		return run, &deliveryError{"agent_failed", err.Error()}
 	}
-	if t.last != nil && t.last.SessionID != "" {
-		sessionID = t.last.SessionID
-	}
-	run.sessionID = sessionID
-	repairable, verr := p.parse(t.last)
-	if verr != nil && repairable {
-		w.hub.Line(PanelAgent, "⚠ salida inválida, turno de reparación: "+verr.Error())
-		t2, err := invoke("repair", sessionID, true, fmt.Sprintf(repairPrompt, verr.Error()))
-		if err == nil {
-			repairable, verr = p.parse(t2.last)
-			run.repaired = true
-		} else if ctx.Err() != nil {
-			return run, ctx.Err()
-		}
-	}
 	// Plan mode is not a guarantee: the checkout must be untouched.
 	if err := checkReadOnly(ctx, p.dir, p.base); err != nil {
 		return run, &deliveryError{"readonly_violation", err.Error()}
 	}
-	if verr != nil {
+	if res.ParseErr != nil {
 		kind := "invalid_output"
-		if !repairable {
+		if !res.Repairable {
 			kind = "agent_failed"
 		}
-		return run, &deliveryError{kind, verr.Error()}
+		return run, &deliveryError{kind, res.ParseErr.Error()}
 	}
 	return run, nil
 }
