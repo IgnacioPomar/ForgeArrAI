@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   askFlags, findingsEditable, needsLooseQuestions, callKey, canAddNote, chatTurn, clearedFilter, findFocusTask, pendingKey, pendingText, phaseIcon, resultText, statusText, statusTone, turnSeqOf,
-  callTitle, distinctOf, filterCalls, isExecutionCall, oldestPending, pendingNoticeText, promptText, roundsOfTask, sourceText, storyTimeline,
+  callTitle, callOpen, distinctOf, hostsPause, liveAttemptIds, pauseForcesOpen, pauseHeaderVisible, pauseHosted, taskCalls, taskCommands, filterCalls, isExecutionCall, oldestPending, pendingNoticeText, promptText, roundsOfTask, sourceText, storyTimeline,
 } from '../src/callList.ts'
 
 const at = n => `2026-01-01T00:00:${String(n).padStart(2, '0')}Z`
@@ -184,4 +184,53 @@ test('needsLooseQuestions: open questions nobody carries, or a latest plan witho
   assert.equal(needsLooseQuestions([planCall(2), call(9, { pending: { kind: 'questions', count: 1 } })], idea('PLAN_READY', open)), false)
   // open questions of an older round do not count
   assert.equal(needsLooseQuestions([planCall(2)], idea('PLAN_READY', { questions: [{ round: 1, status: 'open' }] })), false)
+})
+
+const steps = [{ id: 'implement', attempts: [{ id: 10 }, { id: 11 }] }, { id: 'test', attempts: [{ id: 12 }] }]
+
+test('taskCalls takes the calls of the attempts and the unit calls without attempt, not another unit', () => {
+  const calls = [
+    exec(1, 'T', { step_attempt_id: 10 }),
+    exec(2, 'T', { step_attempt_id: 99 }),
+    exec(3, 'T', { unit_id: 'u1' }),
+    exec(4, 'T', { unit_id: 'u2' }),
+  ]
+  assert.deepEqual(taskCalls(calls, steps, 'u1', 'T').map(c => c.id), [1, 3])
+  assert.deepEqual(taskCalls(calls, steps).map(c => c.id), [1])
+})
+
+test('taskCommands keeps the commands of the attempts of the task', () => {
+  const cmds = [cmd(1, { step_attempt_id: 12 }), cmd(2, { step_attempt_id: 7 })]
+  assert.deepEqual(taskCommands(cmds, steps).map(k => k.id), [1])
+})
+
+test('pauseHosted is true only when a call holds a task pause', () => {
+  assert.equal(pauseHosted([exec(1, 'T'), exec(2, 'T', { pending: { kind: 'task_pause', count: 1 } })]), true)
+  assert.equal(pauseHosted([exec(1, 'T', { pending: { kind: 'questions', count: 1 } })]), false)
+  assert.equal(pauseHosted([]), false)
+})
+
+test('hostsPause counts the listed tasks and the final stage only if it is shown', () => {
+  const paused = [exec(1, 'T', { pending: { kind: 'task_pause', count: 1 } })]
+  assert.equal(hostsPause([[], paused], [], false), true)
+  assert.equal(hostsPause([[]], paused, true), true)
+  assert.equal(hostsPause([[]], paused, false), false)
+  assert.equal(hostsPause([], [], true), false)
+})
+
+test('pauseHeaderVisible hides the header panel only on Tasks with a hosting call', () => {
+  assert.equal(pauseHeaderVisible('tasks', true), false)
+  assert.equal(pauseHeaderVisible('tasks', false), true)
+  assert.equal(pauseHeaderVisible('calls', true), true)
+})
+
+test('pauseForcesOpen and liveAttemptIds and callOpen', () => {
+  assert.equal(pauseForcesOpen([exec(1, 'T', { pending: { kind: 'task_pause', count: 1 } })]), true)
+  assert.equal(pauseForcesOpen([exec(1, 'T')]), false)
+  const run = exec(2, 'T', { status: 'running', step_attempt_id: 5 })
+  assert.deepEqual([...liveAttemptIds([run, exec(3, 'T', { step_attempt_id: 6 }), exec(4, 'T', { status: 'running' })])], [5])
+  assert.equal(callOpen(run, false), true)
+  assert.equal(callOpen(exec(3, 'T'), null), false)
+  assert.equal(callOpen(exec(3, 'T', { pending: { kind: 'questions', count: 1 } }), null), true)
+  assert.equal(callOpen(exec(3, 'T', { pending: { kind: 'questions', count: 1 } }), false), false)
 })

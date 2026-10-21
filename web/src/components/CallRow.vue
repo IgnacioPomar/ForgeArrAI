@@ -2,28 +2,31 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { api } from '../api'
 import {
-  askFlags, callKey, callTitle, chatTurn, findingsEditable, pendingText, phaseIcon, promptText, resultText, sourceText, statusText, statusTone, turnSeqOf,
+  askFlags, callKey, callOpen, callTitle, chatTurn, findingsEditable, pendingText, phaseIcon, promptText, resultText, sourceText, statusText, statusTone, turnSeqOf,
 } from '../callList'
 import { dateTime } from '../format'
 import {
   costText, durationText, phaseLabel, promptBlobSha, refEntries, roleLabel, tokensText, transcriptTarget,
 } from '../trace'
-import type { IdeaChatView, IdeaView, PromptBlobView, TraceCall } from '../types'
+import type { IdeaChatView, IdeaView, PromptBlobView, TaskView, TraceCall } from '../types'
 import CallChatComposer from './CallChatComposer.vue'
 import CallChatTurn from './CallChatTurn.vue'
 import CallFindings from './CallFindings.vue'
 import CallQuestions from './CallQuestions.vue'
+import TaskPausePanel from './TaskPausePanel.vue'
 import Transcript from './Transcript.vue'
 
 // One call of the list: closed, a line with what it cost; open, what it was
 // sent, what it produced and, while it waits for a person, the actions.
-const props = defineProps<{ call: TraceCall; idea: IdeaView; chat: IdeaChatView | null; busy: boolean; focusNonce?: number }>()
-const emit = defineEmits<{ changed: []; chat: [IdeaChatView]; finished: []; 'open-tab': [tab: 'integration_report'] }>()
+// Without an idea (the page of a task) only the calls of a task can be shown; the task
+// lets a pause be answered from its call.
+const props = defineProps<{ call: TraceCall; idea?: IdeaView; chat: IdeaChatView | null; busy: boolean; focusNonce?: number; task?: TaskView | null }>()
+const emit = defineEmits<{ changed: []; chat: [IdeaChatView]; finished: []; 'open-tab': [tab: 'integration_report']; 'task-changed': [task: TaskView] }>()
 
 const c = computed(() => props.call)
 const manual = ref<boolean | null>(null)
 // Pending and running calls come open: they are what the user looks for.
-const open = computed(() => manual.value ?? (!!c.value.pending || c.value.status === 'running'))
+const open = computed(() => callOpen(c.value, manual.value))
 const el = ref<HTMLElement>()
 const showTranscript = ref(false)
 const prompt = ref<PromptBlobView | string>()
@@ -35,14 +38,14 @@ watch(() => props.focusNonce, async (n) => {
   el.value?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }, { immediate: true })
 
-const latestPlan = computed(() => props.idea.plans.at(-1)?.version ?? 0)
+const latestPlan = computed(() => props.idea?.plans.at(-1)?.version ?? 0)
 const isOperation = computed(() => c.value.kind === 'operation')
 const turn = computed(() => (c.value.phase === 'elaboration' ? chatTurn(props.chat?.messages ?? [], turnSeqOf(c.value)) : []))
 const askRound = computed(() => (c.value.phase === 'plan' && c.value.role === 'planner' ? c.value.round : undefined))
 // The answers freeze with the call; notes and the next round stay with the latest plan.
 const ask = computed(() => askFlags(c.value, latestPlan.value))
 const reviews = computed(() => {
-  const mine = props.idea.reviews.filter((r) => (c.value.role === 'reviewer' ? r.id === c.value.result?.id || r.run_id === c.value.run_id : r.source === 'policy' && r.run_id === c.value.run_id))
+  const mine = (props.idea?.reviews ?? []).filter((r) => (c.value.role === 'reviewer' ? r.id === c.value.result?.id || r.run_id === c.value.run_id : r.source === 'policy' && r.run_id === c.value.run_id))
   // Triage can change until the finding goes in a round; only older versions are fixed.
   return mine.map((r) => ({ review: r, editable: findingsEditable(r, latestPlan.value) }))
 })
@@ -115,18 +118,20 @@ async function togglePrompt() {
         </template>
       </dl>
 
-      <template v-if="isOperation || c.pending?.kind === 'integration'">
+      <template v-if="idea && (isOperation || c.pending?.kind === 'integration')">
         <p class="small muted">Las acciones de la operación de integración están en el informe de integración.</p>
         <div><button class="small" @click="emit('open-tab', 'integration_report')">Ir al informe de integración</button></div>
       </template>
 
-      <CallChatTurn v-if="turn.length" :messages="turn" />
-      <CallChatComposer v-if="hosts" :idea="idea" :chat="chat!" @chat="emit('chat', $event)" @changed="emit('changed')" @finished="emit('finished')" />
+      <TaskPausePanel v-if="c.pending?.kind === 'task_pause' && task" :task="task" @changed="emit('task-changed', $event)" />
 
-      <CallQuestions v-if="askRound != null" :idea="idea" :busy="busy" :round="askRound" :editable="ask.editable" :current="ask.current" @changed="emit('changed')" />
-      <div v-for="r in reviews" :key="r.review.run_id + (r.review.id ?? '')" class="stack">
+      <CallChatTurn v-if="turn.length" :messages="turn" />
+      <CallChatComposer v-if="idea && hosts" :idea="idea" :chat="chat!" @chat="emit('chat', $event)" @changed="emit('changed')" @finished="emit('finished')" />
+
+      <CallQuestions v-if="idea && askRound != null" :idea="idea" :busy="busy" :round="askRound" :editable="ask.editable" :current="ask.current" @changed="emit('changed')" />
+      <div v-for="r in idea ? reviews : []" :key="r.review.run_id + (r.review.id ?? '')" class="stack">
         <h4>{{ r.review.source === 'policy' ? 'Política de selección del plan' : 'Revisión del plan' }} v{{ r.review.plan_version }}</h4>
-        <CallFindings :idea="idea" :review="r.review" :busy="busy" :editable="r.editable" @changed="emit('changed')" />
+        <CallFindings :idea="idea!" :review="r.review" :busy="busy" :editable="r.editable" @changed="emit('changed')" />
       </div>
 
       <div v-if="c.run_id" class="small"><router-link :to="`/runs/${c.run_id}`">Ejecución {{ c.run_id }}</router-link></div>

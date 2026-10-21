@@ -14,7 +14,7 @@ import TaskPausePanel from '../components/TaskPausePanel.vue'
 import TasksTab from '../components/TasksTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import { oldestPending, pendingKey, pendingNoticeText, type CallFilter } from '../callList'
+import { oldestPending, pauseHeaderVisible, pendingKey, pendingNoticeText, type CallFilter } from '../callList'
 import { defaultTab, effectiveTab, phaseKey, type StoryTab, type TabChoice } from '../ideaPhase'
 import { chatAfterRead, pollInterval } from '../elaboration'
 import { cleanupLabel, lifecycleLabel, money, modelLabel, shortSha, since } from '../format'
@@ -44,6 +44,7 @@ const task = ref<TaskView | null>(null)
 const chat = ref<IdeaChatView | null>(null)
 // Breakdown of the calls of the story; a failed read keeps the previous one.
 const trace = ref<IdeaTraceView | null>(null)
+const tasksHostPause = ref(false)
 // Bumped each time an action replaces the conversation, to discard older reads.
 let chatGen = 0
 const setChat = (c: IdeaChatView | null) => { chatGen++; chat.value = c }
@@ -354,7 +355,7 @@ const saveSettings = () => act(async () => {
         <span v-if="task.lifecycle !== 'idea_branch_v1'" class="badge" title="Esta ejecución de la historia integra sola, sin rama por historia">{{ lifecycleLabel.legacy_integrate }}</span>
       </div>
       <UrgentSwitch v-if="task" :task="task" style="margin-top: 8px" @changed="(t) => { task = t; load() }" />
-      <TaskPausePanel v-if="task" :task="task" @changed="(t) => { task = t; load() }" />
+      <TaskPausePanel v-if="task && pauseHeaderVisible(tab, tasksHostPause)" :task="task" @changed="(t) => { task = t; load() }" />
       <div v-if="task?.blocked_reason" class="small" style="margin-top: 4px">{{ task.blocked_reason }}</div>
       <div v-if="idea.last_run_id" class="small" style="margin-top: 4px">
         <router-link :to="`/runs/${idea.last_run_id}`">Ver la última ejecución de implementación</router-link>
@@ -401,7 +402,7 @@ const saveSettings = () => act(async () => {
       </div>
       <IdeaTab :idea="idea" @changed="load" />
     </template>
-    <TasksTab v-else-if="tab === 'tasks'" :idea="idea" :trace="trace" :focus="taskFocus" @go-plan="selectTab('plan')" />
+    <TasksTab v-else-if="tab === 'tasks'" :idea="idea" :trace="trace" :task="task" @hosts-pause="tasksHostPause = $event" @task-changed="(t) => { task = t; load() }" :focus="taskFocus" @go-plan="selectTab('plan')" />
     <template v-else-if="tab === 'impl_report'">
       <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
       <p v-else class="muted">Todavía no hay informe de implementación.</p>

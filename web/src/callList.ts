@@ -1,5 +1,6 @@
-import type { TraceCall, TraceCommand, TracePendingSummary } from './types'
+import type { ProgressStepView, TraceCall, TraceCommand, TracePendingSummary } from './types'
 import { planVersionOf, roleLabel, sortedCalls } from './trace.ts'
+import { attemptIds, orphanCalls } from './tasksView.ts'
 
 // Pure logic of the list of calls: chronological order, grouping by task and
 // round, the block per task of the story list, titles, filters and the oldest
@@ -328,4 +329,54 @@ export function chatTurn<M extends { seq: number; role: string }>(messages: M[],
 // pendingKey is the row (see callKey) a PendingTarget points to.
 export function pendingKey(t: PendingTarget): string {
   return t.callId != null ? `c${t.callId}` : `op:${t.operationId ?? ''}`
+}
+
+// taskCalls are the calls of one task of the progress: the ones of its step
+// attempts plus the ones of its unit that have no attempt.
+export function taskCalls(calls: TraceCall[], steps: ProgressStepView[], unitId = '', taskId = ''): TraceCall[] {
+  const ids = attemptIds(steps)
+  return [...calls.filter(c => c.step_attempt_id != null && ids.has(c.step_attempt_id)), ...orphanCalls(calls, steps, unitId, taskId)]
+}
+
+// taskCommands are the commands run in the step attempts of a task.
+export function taskCommands(commands: TraceCommand[], steps: ProgressStepView[]): TraceCommand[] {
+  const ids = attemptIds(steps)
+  return commands.filter(k => ids.has(k.step_attempt_id))
+}
+
+// pauseHosted says whether a call of the list holds the actions of a task
+// that waits for a person; if none does, the page keeps its own panel.
+export function pauseHosted(calls: TraceCall[]): boolean {
+  return calls.some(c => c.pending?.kind === 'task_pause')
+}
+
+// hostsPause says whether the Tasks tab shows a call that holds the pause of
+// a task: one of the tasks listed (they open when they hold it) or the final
+// stage, which is always in view.
+export function hostsPause(taskCallLists: TraceCall[][], finalCalls: TraceCall[], hasFinal: boolean): boolean {
+  return taskCallLists.some(pauseHosted) || (hasFinal && pauseHosted(finalCalls))
+}
+
+// pauseHeaderVisible: the page keeps its own pause panel unless the Tasks tab
+// is the one in view and it shows the call that holds the pause.
+export function pauseHeaderVisible(tab: string, tasksHostPause: boolean): boolean {
+  return !(tab === 'tasks' && tasksHostPause)
+}
+
+// pauseForcesOpen: a task whose call holds a pause is open whatever was
+// chosen by hand, so that the actions cannot be hidden.
+export function pauseForcesOpen(calls: TraceCall[]): boolean {
+  return pauseHosted(calls)
+}
+
+// liveAttemptIds are the step attempts with a running call: its row is always
+// open and streams the transcript, so the step list does not repeat it.
+export function liveAttemptIds(calls: TraceCall[]): Set<number> {
+  return new Set(calls.filter(c => c.status === 'running' && c.step_attempt_id != null).map(c => c.step_attempt_id!))
+}
+
+// callOpen: a running call cannot be closed (it is the live view); the others
+// open by choice, or by default when they wait for a person.
+export function callOpen(c: TraceCall, manual: boolean | null): boolean {
+  return c.status === 'running' || (manual ?? !!c.pending)
 }
