@@ -11,8 +11,40 @@ import (
 	"time"
 )
 
+const closeRunningLLMCalls = `-- name: CloseRunningLLMCalls :execrows
+UPDATE llm_calls SET status = $1, error_kind = $2, ended_at = $3::timestamptz,
+    duration_ms = COALESCE(duration_ms, (EXTRACT(EPOCH FROM ($3::timestamptz - started_at)) * 1000)::bigint)
+WHERE work_item_id = $4 AND lease_attempt < $5 AND status = 'running'
+`
+
+type CloseRunningLLMCallsParams struct {
+	Status       string
+	ErrorKind    string
+	EndedAt      time.Time
+	WorkItemID   string
+	BelowAttempt int32
+}
+
+// Closes the calls of a work item that are still running and belong to an
+// attempt before below_attempt (lease expired, work cancelled or requeued).
+// Pass a very large below_attempt to close all of them. The status is failed
+// (error_kind lease_lost) or cancelled, as the caller says.
+func (q *Queries) CloseRunningLLMCalls(ctx context.Context, arg CloseRunningLLMCallsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeRunningLLMCalls,
+		arg.Status,
+		arg.ErrorKind,
+		arg.EndedAt,
+		arg.WorkItemID,
+		arg.BelowAttempt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteCommandRunsByIdea = `-- name: DeleteCommandRunsByIdea :exec
-DELETE FROM command_runs WHERE run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = $1)
+DELETE FROM command_runs WHERE run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = $1::text)
 `
 
 func (q *Queries) DeleteCommandRunsByIdea(ctx context.Context, ideaID string) error {
@@ -21,7 +53,7 @@ func (q *Queries) DeleteCommandRunsByIdea(ctx context.Context, ideaID string) er
 }
 
 const deleteLLMCallsByIdea = `-- name: DeleteLLMCallsByIdea :exec
-DELETE FROM llm_calls WHERE run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = $1)
+DELETE FROM llm_calls WHERE llm_calls.idea_id = $1::text OR run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = $1::text)
 `
 
 func (q *Queries) DeleteLLMCallsByIdea(ctx context.Context, ideaID string) error {
@@ -136,12 +168,15 @@ INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, 
     step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd,
     num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens,
     cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256,
-    input_refs, findings_count)
+    input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref,
+    skill_ref, source_ref, responds_to_call_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11, $12, $13, $14, COALESCE($15::text[], '{}'),
     $16, $17, $18, $19, $20, $21, $22, $23, $24,
     $25, $26, $27, $28, $29, $30,
-    $31, $32, $33, COALESCE($34::jsonb, '{}'), $35)
+    $31, $32, $33, COALESCE($34::jsonb, '{}'), $35,
+    $36, $37, $38, $39, COALESCE(NULLIF($40::text, ''), 'none'), $41, $42,
+    COALESCE($43::jsonb, '{}'), $44)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     idea_id = COALESCE(EXCLUDED.idea_id, llm_calls.idea_id),
     task_id = COALESCE(NULLIF(EXCLUDED.task_id, ''), llm_calls.task_id),
@@ -174,13 +209,22 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     est_method = COALESCE(NULLIF(EXCLUDED.est_method, ''), llm_calls.est_method),
     prompt_sha256 = COALESCE(EXCLUDED.prompt_sha256, llm_calls.prompt_sha256),
     input_refs = CASE WHEN EXCLUDED.input_refs = '{}'::jsonb THEN llm_calls.input_refs ELSE EXCLUDED.input_refs END,
-    findings_count = COALESCE(EXCLUDED.findings_count, llm_calls.findings_count)
+    findings_count = COALESCE(EXCLUDED.findings_count, llm_calls.findings_count),
+    agent_session_id = COALESCE(NULLIF(EXCLUDED.agent_session_id, ''), llm_calls.agent_session_id),
+    previous_call_id = COALESCE(EXCLUDED.previous_call_id, llm_calls.previous_call_id),
+    resumed = EXCLUDED.resumed OR llm_calls.resumed,
+    fallback = EXCLUDED.fallback OR llm_calls.fallback,
+    prompt_sent = CASE WHEN EXCLUDED.prompt_sent = 'none' THEN llm_calls.prompt_sent ELSE EXCLUDED.prompt_sent END,
+    prompt_ref = COALESCE(NULLIF(EXCLUDED.prompt_ref, ''), llm_calls.prompt_ref),
+    skill_ref = COALESCE(NULLIF(EXCLUDED.skill_ref, ''), llm_calls.skill_ref),
+    source_ref = CASE WHEN EXCLUDED.source_ref = '{}'::jsonb THEN llm_calls.source_ref ELSE EXCLUDED.source_ref END,
+    responds_to_call_id = COALESCE(EXCLUDED.responds_to_call_id, llm_calls.responds_to_call_id)
 `
 
 type InsertLLMCallParams struct {
 	IdeaID              *string
 	TaskID              string
-	RunID               string
+	RunID               *string
 	StepAttemptID       *int64
 	WorkItemID          string
 	LeaseAttempt        int32
@@ -213,6 +257,15 @@ type InsertLLMCallParams struct {
 	PromptSha256        *string
 	InputRefs           json.RawMessage
 	FindingsCount       *int32
+	AgentSessionID      string
+	PreviousCallID      *int64
+	Resumed             bool
+	Fallback            bool
+	PromptSent          string
+	PromptRef           string
+	SkillRef            string
+	SourceRef           json.RawMessage
+	RespondsToCallID    *int64
 }
 
 // The write is an upsert by lease. A resend overwrites the fields it carries
@@ -259,8 +312,92 @@ func (q *Queries) InsertLLMCall(ctx context.Context, arg InsertLLMCallParams) er
 		arg.PromptSha256,
 		arg.InputRefs,
 		arg.FindingsCount,
+		arg.AgentSessionID,
+		arg.PreviousCallID,
+		arg.Resumed,
+		arg.Fallback,
+		arg.PromptSent,
+		arg.PromptRef,
+		arg.SkillRef,
+		arg.SourceRef,
+		arg.RespondsToCallID,
 	)
 	return err
+}
+
+const insertRunningLLMCall = `-- name: InsertRunningLLMCall :one
+INSERT INTO llm_calls (idea_id, task_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
+    operation_id, round, provider, model, status, started_at, created_at, agent_session_id, previous_call_id,
+    prompt_ref, skill_ref, source_ref, responds_to_call_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+    $9, $10, $11, $12, 'running', $13, $14, $15,
+    $16, $17, $18, COALESCE($19::jsonb, '{}'), $20)
+ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
+    idea_id = COALESCE(llm_calls.idea_id, EXCLUDED.idea_id),
+    provider = COALESCE(NULLIF(llm_calls.provider, ''), EXCLUDED.provider),
+    model = COALESCE(NULLIF(llm_calls.model, ''), EXCLUDED.model),
+    agent_session_id = COALESCE(NULLIF(llm_calls.agent_session_id, ''), EXCLUDED.agent_session_id),
+    previous_call_id = COALESCE(llm_calls.previous_call_id, EXCLUDED.previous_call_id),
+    prompt_ref = COALESCE(NULLIF(llm_calls.prompt_ref, ''), EXCLUDED.prompt_ref),
+    skill_ref = COALESCE(NULLIF(llm_calls.skill_ref, ''), EXCLUDED.skill_ref),
+    source_ref = CASE WHEN llm_calls.source_ref = '{}'::jsonb THEN EXCLUDED.source_ref ELSE llm_calls.source_ref END,
+    responds_to_call_id = COALESCE(llm_calls.responds_to_call_id, EXCLUDED.responds_to_call_id)
+RETURNING id
+`
+
+type InsertRunningLLMCallParams struct {
+	IdeaID           *string
+	TaskID           string
+	WorkItemID       string
+	LeaseAttempt     int32
+	Phase            string
+	Role             string
+	StepID           string
+	UnitID           string
+	OperationID      string
+	Round            *int32
+	Provider         string
+	Model            string
+	StartedAt        time.Time
+	CreatedAt        time.Time
+	AgentSessionID   string
+	PreviousCallID   *int64
+	PromptRef        string
+	SkillRef         string
+	SourceRef        json.RawMessage
+	RespondsToCallID *int64
+}
+
+// Registers the call when the work item is leased, before it has a run. It is
+// idempotent by lease: a second lease write keeps the row and only fills what
+// was empty, and never reopens a call that is already closed. Returns the id
+// of the call, so the next call can point to it.
+func (q *Queries) InsertRunningLLMCall(ctx context.Context, arg InsertRunningLLMCallParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertRunningLLMCall,
+		arg.IdeaID,
+		arg.TaskID,
+		arg.WorkItemID,
+		arg.LeaseAttempt,
+		arg.Phase,
+		arg.Role,
+		arg.StepID,
+		arg.UnitID,
+		arg.OperationID,
+		arg.Round,
+		arg.Provider,
+		arg.Model,
+		arg.StartedAt,
+		arg.CreatedAt,
+		arg.AgentSessionID,
+		arg.PreviousCallID,
+		arg.PromptRef,
+		arg.SkillRef,
+		arg.SourceRef,
+		arg.RespondsToCallID,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const listCommandRunsByIdea = `-- name: ListCommandRunsByIdea :many
@@ -396,7 +533,7 @@ func (q *Queries) ListCommandRunsByTask(ctx context.Context, taskID string) ([]C
 }
 
 const listLLMCallsByIdea = `-- name: ListLLMCallsByIdea :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count FROM llm_calls WHERE idea_id = $1 ORDER BY started_at, id
+SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE idea_id = $1 ORDER BY started_at, id
 `
 
 func (q *Queries) ListLLMCallsByIdea(ctx context.Context, ideaID *string) ([]LlmCall, error) {
@@ -445,6 +582,15 @@ func (q *Queries) ListLLMCallsByIdea(ctx context.Context, ideaID *string) ([]Llm
 			&i.PromptSha256,
 			&i.InputRefs,
 			&i.FindingsCount,
+			&i.AgentSessionID,
+			&i.PreviousCallID,
+			&i.Resumed,
+			&i.Fallback,
+			&i.PromptSent,
+			&i.PromptRef,
+			&i.SkillRef,
+			&i.SourceRef,
+			&i.RespondsToCallID,
 		); err != nil {
 			return nil, err
 		}
@@ -457,10 +603,10 @@ func (q *Queries) ListLLMCallsByIdea(ctx context.Context, ideaID *string) ([]Llm
 }
 
 const listLLMCallsByRun = `-- name: ListLLMCallsByRun :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count FROM llm_calls WHERE run_id = $1 ORDER BY started_at, id
+SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE run_id = $1 ORDER BY started_at, id
 `
 
-func (q *Queries) ListLLMCallsByRun(ctx context.Context, runID string) ([]LlmCall, error) {
+func (q *Queries) ListLLMCallsByRun(ctx context.Context, runID *string) ([]LlmCall, error) {
 	rows, err := q.db.Query(ctx, listLLMCallsByRun, runID)
 	if err != nil {
 		return nil, err
@@ -506,6 +652,15 @@ func (q *Queries) ListLLMCallsByRun(ctx context.Context, runID string) ([]LlmCal
 			&i.PromptSha256,
 			&i.InputRefs,
 			&i.FindingsCount,
+			&i.AgentSessionID,
+			&i.PreviousCallID,
+			&i.Resumed,
+			&i.Fallback,
+			&i.PromptSent,
+			&i.PromptRef,
+			&i.SkillRef,
+			&i.SourceRef,
+			&i.RespondsToCallID,
 		); err != nil {
 			return nil, err
 		}
@@ -518,7 +673,7 @@ func (q *Queries) ListLLMCallsByRun(ctx context.Context, runID string) ([]LlmCal
 }
 
 const listLLMCallsByStepAttempt = `-- name: ListLLMCallsByStepAttempt :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count FROM llm_calls WHERE step_attempt_id = $1 ORDER BY started_at, id
+SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE step_attempt_id = $1 ORDER BY started_at, id
 `
 
 func (q *Queries) ListLLMCallsByStepAttempt(ctx context.Context, stepAttemptID *int64) ([]LlmCall, error) {
@@ -567,6 +722,15 @@ func (q *Queries) ListLLMCallsByStepAttempt(ctx context.Context, stepAttemptID *
 			&i.PromptSha256,
 			&i.InputRefs,
 			&i.FindingsCount,
+			&i.AgentSessionID,
+			&i.PreviousCallID,
+			&i.Resumed,
+			&i.Fallback,
+			&i.PromptSent,
+			&i.PromptRef,
+			&i.SkillRef,
+			&i.SourceRef,
+			&i.RespondsToCallID,
 		); err != nil {
 			return nil, err
 		}
@@ -579,7 +743,7 @@ func (q *Queries) ListLLMCallsByStepAttempt(ctx context.Context, stepAttemptID *
 }
 
 const listLLMCallsByTask = `-- name: ListLLMCallsByTask :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count FROM llm_calls WHERE task_id = $1 ORDER BY started_at, id
+SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE task_id = $1 ORDER BY started_at, id
 `
 
 func (q *Queries) ListLLMCallsByTask(ctx context.Context, taskID string) ([]LlmCall, error) {
@@ -628,6 +792,15 @@ func (q *Queries) ListLLMCallsByTask(ctx context.Context, taskID string) ([]LlmC
 			&i.PromptSha256,
 			&i.InputRefs,
 			&i.FindingsCount,
+			&i.AgentSessionID,
+			&i.PreviousCallID,
+			&i.Resumed,
+			&i.Fallback,
+			&i.PromptSent,
+			&i.PromptRef,
+			&i.SkillRef,
+			&i.SourceRef,
+			&i.RespondsToCallID,
 		); err != nil {
 			return nil, err
 		}

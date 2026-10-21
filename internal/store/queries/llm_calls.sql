@@ -10,12 +10,15 @@ INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, 
     step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd,
     num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens,
     cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256,
-    input_refs, findings_count)
+    input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref,
+    skill_ref, source_ref, responds_to_call_id)
 VALUES (@idea_id, @task_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @phase, @role,
     @step_id, @unit_id, @operation_id, @round, @provider, @model, COALESCE(@models_used::text[], '{}'),
     @status, @error_kind, @cost_usd, @num_turns, @duration_ms, @started_at, @ended_at, @created_at, @usage,
     @model_usage, @input_tokens, @output_tokens, @cache_read_tokens, @cache_creation_tokens, @est_input_tokens,
-    @est_output_tokens, @est_method, @prompt_sha256, COALESCE(@input_refs::jsonb, '{}'), @findings_count)
+    @est_output_tokens, @est_method, @prompt_sha256, COALESCE(@input_refs::jsonb, '{}'), @findings_count,
+    @agent_session_id, @previous_call_id, @resumed, @fallback, COALESCE(NULLIF(@prompt_sent::text, ''), 'none'), @prompt_ref, @skill_ref,
+    COALESCE(@source_ref::jsonb, '{}'), @responds_to_call_id)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     idea_id = COALESCE(EXCLUDED.idea_id, llm_calls.idea_id),
     task_id = COALESCE(NULLIF(EXCLUDED.task_id, ''), llm_calls.task_id),
@@ -48,7 +51,49 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     est_method = COALESCE(NULLIF(EXCLUDED.est_method, ''), llm_calls.est_method),
     prompt_sha256 = COALESCE(EXCLUDED.prompt_sha256, llm_calls.prompt_sha256),
     input_refs = CASE WHEN EXCLUDED.input_refs = '{}'::jsonb THEN llm_calls.input_refs ELSE EXCLUDED.input_refs END,
-    findings_count = COALESCE(EXCLUDED.findings_count, llm_calls.findings_count);
+    findings_count = COALESCE(EXCLUDED.findings_count, llm_calls.findings_count),
+    agent_session_id = COALESCE(NULLIF(EXCLUDED.agent_session_id, ''), llm_calls.agent_session_id),
+    previous_call_id = COALESCE(EXCLUDED.previous_call_id, llm_calls.previous_call_id),
+    resumed = EXCLUDED.resumed OR llm_calls.resumed,
+    fallback = EXCLUDED.fallback OR llm_calls.fallback,
+    prompt_sent = CASE WHEN EXCLUDED.prompt_sent = 'none' THEN llm_calls.prompt_sent ELSE EXCLUDED.prompt_sent END,
+    prompt_ref = COALESCE(NULLIF(EXCLUDED.prompt_ref, ''), llm_calls.prompt_ref),
+    skill_ref = COALESCE(NULLIF(EXCLUDED.skill_ref, ''), llm_calls.skill_ref),
+    source_ref = CASE WHEN EXCLUDED.source_ref = '{}'::jsonb THEN llm_calls.source_ref ELSE EXCLUDED.source_ref END,
+    responds_to_call_id = COALESCE(EXCLUDED.responds_to_call_id, llm_calls.responds_to_call_id);
+
+
+-- name: InsertRunningLLMCall :one
+-- Registers the call when the work item is leased, before it has a run. It is
+-- idempotent by lease: a second lease write keeps the row and only fills what
+-- was empty, and never reopens a call that is already closed. Returns the id
+-- of the call, so the next call can point to it.
+INSERT INTO llm_calls (idea_id, task_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
+    operation_id, round, provider, model, status, started_at, created_at, agent_session_id, previous_call_id,
+    prompt_ref, skill_ref, source_ref, responds_to_call_id)
+VALUES (@idea_id, @task_id, @work_item_id, @lease_attempt, @phase, @role, @step_id, @unit_id,
+    @operation_id, @round, @provider, @model, 'running', @started_at, @created_at, @agent_session_id,
+    @previous_call_id, @prompt_ref, @skill_ref, COALESCE(@source_ref::jsonb, '{}'), @responds_to_call_id)
+ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
+    idea_id = COALESCE(llm_calls.idea_id, EXCLUDED.idea_id),
+    provider = COALESCE(NULLIF(llm_calls.provider, ''), EXCLUDED.provider),
+    model = COALESCE(NULLIF(llm_calls.model, ''), EXCLUDED.model),
+    agent_session_id = COALESCE(NULLIF(llm_calls.agent_session_id, ''), EXCLUDED.agent_session_id),
+    previous_call_id = COALESCE(llm_calls.previous_call_id, EXCLUDED.previous_call_id),
+    prompt_ref = COALESCE(NULLIF(llm_calls.prompt_ref, ''), EXCLUDED.prompt_ref),
+    skill_ref = COALESCE(NULLIF(llm_calls.skill_ref, ''), EXCLUDED.skill_ref),
+    source_ref = CASE WHEN llm_calls.source_ref = '{}'::jsonb THEN EXCLUDED.source_ref ELSE llm_calls.source_ref END,
+    responds_to_call_id = COALESCE(llm_calls.responds_to_call_id, EXCLUDED.responds_to_call_id)
+RETURNING id;
+
+-- name: CloseRunningLLMCalls :execrows
+-- Closes the calls of a work item that are still running and belong to an
+-- attempt before below_attempt (lease expired, work cancelled or requeued).
+-- Pass a very large below_attempt to close all of them. The status is failed
+-- (error_kind lease_lost) or cancelled, as the caller says.
+UPDATE llm_calls SET status = @status, error_kind = @error_kind, ended_at = sqlc.arg(ended_at)::timestamptz,
+    duration_ms = COALESCE(duration_ms, (EXTRACT(EPOCH FROM (sqlc.arg(ended_at)::timestamptz - started_at)) * 1000)::bigint)
+WHERE work_item_id = @work_item_id AND lease_attempt < @below_attempt AND status = 'running';
 
 -- name: ListLLMCallsByIdea :many
 SELECT * FROM llm_calls WHERE idea_id = @idea_id ORDER BY started_at, id;
@@ -97,7 +142,7 @@ SELECT count(*)::bigint AS calls,
 FROM llm_calls WHERE task_id = @task_id;
 
 -- name: DeleteLLMCallsByIdea :exec
-DELETE FROM llm_calls WHERE run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = @idea_id);
+DELETE FROM llm_calls WHERE llm_calls.idea_id = @idea_id::text OR run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = @idea_id::text);
 
 -- name: InsertCommandRun :exec
 -- The write is an upsert by lease. A resend overwrites command, outcome and
@@ -138,7 +183,7 @@ SELECT * FROM command_runs WHERE task_id = @task_id ORDER BY started_at, id;
 SELECT * FROM command_runs WHERE step_attempt_id = @step_attempt_id ORDER BY started_at, id;
 
 -- name: DeleteCommandRunsByIdea :exec
-DELETE FROM command_runs WHERE run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = @idea_id);
+DELETE FROM command_runs WHERE run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = @idea_id::text);
 
 -- name: ListUntrackedRuns :many
 -- The finished runs of an idea (or of a task, when task_id is not empty) that

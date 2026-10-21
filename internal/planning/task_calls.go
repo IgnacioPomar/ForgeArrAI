@@ -181,7 +181,7 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 		}
 	}
 	c := db.InsertLLMCallParams{
-		TaskID: view.ID, RunID: a.RunID, StepAttemptID: &a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
+		TaskID: view.ID, RunID: &a.RunID, StepAttemptID: &a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
 		Phase: phase, Role: role, StepID: ex.StepID, UnitID: ex.Unit, OperationID: ex.Operation, Provider: run.Provider,
 		StartedAt: a.StartedAt, EndedAt: &now, CreatedAt: now,
 	}

@@ -75,7 +75,7 @@ func TestTaskExecutionsWriteTheirCalls(t *testing.T) {
 	assert.Equal(t, attempts[0].UnitID, c.UnitID)
 	assert.Equal(t, lease.WorkItemID, c.WorkItemID)
 	assert.EqualValues(t, lease.Attempt, c.LeaseAttempt)
-	assert.Equal(t, attempts[0].RunID, c.RunID)
+	assert.Equal(t, attempts[0].RunID, derefStr(c.RunID))
 	require.NotNil(t, c.StepAttemptID)
 	assert.Equal(t, attempts[0].ID, *c.StepAttemptID)
 	require.NotNil(t, c.IdeaID)

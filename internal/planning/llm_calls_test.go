@@ -46,7 +46,7 @@ func TestPlanRunWritesItsLLMCall(t *testing.T) {
 	require.Len(t, calls, 1)
 	c := calls[0]
 	run := e.get(idea.ID).Runs[0]
-	assert.Equal(t, run.ID, c.RunID)
+	assert.Equal(t, run.ID, derefStr(c.RunID))
 	assert.Equal(t, "plan", c.Phase)
 	assert.Equal(t, "planner", c.Role)
 	assert.Equal(t, "succeeded", c.Status)
@@ -274,4 +274,11 @@ func TestFailedReviewWritesItsLLMCall(t *testing.T) {
 	assert.Equal(t, "failed", failed[0].Status)
 	assert.Equal(t, "timeout", failed[0].ErrorKind)
 	assert.Nil(t, failed[0].CostUsd)
+}
+
+func derefStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

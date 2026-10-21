@@ -239,7 +239,14 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 		assert.Equal(t, byItem[c.WorkItemID].ID, c.StepAttemptID)
 	}
 
-	require.Equal(t, run.ID, calls[0].RunID)
+	require.Equal(t, run.ID, derefStr(calls[0].RunID))
 	require.NotNil(t, run.CostUsd)
 	assert.InDelta(t, *run.CostUsd, total, 1e-9, "the calls add up to the cost of the implementation run")
+}
+
+func derefStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

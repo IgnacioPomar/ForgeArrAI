@@ -236,14 +236,19 @@ func addTokens(a *contracts.TraceTokens, b contracts.TraceTokens) {
 }
 
 func traceCall(c db.LlmCall) contracts.TraceCall {
+	// A call still running has no run yet: it is created with the result.
+	runID, runLink := "", ""
+	if c.RunID != nil {
+		runID, runLink = *c.RunID, "/api/v1/runs/"+*c.RunID
+	}
 	tc := contracts.TraceCall{
-		ID: c.ID, TaskID: c.TaskID, RunID: c.RunID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID, LeaseAttempt: int(c.LeaseAttempt),
+		ID: c.ID, TaskID: c.TaskID, RunID: runID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID, LeaseAttempt: int(c.LeaseAttempt),
 		Phase: c.Phase, Role: c.Role, StepID: c.StepID, UnitID: c.UnitID, OperationID: c.OperationID, Round: i32int(c.Round),
 		Provider: c.Provider, Model: c.Model, ModelsUsed: c.ModelsUsed, Status: c.Status, ErrorKind: c.ErrorKind, CostUSD: c.CostUsd,
 		NumTurns: i32int(c.NumTurns), DurationMS: c.DurationMs, StartedAt: c.StartedAt, EndedAt: c.EndedAt, Usage: c.Usage, ModelUsage: c.ModelUsage,
 		Tokens: callTokens(c), CLIReported: c.InputTokens != nil || c.OutputTokens != nil, EstMethod: c.EstMethod,
 		InputRefs: c.InputRefs, FindingsCount: i32int(c.FindingsCount),
-		Links: contracts.TraceLinks{Transcript: attemptTranscript(c.TaskID, c.StepAttemptID, c.RunID), Run: "/api/v1/runs/" + c.RunID},
+		Links: contracts.TraceLinks{Transcript: attemptTranscript(c.TaskID, c.StepAttemptID, runID), Run: runLink},
 	}
 	if c.IdeaID != nil {
 		tc.IdeaID = *c.IdeaID
