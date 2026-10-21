@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  askFlags, findingsEditable, needsLooseQuestions, callKey, canAddNote, chatTurn, clearedFilter, findFocusTask, pendingKey, pendingText, phaseIcon, resultText, statusText, statusTone, turnSeqOf,
   callTitle, distinctOf, filterCalls, isExecutionCall, oldestPending, pendingNoticeText, promptText, roundsOfTask, sourceText, storyTimeline,
 } from '../src/callList.ts'
 
@@ -76,4 +77,111 @@ test('oldestPending follows the summary, falls back to the list, and sends task 
 test('pendingNoticeText agrees in number', () => {
   assert.equal(pendingNoticeText(1), '1 llamada espera respuesta')
   assert.equal(pendingNoticeText(3), '3 llamadas esperan respuesta')
+})
+
+test('filterCalls by plan version takes plan and review calls of that version', () => {
+  const calls = [
+    call(1, { result: { kind: 'plan', version: 1 } }),
+    call(2, { phase: 'review', role: 'reviewer', result: { kind: 'review', version: 1 } }),
+    call(3, { input_refs: { plan_version: 2 } }),
+    call(4, { phase: 'elaboration', role: 'elaborator', input_refs: { plan_version: 1 } }),
+  ]
+  assert.deepEqual(filterCalls(calls, { planVersion: 1 }).map(c => c.id), [1, 2])
+  assert.deepEqual(filterCalls(calls, { planVersion: 2 }).map(c => c.id), [3])
+  assert.deepEqual(filterCalls(calls, { planVersion: 1, phase: 'review' }).map(c => c.id), [2])
+})
+
+test('oldestPending gives the unit of a task call, and pendingKey the row to open', () => {
+  const calls = [exec(3, 'T-1', { unit_id: 'u1', pending: { kind: 'task_pause', count: 1 } })]
+  assert.deepEqual(oldestPending(calls), { callId: 3, taskId: 'T-1', unitId: 'u1', tab: 'tasks' })
+  assert.equal(pendingKey({ callId: 7, tab: 'calls' }), 'c7')
+  assert.equal(pendingKey({ operationId: 'OP-1', tab: 'calls' }), 'op:OP-1')
+  assert.equal(callKey(call(7)), 'c7')
+  assert.equal(callKey(call(0, { kind: 'operation', operation_id: 'OP-1' })), 'op:OP-1')
+  assert.equal(storyTimeline(calls)[0].block.unitId, 'u1')
+})
+
+test('row texts: status, pending, result and phase', () => {
+  assert.equal(statusText(call(1, { status: 'running' })), 'en curso')
+  assert.equal(statusTone(call(1, { status: 'failed' })), 'bad')
+  assert.equal(statusTone(call(1, { status: 'running' })), 'accent')
+  assert.equal(pendingText({ kind: 'questions', count: 2 }), '2 preguntas sin responder')
+  assert.equal(pendingText({ kind: 'chat', count: 1 }), 'espera tu mensaje')
+  assert.equal(resultText({ kind: 'plan', version: 3 }), 'Plan v3')
+  assert.equal(resultText({ kind: 'review', version: 2 }), 'Revisión del plan v2')
+  assert.equal(resultText(undefined), '')
+  assert.equal(phaseIcon('plan'), '▤')
+  assert.equal(phaseIcon('x'), '•')
+})
+
+test('chatTurn picks the answer of a turn and the user message before it', () => {
+  const msgs = [{ seq: 1, role: 'user' }, { seq: 2, role: 'assistant' }, { seq: 3, role: 'system' }, { seq: 4, role: 'assistant' }]
+  assert.deepEqual(chatTurn(msgs, 2).map(m => m.seq), [1, 2])
+  assert.deepEqual(chatTurn(msgs, 4).map(m => m.seq), [4])
+  assert.deepEqual(chatTurn(msgs, 9), [])
+  assert.deepEqual(chatTurn(msgs, undefined), [])
+  assert.equal(turnSeqOf(call(1, { input_refs: { message_seq: 2 } })), 2)
+  assert.equal(turnSeqOf(call(1)), undefined)
+})
+
+test('findFocusTask falls back from the unit to the attempt task to the running one', () => {
+  const t = (id, status, taskId, current = false) => ({ id, status, current, steps: taskId ? [{ attempts: [{ task_id: taskId }] }] : [] })
+  const tasks = [t('u1', 'done', 'T-1'), t('u2', 'waiting', 'T-2'), t('u3', 'pending')]
+  assert.equal(findFocusTask(tasks, 'u3', 'T-1').id, 'u3')
+  assert.equal(findFocusTask(tasks, undefined, 'T-1').id, 'u1')
+  assert.equal(findFocusTask(tasks, 'nope', 'nope'), undefined)
+  assert.equal(findFocusTask(tasks, 'nope', 'T-2').id, 'u2')
+  assert.equal(findFocusTask(tasks).id, 'u2')
+  assert.equal(findFocusTask([t('a', 'done'), t('b', 'pending', undefined, true)]).id, 'b')
+  assert.equal(findFocusTask([t('a', 'done')]), undefined)
+})
+
+test('clearedFilter shows every call, also those a filter hid', () => {
+  const calls = [call(1), exec(2, 'T-1', { pending: { kind: 'task_pause', count: 1 } })]
+  assert.equal(filterCalls(calls, { phase: 'plan', planVersion: 2 }).length, 0)
+  assert.equal(filterCalls(calls, clearedFilter()).length, 2)
+})
+
+test('canAddNote needs a plan and a story still in planning', () => {
+  assert.equal(canAddNote('PLAN_READY', 1), true)
+  assert.equal(canAddNote('AWAITING_ANSWERS', 2), true)
+  assert.equal(canAddNote('PLAN_READY', 0), false)
+  assert.equal(canAddNote('APPROVED', 1), true)
+  assert.equal(canAddNote('IMPLEMENTING', 1), false)
+  assert.equal(canAddNote('CANCELLED', 1), false)
+})
+
+test('askFlags freezes the answers with the call but keeps notes on the latest plan', () => {
+  const plan = (v, extra = {}) => call(v, { result: { kind: 'plan', version: v }, ...extra })
+  assert.deepEqual(askFlags(plan(2, { pending: { kind: 'questions', count: 1 } }), 2), { editable: true, current: true })
+  // all answered: the server marks it read-only, but it is still the latest plan
+  assert.deepEqual(askFlags(plan(2, { read_only: true }), 2), { editable: false, current: true })
+  assert.deepEqual(askFlags(plan(1, { read_only: true }), 2), { editable: false, current: false })
+  assert.deepEqual(askFlags(call(3), 2), { editable: false, current: false })
+})
+
+test('findingsEditable only closes the reviews of older plans', () => {
+  assert.equal(findingsEditable({ plan_version: 2 }, 2), true)
+  assert.equal(findingsEditable({ plan_version: 1 }, 2), false)
+})
+
+test('needsLooseQuestions: open questions nobody carries, or a latest plan without call that takes notes', () => {
+  const idea = (status, extra = {}) => ({ status, plans: [{ version: 1 }, { version: 2 }], questions: [], ...extra })
+  const planCall = v => call(v, { result: { kind: 'plan', version: v } })
+  // the latest plan has its call: nothing apart
+  assert.equal(needsLooseQuestions([planCall(1), planCall(2)], idea('PLAN_READY')), false)
+  // plan without call (predates the traceability) in planning: notes need a place
+  assert.equal(needsLooseQuestions([planCall(1)], idea('PLAN_READY')), true)
+  assert.equal(needsLooseQuestions([], idea('AWAITING_ANSWERS')), true)
+  // closed story: no notes, so nothing apart
+  assert.equal(needsLooseQuestions([], idea('IMPLEMENTING')), false)
+  assert.equal(needsLooseQuestions([], idea('CANCELLED')), false)
+  // no plan at all
+  assert.equal(needsLooseQuestions([], idea('DRAFT', { plans: [] })), false)
+  // open questions of the latest round that no call carries, even if the story is closed to notes
+  const open = { questions: [{ round: 2, status: 'open' }] }
+  assert.equal(needsLooseQuestions([planCall(2)], idea('PLAN_READY', open)), true)
+  assert.equal(needsLooseQuestions([planCall(2), call(9, { pending: { kind: 'questions', count: 1 } })], idea('PLAN_READY', open)), false)
+  // open questions of an older round do not count
+  assert.equal(needsLooseQuestions([planCall(2)], idea('PLAN_READY', { questions: [{ round: 1, status: 'open' }] })), false)
 })

@@ -19,8 +19,8 @@ test('default tab per phase', () => {
 })
 
 test('manual choice survives polling but not a phase change', () => {
-  const choice = { key: 'S:PLANNING', tab: 'reviews' }
-  assert.equal(effectiveTab('S:PLANNING', 'plan', choice), 'reviews')
+  const choice = { key: 'S:PLANNING', tab: 'calls' }
+  assert.equal(effectiveTab('S:PLANNING', 'plan', choice), 'calls')
   assert.equal(effectiveTab('S:PLAN_READY', 'plan', choice), 'plan')
   assert.equal(effectiveTab('S:PLANNING', 'plan', null), 'plan')
 })
@@ -34,9 +34,9 @@ test('phase key changes with status even when the default tab does not', () => {
   assert.equal(k('PLANNING', 1), k('PLANNING', 3))
 })
 
-test('a draft with a conversation and no plans opens the elaboration tab', () => {
+test('a draft with a conversation and no plans opens the calls tab', () => {
   const t = (status, plans, hasChat) => defaultTab({ status, plans, hasIntegration: false, hasChat })
-  assert.equal(t('DRAFT', 0, true), 'elaboration')
+  assert.equal(t('DRAFT', 0, true), 'calls')
   assert.equal(t('DRAFT', 0, false), 'idea')
   assert.equal(t('DRAFT', 1, true), 'plan')
   assert.equal(t('PLANNING', 1, true), 'plan')

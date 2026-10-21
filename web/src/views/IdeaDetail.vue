@@ -3,19 +3,18 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, spacesApi } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
-import ElaborationTab from '../components/ElaborationTab.vue'
+import CallList from '../components/CallList.vue'
 import FlowSelect from '../components/FlowSelect.vue'
 import IdeaTab from '../components/IdeaTab.vue'
 import IntegrationReportTab from '../components/IntegrationReportTab.vue'
 import UrgentSwitch from '../components/UrgentSwitch.vue'
 import PlanTab from '../components/PlanTab.vue'
-import QuestionsTab from '../components/QuestionsTab.vue'
 import ReportSection from '../components/ReportSection.vue'
-import ReviewsTab from '../components/ReviewsTab.vue'
 import TaskPausePanel from '../components/TaskPausePanel.vue'
 import TasksTab from '../components/TasksTab.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { oldestPending, pendingKey, pendingNoticeText, type CallFilter } from '../callList'
 import { defaultTab, effectiveTab, phaseKey, type StoryTab, type TabChoice } from '../ideaPhase'
 import { chatAfterRead, pollInterval } from '../elaboration'
 import { cleanupLabel, lifecycleLabel, money, modelLabel, shortSha, since } from '../format'
@@ -113,11 +112,37 @@ const phase = computed(() => `${props.id}:${phaseKey(phaseInput.value)}`)
 const tab = computed(() => effectiveTab(phase.value, defaultTab(phaseInput.value), choice.value))
 const selectTab = (t: StoryTab) => { choice.value = { key: phase.value, tab: t } }
 
+// Where the user arrives from a link: the row to open in Llamadas, the filter
+// to apply, the task to open in Tasks. They live while the tab is shown.
+let focusSeq = 0
+const callFocus = ref<{ key: string; nonce: number } | undefined>()
+const callPreset = ref<{ filter: CallFilter; nonce: number } | undefined>()
+const taskFocus = ref<{ unitId?: string; taskId?: string; nonce: number } | undefined>()
+watch(tab, (t) => {
+  if (t !== 'calls') callFocus.value = callPreset.value = undefined
+  if (t !== 'tasks') taskFocus.value = undefined
+})
+function openTask(target: { unitId?: string; taskId?: string }) {
+  taskFocus.value = { unitId: target.unitId, taskId: target.taskId, nonce: ++focusSeq }
+  selectTab('tasks')
+}
+function goPending() {
+  const t = trace.value && oldestPending(trace.value.calls, trace.value.pending_summary)
+  if (t?.tab === 'tasks') return openTask(t)
+  callPreset.value = undefined
+  callFocus.value = t ? { key: pendingKey(t), nonce: ++focusSeq } : undefined
+  selectTab('calls')
+}
+function goPlanCalls(version: number) {
+  callPreset.value = { filter: { planVersion: version }, nonce: ++focusSeq }
+  selectTab('calls')
+}
+
 const latest = computed(() => idea.value?.plans.at(-1))
 const nextRound = computed(() => (latest.value?.version ?? 0) + 1)
 const active = computed(() => idea.value?.active_run)
-const openQuestions = computed(() => idea.value?.questions.filter((q) => q.status === 'open').length ?? 0)
-const pendingFindings = computed(() => idea.value?.reviews.flatMap((r) => r.findings).filter((f) => f.triage === 'pending').length ?? 0)
+// Calls that wait for a person, as the server counts them.
+const pendingCalls = computed(() => trace.value?.pending_summary?.count ?? 0)
 const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING', 'PUBLISHING'].includes(task.value.status))
 // The plan loop is closed once the plan is approved, also while and after it
 // is implemented.
@@ -170,13 +195,13 @@ const execute = () => {
 const canElaborate = computed(() => idea.value?.status === 'DRAFT' && !chat.value)
 const startChat = () => act(async () => {
   setChat(await api.startChat(props.id))
-  selectTab('elaboration')
+  selectTab('calls')
 })
 const toggleArchived = () => act(() => (idea.value!.archived ? api.unarchiveIdea(props.id) : api.archiveIdea(props.id)))
 const review = () => act(async () => {
   await api.startReview(props.id, await reviewKey.ensure(), latest.value!.version, reviewModel.value)
   await reviewKey.refresh()
-  selectTab('reviews')
+  selectTab('calls')
 })
 const cancel = () => act(() => api.cancelRun(active.value!.id))
 const cancelIdea = () => {
@@ -339,27 +364,36 @@ const saveSettings = () => act(async () => {
     <div v-if="idea.archived && idea.cleanup" class="small muted" style="margin-top: 8px">
       Limpieza de la copia local: {{ cleanupLabel[idea.cleanup.state] ?? idea.cleanup.state }}<template v-if="idea.cleanup.error"> — {{ idea.cleanup.error }}</template>
     </div>
-    <div v-if="openQuestions && tab !== 'questions'" class="alert warn row spread" style="margin-top: 12px">
-      <span>Hay {{ openQuestions }} pregunta{{ openQuestions === 1 ? '' : 's' }} pendiente{{ openQuestions === 1 ? '' : 's' }} de respuesta.</span>
-      <button @click="selectTab('questions')">Ver preguntas</button>
+    <div v-if="pendingCalls" class="alert bad row spread" style="margin-top: 12px">
+      <span>{{ pendingNoticeText(pendingCalls) }}.</span>
+      <button @click="goPending">Ir a la más antigua</button>
     </div>
     <div v-if="trace?.by_phase.length" class="small muted" style="margin-top: 12px" title="≈ contenido que entra y sale, no tokens facturados">
       <span v-for="g in trace.by_phase" :key="g.key" style="margin-right: 16px">{{ phaseTotalsText(g) }}</span>
     </div>
     <nav class="tabs" style="margin-top: 20px">
       <button :class="{ active: tab === 'idea' }" @click="selectTab('idea')">Historia (v{{ idea.current_version }})</button>
-      <button v-if="chat" :class="{ active: tab === 'elaboration' }" @click="selectTab('elaboration')">Elaboración</button>
+      <button :class="{ active: tab === 'calls', pending: pendingCalls }" :title="pendingCalls ? pendingNoticeText(pendingCalls) : ''" @click="selectTab('calls')">Llamadas<template v-if="pendingCalls"> ({{ pendingCalls }})</template></button>
       <button :class="{ active: tab === 'plan' }" @click="selectTab('plan')">Plan</button>
-      <button :class="{ active: tab === 'questions', pending: openQuestions }" :title="openQuestions ? 'Hay preguntas pendientes de respuesta' : ''" @click="selectTab('questions')">Preguntas<template v-if="openQuestions"> ({{ openQuestions }})</template></button>
-      <button :class="{ active: tab === 'reviews' }" @click="selectTab('reviews')">Revisiones<template v-if="pendingFindings"> ({{ pendingFindings }})</template></button>
       <button :class="{ active: tab === 'tasks' }" @click="selectTab('tasks')">Tasks</button>
       <button :class="{ active: tab === 'impl_report' }" @click="selectTab('impl_report')">Informe de implementación</button>
       <button :class="{ active: tab === 'integration_report' }" @click="selectTab('integration_report')">Informe de integración</button>
     </nav>
-    <ElaborationTab v-if="tab === 'elaboration' && chat" :idea="idea" :chat="chat" :trace="trace" @chat="setChat" @changed="load" @finished="selectTab('idea')" />
-    <PlanTab v-else-if="tab === 'plan'" :idea="idea" :trace="trace" @changed="load" />
-    <QuestionsTab v-else-if="tab === 'questions'" :idea="idea" :busy="!!active" @changed="load" />
-    <ReviewsTab v-else-if="tab === 'reviews'" :idea="idea" :busy="!!active" @changed="load" />
+    <CallList
+      v-if="tab === 'calls'"
+      :idea="idea"
+      :trace="trace"
+      :chat="chat"
+      :busy="!!active"
+      :focus="callFocus"
+      :preset="callPreset"
+      @chat="setChat"
+      @changed="load"
+      @finished="selectTab('idea')"
+      @open-task="openTask"
+      @open-tab="selectTab"
+    />
+    <PlanTab v-else-if="tab === 'plan'" :idea="idea" :trace="trace" @changed="load" @go-calls="goPlanCalls" />
     <template v-else-if="tab === 'idea'">
       <div v-if="canElaborate" class="row" style="margin-bottom: 12px">
         <button :disabled="acting" @click="startChat">Desarrollar con IA</button>
@@ -367,7 +401,7 @@ const saveSettings = () => act(async () => {
       </div>
       <IdeaTab :idea="idea" @changed="load" />
     </template>
-    <TasksTab v-else-if="tab === 'tasks'" :idea="idea" :trace="trace" @go-plan="selectTab('plan')" />
+    <TasksTab v-else-if="tab === 'tasks'" :idea="idea" :trace="trace" :focus="taskFocus" @go-plan="selectTab('plan')" />
     <template v-else-if="tab === 'impl_report'">
       <ReportSection v-if="approved" :idea-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
       <p v-else class="muted">Todavía no hay informe de implementación.</p>

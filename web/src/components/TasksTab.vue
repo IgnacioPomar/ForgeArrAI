@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { shortSha } from '../format'
 import { canFollow, followOnEntry, freezeOpen, taskOpenFollow, turnOn } from '../follow'
+import { findFocusTask } from '../callList'
 import { defaultAttempt, summarizeCalls, orphanCalls } from '../tasksView'
 import { costText, tokensText } from '../trace'
 import type { IdeaProgressView, IdeaTraceView, IdeaView, ProgressTaskView } from '../types'
@@ -11,7 +12,8 @@ import BudgetBar from './BudgetBar.vue'
 import CallBreakdown from './CallBreakdown.vue'
 import StepList from './StepList.vue'
 
-const props = defineProps<{ idea: IdeaView; trace?: IdeaTraceView | null }>()
+// focus opens a task (by its unit) when the user arrives from a call that waits there.
+const props = defineProps<{ idea: IdeaView; trace?: IdeaTraceView | null; focus?: { unitId?: string; taskId?: string; nonce: number } }>()
 defineEmits<{ 'go-plan': [] }>()
 
 const progress = ref<IdeaProgressView | null>(null)
@@ -39,6 +41,19 @@ watch(() => [props.idea.id, props.idea.status, props.idea.updated_at], load)
 // A story that gets integrated cannot be followed any more.
 watch(() => props.idea.status, (st) => { if (!canFollow(st)) manual() })
 watch(() => props.idea.id, () => { clearManual(); following.value = followOnEntry(props.idea.status) })
+
+let focused = 0
+function applyFocus() {
+  const f = props.focus
+  if (!f?.nonce || f.nonce === focused || !progress.value) return
+  focused = f.nonce
+  const t = findFocusTask(progress.value.tasks, f.unitId, f.taskId)
+  if (!t) return
+  manual()
+  openTasks[t.id] = true
+  void nextTick(() => document.getElementById(`task-${t.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+}
+watch(() => [props.focus?.nonce, progress.value] as const, applyFocus, { immediate: true })
 
 function clearManual() {
   for (const m of [openTasks, openSteps, openAttempts] as Record<string | number, unknown>[]) for (const k of Object.keys(m)) delete m[k]
@@ -83,7 +98,7 @@ const hasTasks = computed(() => !!progress.value?.has_tasks && progress.value.ta
         <button v-else-if="canFollow(idea.status)" class="small" @click="backToCurrent">Volver al punto actual</button>
       </div>
       <div class="card stack" style="padding: 0">
-        <div v-for="(t, i) in progress.tasks" :key="t.id" class="task">
+        <div v-for="(t, i) in progress.tasks" :id="`task-${t.id}`" :key="t.id" class="task">
           <div class="row spread task-head clickable" @click="manual(); openTasks[t.id] = !taskOpen(t)">
             <span>
               {{ taskOpen(t) ? '▾' : '▸' }} {{ i + 1 }}. {{ t.title }}

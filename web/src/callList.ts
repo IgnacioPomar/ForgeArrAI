@@ -1,5 +1,5 @@
 import type { TraceCall, TraceCommand, TracePendingSummary } from './types'
-import { roleLabel, sortedCalls } from './trace.ts'
+import { planVersionOf, roleLabel, sortedCalls } from './trace.ts'
 
 // Pure logic of the list of calls: chronological order, grouping by task and
 // round, the block per task of the story list, titles, filters and the oldest
@@ -16,6 +16,8 @@ export type TimelineEntry = { kind: 'call'; call: TraceCall } | { kind: 'task'; 
 
 export interface TaskBlock {
   taskId: string
+  // unit of the plan the task runs: how Tasks finds it.
+  unitId?: string
   calls: TraceCall[]
   startedAt: string
   cost: number
@@ -30,6 +32,7 @@ export function taskBlock(taskId: string, calls: TraceCall[]): TaskBlock {
   const sorted = sortedCalls(calls)
   return {
     taskId,
+    unitId: sorted.find(c => c.unit_id)?.unit_id,
     calls: sorted,
     startedAt: sorted[0]?.started_at ?? '',
     cost: sorted.reduce((s, c) => s + (c.cost_usd ?? 0), 0),
@@ -139,11 +142,20 @@ export interface CallFilter {
   role?: string
   taskId?: string
   pending?: boolean
+  // plan and review calls of one version of the plan
+  planVersion?: number
 }
+
+const ofVersion = (c: TraceCall, v: number) => (c.phase === 'plan' || c.phase === 'review') && (c.result?.version ?? planVersionOf(c)) === v
 
 export function filterCalls(calls: TraceCall[], f: CallFilter): TraceCall[] {
   return calls.filter(
-    c => (!f.phase || c.phase === f.phase) && (!f.role || c.role === f.role) && (!f.taskId || c.task_id === f.taskId) && (!f.pending || !!c.pending),
+    c =>
+      (!f.phase || c.phase === f.phase) &&
+      (!f.role || c.role === f.role) &&
+      (!f.taskId || c.task_id === f.taskId) &&
+      (!f.pending || !!c.pending) &&
+      (!f.planVersion || ofVersion(c, f.planVersion)),
   )
 }
 
@@ -156,6 +168,7 @@ export interface PendingTarget {
   callId?: number
   operationId?: string
   taskId?: string
+  unitId?: string
   // tab the notice leads to: a task opens in Tasks, anything else in Llamadas.
   tab: 'tasks' | 'calls'
 }
@@ -175,7 +188,144 @@ export function oldestPending(calls: TraceCall[], summary?: TracePendingSummary)
   const target: PendingTarget = call.kind === 'operation' ? { operationId: call.operation_id, tab: 'calls' } : { callId: call.id, tab: 'calls' }
   if (call.task_id && call.phase === 'implementation') {
     target.taskId = call.task_id
+    if (call.unit_id) target.unitId = call.unit_id
     target.tab = 'tasks'
   }
   return target
+}
+
+// canAddNote says whether a story still takes notes for the planner: it needs
+// a plan to refer to and a story still in planning.
+const NOTE_CLOSED = ['CANCELLED', 'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'READY_TO_INTEGRATE', 'INTEGRATING', 'INTEGRATED', 'IMPLEMENTATION_FAILED']
+
+export function canAddNote(status: string, plans: number): boolean {
+  return plans > 0 && !NOTE_CLOSED.includes(status)
+}
+
+// clearedFilter is the filter that shows every call.
+export function clearedFilter(): CallFilter {
+  return { phase: '', role: '', taskId: '', pending: false, planVersion: undefined }
+}
+
+interface FocusTask {
+  id: string
+  status: string
+  current: boolean
+  steps: { attempts: { task_id: string }[] }[]
+}
+
+// findFocusTask picks the task of Tasks a call leads to: the one of its unit,
+// or else the one with an attempt of its task. Only when the call names
+// neither does it fall to the task in progress; a named task that is not there
+// opens nothing, rather than another one.
+export function findFocusTask<T extends FocusTask>(tasks: T[], unitId?: string, taskId?: string): T | undefined {
+  if (unitId || taskId) {
+    return (
+      (unitId ? tasks.find(t => t.id === unitId) : undefined) ??
+      (taskId ? tasks.find(t => t.steps.some(s => s.attempts.some(a => a.task_id === taskId))) : undefined)
+    )
+  }
+  return tasks.find(t => t.current) ?? tasks.find(t => ['implementing', 'testing', 'correcting', 'publishing', 'waiting'].includes(t.status))
+}
+
+interface AskIdea {
+  status: string
+  plans: { version: number }[]
+  questions: { round: number; status: string }[]
+}
+
+// needsLooseQuestions says whether the questions and notes of the planner
+// come apart from the list: there are open questions no call carries, or the
+// latest plan has no call and the story still takes notes.
+export function needsLooseQuestions(calls: TraceCall[], idea: AskIdea): boolean {
+  const latest = idea.plans.at(-1)?.version ?? 0
+  const hasOpen = idea.questions.some(q => q.round === latest && q.status === 'open')
+  const hosted = calls.some(c => c.pending?.kind === 'questions')
+  const planHosted = calls.some(c => c.result?.kind === 'plan' && c.result.version === latest)
+  return (hasOpen && !hosted) || (!planHosted && canAddNote(idea.status, idea.plans.length))
+}
+
+// askFlags splits what a planner call allows: the answers freeze with the call
+// (editable); notes and the next round stay with the call of the latest plan
+// (current).
+export function askFlags(c: TraceCall, latestPlan: number): { editable: boolean; current: boolean } {
+  const current = c.result?.version === latestPlan
+  return { editable: !c.read_only && current, current }
+}
+
+// findingsEditable: triage can change until a finding goes in a round, so a
+// review is editable while it is of the latest plan, whatever the server marks.
+export function findingsEditable(review: { plan_version: number }, latestPlan: number): boolean {
+  return review.plan_version === latestPlan
+}
+
+// callKey identifies a row of the list: an operation without call has id 0.
+export function callKey(c: TraceCall): string {
+  return c.kind === 'operation' ? `op:${c.operation_id ?? ''}` : `c${c.id}`
+}
+
+const PHASE_ICONS: Record<string, string> = { elaboration: '✎', plan: '▤', review: '⚖', implementation: '⚙', integration: '⇄' }
+
+export function phaseIcon(phase: string): string {
+  return PHASE_ICONS[phase] ?? '•'
+}
+
+const STATUS_TEXT: Record<string, string> = { running: 'en curso', succeeded: 'terminada', failed: 'fallida', cancelled: 'cancelada' }
+
+export function statusText(c: TraceCall): string {
+  return STATUS_TEXT[c.status] ?? c.status
+}
+
+// statusTone is the badge class of a call: running ones stand out, failures are bad.
+export function statusTone(c: TraceCall): string {
+  return c.status === 'failed' ? 'bad' : c.status === 'running' ? 'accent' : c.status === 'cancelled' ? 'warn' : 'ok'
+}
+
+const PENDING_TEXT: Record<string, string> = {
+  questions: 'preguntas sin responder',
+  findings: 'hallazgos sin triar',
+  chat: 'espera tu mensaje',
+  task_pause: 'tarea en pausa',
+  integration: 'integración espera una decisión',
+}
+
+// pendingText says what a pending call waits for: "2 preguntas sin responder".
+export function pendingText(p: { kind: string; count: number }): string {
+  const what = PENDING_TEXT[p.kind] ?? p.kind
+  return p.kind === 'questions' || p.kind === 'findings' ? `${p.count} ${what}` : what
+}
+
+// resultText says what a call produced, or '' when it is not known.
+export function resultText(r?: { kind: string; version?: number }): string {
+  if (!r) return ''
+  switch (r.kind) {
+    case 'plan': return `Plan${r.version ? ` v${r.version}` : ''}`
+    case 'review': return `Revisión${r.version ? ` del plan v${r.version}` : ''}`
+    case 'draft': return 'Borrador de la historia'
+    case 'story': return `Historia${r.version ? ` v${r.version}` : ''}`
+    case 'message': return 'Respuesta del asistente'
+    case 'integration_report': return 'Informe de integración'
+    default: return r.kind
+  }
+}
+
+// turnSeqOf is the chat message an elaboration call answers.
+export function turnSeqOf(c: TraceCall): number | undefined {
+  const v = c.input_refs?.message_seq
+  return typeof v === 'number' ? v : undefined
+}
+
+// chatTurn picks the messages of a turn: the answer with that seq and the user
+// message right before it.
+export function chatTurn<M extends { seq: number; role: string }>(messages: M[], seq?: number): M[] {
+  if (seq == null) return []
+  const i = messages.findIndex(m => m.seq === seq && m.role === 'assistant')
+  if (i < 0) return []
+  const before = messages[i - 1]
+  return before && before.role === 'user' ? [before, messages[i]!] : [messages[i]!]
+}
+
+// pendingKey is the row (see callKey) a PendingTarget points to.
+export function pendingKey(t: PendingTarget): string {
+  return t.callId != null ? `c${t.callId}` : `op:${t.operationId ?? ''}`
 }

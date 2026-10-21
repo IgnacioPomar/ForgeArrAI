@@ -2,9 +2,15 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
+import { canAddNote } from '../callList'
 import type { IdeaView, Question } from '../types'
 
-const props = defineProps<{ idea: IdeaView; busy: boolean }>()
+// What a planner call asked and was given: the questions of its round (to
+// answer, with a free note, while the call is the one that waits; fixed
+// otherwise) and the answers and notes it received.
+// editable: the answers can still be given. current: the call is the one of the
+// latest plan, which still takes notes and the next round once all is answered.
+const props = defineProps<{ idea: IdeaView; busy: boolean; round: number; editable: boolean; current: boolean }>()
 const answerKey = useIdempotencyKey()
 const roundKey = useIdempotencyKey()
 const emit = defineEmits<{ changed: [] }>()
@@ -18,15 +24,17 @@ const error = ref('')
 const note = ref('')
 const sending = ref(false)
 
-const closedStatuses = ['CANCELLED', 'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'READY_TO_INTEGRATE', 'INTEGRATING', 'INTEGRATED', 'IMPLEMENTATION_FAILED']
 const latestRound = computed(() => props.idea.plans.at(-1)?.version ?? 0)
-const open = computed(() => props.idea.questions.filter((q) => q.round === latestRound.value && q.status === 'open'))
-const answeredNow = computed(() => props.idea.questions.filter((q) => q.round === latestRound.value && q.status === 'answered'))
-const history = computed(() => props.idea.questions.filter((q) => !(q.round === latestRound.value && q.status === 'open')))
+const asked = computed(() => props.idea.questions.filter((q) => q.round === props.round))
+const open = computed(() => (props.editable ? asked.value.filter((q) => q.status === 'open') : []))
+const fixed = computed(() => (props.editable ? asked.value.filter((q) => q.status !== 'open') : asked.value))
+const received = computed(() => props.idea.questions.filter((q) => q.answer?.used_in_round === props.round))
+const receivedNotes = computed(() => props.idea.notes.filter((n) => n.used_in_round === props.round))
+const pendingNotes = computed(() => (props.current ? props.idea.notes.filter((n) => n.used_in_round == null) : []))
 const canAnswer = computed(() => !props.busy && props.idea.status !== 'APPROVED' && props.idea.status !== 'PLANNING')
-// A note needs a plan to refer to and an idea still in planning.
-const canNote = computed(() => canAnswer.value && latestRound.value > 0 && !closedStatuses.includes(props.idea.status))
+const canNote = computed(() => props.current && canAnswer.value && canAddNote(props.idea.status, props.idea.plans.length))
 const noteText = computed(() => note.value.trim())
+const visible = computed(() => asked.value.length || received.value.length || receivedNotes.value.length || pendingNotes.value.length || canNote.value)
 
 watch(open, (qs) => {
   for (const q of qs) drafts[q.id] ??= { selected: [], free: '' }
@@ -64,7 +72,7 @@ async function send(next: boolean) {
 }
 
 function answerText(q: Question): string {
-  if (!q.answer) return ''
+  if (!q.answer) return q.status === 'open' ? 'sin responder' : ''
   const labels = q.answer.selected.map((id) => q.options.find((o) => o.id === id)?.label ?? id)
   const parts = [...labels, ...(q.answer.free_text ? [`«${q.answer.free_text}»`] : [])]
   return parts.join('; ') || 'sin respuesta: el planificador decide'
@@ -73,12 +81,18 @@ const statusLabel: Record<string, string> = { open: 'abierta', answered: 'respon
 </script>
 
 <template>
-  <div class="stack">
-    <div v-if="!idea.questions.length && !idea.notes.length" class="muted">El planificador no ha hecho preguntas.</div>
+  <div v-if="visible" class="stack">
+    <template v-if="received.length || receivedNotes.length">
+      <h4>Respuestas y notas que recibió</h4>
+      <ul class="small plain">
+        <li v-for="q in received" :key="q.id">{{ q.text }} → {{ answerText(q) }}</li>
+        <li v-for="n in receivedNotes" :key="`n${n.id}`" style="white-space: pre-wrap">Nota: {{ n.text }}</li>
+      </ul>
+    </template>
 
     <template v-if="open.length">
       <div class="row spread">
-        <h2>Preguntas abiertas · ronda {{ latestRound }}</h2>
+        <h4>Preguntas abiertas · ronda {{ round }}</h4>
         <button class="small" :disabled="!canAnswer" @click="useRecommended">Usar las recomendadas</button>
       </div>
       <div v-for="q in open" :key="q.id" class="card question">
@@ -107,10 +121,27 @@ const statusLabel: Record<string, string> = { open: 'abierta', answered: 'respon
       </div>
       <p class="small muted">Las preguntas que no respondas se registran como «asumidas»: la siguiente ronda aplica la opción recomendada o decide el planificador.</p>
     </template>
-    <div v-else-if="answeredNow.length && idea.status === 'AWAITING_ANSWERS'" class="alert ok">Preguntas de la ronda {{ latestRound }} respondidas. Ejecuta la siguiente ronda.</div>
+    <div v-else-if="current && asked.length && idea.status === 'AWAITING_ANSWERS'" class="alert ok">Preguntas de la ronda {{ round }} respondidas. Ejecuta la siguiente ronda.</div>
+
+    <template v-if="fixed.length">
+      <h4>Preguntas de la ronda {{ round }}</h4>
+      <ul class="small plain">
+        <li v-for="q in fixed" :key="q.id">
+          {{ q.text }} → {{ answerText(q) }}
+          <span class="badge" :class="q.status === 'answered' ? 'ok' : q.status === 'assumed' ? 'warn' : ''">{{ statusLabel[q.status] }}</span>
+        </li>
+      </ul>
+    </template>
+
+    <template v-if="pendingNotes.length">
+      <h4>Notas pendientes de enviar</h4>
+      <ul class="small plain">
+        <li v-for="n in pendingNotes" :key="n.id" style="white-space: pre-wrap">{{ n.text }}</li>
+      </ul>
+    </template>
 
     <div v-if="canNote" class="card stack">
-      <h2>Añadir una nota</h2>
+      <h4>Añadir una nota</h4>
       <textarea v-model="note" rows="3" maxlength="10000" placeholder="Escribe una duda o un cambio para el plan" :disabled="sending" />
       <p class="small muted">Una duda o un cambio que quieras que el planificador tenga en cuenta en la siguiente ronda. Las notas no se pueden editar ni borrar una vez guardadas.</p>
       <div v-if="!open.length" class="row">
@@ -127,45 +158,6 @@ const statusLabel: Record<string, string> = { open: 'abierta', answered: 'respon
       </div>
     </template>
     <div v-else-if="error" class="alert bad">{{ error }}</div>
-
-    <template v-if="history.length">
-      <h2>Historial</h2>
-      <div class="card table-wrap" style="padding: 0">
-        <table>
-          <thead><tr><th>Pregunta</th><th>Respuesta</th><th class="hide-sm">Estado</th><th class="hide-sm">Rondas</th></tr></thead>
-          <tbody>
-            <tr v-for="q in history" :key="q.id">
-              <td>{{ q.text }}<div class="small muted mono">{{ q.id }}</div></td>
-              <td>{{ answerText(q) }}</td>
-              <td class="hide-sm"><span class="badge" :class="q.status === 'answered' ? 'ok' : q.status === 'assumed' ? 'warn' : ''">{{ statusLabel[q.status] }}</span></td>
-              <td class="hide-sm small muted nowrap">
-                preguntada en {{ q.first_round === q.round ? q.round : `${q.first_round}–${q.round}` }}
-                <template v-if="q.answer?.used_in_round"><br />usada en {{ q.answer.used_in_round }}</template>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </template>
-
-    <template v-if="idea.notes.length">
-      <h2>Tus notas</h2>
-      <div class="card table-wrap" style="padding: 0">
-        <table>
-          <thead><tr><th>Nota</th><th>Rondas</th></tr></thead>
-          <tbody>
-            <tr v-for="n in idea.notes" :key="n.id">
-              <td style="white-space: pre-wrap">{{ n.text }}</td>
-              <td class="small muted nowrap">
-                escrita tras la ronda {{ n.round }}<br />
-                <template v-if="n.used_in_round">usada en la ronda {{ n.used_in_round }}</template>
-                <span v-else class="badge warn">pendiente</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </template>
   </div>
 </template>
 
@@ -174,4 +166,7 @@ const statusLabel: Record<string, string> = { open: 'abierta', answered: 'respon
 .option { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
 .option.chosen { border-color: var(--accent); background: var(--accent-soft); }
 .option input { margin-top: 3px; }
+.plain { margin: 0; padding-left: 18px; }
+h4 { margin: 0; }
+textarea { width: 100%; box-sizing: border-box; }
 </style>
