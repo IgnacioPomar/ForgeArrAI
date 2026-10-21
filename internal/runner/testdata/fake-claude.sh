@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fake Claude Code CLI for tests. It accepts the arguments the runner passes
-# (-p PROMPT --output-format stream-json --verbose --session-id|--resume ID
+# (-p [PROMPT, else on stdin] --output-format stream-json --verbose --session-id|--resume ID
 # [--model M] [--effort E | --settings JSON]) and emits a minimal stream-json
 # transcript.
 #   first intervention: commits a broken Sum (a - b)
@@ -53,7 +53,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --session-id) session="$2"; logged+=("$1" "$2"); shift 2 ;;
     --resume) session="$2"; resume=1; logged+=("$1" "$2"); shift 2 ;;
-    -p) prompt="$2"; shift 2 ;;
+    -p) shift; if [[ $# -gt 0 && "$1" != -* ]]; then prompt="$1"; shift; else prompt="$(cat)"; fi ;;
     --output-format) shift 2 ;;
     --model|--effort|--settings|--max-budget-usd|--disallowedTools) logged+=("$1" "$2"); shift 2 ;;
     *) shift ;;

@@ -23,7 +23,7 @@ session="" prompt="" logged=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --session-id|--resume) session="$2"; logged+=("$1" "$2"); shift 2 ;;
-    -p) prompt="$2"; shift 2 ;;
+    -p) shift; if [[ $# -gt 0 && "$1" != -* ]]; then prompt="$1"; shift; else prompt="$(cat)"; fi ;;
     --output-format) shift 2 ;;
     --model|--effort|--settings) logged+=("$1" "$2"); shift 2 ;;
     *) shift ;;

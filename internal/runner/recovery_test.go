@@ -83,6 +83,7 @@ func TestRecoveryUsesPartialWorkAndFallsBackOnlyForMissingSession(t *testing.T) 
 					cli := filepath.Join(t.TempDir(), "fake-agent")
 					require.NoError(t, os.WriteFile(cli, []byte(`#!/bin/sh
 printf '%s\n' "$*" >> "$RECOVERY_TEST_CALLS"
+cat >> "$RECOVERY_TEST_CALLS" # the prompt arrives on stdin
 case "$*" in
   *--resume*)
     if [ "$RECOVERY_TEST_MODE" = missing ]; then

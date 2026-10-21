@@ -95,19 +95,31 @@ func (w *Worker) runResolveConflicts(ctx context.Context, action *contracts.Runn
 		model = "por defecto"
 	}
 	w.hub.Line(PanelAgent, "")
-	w.hub.Line(PanelAgent, fmt.Sprintf("━━ resolución de conflictos · intento %d/%d · %s · %s · sesión %s — %s en %s",
-		spec.Attempt, spec.MaxAttempts, model, orDefault(spec.PromptRef, "prompt integrado"), short(spec.SessionID), spec.IdeaBranch, spec.Target))
-	runnerEvent(sink, map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(spec.Attempt), "session_id": spec.SessionID, "role": spec.Role,
-		"model": spec.Model, "prompt_ref": spec.PromptRef, "dir": r.m.dir, "conflicts": len(conflicts)})
+	resolveHeader := fmt.Sprintf("━━ resolución de conflictos · intento %d/%d · %s · %s · sesión %s — %s en %s",
+		spec.Attempt, spec.MaxAttempts, model, orDefault(spec.PromptRef, "prompt integrado"), short(spec.SessionID), spec.IdeaBranch, spec.Target)
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	// A retried work item continues the session it already created.
-	stream, runErr := w.runClaude(runCtx, r.m.dir, spec.SessionID, spec.Model, "", action.Attempt > 1, prompt, handoffPath, logFile, sink, nil)
+	stream, res, runErr := w.invokeAgent(runCtx, agentCall{
+		dir: r.m.dir, model: spec.Model, sessionID: spec.SessionID,
+		// A retried work item continues the session it already created.
+		resume: action.Attempt > 1, delta: prompt, full: prompt,
+		handoffPath: handoffPath, log: logFile, sink: sink,
+		header: func(label, sessionID string) string {
+			if label == "main" {
+				return resolveHeader
+			}
+			return fmt.Sprintf("━━ resolución de conflictos · nueva sesión %s", short(sessionID))
+		},
+		event: map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(spec.Attempt), "role": spec.Role, "prompt_ref": spec.PromptRef, "conflicts": len(conflicts)},
+	})
 	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 	cancel()
-	if stream != nil && stream.sessionID != "" {
+	out.Invocation = &res.Invocation
+	if stream.sessionID != "" {
 		out.SessionID = stream.sessionID
+	} else if res.SessionID != "" {
+		out.SessionID = res.SessionID
 	}
-	if stream != nil && stream.done {
+	if stream.done {
 		out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
 		out.Usage = stream.usage
 	}

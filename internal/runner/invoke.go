@@ -2,8 +2,10 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
+	"time"
 
 	"dor/pkg/contracts"
 )
@@ -41,6 +43,19 @@ type Family interface {
 	SessionLost(err string) bool
 }
 
+// runControl is implemented by a family whose invocations are bounded and
+// classified by the runner (the agent mode of Claude): extra environment, a
+// context with the time limit and the error an invocation ends with.
+type runControl interface {
+	// Env is added to the environment of the CLI.
+	Env() []string
+	// Limit returns the context an invocation runs in.
+	Limit(ctx context.Context) (context.Context, context.CancelFunc)
+	// Finish turns the end of an invocation into the error to report: parent
+	// is the context of the request, runCtx the one Limit returned.
+	Finish(parent, runCtx context.Context, err error, elapsed time.Duration) error
+}
+
 // Request is one logical call to a provider. Invoke owns the policy: resume
 // with the delta, new session with the full prompt, fall back to a new
 // session when the resume loads nothing, and one repair turn.
@@ -55,6 +70,9 @@ type Request struct {
 	DeltaPrompt  string // only what is new: sent when resuming
 	FullPrompt   string // the whole context: sent on a new session
 	Acc          *metricsAcc
+	// Event completes the runner event that opens each invocation; its keys
+	// win over the ones Invoke sets.
+	Event map[string]any
 	// Header is the line that opens each invocation in the agent panel.
 	Header func(label, sessionID string) string
 	// Parse reads the output of a finished invocation. A repairable error
@@ -84,13 +102,29 @@ func (w *Worker) Invoke(ctx context.Context, sink *eventSink, req Request) (Outc
 	run := func(label, sessionID string, resume bool, prompt, kind string) (Transcript, error) {
 		t := fam.NewTranscript()
 		w.hub.Line(PanelAgent, req.Header(label, sessionID))
-		runnerEvent(sink, map[string]any{"invocation": label, "session_id": sessionID, "resume": resume, "model": req.Model, "dir": req.Dir, "base_commit": req.Base})
+		ev := map[string]any{"invocation": label, "session_id": sessionID, "resume": resume, "model": req.Model, "dir": req.Dir, "base_commit": req.Base}
+		for k, v := range req.Event {
+			ev[k] = v
+		}
+		ev["label"] = label
+		runnerEvent(sink, ev)
 		sink.AddPrompt(req.SystemPrompt, prompt)
-		err := w.runCLI(ctx, fam.Bin(&w.cfg), fam.Args(&req, resume, sessionID), req.Dir, strings.NewReader(prompt), fam.Render(w), func(line string) {
+		runCtx, cancel, env := ctx, context.CancelFunc(func() {}), []string(nil)
+		ctl, controlled := fam.(runControl)
+		if controlled {
+			runCtx, cancel = ctl.Limit(ctx)
+			env = ctl.Env()
+		}
+		started := time.Now()
+		err := w.runCLIEnv(runCtx, fam.Bin(&w.cfg), fam.Args(&req, resume, sessionID), env, req.Dir, strings.NewReader(prompt), fam.Render(w), func(line string) {
 			t.add(line)
 			out.All.add(line)
 			sink.Add(fam.Name(), line)
 		}, req.Log)
+		if controlled {
+			err = ctl.Finish(ctx, runCtx, err, time.Since(started))
+		}
+		cancel()
 		t.account(req.Acc, label)
 		step := contracts.InvocationStep{Label: label, SessionID: sessionID, Resumed: resume, PromptSent: kind}
 		if err != nil {
@@ -122,7 +156,7 @@ func (w *Worker) Invoke(ctx context.Context, sink *eventSink, req Request) (Outc
 		}
 		t, err = run("main", sessionID, resume, prompt, kind)
 		inv.Resumed, inv.PromptSent = resume, kind
-		if resume && ctx.Err() == nil && !t.spoke() && (err != nil || t.failed()) {
+		if resume && ctx.Err() == nil && !t.spoke() && (err != nil || t.failed()) && !noFallback(err) {
 			reason := "no conversation was loaded"
 			if err != nil {
 				reason = err.Error()
@@ -170,4 +204,15 @@ func (w *Worker) Invoke(ctx context.Context, sink *eventSink, req Request) (Outc
 		}
 	}
 	return out, nil
+}
+
+// noFallback is a failure that a new session would not cure: a limit the
+// runner imposed (time, budget) or the usage limit of the provider. Retrying
+// would spend again for the same answer.
+func noFallback(err error) bool {
+	if err == nil {
+		return false
+	}
+	var de *deliveryError
+	return errors.As(err, &de) || temporaryUsageLimit(err.Error())
 }

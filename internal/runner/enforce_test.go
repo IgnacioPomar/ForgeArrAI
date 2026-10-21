@@ -36,13 +36,14 @@ func claudeRun(t *testing.T, ctx context.Context, enf *contracts.AgentEnforcemen
 	logFile, err := os.Create(filepath.Join(t.TempDir(), "agent.jsonl"))
 	require.NoError(t, err)
 	defer logFile.Close()
-	stream, runErr := w.runClaude(ctx, t.TempDir(), "00000001-0000-4000-8000-000000000000", "claude-haiku-5-5", "", false, "implement",
-		filepath.Join(t.TempDir(), "handoff.json"), logFile, nil, enf)
+	stream, _, runErr := w.invokeAgent(ctx, agentCall{dir: t.TempDir(), model: "claude-haiku-5-5", sessionID: "00000001-0000-4000-8000-000000000000",
+		full: "implement", handoffPath: filepath.Join(t.TempDir(), "handoff.json"), log: logFile, enforcement: enf,
+		header: func(label, _ string) string { return label }})
 	logged, _ := os.ReadFile(argsLog)
 	return stream, runErr, string(logged)
 }
 
-func TestRunClaudeImposesTheSnapshotLimits(t *testing.T) {
+func TestInvokeAgentImposesTheSnapshotLimits(t *testing.T) {
 	enf := &contracts.AgentEnforcement{MaxBudgetUSD: 2.5, TimeoutSeconds: 60, DisallowedTools: []string{"Task", "Agent"}}
 	stream, err, args := claudeRun(t, context.Background(), enf)
 	require.NoError(t, err)
@@ -51,7 +52,7 @@ func TestRunClaudeImposesTheSnapshotLimits(t *testing.T) {
 		"the cost cap carries the balance and the variadic tool ban goes last")
 }
 
-func TestRunClaudeWithoutEnforcementPassesNoLimits(t *testing.T) {
+func TestInvokeAgentWithoutEnforcementPassesNoLimits(t *testing.T) {
 	_, err, args := claudeRun(t, context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "--session-id 00000001-0000-4000-8000-000000000000 --model claude-haiku-5-5\n", args)
@@ -61,7 +62,7 @@ func TestRunClaudeWithoutEnforcementPassesNoLimits(t *testing.T) {
 	assert.NotContains(t, args, "--disallowedTools", "subagents allowed: no ban")
 }
 
-func TestRunClaudeRefusesWhatTheCLICannotImpose(t *testing.T) {
+func TestInvokeAgentRefusesWhatTheCLICannotImpose(t *testing.T) {
 	t.Setenv("FAKE_CLAUDE_NO_ENFORCE", "1")
 	var de *deliveryError
 	_, err, args := claudeRun(t, context.Background(), &contracts.AgentEnforcement{MaxBudgetUSD: 1, DisallowedTools: []string{"Task"}})
@@ -76,7 +77,7 @@ func TestRunClaudeRefusesWhatTheCLICannotImpose(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestRunClaudeStopsAtTheTimeLimit(t *testing.T) {
+func TestInvokeAgentStopsAtTheTimeLimit(t *testing.T) {
 	t.Setenv("FAKE_CLAUDE_SLEEP", "30")
 	start := time.Now()
 	var de *deliveryError
@@ -93,7 +94,7 @@ func TestRunClaudeStopsAtTheTimeLimit(t *testing.T) {
 	assert.False(t, errors.As(err, &de))
 }
 
-func TestRunClaudeReportsTheCostCapAsBudgetExhausted(t *testing.T) {
+func TestInvokeAgentReportsTheCostCapAsBudgetExhausted(t *testing.T) {
 	t.Setenv("FAKE_CLAUDE_MODE", "over-budget")
 	var de *deliveryError
 	stream, err, _ := claudeRun(t, context.Background(), &contracts.AgentEnforcement{MaxBudgetUSD: 0.4})
@@ -109,7 +110,7 @@ func TestRunClaudeReportsTheCostCapAsBudgetExhausted(t *testing.T) {
 	assert.False(t, errors.As(err, &de))
 }
 
-func TestRunClaudeReportsModelUsage(t *testing.T) {
+func TestInvokeAgentReportsModelUsage(t *testing.T) {
 	t.Setenv("FAKE_CLAUDE_MODEL_USAGE", `{"claude-sonnet-5-5":{"costUSD":0.01},"claude-haiku-5-5":{"costUSD":0.002}}`)
 	stream, err, _ := claudeRun(t, context.Background(), nil)
 	require.NoError(t, err)

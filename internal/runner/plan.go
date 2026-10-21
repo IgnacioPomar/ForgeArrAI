@@ -22,8 +22,16 @@ import (
 // runCLI runs an agent CLI in dir, rendering its output in the agent panel
 // and handing every raw line to observe.
 func (w *Worker) runCLI(ctx context.Context, bin string, args []string, dir string, stdin io.Reader, render func(string) (string, bool), observe func(string), log *os.File) error {
+	return w.runCLIEnv(ctx, bin, args, nil, dir, stdin, render, observe, log)
+}
+
+// runCLIEnv is runCLI with extra environment variables for the process.
+func (w *Worker) runCLIEnv(ctx context.Context, bin string, args, env []string, dir string, stdin io.Reader, render func(string) (string, bool), observe func(string), log *os.File) error {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	cmd.Stdin = stdin // nil reads from /dev/null: the CLI never waits for input
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
