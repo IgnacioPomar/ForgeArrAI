@@ -39,7 +39,7 @@ func (s *Service) LatestUnitSelections(ctx context.Context, ideaID string) (cont
 		return s.legacySelections(ctx, *p)
 	}
 	if p == nil {
-		if _, err := s.q().GetIdea(ctx, ideaID); err != nil {
+		if _, err := s.q().GetStory(ctx, ideaID); err != nil {
 			return contracts.UnitSelectionsResponse{}, mapNotFound(err)
 		}
 		return contracts.UnitSelectionsResponse{Units: []contracts.UnitSelectionView{}}, nil
@@ -98,7 +98,7 @@ func (s *Service) legacyViews(ctx context.Context, plan db.GetPlanVersionRow) ([
 
 // PlanUnitSelections returns the selections of a plan version.
 func (s *Service) PlanUnitSelections(ctx context.Context, ideaID string, version int) (contracts.UnitSelectionsResponse, error) {
-	plan, err := s.q().GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: ideaID, Version: int32(version)})
+	plan, err := s.q().GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: ideaID, Version: int32(version)})
 	if err != nil {
 		return contracts.UnitSelectionsResponse{}, mapNotFound(err)
 	}
@@ -401,7 +401,7 @@ func (s *Service) lockSelection(ctx context.Context, q *db.Queries, ideaID strin
 			return fail(err)
 		}
 	}
-	row, err := q.GetUnitSelection(ctx, db.GetUnitSelectionParams{IdeaID: ideaID, PlanVersion: int32(version), UnitID: unitID})
+	row, err := q.GetUnitSelection(ctx, db.GetUnitSelectionParams{StoryID: ideaID, PlanVersion: int32(version), UnitID: unitID})
 	if err != nil {
 		return fail(mapNotFound(err))
 	}
@@ -464,14 +464,14 @@ func approvedEdit(unitID string, sel contracts.UnitSelection, assessed, scored b
 // blockedApprovedPlan tells whether version is the approved plan of an idea
 // that is approved or whose implementation failed: no task runs it, and the
 // units the active policy version blocks can still be changed.
-func blockedApprovedPlan(idea db.Idea, version int) bool {
+func blockedApprovedPlan(idea db.Story, version int) bool {
 	return (idea.Status == contracts.IdeaApproved || idea.Status == contracts.IdeaImplementationFailed) &&
 		idea.ApprovedPlanVersion != nil && int(*idea.ApprovedPlanVersion) == version
 }
 
 // approvedRunnable refuses a change to a unit of an approved plan that can
 // run as it is.
-func approvedRunnable(idea db.Idea, version int, unitID, status string) error {
+func approvedRunnable(idea db.Story, version int, unitID, status string) error {
 	return conflictf("the idea is %s: in its approved plan v%d only the units without a runnable selection under the active selection policy can be changed, and unit %s is %s", idea.Status, version, unitID, status)
 }
 
@@ -485,13 +485,13 @@ func (s *Service) saveSelection(ctx context.Context, q *db.Queries, plan db.GetP
 		return contracts.UnitSelectionView{}, err
 	}
 	if err := q.UpdateUnitSelection(ctx, db.UpdateUnitSelectionParams{
-		IdeaID: row.IdeaID, PlanVersion: row.PlanVersion, UnitID: row.UnitID,
+		StoryID: row.StoryID, PlanVersion: row.PlanVersion, UnitID: row.UnitID,
 		Selection: raw, Status: next.Status, PolicyVersion: int32(next.PolicyVersion), UpdatedAt: now,
 	}); err != nil {
 		return contracts.UnitSelectionView{}, err
 	}
 	if err := q.InsertUnitSelectionEvent(ctx, db.InsertUnitSelectionEventParams{
-		IdeaID: row.IdeaID, PlanVersion: row.PlanVersion, UnitID: row.UnitID, Kind: kind,
+		StoryID: row.StoryID, PlanVersion: row.PlanVersion, UnitID: row.UnitID, Kind: kind,
 		Author: author, Reason: reason, Payload: payload, CreatedAt: now,
 	}); err != nil {
 		return contracts.UnitSelectionView{}, err
@@ -513,7 +513,7 @@ func (s *Service) saveSelection(ctx context.Context, q *db.Queries, plan db.GetP
 	if err != nil {
 		return contracts.UnitSelectionView{}, err
 	}
-	if err := q.UpdatePlanVersionUnits(ctx, db.UpdatePlanVersionUnitsParams{IdeaID: row.IdeaID, Version: row.PlanVersion, Units: rawUnits}); err != nil {
+	if err := q.UpdatePlanVersionUnits(ctx, db.UpdatePlanVersionUnitsParams{StoryID: row.StoryID, Version: row.PlanVersion, Units: rawUnits}); err != nil {
 		return contracts.UnitSelectionView{}, err
 	}
 	view := contracts.UnitSelectionView{UnitID: row.UnitID, PlanVersion: int(row.PlanVersion), Position: int(row.Position), Selection: next, UpdatedAt: now}
@@ -574,14 +574,14 @@ func (s *Service) materializeLegacy(ctx context.Context, q *db.Queries, plan db.
 			}
 		}
 		if err := q.InsertUnitSelection(ctx, db.InsertUnitSelectionParams{
-			IdeaID: plan.IdeaID, PlanVersion: plan.Version, UnitID: us.unit.ID, Position: int32(i),
+			StoryID: plan.StoryID, PlanVersion: plan.Version, UnitID: us.unit.ID, Position: int32(i),
 			Selection: selRaw, Status: us.selection.Status, PolicyVersion: int32(version), ProposedIgnored: proposedRaw, CreatedAt: now,
 		}); err != nil {
 			return err
 		}
 		payload, _ := json.Marshal(map[string]any{"status": us.selection.Status, "policy_version": version, "proposed_ignored": us.proposed, "legacy_plan": true})
 		if err := q.InsertUnitSelectionEvent(ctx, db.InsertUnitSelectionEventParams{
-			IdeaID: plan.IdeaID, PlanVersion: plan.Version, UnitID: us.unit.ID, Kind: "assessed", Author: "server",
+			StoryID: plan.StoryID, PlanVersion: plan.Version, UnitID: us.unit.ID, Kind: "assessed", Author: "server",
 			Reason: "plan that predates the selection policy", Payload: payload, CreatedAt: now,
 		}); err != nil {
 			return err
@@ -592,9 +592,9 @@ func (s *Service) materializeLegacy(ctx context.Context, q *db.Queries, plan db.
 	if err != nil {
 		return err
 	}
-	if err := q.UpdatePlanVersionUnits(ctx, db.UpdatePlanVersionUnitsParams{IdeaID: plan.IdeaID, Version: plan.Version, Units: raw}); err != nil {
+	if err := q.UpdatePlanVersionUnits(ctx, db.UpdatePlanVersionUnitsParams{StoryID: plan.StoryID, Version: plan.Version, Units: raw}); err != nil {
 		return err
 	}
 	v := int32(version)
-	return q.SetPlanSelectionPolicyVersion(ctx, db.SetPlanSelectionPolicyVersionParams{IdeaID: plan.IdeaID, Version: plan.Version, SelectionPolicyVersion: &v})
+	return q.SetPlanSelectionPolicyVersion(ctx, db.SetPlanSelectionPolicyVersionParams{StoryID: plan.StoryID, Version: plan.Version, SelectionPolicyVersion: &v})
 }

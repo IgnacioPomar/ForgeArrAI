@@ -64,7 +64,7 @@ func (s *Service) recordMergeReport(ctx context.Context, q *db.Queries, in merge
 		return "", fmt.Errorf("a merge report names its operation and the id of it")
 	}
 	if in.IdeaBranchID != "" {
-		b, err := q.GetIdeaBranch(ctx, in.IdeaBranchID)
+		b, err := q.GetStoryBranch(ctx, in.IdeaBranchID)
 		switch {
 		case err == nil:
 			c.IdeaBranch, c.Target = b.Name, b.Target
@@ -72,7 +72,7 @@ func (s *Service) recordMergeReport(ctx context.Context, q *db.Queries, in merge
 				c.SHAs.IdeaBase = b.BaseSha
 			}
 			if in.IdeaID == "" {
-				in.IdeaID = b.IdeaID
+				in.IdeaID = b.StoryID
 			}
 		case !store.IsNoRows(err):
 			return "", err
@@ -112,7 +112,7 @@ func (s *Service) recordMergeReport(ctx context.Context, q *db.Queries, in merge
 	if !exists {
 		id := mergeReportID(c.OperationID)
 		if err := q.InsertMergeReport(ctx, db.InsertMergeReportParams{
-			ID: id, IdeaID: in.IdeaID, ExecutionID: in.TaskID, Operation: c.Operation, OperationID: c.OperationID, Status: status,
+			ID: id, StoryID: in.IdeaID, ExecutionID: in.TaskID, Operation: c.Operation, OperationID: c.OperationID, Status: status,
 			Outcome: c.Outcome, Content: body, ContentMd: md, Narrative: narrative, CreatedAt: now, FinalizedAt: finalized,
 		}); err != nil {
 			return "", err
@@ -193,7 +193,7 @@ func (s *Service) SetMergeReportNarrative(ctx context.Context, id, narrative str
 
 func mergeReportView(r db.MergeReport) contracts.MergeReport {
 	v := contracts.MergeReport{
-		ID: r.ID, IdeaID: r.IdeaID, TaskID: r.ExecutionID, Operation: r.Operation, OperationID: r.OperationID, Status: r.Status,
+		ID: r.ID, IdeaID: r.StoryID, TaskID: r.ExecutionID, Operation: r.Operation, OperationID: r.OperationID, Status: r.Status,
 		Outcome: r.Outcome, Content: r.Content, ContentMD: r.ContentMd, Narrative: r.Narrative, CreatedAt: r.CreatedAt, FinalizedAt: r.FinalizedAt,
 	}
 	if r.ReportID != nil {

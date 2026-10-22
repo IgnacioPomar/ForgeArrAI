@@ -350,7 +350,7 @@ func TestAuthorizerGatesEdits(t *testing.T) {
 func newIdea(t *testing.T, e env, spaceID string) string {
 	t.Helper()
 	id := "01900000-0000-7000-8000-0000000000a1"
-	require.NoError(t, e.q.InsertIdea(context.Background(), db.InsertIdeaParams{
+	require.NoError(t, e.q.InsertStory(context.Background(), db.InsertStoryParams{
 		ID: id, Title: "idea", Status: "DRAFT", RepoPath: "/tmp/r", Branch: "forge/x", RoundMode: "resume", MaxRounds: 1,
 		SpaceID: spaceID, Now: time.Now(),
 	}))

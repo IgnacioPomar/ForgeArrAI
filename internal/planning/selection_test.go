@@ -37,7 +37,7 @@ func (e *env) selections(ideaID string, version int) []contracts.UnitSelectionVi
 
 func (e *env) selectionEvents(ideaID string, version int) []db.UnitSelectionEvent {
 	e.t.Helper()
-	evs, err := db.New(e.pool).ListUnitSelectionEvents(e.ctx, db.ListUnitSelectionEventsParams{IdeaID: ideaID, PlanVersion: int32(version)})
+	evs, err := db.New(e.pool).ListUnitSelectionEvents(e.ctx, db.ListUnitSelectionEventsParams{StoryID: ideaID, PlanVersion: int32(version)})
 	require.NoError(e.t, err)
 	return evs
 }
@@ -320,7 +320,7 @@ func TestExecuteRefusesUnitsWithoutRunnableSelection(t *testing.T) {
 	e := setupImpl(t)
 	idea := e.planWithUnits(planning.ScoredUnits("a", "b"))
 	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
-	_, err := e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = 'exception_pending' WHERE idea_id = $1 AND unit_id = 'b'`, idea.ID)
+	_, err := e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = 'exception_pending' WHERE story_id = $1 AND unit_id = 'b'`, idea.ID)
 	require.NoError(t, err)
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrConflict)
@@ -334,11 +334,11 @@ func TestExecuteRefusesUnitsWithoutRunnableSelection(t *testing.T) {
 func (e *env) predatePolicy(ideaID string, version int) {
 	e.t.Helper()
 	for _, stmt := range []string{
-		`DELETE FROM findings WHERE review_id IN (SELECT v.id FROM reviews v JOIN runs r ON r.id = v.run_id WHERE v.idea_id = $1 AND v.plan_version = $2 AND r.kind = 'plan')`,
-		`DELETE FROM reviews v USING runs r WHERE r.id = v.run_id AND v.idea_id = $1 AND v.plan_version = $2 AND r.kind = 'plan'`,
-		`DELETE FROM unit_selection_events WHERE idea_id = $1 AND plan_version = $2`,
-		`DELETE FROM unit_selections WHERE idea_id = $1 AND plan_version = $2`,
-		`UPDATE plan_versions SET selection_policy_version = NULL WHERE idea_id = $1 AND version = $2`,
+		`DELETE FROM findings WHERE review_id IN (SELECT v.id FROM reviews v JOIN runs r ON r.id = v.run_id WHERE v.story_id = $1 AND v.plan_version = $2 AND r.kind = 'plan')`,
+		`DELETE FROM reviews v USING runs r WHERE r.id = v.run_id AND v.story_id = $1 AND v.plan_version = $2 AND r.kind = 'plan'`,
+		`DELETE FROM unit_selection_events WHERE story_id = $1 AND plan_version = $2`,
+		`DELETE FROM unit_selections WHERE story_id = $1 AND plan_version = $2`,
+		`UPDATE plan_versions SET selection_policy_version = NULL WHERE story_id = $1 AND version = $2`,
 	} {
 		_, err := e.pool.Exec(e.ctx, stmt, ideaID, version)
 		require.NoError(e.t, err)
@@ -347,7 +347,7 @@ func (e *env) predatePolicy(ideaID string, version int) {
 
 func (e *env) setSelectionStatus(ideaID, unitID, status string) {
 	e.t.Helper()
-	_, err := e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = $3 WHERE idea_id = $1 AND unit_id = $2`, ideaID, unitID, status)
+	_, err := e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = $3 WHERE story_id = $1 AND unit_id = $2`, ideaID, unitID, status)
 	require.NoError(e.t, err)
 }
 
@@ -359,7 +359,7 @@ func (e *env) setSelectionStatus(ideaID, unitID, status string) {
 func TestPolicyPlanWithoutUnitsIsRefused(t *testing.T) {
 	e := setupImpl(t)
 	idea := e.planWithUnits(nil)
-	assessedWith, err := db.New(e.pool).GetPlanSelectionPolicyVersion(e.ctx, db.GetPlanSelectionPolicyVersionParams{IdeaID: idea.ID, Version: 1})
+	assessedWith, err := db.New(e.pool).GetPlanSelectionPolicyVersion(e.ctx, db.GetPlanSelectionPolicyVersionParams{StoryID: idea.ID, Version: 1})
 	require.NoError(t, err)
 	require.NotNil(t, assessedWith)
 	assert.EqualValues(t, 1, *assessedWith)
@@ -384,7 +384,7 @@ func TestPolicyPlanWithoutUnitsIsRefused(t *testing.T) {
 	// Approved through a path that skipped the check, Execute still refuses.
 	e.predatePolicy(idea.ID, 1)
 	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
-	_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET selection_policy_version = 1 WHERE idea_id = $1`, idea.ID)
+	_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET selection_policy_version = 1 WHERE story_id = $1`, idea.ID)
 	require.NoError(t, err)
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrConflict)
@@ -424,7 +424,7 @@ func (e *env) legacyPlan(ideaID string, units []contracts.PlanUnit) {
 	e.predatePolicy(ideaID, 1)
 	raw, err := json.Marshal(units)
 	require.NoError(e.t, err)
-	_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET units = $2 WHERE idea_id = $1 AND version = 1`, ideaID, raw)
+	_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET units = $2 WHERE story_id = $1 AND version = 1`, ideaID, raw)
 	require.NoError(e.t, err)
 }
 

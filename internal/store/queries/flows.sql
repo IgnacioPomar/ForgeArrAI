@@ -14,8 +14,8 @@ SELECT * FROM flows WHERE global_default;
 -- name: SetSpaceDefaultFlow :exec
 UPDATE space SET default_flow_id = sqlc.narg(default_flow_id)::uuid, updated_at = @updated_at WHERE id = @id;
 
--- name: SetIdeaFlow :exec
-UPDATE ideas SET flow_id = sqlc.narg(flow_id)::uuid WHERE id = @id;
+-- name: SetStoryFlow :exec
+UPDATE stories SET flow_id = sqlc.narg(flow_id)::uuid WHERE id = @id;
 
 -- name: InsertFlowVersion :exec
 INSERT INTO flow_versions (flow_id, version, status, definition_json, layout_json, created_at, published_at)

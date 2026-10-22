@@ -222,7 +222,7 @@ func TestStepAttemptTranscriptAPI(t *testing.T) {
 		NewRequestID: func() string { return "req-1" },
 	})
 	now := time.Now().UTC()
-	_, err := pool.Exec(ctx, `INSERT INTO ideas (id, title, status, model, round_mode, max_rounds, space_id)
+	_, err := pool.Exec(ctx, `INSERT INTO stories (id, title, status, model, round_mode, max_rounds, space_id)
 		VALUES ('I-1', 't', 'IMPLEMENTING', 'm', 'resume', 3, '01900000-0000-7000-8000-000000000001')`)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO prompt_blobs (sha256, name, content) VALUES ('p', 'p', 'p')`)
@@ -230,7 +230,7 @@ func TestStepAttemptTranscriptAPI(t *testing.T) {
 	q := db.New(pool)
 	require.NoError(t, queue.Enqueue(ctx, work.WorkItem{ID: "T-1-u1-implement-r0", Kind: "agent"}))
 	require.NoError(t, q.InsertRun(ctx, db.InsertRunParams{
-		ID: "R-1", IdeaID: "I-1", Kind: contracts.KindImplementation, WorkItemID: "T-1-u1-implement-r0", Status: contracts.RunRunning,
+		ID: "R-1", StoryID: "I-1", Kind: contracts.KindImplementation, WorkItemID: "T-1-u1-implement-r0", Status: contracts.RunRunning,
 		PromptSha256: "p", SchemaSha256: "p", Input: json.RawMessage(`{}`), ExecutionID: "T-1", CreatedAt: now,
 	}))
 	attempt := func(lease int) int64 {

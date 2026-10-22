@@ -128,7 +128,7 @@ func resolve(ctx context.Context, q *db.Queries, ideaFlow *string, spaceID strin
 func (s *Service) ResolveIdea(ctx context.Context, ideaID string) (contracts.ResolvedFlow, error) {
 	var out contracts.ResolvedFlow
 	err := s.read(ctx, func(q *db.Queries) error {
-		idea, err := notFound(q.GetIdea(ctx, ideaID))
+		idea, err := notFound(q.GetStory(ctx, ideaID))
 		if err != nil {
 			return err
 		}
@@ -205,7 +205,7 @@ func (s *Service) SetSpaceFlow(ctx context.Context, spaceID string, flowID *stri
 // SetIdeaFlow overrides the flow of one idea; nil clears the override.
 func (s *Service) SetIdeaFlow(ctx context.Context, ideaID string, flowID *string) error {
 	return s.tx(ctx, func(q *db.Queries) error {
-		idea, err := notFound(q.GetIdeaForUpdate(ctx, ideaID))
+		idea, err := notFound(q.GetStoryForUpdate(ctx, ideaID))
 		if err != nil {
 			return err
 		}
@@ -217,7 +217,7 @@ func (s *Service) SetIdeaFlow(ctx context.Context, ideaID string, flowID *string
 				return err
 			}
 		}
-		return q.SetIdeaFlow(ctx, db.SetIdeaFlowParams{ID: ideaID, FlowID: flowID})
+		return q.SetStoryFlow(ctx, db.SetStoryFlowParams{ID: ideaID, FlowID: flowID})
 	})
 }
 

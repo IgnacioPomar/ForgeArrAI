@@ -18,7 +18,7 @@ type failureResumer interface {
 
 // Called with the idea row locked, serializing recovery against relaunch,
 // cancellation and duplicate HTTP requests. The old run/report stays immutable.
-func (s *Service) resumeImplementation(ctx context.Context, q *db.Queries, idea db.Idea, failedItem string) (contracts.TaskView, error) {
+func (s *Service) resumeImplementation(ctx context.Context, q *db.Queries, idea db.Story, failedItem string) (contracts.TaskView, error) {
 	if idea.ExecutionID == "" {
 		return contracts.TaskView{}, conflictf("idea has no implementation task")
 	}
@@ -76,7 +76,7 @@ func (s *Service) resumeImplementation(ctx context.Context, q *db.Queries, idea 
 		return view, err
 	}
 	p.LastRunID = run.ID
-	return view, q.UpdateIdea(ctx, p)
+	return view, q.UpdateStory(ctx, p)
 }
 
 // Route late/replayed transcript lines to the run that owned that step,

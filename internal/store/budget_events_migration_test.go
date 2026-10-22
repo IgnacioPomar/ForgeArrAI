@@ -56,7 +56,7 @@ func TestUnitBudgetEventsMigrationAndSave(t *testing.T) {
 	rows, err := q.ListUnitBudgetEvents(ctx, "T-1")
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
-	assert.Equal(t, "I-1", rows[0].IdeaID)
+	assert.Equal(t, "I-1", rows[0].StoryID)
 	assert.Equal(t, 0.5, rows[0].Threshold)
 	assert.Equal(t, "paused", rows[1].Kind)
 	assert.Equal(t, "ana", rows[2].Author)

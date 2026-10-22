@@ -347,20 +347,6 @@ func (q *Queries) SetGlobalDefaultFlow(ctx context.Context, arg SetGlobalDefault
 	return err
 }
 
-const setIdeaFlow = `-- name: SetIdeaFlow :exec
-UPDATE ideas SET flow_id = $1::uuid WHERE id = $2
-`
-
-type SetIdeaFlowParams struct {
-	FlowID *string
-	ID     string
-}
-
-func (q *Queries) SetIdeaFlow(ctx context.Context, arg SetIdeaFlowParams) error {
-	_, err := q.db.Exec(ctx, setIdeaFlow, arg.FlowID, arg.ID)
-	return err
-}
-
 const setSpaceDefaultFlow = `-- name: SetSpaceDefaultFlow :exec
 UPDATE space SET default_flow_id = $1::uuid, updated_at = $2 WHERE id = $3
 `
@@ -373,6 +359,20 @@ type SetSpaceDefaultFlowParams struct {
 
 func (q *Queries) SetSpaceDefaultFlow(ctx context.Context, arg SetSpaceDefaultFlowParams) error {
 	_, err := q.db.Exec(ctx, setSpaceDefaultFlow, arg.DefaultFlowID, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setStoryFlow = `-- name: SetStoryFlow :exec
+UPDATE stories SET flow_id = $1::uuid WHERE id = $2
+`
+
+type SetStoryFlowParams struct {
+	FlowID *string
+	ID     string
+}
+
+func (q *Queries) SetStoryFlow(ctx context.Context, arg SetStoryFlowParams) error {
+	_, err := q.db.Exec(ctx, setStoryFlow, arg.FlowID, arg.ID)
 	return err
 }
 

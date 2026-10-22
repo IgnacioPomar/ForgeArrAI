@@ -6,11 +6,11 @@ Vocabulario de ForgeArrAI. Define los términos que usan la web, la API, la docu
 
 | Término | Definición | Nombre actual |
 |---|---|---|
-| **Historia** (*story*) | Lo que una persona escribe y elabora: contexto, objetivo, decisiones, alcance, fuera de alcance y criterios de aceptación. Se ejecuta traduciéndola en Tasks. | Idea (`idea`, `ideas`, `/api/v1/ideas`) |
+| **Historia** (*story*) | Lo que una persona escribe y elabora: contexto, objetivo, decisiones, alcance, fuera de alcance y criterios de aceptación. Se ejecuta traduciéndola en Tasks. | Idea (`idea`, `/api/v1/ideas`, JSON y código). La base de datos ya usa `stories`, `story_*` y `story_id` |
 | **Historia completa** | Historia elaborada en su totalidad, sin dividir ni planificar. Es el texto que la fase de elaboración produce. Ver [fase de elaboración](handoffs/fase_elaboracion_historia.md#historia-completa). | — |
 | **Task** | Unidad de trabajo que un agente ejecuta en una sola sesión. Tiene su propio `.md` de especificación y produce, al cerrarse, un informe de Task. | Unidad (`unit`, `PlanUnit`, `TaskUnit`) |
 | **Subtask** | Paso opcional dentro de una Task. Cada Subtask se publica como un commit en la rama de su Task. Una Task sin Subtasks se ejecuta como una sola unidad. | — |
-| **Ejecución** (*execution*) | Ejecución de una historia: el conjunto de Tasks que se lanzan para construirla, con sus intentos (*attempts*). Es la entidad, no un proceso. | `tasks` (tabla y ruta `/tasks`) |
+| **Ejecución** (*execution*) | Ejecución de una historia: el conjunto de Tasks que se lanzan para construirla, con sus intentos (*attempts*). Es la entidad, no un proceso. | `tasks` (ruta `/tasks`, JSON y código). La tabla ya es `executions` |
 | **Intento** (*attempt*) | Cada vez que se lanza una Task dentro de una ejecución. Un intento se mide con uno o más runs. | `executions` (columna JSON) |
 | **Run** | Proceso concreto de un runner que ejecuta una acción (planificar, elaborar, implementar, publicar, etc.) y deja un transcript. Una ejecución o un intento generan varios runs. | `run` (tabla `runs`) |
 | **Skill** | Instrucción versionada que guía a un agente en una fase o en una Task. Se publica con `key@version` y se referencia en la trazabilidad con `skill_ref`. | Prompt (`prompt`, `prompt_templates`, `/prompts`) |

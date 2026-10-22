@@ -409,7 +409,7 @@ func TestRedesignContinueOfALegacyPlanRunsAsPlannedWithItsRestrictions(t *testin
 		e.predatePolicy(idea.ID, 2)
 		raw, err := json.Marshal(units)
 		require.NoError(t, err)
-		_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET units = $2 WHERE idea_id = $1 AND version = 2`, idea.ID, raw)
+		_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET units = $2 WHERE story_id = $1 AND version = 2`, idea.ID, raw)
 		require.NoError(t, err)
 	}
 	e.now = e.now.Add(time.Second)

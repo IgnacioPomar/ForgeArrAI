@@ -19,20 +19,20 @@ import (
 // the deviations and, apart, the runs that predate it (only their total).
 func (s *Service) IdeaTrace(ctx context.Context, ideaID string, f contracts.TraceFilter) (contracts.IdeaTraceView, error) {
 	q := s.q()
-	if _, err := q.GetIdea(ctx, ideaID); store.IsNoRows(err) {
+	if _, err := q.GetStory(ctx, ideaID); store.IsNoRows(err) {
 		return contracts.IdeaTraceView{}, ErrNotFound
 	} else if err != nil {
 		return contracts.IdeaTraceView{}, err
 	}
-	calls, err := q.ListLLMCallsByIdea(ctx, &ideaID)
+	calls, err := q.ListLLMCallsByStory(ctx, &ideaID)
 	if err != nil {
 		return contracts.IdeaTraceView{}, err
 	}
-	cmds, err := q.ListCommandRunsByIdea(ctx, ideaID)
+	cmds, err := q.ListCommandRunsByStory(ctx, ideaID)
 	if err != nil {
 		return contracts.IdeaTraceView{}, err
 	}
-	events, err := q.ListUnitBudgetEventsByIdea(ctx, ideaID)
+	events, err := q.ListUnitBudgetEventsByStory(ctx, ideaID)
 	if err != nil {
 		return contracts.IdeaTraceView{}, err
 	}
@@ -44,7 +44,7 @@ func (s *Service) IdeaTrace(ctx context.Context, ideaID string, f contracts.Trac
 // TaskTrace is IdeaTrace for one task, plus the plan it implements.
 func (s *Service) TaskTrace(ctx context.Context, taskID string, f contracts.TraceFilter) (contracts.TaskTraceView, error) {
 	q := s.q()
-	ideaID, err := q.GetExecutionIdea(ctx, taskID)
+	ideaID, err := q.GetExecutionStory(ctx, taskID)
 	if store.IsNoRows(err) && s.tasks != nil {
 		// A task that has not run yet has no row of its own in the store.
 		var tv contracts.TaskView
@@ -135,14 +135,14 @@ func (s *Service) taskPlan(ctx context.Context, q *db.Queries, ideaID, taskID st
 	if ideaID == "" {
 		return plan, nil
 	}
-	idea, err := q.GetIdea(ctx, ideaID)
+	idea, err := q.GetStory(ctx, ideaID)
 	if err != nil {
 		return nil, err
 	}
 	if idea.ApprovedPlanVersion == nil {
 		return plan, nil
 	}
-	pv, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: ideaID, Version: *idea.ApprovedPlanVersion})
+	pv, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: ideaID, Version: *idea.ApprovedPlanVersion})
 	if store.IsNoRows(err) {
 		return plan, nil
 	}
@@ -252,9 +252,9 @@ func traceCall(c db.LlmCall) contracts.TraceCall {
 		Session: c.AgentSessionID, PreviousCallID: c.PreviousCallID, Resumed: c.Resumed, Fallback: c.Fallback, PromptSent: c.PromptSent,
 		PromptRef: c.PromptRef, SkillRef: c.SkillRef, RespondsToCallID: c.RespondsToCallID,
 	}
-	if c.IdeaID != nil {
-		tc.IdeaID = *c.IdeaID
-		tc.Source = traceSource(*c.IdeaID, c.SourceRef)
+	if c.StoryID != nil {
+		tc.IdeaID = *c.StoryID
+		tc.Source = traceSource(*c.StoryID, c.SourceRef)
 	}
 	if c.PromptSha256 != nil {
 		tc.PromptSha256 = *c.PromptSha256
@@ -266,7 +266,7 @@ func traceCall(c db.LlmCall) contracts.TraceCall {
 func traceCommand(c db.CommandRun) contracts.TraceCommand {
 	attempt := c.StepAttemptID
 	return contracts.TraceCommand{
-		ID: c.ID, IdeaID: c.IdeaID, TaskID: c.ExecutionID, RunID: c.RunID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID,
+		ID: c.ID, IdeaID: c.StoryID, TaskID: c.ExecutionID, RunID: c.RunID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID,
 		LeaseAttempt: int(c.LeaseAttempt), StepID: c.StepID, UnitID: c.UnitID, OperationID: c.OperationID, Command: c.Command, Dir: c.Dir,
 		TargetCommit: c.TargetCommit, ExitCode: i32int(c.ExitCode), Outcome: c.Outcome, Classification: c.Classification,
 		Diagnostic: c.Diagnostic, StartedAt: c.StartedAt, EndedAt: c.EndedAt,
@@ -377,7 +377,7 @@ func (s *Service) buildTrace(ctx context.Context, q *db.Queries, ideaID string, 
 
 	// What ran before the traceability has no breakdown: only its total.
 	if f.Phase == "" && f.Role == "" {
-		runs, err := q.ListUntrackedRuns(ctx, db.ListUntrackedRunsParams{IdeaID: ideaID, ExecutionID: f.TaskID})
+		runs, err := q.ListUntrackedRuns(ctx, db.ListUntrackedRunsParams{StoryID: ideaID, ExecutionID: f.TaskID})
 		if err != nil {
 			return v, err
 		}

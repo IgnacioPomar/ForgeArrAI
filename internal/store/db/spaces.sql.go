@@ -68,12 +68,12 @@ func (q *Queries) CountSpaceChildren(ctx context.Context, ids []string) ([]Count
 	return items, nil
 }
 
-const countSpaceIdeas = `-- name: CountSpaceIdeas :one
-SELECT count(*)::int FROM ideas WHERE space_id = $1
+const countSpaceStories = `-- name: CountSpaceStories :one
+SELECT count(*)::int FROM stories WHERE space_id = $1
 `
 
-func (q *Queries) CountSpaceIdeas(ctx context.Context, spaceID string) (int32, error) {
-	row := q.db.QueryRow(ctx, countSpaceIdeas, spaceID)
+func (q *Queries) CountSpaceStories(ctx context.Context, spaceID string) (int32, error) {
+	row := q.db.QueryRow(ctx, countSpaceStories, spaceID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err

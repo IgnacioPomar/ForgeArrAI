@@ -26,20 +26,6 @@ func (q *Queries) CountActiveOldImplementationRuns(ctx context.Context, cutoff t
 	return count, err
 }
 
-const countIdeaReferences = `-- name: CountIdeaReferences :one
-SELECT count(*) FROM ideas i
-WHERE (i.last_run_id <> '' AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = i.last_run_id))
-   OR (i.execution_id <> '' AND NOT EXISTS (SELECT 1 FROM executions t WHERE t.id = i.execution_id))
-`
-
-// Ideas whose last run or execution no longer exists.
-func (q *Queries) CountIdeaReferences(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countIdeaReferences)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countLegacyRunEvents = `-- name: CountLegacyRunEvents :one
 SELECT count(*) FROM run_events e JOIN runs r ON r.id = e.run_id
 WHERE r.kind = 'implementation' AND e.step_attempt_id IS NULL
@@ -83,7 +69,7 @@ const countRows = `-- name: CountRows :one
 SELECT (SELECT count(*) FROM runs) AS runs, (SELECT count(*) FROM plan_versions) AS plan_versions,
        (SELECT count(*) FROM questions) AS questions, (SELECT count(*) FROM answers) AS answers,
        (SELECT count(*) FROM implementation_reports) AS reports, (SELECT count(*) FROM merge_reports) AS merge_reports,
-       (SELECT count(*) FROM unit_selections) AS unit_selections, (SELECT count(*) FROM ideas) AS ideas
+       (SELECT count(*) FROM unit_selections) AS unit_selections, (SELECT count(*) FROM stories) AS stories
 `
 
 type CountRowsRow struct {
@@ -94,7 +80,7 @@ type CountRowsRow struct {
 	Reports        int64
 	MergeReports   int64
 	UnitSelections int64
-	Ideas          int64
+	Stories        int64
 }
 
 // Rows of the tables the cleanup must keep, to compare before and after.
@@ -109,9 +95,23 @@ func (q *Queries) CountRows(ctx context.Context) (CountRowsRow, error) {
 		&i.Reports,
 		&i.MergeReports,
 		&i.UnitSelections,
-		&i.Ideas,
+		&i.Stories,
 	)
 	return i, err
+}
+
+const countStoryReferences = `-- name: CountStoryReferences :one
+SELECT count(*) FROM stories i
+WHERE (i.last_run_id <> '' AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = i.last_run_id))
+   OR (i.execution_id <> '' AND NOT EXISTS (SELECT 1 FROM executions t WHERE t.id = i.execution_id))
+`
+
+// Stories whose last run or execution no longer exists.
+func (q *Queries) CountStoryReferences(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countStoryReferences)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countWorkItems = `-- name: CountWorkItems :one
@@ -226,14 +226,14 @@ func (q *Queries) FailOpenWorkItems(ctx context.Context, ids []string) (int64, e
 }
 
 const insertLegacyCleanupReport = `-- name: InsertLegacyCleanupReport :execrows
-INSERT INTO implementation_reports (id, idea_id, run_id, outcome, content_md, created_at)
+INSERT INTO implementation_reports (id, story_id, run_id, outcome, content_md, created_at)
 VALUES ($1, $2, $3, 'failed', $4, $5)
 ON CONFLICT (run_id) DO NOTHING
 `
 
 type InsertLegacyCleanupReportParams struct {
 	ID        string
-	IdeaID    string
+	StoryID   string
 	RunID     string
 	ContentMd string
 	CreatedAt time.Time
@@ -242,7 +242,7 @@ type InsertLegacyCleanupReportParams struct {
 func (q *Queries) InsertLegacyCleanupReport(ctx context.Context, arg InsertLegacyCleanupReportParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertLegacyCleanupReport,
 		arg.ID,
-		arg.IdeaID,
+		arg.StoryID,
 		arg.RunID,
 		arg.ContentMd,
 		arg.CreatedAt,
@@ -254,7 +254,7 @@ func (q *Queries) InsertLegacyCleanupReport(ctx context.Context, arg InsertLegac
 }
 
 const listActiveOldImplementationRuns = `-- name: ListActiveOldImplementationRuns :many
-SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, execution_id FROM runs r
+SELECT id, story_id, kind, round, work_item_id, request_key, status, provider, model, mode, story_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, execution_id FROM runs r
 WHERE kind = 'implementation' AND status IN ('queued', 'running')
   AND (execution_id = ANY($1::text[]) OR execution_id = ''
        OR NOT EXISTS (SELECT 1 FROM executions t WHERE t.id = r.execution_id)
@@ -281,7 +281,7 @@ func (q *Queries) ListActiveOldImplementationRuns(ctx context.Context, arg ListA
 		var i Run
 		if err := rows.Scan(
 			&i.ID,
-			&i.IdeaID,
+			&i.StoryID,
 			&i.Kind,
 			&i.Round,
 			&i.WorkItemID,
@@ -290,7 +290,7 @@ func (q *Queries) ListActiveOldImplementationRuns(ctx context.Context, arg ListA
 			&i.Provider,
 			&i.Model,
 			&i.Mode,
-			&i.IdeaVersion,
+			&i.StoryVersion,
 			&i.PlanVersion,
 			&i.PromptSha256,
 			&i.SchemaSha256,
@@ -351,146 +351,8 @@ func (q *Queries) ListExecutionIDsWithAttempts(ctx context.Context, executionIds
 	return items, nil
 }
 
-const listIdeaIDs = `-- name: ListIdeaIDs :many
-SELECT id FROM ideas ORDER BY created_at, id
-`
-
-func (q *Queries) ListIdeaIDs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.Query(ctx, listIdeaIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listIdeasOfExecutionsInStatus = `-- name: ListIdeasOfExecutionsInStatus :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas
-WHERE status = ANY($1::text[]) AND execution_id = ANY($2::text[])
-ORDER BY created_at, id
-FOR UPDATE
-`
-
-type ListIdeasOfExecutionsInStatusParams struct {
-	Statuses     []string
-	ExecutionIds []string
-}
-
-func (q *Queries) ListIdeasOfExecutionsInStatus(ctx context.Context, arg ListIdeasOfExecutionsInStatusParams) ([]Idea, error) {
-	rows, err := q.db.Query(ctx, listIdeasOfExecutionsInStatus, arg.Statuses, arg.ExecutionIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Idea
-	for rows.Next() {
-		var i Idea
-		if err := rows.Scan(
-			&i.ID,
-			&i.Title,
-			&i.Status,
-			&i.StatusReason,
-			&i.RepoPath,
-			&i.Branch,
-			&i.BaseCommit,
-			&i.BranchHead,
-			&i.Model,
-			&i.ReviewModel,
-			&i.RoundMode,
-			&i.MaxRounds,
-			&i.CurrentVersion,
-			&i.SessionID,
-			&i.ApprovedPlanVersion,
-			&i.ApprovedAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ExecutionID,
-			&i.ExecutionModel,
-			&i.SpaceID,
-			&i.ArchivedAt,
-			&i.LastRunID,
-			&i.FlowID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listIdeasOfLastRunsInStatus = `-- name: ListIdeasOfLastRunsInStatus :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas
-WHERE status = ANY($1::text[]) AND last_run_id = ANY($2::text[])
-ORDER BY created_at, id
-FOR UPDATE
-`
-
-type ListIdeasOfLastRunsInStatusParams struct {
-	Statuses []string
-	RunIds   []string
-}
-
-func (q *Queries) ListIdeasOfLastRunsInStatus(ctx context.Context, arg ListIdeasOfLastRunsInStatusParams) ([]Idea, error) {
-	rows, err := q.db.Query(ctx, listIdeasOfLastRunsInStatus, arg.Statuses, arg.RunIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Idea
-	for rows.Next() {
-		var i Idea
-		if err := rows.Scan(
-			&i.ID,
-			&i.Title,
-			&i.Status,
-			&i.StatusReason,
-			&i.RepoPath,
-			&i.Branch,
-			&i.BaseCommit,
-			&i.BranchHead,
-			&i.Model,
-			&i.ReviewModel,
-			&i.RoundMode,
-			&i.MaxRounds,
-			&i.CurrentVersion,
-			&i.SessionID,
-			&i.ApprovedPlanVersion,
-			&i.ApprovedAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.ExecutionID,
-			&i.ExecutionModel,
-			&i.SpaceID,
-			&i.ArchivedAt,
-			&i.LastRunID,
-			&i.FlowID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listIntegrationOperationsInFlightOfExecutions = `-- name: ListIntegrationOperationsInFlightOfExecutions :many
-SELECT o.id, o.idea_id, o.idea_branch_id, o.strategy, o.target, o.idea_tip, o.target_tip, o.candidate_ref, o.candidate_sha, o.result_sha, o.status, o.checkpoint, o.revision, o.idempotency_key, o.reason, o.merge_report_id, o.created_at, o.updated_at, o.completed_at, o.publish_key, o.override_by, o.override_at, o.override_reason FROM integration_operations o JOIN idea_branches b ON b.id = o.idea_branch_id
+SELECT o.id, o.story_id, o.story_branch_id, o.strategy, o.target, o.story_tip, o.target_tip, o.candidate_ref, o.candidate_sha, o.result_sha, o.status, o.checkpoint, o.revision, o.idempotency_key, o.reason, o.merge_report_id, o.created_at, o.updated_at, o.completed_at, o.publish_key, o.override_by, o.override_at, o.override_reason FROM integration_operations o JOIN story_branches b ON b.id = o.story_branch_id
 WHERE o.status IN ('preparing', 'resolving', 'ready', 'publishing') AND b.execution_id = ANY($1::text[])
 ORDER BY o.created_at, o.id
 FOR UPDATE OF o
@@ -507,11 +369,11 @@ func (q *Queries) ListIntegrationOperationsInFlightOfExecutions(ctx context.Cont
 		var i IntegrationOperation
 		if err := rows.Scan(
 			&i.ID,
-			&i.IdeaID,
-			&i.IdeaBranchID,
+			&i.StoryID,
+			&i.StoryBranchID,
 			&i.Strategy,
 			&i.Target,
-			&i.IdeaTip,
+			&i.StoryTip,
 			&i.TargetTip,
 			&i.CandidateRef,
 			&i.CandidateSha,
@@ -542,7 +404,7 @@ func (q *Queries) ListIntegrationOperationsInFlightOfExecutions(ctx context.Cont
 
 const listLegacyExecutions = `-- name: ListLegacyExecutions :many
 
-SELECT t.id, t.idea_id, t.view, t.attempts FROM executions t
+SELECT t.id, t.story_id, t.view, t.attempts FROM executions t
 WHERE t.created_at < $1::timestamptz
   AND (NOT EXISTS (SELECT 1 FROM step_attempts a WHERE a.execution_id = t.id)
        OR NOT (COALESCE(t.view->>'status', '') IN ('DELIVERED', 'TESTS_GREEN', 'TESTS_FAILED', 'SUPERSEDED')
@@ -553,7 +415,7 @@ FOR UPDATE OF t
 
 type ListLegacyExecutionsRow struct {
 	ID       string
-	IdeaID   string
+	StoryID  string
 	View     json.RawMessage
 	Attempts json.RawMessage
 }
@@ -575,7 +437,7 @@ func (q *Queries) ListLegacyExecutions(ctx context.Context, cutoff time.Time) ([
 		var i ListLegacyExecutionsRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.IdeaID,
+			&i.StoryID,
 			&i.View,
 			&i.Attempts,
 		); err != nil {
@@ -613,6 +475,144 @@ func (q *Queries) ListRunWorkItemsOfExecutions(ctx context.Context, executionIds
 	return items, nil
 }
 
+const listStoriesOfExecutionsInStatus = `-- name: ListStoriesOfExecutionsInStatus :many
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM stories
+WHERE status = ANY($1::text[]) AND execution_id = ANY($2::text[])
+ORDER BY created_at, id
+FOR UPDATE
+`
+
+type ListStoriesOfExecutionsInStatusParams struct {
+	Statuses     []string
+	ExecutionIds []string
+}
+
+func (q *Queries) ListStoriesOfExecutionsInStatus(ctx context.Context, arg ListStoriesOfExecutionsInStatusParams) ([]Story, error) {
+	rows, err := q.db.Query(ctx, listStoriesOfExecutionsInStatus, arg.Statuses, arg.ExecutionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Story
+	for rows.Next() {
+		var i Story
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Status,
+			&i.StatusReason,
+			&i.RepoPath,
+			&i.Branch,
+			&i.BaseCommit,
+			&i.BranchHead,
+			&i.Model,
+			&i.ReviewModel,
+			&i.RoundMode,
+			&i.MaxRounds,
+			&i.CurrentVersion,
+			&i.SessionID,
+			&i.ApprovedPlanVersion,
+			&i.ApprovedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ExecutionID,
+			&i.ExecutionModel,
+			&i.SpaceID,
+			&i.ArchivedAt,
+			&i.LastRunID,
+			&i.FlowID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStoriesOfLastRunsInStatus = `-- name: ListStoriesOfLastRunsInStatus :many
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM stories
+WHERE status = ANY($1::text[]) AND last_run_id = ANY($2::text[])
+ORDER BY created_at, id
+FOR UPDATE
+`
+
+type ListStoriesOfLastRunsInStatusParams struct {
+	Statuses []string
+	RunIds   []string
+}
+
+func (q *Queries) ListStoriesOfLastRunsInStatus(ctx context.Context, arg ListStoriesOfLastRunsInStatusParams) ([]Story, error) {
+	rows, err := q.db.Query(ctx, listStoriesOfLastRunsInStatus, arg.Statuses, arg.RunIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Story
+	for rows.Next() {
+		var i Story
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Status,
+			&i.StatusReason,
+			&i.RepoPath,
+			&i.Branch,
+			&i.BaseCommit,
+			&i.BranchHead,
+			&i.Model,
+			&i.ReviewModel,
+			&i.RoundMode,
+			&i.MaxRounds,
+			&i.CurrentVersion,
+			&i.SessionID,
+			&i.ApprovedPlanVersion,
+			&i.ApprovedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ExecutionID,
+			&i.ExecutionModel,
+			&i.SpaceID,
+			&i.ArchivedAt,
+			&i.LastRunID,
+			&i.FlowID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStoryIDs = `-- name: ListStoryIDs :many
+SELECT id FROM stories ORDER BY created_at, id
+`
+
+func (q *Queries) ListStoryIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listStoryIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockLegacyCleanup = `-- name: LockLegacyCleanup :exec
 SELECT pg_advisory_xact_lock(hashtextextended('legacy_cleanup', 0))
 `
@@ -623,20 +623,20 @@ func (q *Queries) LockLegacyCleanup(ctx context.Context) error {
 	return err
 }
 
-const setIdeaStatusUnarchived = `-- name: SetIdeaStatusUnarchived :exec
-UPDATE ideas SET status = $1, status_reason = $2, archived_at = NULL, updated_at = $3
+const setStoryStatusUnarchived = `-- name: SetStoryStatusUnarchived :exec
+UPDATE stories SET status = $1, status_reason = $2, archived_at = NULL, updated_at = $3
 WHERE id = $4
 `
 
-type SetIdeaStatusUnarchivedParams struct {
+type SetStoryStatusUnarchivedParams struct {
 	Status       string
 	StatusReason string
 	UpdatedAt    time.Time
 	ID           string
 }
 
-func (q *Queries) SetIdeaStatusUnarchived(ctx context.Context, arg SetIdeaStatusUnarchivedParams) error {
-	_, err := q.db.Exec(ctx, setIdeaStatusUnarchived,
+func (q *Queries) SetStoryStatusUnarchived(ctx context.Context, arg SetStoryStatusUnarchivedParams) error {
+	_, err := q.db.Exec(ctx, setStoryStatusUnarchived,
 		arg.Status,
 		arg.StatusReason,
 		arg.UpdatedAt,

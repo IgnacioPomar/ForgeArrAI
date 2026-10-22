@@ -18,7 +18,7 @@ import (
 // identity: the text of a work item id is never read.
 func (s *Service) IdeaProgress(ctx context.Context, ideaID string) (contracts.IdeaProgressView, error) {
 	q := s.q()
-	idea, err := q.GetIdea(ctx, ideaID)
+	idea, err := q.GetStory(ctx, ideaID)
 	if store.IsNoRows(err) {
 		return contracts.IdeaProgressView{}, ErrNotFound
 	}
@@ -47,7 +47,7 @@ func (s *Service) IdeaProgress(ctx context.Context, ideaID string) (contracts.Id
 	}
 	out.Flow = flow
 
-	all, err := q.ListStepAttemptsOfIdea(ctx, ideaID)
+	all, err := q.ListStepAttemptsOfStory(ctx, ideaID)
 	if err != nil {
 		return contracts.IdeaProgressView{}, err
 	}
@@ -116,7 +116,7 @@ func (s *Service) IdeaProgress(ctx context.Context, ideaID string) (contracts.Id
 // progressFlow returns the definition of the flow of the idea: the pinned one
 // of its execution task or, before it runs, the one that would run it. The
 // definition is nil when there is none (the steps are then empty).
-func (s *Service) progressFlow(ctx context.Context, q *db.Queries, idea db.Idea, task *contracts.TaskView) (*workflow.Definition, contracts.ProgressFlow, error) {
+func (s *Service) progressFlow(ctx context.Context, q *db.Queries, idea db.Story, task *contracts.TaskView) (*workflow.Definition, contracts.ProgressFlow, error) {
 	var ref *contracts.FlowRef
 	pinned := false
 	if task != nil {
@@ -159,10 +159,10 @@ type progressUnit struct {
 
 // progressUnits lists the tasks in order: those of the execution task, or
 // else those of the approved plan.
-func (s *Service) progressUnits(ctx context.Context, q *db.Queries, idea db.Idea, task *contracts.TaskView) ([]progressUnit, error) {
+func (s *Service) progressUnits(ctx context.Context, q *db.Queries, idea db.Story, task *contracts.TaskView) ([]progressUnit, error) {
 	var planned []contracts.PlanUnit
 	if idea.ApprovedPlanVersion != nil {
-		plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: idea.ID, Version: *idea.ApprovedPlanVersion})
+		plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: idea.ID, Version: *idea.ApprovedPlanVersion})
 		if err != nil && !store.IsNoRows(err) {
 			return nil, err
 		}

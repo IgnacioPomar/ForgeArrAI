@@ -534,7 +534,7 @@ func TestChatRowsRecordTheRunOfEveryTurn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, contracts.KindElaborate, run.Kind)
 	assert.Equal(t, "claude", run.Provider)
-	assert.Equal(t, int32(1), run.IdeaVersion)
+	assert.Equal(t, int32(1), run.StoryVersion)
 	assert.Equal(t, "s", run.SessionID)
 	assert.True(t, run.Round >= 2, "the round of a turn is its message number")
 	assert.NotEmpty(t, run.PromptSha256)

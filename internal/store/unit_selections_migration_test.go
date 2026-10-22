@@ -65,10 +65,10 @@ func TestUnitSelectionsMigration(t *testing.T) {
 	q := db.New(pool)
 	now := time.Now().UTC()
 	assert.Error(t, q.InsertUnitSelection(ctx, db.InsertUnitSelectionParams{
-		IdeaID: "I-missing", PlanVersion: 1, UnitID: "a", Selection: []byte(`{}`), Status: "ready", CreatedAt: now,
+		StoryID: "I-missing", PlanVersion: 1, UnitID: "a", Selection: []byte(`{}`), Status: "ready", CreatedAt: now,
 	}), "the plan version must exist")
 	assert.Error(t, q.InsertUnitSelectionEvent(ctx, db.InsertUnitSelectionEventParams{
-		IdeaID: "I-missing", PlanVersion: 1, UnitID: "a", Kind: "assessed", Author: "planner", Payload: []byte(`{}`), CreatedAt: now,
+		StoryID: "I-missing", PlanVersion: 1, UnitID: "a", Kind: "assessed", Author: "planner", Payload: []byte(`{}`), CreatedAt: now,
 	}), "the selection must exist")
 
 	_, err = provider.DownTo(ctx, 22)

@@ -117,7 +117,7 @@ func (s *Service) checkElaborateModel(tool, model string) error {
 // toolAndModel resolves the tool and model of a turn: what the request names,
 // else those of the conversation, else the defaults of the tool it switches
 // to.
-func (s *Service) toolAndModel(chat db.IdeaChat, tool, model string) (string, string) {
+func (s *Service) toolAndModel(chat db.StoryChat, tool, model string) (string, string) {
 	if tool == "" {
 		tool = chat.Tool
 	}
@@ -147,11 +147,11 @@ func fromFlows(err error) error {
 }
 
 // checkChatOpen is checkOpen for the conversation of a story.
-func checkChatOpen(idea db.Idea) error { return checkOpen(idea) }
+func checkChatOpen(idea db.Story) error { return checkOpen(idea) }
 
 // lockChat returns the conversation of a locked idea.
-func lockChat(ctx context.Context, q *db.Queries, ideaID string) (db.IdeaChat, error) {
-	chat, err := q.GetIdeaChatForUpdate(ctx, ideaID)
+func lockChat(ctx context.Context, q *db.Queries, ideaID string) (db.StoryChat, error) {
+	chat, err := q.GetStoryChatForUpdate(ctx, ideaID)
 	if store.IsNoRows(err) {
 		return chat, fmt.Errorf("%w: the story has no elaboration conversation", ErrNotFound)
 	}
@@ -161,7 +161,7 @@ func lockChat(ctx context.Context, q *db.Queries, ideaID string) (db.IdeaChat, e
 // promptBlobs returns the system prompt a turn of the conversation runs with
 // (the override of the story when there is one, else the pinned version) and
 // the output schema of the pinned version.
-func promptBlobs(ctx context.Context, q *db.Queries, chat db.IdeaChat) (system, schema blob, err error) {
+func promptBlobs(ctx context.Context, q *db.Queries, chat db.StoryChat) (system, schema blob, err error) {
 	sha, name := chat.PromptSha256, fmt.Sprintf("%s@%d", chat.PromptKey, chat.PromptVersion)
 	if chat.OverrideSha256 != nil {
 		sha, name = *chat.OverrideSha256, name+"+override"
@@ -212,7 +212,7 @@ func (s *Service) StartChat(ctx context.Context, ideaID string, req contracts.St
 		if err := checkChatOpen(idea); err != nil {
 			return err
 		}
-		if _, err := q.GetIdeaChatByIdea(ctx, ideaID); err == nil {
+		if _, err := q.GetStoryChatByStory(ctx, ideaID); err == nil {
 			return conflictf("the story already has an elaboration conversation")
 		} else if !store.IsNoRows(err) {
 			return err
@@ -232,8 +232,8 @@ func (s *Service) StartChat(ctx context.Context, ideaID string, req contracts.St
 		if err != nil {
 			return fromFlows(err)
 		}
-		chat := db.InsertIdeaChatParams{
-			ID: newUUID(), IdeaID: ideaID, Tool: tool, Model: model,
+		chat := db.InsertStoryChatParams{
+			ID: newUUID(), StoryID: ideaID, Tool: tool, Model: model,
 			PromptKey: ref.Key, PromptVersion: int32(ref.Version), PromptSha256: ref.Sha256, Now: s.now(),
 		}
 		if text := strings.TrimSpace(req.PromptOverride); text != "" {
@@ -243,7 +243,7 @@ func (s *Service) StartChat(ctx context.Context, ideaID string, req contracts.St
 			}
 			chat.OverrideSha256 = &sha
 		}
-		if err := q.InsertIdeaChat(ctx, chat); err != nil {
+		if err := q.InsertStoryChat(ctx, chat); err != nil {
 			return err
 		}
 		if chat.OverrideSha256 != nil {
@@ -261,7 +261,7 @@ func (s *Service) StartChat(ctx context.Context, ideaID string, req contracts.St
 func (s *Service) GetChat(ctx context.Context, ideaID string) (contracts.IdeaChatView, error) {
 	var view contracts.IdeaChatView
 	err := store.Snapshot(ctx, s.pool, func(q *db.Queries) error {
-		idea, err := q.GetIdea(ctx, ideaID)
+		idea, err := q.GetStory(ctx, ideaID)
 		if store.IsNoRows(err) {
 			return ErrNotFound
 		}
@@ -287,7 +287,7 @@ func (s *Service) PostMessage(ctx context.Context, ideaID, requestKey string, re
 	if utf8.RuneCountInString(content) > maxChatMessageLen {
 		return contracts.IdeaChatView{}, invalidf("the message is longer than %d characters", maxChatMessageLen)
 	}
-	return s.chatTurn(ctx, ideaID, requestKey, func(ctx context.Context, q *db.Queries, chat db.IdeaChat) (db.IdeaChat, error) {
+	return s.chatTurn(ctx, ideaID, requestKey, func(ctx context.Context, q *db.Queries, chat db.StoryChat) (db.StoryChat, error) {
 		chat, err := s.switchModel(ctx, q, chat, req.Tool, req.Model)
 		if err != nil {
 			return chat, err
@@ -307,7 +307,7 @@ func (s *Service) PostMessage(ctx context.Context, ideaID, requestKey string, re
 // failed or was cancelled, optionally with another tool or model. The failed
 // message stays in the history with its run.
 func (s *Service) RetryMessage(ctx context.Context, ideaID, messageID, requestKey string, req contracts.RetryChatMessageRequest) (contracts.IdeaChatView, error) {
-	return s.chatTurn(ctx, ideaID, requestKey, func(ctx context.Context, q *db.Queries, chat db.IdeaChat) (db.IdeaChat, error) {
+	return s.chatTurn(ctx, ideaID, requestKey, func(ctx context.Context, q *db.Queries, chat db.StoryChat) (db.StoryChat, error) {
 		if !uuid.Valid(messageID) {
 			return chat, ErrNotFound
 		}
@@ -338,7 +338,7 @@ func (s *Service) RetryMessage(ctx context.Context, ideaID, messageID, requestKe
 // story and its conversation, replay an earlier request, check that nothing
 // else is running, let prepare change the conversation and add what the turn
 // answers, then enqueue the turn.
-func (s *Service) chatTurn(ctx context.Context, ideaID, requestKey string, prepare func(ctx context.Context, q *db.Queries, chat db.IdeaChat) (db.IdeaChat, error)) (contracts.IdeaChatView, error) {
+func (s *Service) chatTurn(ctx context.Context, ideaID, requestKey string, prepare func(ctx context.Context, q *db.Queries, chat db.StoryChat) (db.StoryChat, error)) (contracts.IdeaChatView, error) {
 	var view contracts.IdeaChatView
 	err := s.tx(ctx, func(q *db.Queries) error {
 		idea, err := lockIdea(ctx, q, ideaID)
@@ -379,7 +379,7 @@ func (s *Service) chatTurn(ctx context.Context, ideaID, requestKey string, prepa
 
 // switchModel applies the tool and model a request names. A switch drops the
 // provider session: a session belongs to one tool and one model.
-func (s *Service) switchModel(ctx context.Context, q *db.Queries, chat db.IdeaChat, tool, model string) (db.IdeaChat, error) {
+func (s *Service) switchModel(ctx context.Context, q *db.Queries, chat db.StoryChat, tool, model string) (db.StoryChat, error) {
 	tool, model = s.toolAndModel(chat, tool, model)
 	if err := s.checkElaborateModel(tool, model); err != nil {
 		return chat, err
@@ -388,13 +388,13 @@ func (s *Service) switchModel(ctx context.Context, q *db.Queries, chat db.IdeaCh
 		return chat, nil
 	}
 	chat.Tool, chat.Model, chat.SessionID, chat.UpdatedAt = tool, model, "", s.now()
-	return chat, q.SetIdeaChatModel(ctx, db.SetIdeaChatModelParams{ID: chat.ID, Tool: tool, Model: model, SessionID: "", UpdatedAt: chat.UpdatedAt})
+	return chat, q.SetStoryChatModel(ctx, db.SetStoryChatModelParams{ID: chat.ID, Tool: tool, Model: model, SessionID: "", UpdatedAt: chat.UpdatedAt})
 }
 
 // CancelMessage cancels the turn of an assistant message that is in flight.
 func (s *Service) CancelMessage(ctx context.Context, ideaID, messageID string) (contracts.IdeaChatView, error) {
 	q := s.q()
-	chat, err := q.GetIdeaChatByIdea(ctx, ideaID)
+	chat, err := q.GetStoryChatByStory(ctx, ideaID)
 	if store.IsNoRows(err) {
 		return contracts.IdeaChatView{}, fmt.Errorf("%w: the story has no elaboration conversation", ErrNotFound)
 	}
@@ -553,7 +553,7 @@ func (s *Service) SetChatPrompt(ctx context.Context, ideaID string, req contract
 			if v.Version == chat.PromptVersion {
 				return conflictf("the conversation already uses %s@%d", chat.PromptKey, v.Version)
 			}
-			if err := q.SetIdeaChatPrompt(ctx, db.SetIdeaChatPromptParams{ID: chat.ID, PromptVersion: v.Version, PromptSha256: v.Sha256, UpdatedAt: now}); err != nil {
+			if err := q.SetStoryChatPrompt(ctx, db.SetStoryChatPromptParams{ID: chat.ID, PromptVersion: v.Version, PromptSha256: v.Sha256, UpdatedAt: now}); err != nil {
 				return err
 			}
 			note = fmt.Sprintf("The conversation moved from %s@%d to %s@%d.", chat.PromptKey, chat.PromptVersion, chat.PromptKey, v.Version)
@@ -573,7 +573,7 @@ func (s *Service) SetChatPrompt(ctx context.Context, ideaID string, req contract
 				view, err = s.chatViewOf(ctx, q, idea)
 				return err
 			}
-			if err := q.SetIdeaChatOverride(ctx, db.SetIdeaChatOverrideParams{ID: chat.ID, OverrideSha256: &sha, UpdatedAt: now}); err != nil {
+			if err := q.SetStoryChatOverride(ctx, db.SetStoryChatOverrideParams{ID: chat.ID, OverrideSha256: &sha, UpdatedAt: now}); err != nil {
 				return err
 			}
 			note = fmt.Sprintf("The story uses its own elaboration prompt instead of %s@%d.", chat.PromptKey, chat.PromptVersion)
@@ -581,12 +581,12 @@ func (s *Service) SetChatPrompt(ctx context.Context, ideaID string, req contract
 			if chat.OverrideSha256 == nil {
 				return conflictf("the story has no own prompt to remove")
 			}
-			if err := q.SetIdeaChatOverride(ctx, db.SetIdeaChatOverrideParams{ID: chat.ID, UpdatedAt: now}); err != nil {
+			if err := q.SetStoryChatOverride(ctx, db.SetStoryChatOverrideParams{ID: chat.ID, UpdatedAt: now}); err != nil {
 				return err
 			}
 			note = fmt.Sprintf("The own prompt of the story was removed: back to %s@%d.", chat.PromptKey, chat.PromptVersion)
 		}
-		if err := q.SetIdeaChatSession(ctx, db.SetIdeaChatSessionParams{ID: chat.ID, SessionID: "", UpdatedAt: now}); err != nil {
+		if err := q.SetStoryChatSession(ctx, db.SetStoryChatSessionParams{ID: chat.ID, SessionID: "", UpdatedAt: now}); err != nil {
 			return err
 		}
 		if err := s.systemMessage(ctx, q, chat.ID, note); err != nil {
@@ -651,7 +651,7 @@ type chatLine struct {
 // covered (history) and what still has to be answered (new): the messages
 // after the last answer that is done. Failed and cancelled answers carry no
 // content and are left out.
-func splitHistory(msgs []db.IdeaChatMessage) (history, fresh []chatLine, lastDone *db.IdeaChatMessage) {
+func splitHistory(msgs []db.StoryChatMessage) (history, fresh []chatLine, lastDone *db.StoryChatMessage) {
 	last := -1
 	for i, m := range msgs {
 		if m.Role == contracts.ChatRoleAssistant && m.Status == contracts.ChatDone {
@@ -691,13 +691,13 @@ func render(t *template.Template, data any) (string, error) {
 // the story as it stands, the draft, the whole conversation. A session is
 // resumed only for claude, with the model of the previous turn (switching
 // drops it) and with a prompt that holds just what changed since.
-func (s *Service) enqueueTurn(ctx context.Context, q *db.Queries, idea db.Idea, chat db.IdeaChat, requestKey string) (db.Run, error) {
+func (s *Service) enqueueTurn(ctx context.Context, q *db.Queries, idea db.Story, chat db.StoryChat, requestKey string) (db.Run, error) {
 	msgs, err := q.ListChatMessages(ctx, chat.ID)
 	if err != nil {
 		return db.Run{}, err
 	}
 	history, fresh, lastDone := splitHistory(msgs)
-	story, err := q.GetIdeaVersion(ctx, db.GetIdeaVersionParams{IdeaID: idea.ID, Version: idea.CurrentVersion})
+	story, err := q.GetStoryVersion(ctx, db.GetStoryVersionParams{StoryID: idea.ID, Version: idea.CurrentVersion})
 	if err != nil {
 		return db.Run{}, err
 	}
@@ -737,7 +737,7 @@ func (s *Service) enqueueTurn(ctx context.Context, q *db.Queries, idea db.Idea, 
 			DraftID string `json:"draft_id"`
 		}
 		_ = json.Unmarshal(prev.Input, &prevInput)
-		tc.StoryChanged = prev.IdeaVersion != idea.CurrentVersion
+		tc.StoryChanged = prev.StoryVersion != idea.CurrentVersion
 		tc.DraftChanged = latest.ID != "" && latest.ID != prevInput.DraftID && (latest.MessageID == nil || *latest.MessageID != lastDone.ID)
 	}
 	stateless, err := render(contextTemplate, tc)
@@ -782,8 +782,8 @@ func (s *Service) enqueueTurn(ctx context.Context, q *db.Queries, idea db.Idea, 
 		"prompt_overridden": chat.OverrideSha256 != nil,
 	}
 	run, err := s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
-		ID: runID, IdeaID: idea.ID, Kind: contracts.KindElaborate, Round: seq, RequestKey: keyPtr(requestKey),
-		Provider: chat.Tool, Model: chat.Model, Mode: mode, IdeaVersion: idea.CurrentVersion,
+		ID: runID, StoryID: idea.ID, Kind: contracts.KindElaborate, Round: seq, RequestKey: keyPtr(requestKey),
+		Provider: chat.Tool, Model: chat.Model, Mode: mode, StoryVersion: idea.CurrentVersion,
 	}, system, schema, planItemSchema, contracts.ModelCapability(elaborateBase(chat.Tool), chat.Model), input)
 	if err != nil {
 		return db.Run{}, err
@@ -798,7 +798,7 @@ func (s *Service) enqueueTurn(ctx context.Context, q *db.Queries, idea db.Idea, 
 // proposes (a new row, never a change of the story) and the provider session
 // to resume. Without a repository nothing could be checked, whatever the
 // model claims. The status of the story does not change.
-func (s *Service) applyElaborate(ctx context.Context, q *db.Queries, idea db.Idea, r db.Run, raw json.RawMessage) error {
+func (s *Service) applyElaborate(ctx context.Context, q *db.Queries, idea db.Story, r db.Run, raw json.RawMessage) error {
 	var out contracts.ElaborateOutput
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return fmt.Errorf("%w: %v", contracts.ErrInvalidPlanResult, err)
@@ -845,7 +845,7 @@ func (s *Service) applyElaborate(ctx context.Context, q *db.Queries, idea db.Ide
 		}
 	}
 	if out.SessionID != "" && r.Provider == contracts.ChatToolClaude {
-		if err := q.SetIdeaChatSession(ctx, db.SetIdeaChatSessionParams{ID: msg.ChatID, SessionID: out.SessionID, UpdatedAt: now}); err != nil {
+		if err := q.SetStoryChatSession(ctx, db.SetStoryChatSessionParams{ID: msg.ChatID, SessionID: out.SessionID, UpdatedAt: now}); err != nil {
 			return err
 		}
 	}
@@ -857,7 +857,7 @@ func (s *Service) applyElaborate(ctx context.Context, q *db.Queries, idea db.Ide
 	}
 	p := ideaParams(idea)
 	p.UpdatedAt = now
-	return q.UpdateIdea(ctx, p)
+	return q.UpdateStory(ctx, p)
 }
 
 // chatTurnEnded marks the assistant message of a run that failed or was
@@ -896,8 +896,8 @@ func (s *Service) chatTurnRequeued(ctx context.Context, runID string) {
 }
 
 // chatViewOf builds the view of the conversation of an idea.
-func (s *Service) chatViewOf(ctx context.Context, q *db.Queries, idea db.Idea) (contracts.IdeaChatView, error) {
-	chat, err := q.GetIdeaChatByIdea(ctx, idea.ID)
+func (s *Service) chatViewOf(ctx context.Context, q *db.Queries, idea db.Story) (contracts.IdeaChatView, error) {
+	chat, err := q.GetStoryChatByStory(ctx, idea.ID)
 	if store.IsNoRows(err) {
 		return contracts.IdeaChatView{}, fmt.Errorf("%w: the story has no elaboration conversation", ErrNotFound)
 	}
@@ -962,7 +962,7 @@ func (s *Service) chatViewOf(ctx context.Context, q *db.Queries, idea db.Idea) (
 	return v, nil
 }
 
-func (s *Service) chatPromptView(ctx context.Context, q *db.Queries, idea db.Idea, chat db.IdeaChat) (contracts.ChatPromptView, error) {
+func (s *Service) chatPromptView(ctx context.Context, q *db.Queries, idea db.Story, chat db.StoryChat) (contracts.ChatPromptView, error) {
 	pinned, err := q.GetPromptBlob(ctx, chat.PromptSha256)
 	if err != nil {
 		return contracts.ChatPromptView{}, err

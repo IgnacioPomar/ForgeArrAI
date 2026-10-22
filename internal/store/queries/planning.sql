@@ -1,54 +1,54 @@
--- name: InsertIdea :exec
-INSERT INTO ideas (id, title, status, repo_path, branch, model, review_model, round_mode, max_rounds, space_id, created_at, updated_at)
+-- name: InsertStory :exec
+INSERT INTO stories (id, title, status, repo_path, branch, model, review_model, round_mode, max_rounds, space_id, created_at, updated_at)
 VALUES (@id, @title, @status, @repo_path, @branch, @model, @review_model, @round_mode, @max_rounds, @space_id, @now, @now);
 
--- name: GetIdea :one
-SELECT * FROM ideas WHERE id = @id;
+-- name: GetStory :one
+SELECT * FROM stories WHERE id = @id;
 
--- name: GetIdeaForUpdate :one
--- Serializes the changes of an idea. FOR NO KEY UPDATE, as an UPDATE that
--- keeps the id: it does not block the rows that reference the idea (a merge
--- report the circuit inserts while a transaction holding the idea waits for
+-- name: GetStoryForUpdate :one
+-- Serializes the changes of a story. FOR NO KEY UPDATE, as an UPDATE that
+-- keeps the id: it does not block the rows that reference the story (a merge
+-- report the circuit inserts while a transaction holding the story waits for
 -- the circuit), which FOR UPDATE would, deadlocking both.
-SELECT * FROM ideas WHERE id = @id FOR NO KEY UPDATE;
+SELECT * FROM stories WHERE id = @id FOR NO KEY UPDATE;
 
--- name: ListIdeas :many
--- Archived ideas are left out unless include_archived; an empty statuses
+-- name: ListStories :many
+-- Archived stories are left out unless include_archived; an empty statuses
 -- keeps every status.
-SELECT * FROM ideas
+SELECT * FROM stories
 WHERE (@include_archived::boolean OR archived_at IS NULL)
   AND (cardinality(@statuses::text[]) = 0 OR status = ANY(@statuses::text[]))
 ORDER BY updated_at DESC;
 
--- name: ListArchivedIdeas :many
--- Archived ideas of the given notebooks, most recently archived first.
-SELECT * FROM ideas
+-- name: ListArchivedStories :many
+-- Archived stories of the given notebooks, most recently archived first.
+SELECT * FROM stories
 WHERE archived_at IS NOT NULL AND space_id = ANY(@space_ids::uuid[])
 ORDER BY archived_at DESC, id
 LIMIT @lim OFFSET @off;
 
--- name: CountArchivedIdeas :one
-SELECT count(*) FROM ideas WHERE archived_at IS NOT NULL AND space_id = ANY(@space_ids::uuid[]);
+-- name: CountArchivedStories :one
+SELECT count(*) FROM stories WHERE archived_at IS NOT NULL AND space_id = ANY(@space_ids::uuid[]);
 
--- name: UpdateIdea :exec
-UPDATE ideas SET title = @title, status = @status, status_reason = @status_reason, base_commit = @base_commit,
+-- name: UpdateStory :exec
+UPDATE stories SET title = @title, status = @status, status_reason = @status_reason, base_commit = @base_commit,
     branch_head = @branch_head, model = @model, review_model = @review_model, round_mode = @round_mode,
     max_rounds = @max_rounds, current_version = @current_version, session_id = @session_id,
     approved_plan_version = @approved_plan_version, approved_at = @approved_at, archived_at = @archived_at,
     last_run_id = @last_run_id, updated_at = @updated_at
 WHERE id = @id;
 
--- name: SetIdeaArchived :exec
-UPDATE ideas SET archived_at = @archived_at WHERE id = @id;
+-- name: SetStoryArchived :exec
+UPDATE stories SET archived_at = @archived_at WHERE id = @id;
 
--- name: InsertIdeaVersion :exec
-INSERT INTO idea_versions (idea_id, version, body_md, created_at) VALUES (@idea_id, @version, @body_md, @created_at);
+-- name: InsertStoryVersion :exec
+INSERT INTO story_versions (story_id, version, body_md, created_at) VALUES (@story_id, @version, @body_md, @created_at);
 
--- name: ListIdeaVersions :many
-SELECT * FROM idea_versions WHERE idea_id = @idea_id ORDER BY version;
+-- name: ListStoryVersions :many
+SELECT * FROM story_versions WHERE story_id = @story_id ORDER BY version;
 
--- name: GetIdeaVersion :one
-SELECT * FROM idea_versions WHERE idea_id = @idea_id AND version = @version;
+-- name: GetStoryVersion :one
+SELECT * FROM story_versions WHERE story_id = @story_id AND version = @version;
 
 -- name: UpsertPromptBlob :exec
 INSERT INTO prompt_blobs (sha256, name, content) VALUES (@sha256, @name, @content)
@@ -58,10 +58,10 @@ ON CONFLICT (sha256) DO NOTHING;
 SELECT * FROM prompt_blobs WHERE sha256 = @sha256;
 
 -- name: InsertRun :exec
-INSERT INTO runs (id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode,
-    idea_version, plan_version, prompt_sha256, schema_sha256, input, execution_id, created_at)
-VALUES (@id, @idea_id, @kind, @round, @work_item_id, @request_key, @status, @provider, @model, @mode,
-    @idea_version, @plan_version, @prompt_sha256, @schema_sha256, @input, @execution_id, @created_at);
+INSERT INTO runs (id, story_id, kind, round, work_item_id, request_key, status, provider, model, mode,
+    story_version, plan_version, prompt_sha256, schema_sha256, input, execution_id, created_at)
+VALUES (@id, @story_id, @kind, @round, @work_item_id, @request_key, @status, @provider, @model, @mode,
+    @story_version, @plan_version, @prompt_sha256, @schema_sha256, @input, @execution_id, @created_at);
 
 -- name: GetRun :one
 SELECT * FROM runs WHERE id = @id;
@@ -73,16 +73,16 @@ SELECT * FROM runs WHERE work_item_id = @work_item_id FOR UPDATE;
 SELECT * FROM runs WHERE work_item_id = @work_item_id;
 
 -- name: GetRunByRequestKey :one
-SELECT * FROM runs WHERE idea_id = @idea_id AND request_key = @request_key;
+SELECT * FROM runs WHERE story_id = @story_id AND request_key = @request_key;
 
--- name: ListRunsByIdea :many
-SELECT * FROM runs WHERE idea_id = @idea_id ORDER BY created_at, id;
+-- name: ListRunsByStory :many
+SELECT * FROM runs WHERE story_id = @story_id ORDER BY created_at, id;
 
 -- name: ListActiveRuns :many
 SELECT * FROM runs WHERE status IN ('queued', 'running') ORDER BY created_at;
 
--- name: CountActiveRunsByIdea :one
-SELECT count(*) FROM runs WHERE idea_id = @idea_id AND status IN ('queued', 'running');
+-- name: CountActiveRunsByStory :one
+SELECT count(*) FROM runs WHERE story_id = @story_id AND status IN ('queued', 'running');
 
 -- name: MarkRunLeased :exec
 UPDATE runs SET status = 'running', runner_id = @runner_id, attempt = @attempt,
@@ -113,65 +113,65 @@ SELECT * FROM run_events WHERE run_id = @run_id ORDER BY id DESC LIMIT @max_rows
 SELECT * FROM run_events WHERE run_id = @run_id AND id > @after ORDER BY id LIMIT @max_rows;
 
 -- name: InsertPlanVersion :exec
-INSERT INTO plan_versions (idea_id, version, run_id, status, summary, plan_md, assumptions, proposed_title, proposed_branch, proposed_risk, units, split_suggestions, created_at)
-VALUES (@idea_id, @version, @run_id, @status, @summary, @plan_md, @assumptions, @proposed_title, @proposed_branch, @proposed_risk, @units, @split_suggestions, @created_at);
+INSERT INTO plan_versions (story_id, version, run_id, status, summary, plan_md, assumptions, proposed_title, proposed_branch, proposed_risk, units, split_suggestions, created_at)
+VALUES (@story_id, @version, @run_id, @status, @summary, @plan_md, @assumptions, @proposed_title, @proposed_branch, @proposed_risk, @units, @split_suggestions, @created_at);
 
 -- name: ListPlanVersions :many
-SELECT p.*, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
-WHERE p.idea_id = @idea_id ORDER BY p.version;
+SELECT p.*, r.story_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+WHERE p.story_id = @story_id ORDER BY p.version;
 
 -- name: LatestPlanVersion :one
-SELECT p.*, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
-WHERE p.idea_id = @idea_id ORDER BY p.version DESC LIMIT 1;
+SELECT p.*, r.story_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+WHERE p.story_id = @story_id ORDER BY p.version DESC LIMIT 1;
 
 -- name: GetPlanVersion :one
-SELECT p.*, r.idea_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
-WHERE p.idea_id = @idea_id AND p.version = @version;
+SELECT p.*, r.story_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+WHERE p.story_id = @story_id AND p.version = @version;
 
 -- name: ForcePlanReady :exec
-UPDATE plan_versions SET forced_ready = true WHERE idea_id = @idea_id AND version = @version;
+UPDATE plan_versions SET forced_ready = true WHERE story_id = @story_id AND version = @version;
 
 -- name: InsertQuestion :exec
-INSERT INTO questions (idea_id, round, key, text, why, options, recommended, allow_free_text, multi_select, blocking, position)
-VALUES (@idea_id, @round, @key, @text, @why, @options, @recommended, @allow_free_text, @multi_select, @blocking, @position);
+INSERT INTO questions (story_id, round, key, text, why, options, recommended, allow_free_text, multi_select, blocking, position)
+VALUES (@story_id, @round, @key, @text, @why, @options, @recommended, @allow_free_text, @multi_select, @blocking, @position);
 
 -- name: ListQuestions :many
-SELECT * FROM questions WHERE idea_id = @idea_id ORDER BY round, position, key;
+SELECT * FROM questions WHERE story_id = @story_id ORDER BY round, position, key;
 
 -- name: InsertAnswer :exec
-INSERT INTO answers (idea_id, round, question_key, selected, free_text, assumed, created_at)
-VALUES (@idea_id, @round, @question_key, @selected, @free_text, @assumed, @created_at);
+INSERT INTO answers (story_id, round, question_key, selected, free_text, assumed, created_at)
+VALUES (@story_id, @round, @question_key, @selected, @free_text, @assumed, @created_at);
 
 -- name: ListAnswers :many
-SELECT * FROM answers WHERE idea_id = @idea_id ORDER BY id;
+SELECT * FROM answers WHERE story_id = @story_id ORDER BY id;
 
 -- name: MarkAnswersUsed :exec
-UPDATE answers SET used_in_round = @used_in_round WHERE idea_id = @idea_id AND used_in_round IS NULL;
+UPDATE answers SET used_in_round = @used_in_round WHERE story_id = @story_id AND used_in_round IS NULL;
 
 -- name: InsertNote :exec
-INSERT INTO idea_notes (idea_id, round, position, text, request_key, created_at)
-VALUES (@idea_id, @round, @position, @text, @request_key, @created_at)
-ON CONFLICT (idea_id, request_key, position) WHERE request_key IS NOT NULL DO NOTHING;
+INSERT INTO story_notes (story_id, round, position, text, request_key, created_at)
+VALUES (@story_id, @round, @position, @text, @request_key, @created_at)
+ON CONFLICT (story_id, request_key, position) WHERE request_key IS NOT NULL DO NOTHING;
 
 -- name: ListNotes :many
-SELECT * FROM idea_notes WHERE idea_id = @idea_id ORDER BY id;
+SELECT * FROM story_notes WHERE story_id = @story_id ORDER BY id;
 
 -- name: MarkNotesUsed :exec
-UPDATE idea_notes SET used_in_round = @used_in_round WHERE idea_id = @idea_id AND used_in_round IS NULL;
+UPDATE story_notes SET used_in_round = @used_in_round WHERE story_id = @story_id AND used_in_round IS NULL;
 
 -- name: InsertReview :exec
-INSERT INTO reviews (id, idea_id, plan_version, run_id, summary, created_at)
-VALUES (@id, @idea_id, @plan_version, @run_id, @summary, @created_at);
+INSERT INTO reviews (id, story_id, plan_version, run_id, summary, created_at)
+VALUES (@id, @story_id, @plan_version, @run_id, @summary, @created_at);
 
 -- name: ListReviews :many
-SELECT * FROM reviews WHERE idea_id = @idea_id ORDER BY created_at;
+SELECT * FROM reviews WHERE story_id = @story_id ORDER BY created_at;
 
 -- name: InsertFinding :exec
-INSERT INTO findings (id, review_id, idea_id, key, severity, plan_section, title, detail, suggestion, position)
-VALUES (@id, @review_id, @idea_id, @key, @severity, @plan_section, @title, @detail, @suggestion, @position);
+INSERT INTO findings (id, review_id, story_id, key, severity, plan_section, title, detail, suggestion, position)
+VALUES (@id, @review_id, @story_id, @key, @severity, @plan_section, @title, @detail, @suggestion, @position);
 
 -- name: ListFindings :many
-SELECT * FROM findings WHERE idea_id = @idea_id ORDER BY review_id, position, id;
+SELECT * FROM findings WHERE story_id = @story_id ORDER BY review_id, position, id;
 
 -- name: GetFindingForUpdate :one
 SELECT * FROM findings WHERE id = @id FOR UPDATE;
@@ -181,48 +181,48 @@ UPDATE findings SET triage = @triage, triage_note = @triage_note, triaged_at = @
 
 -- name: MarkFindingsSent :many
 UPDATE findings SET sent_in_round = @round
-WHERE idea_id = @idea_id AND triage = 'sent_to_planner' AND sent_in_round IS NULL
+WHERE story_id = @story_id AND triage = 'sent_to_planner' AND sent_in_round IS NULL
 RETURNING *;
 
 -- name: CountBlockingFindings :one
 -- Findings of reviews of a plan version that still block its approval:
 -- untriaged, or sent to the planner (the plan must be revised).
 SELECT count(*) FROM findings f JOIN reviews v ON v.id = f.review_id
-WHERE v.idea_id = @idea_id AND v.plan_version = @plan_version AND f.triage IN ('pending', 'sent_to_planner');
+WHERE v.story_id = @story_id AND v.plan_version = @plan_version AND f.triage IN ('pending', 'sent_to_planner');
 
--- Deleting an idea: children first (no ON DELETE CASCADE in the schema).
--- name: ListWorkItemIDsByIdea :many
-SELECT work_item_id FROM runs WHERE idea_id = @idea_id;
+-- Deleting a story: children first (no ON DELETE CASCADE in the schema).
+-- name: ListWorkItemIDsByStory :many
+SELECT work_item_id FROM runs WHERE story_id = @story_id;
 
--- name: DeleteFindingsByIdea :exec
-DELETE FROM findings WHERE idea_id = @idea_id;
+-- name: DeleteFindingsByStory :exec
+DELETE FROM findings WHERE story_id = @story_id;
 
--- name: DeleteReviewsByIdea :exec
-DELETE FROM reviews WHERE idea_id = @idea_id;
+-- name: DeleteReviewsByStory :exec
+DELETE FROM reviews WHERE story_id = @story_id;
 
--- name: DeleteAnswersByIdea :exec
-DELETE FROM answers WHERE idea_id = @idea_id;
+-- name: DeleteAnswersByStory :exec
+DELETE FROM answers WHERE story_id = @story_id;
 
--- name: DeleteNotesByIdea :exec
-DELETE FROM idea_notes WHERE idea_id = @idea_id;
+-- name: DeleteNotesByStory :exec
+DELETE FROM story_notes WHERE story_id = @story_id;
 
--- name: DeleteQuestionsByIdea :exec
-DELETE FROM questions WHERE idea_id = @idea_id;
+-- name: DeleteQuestionsByStory :exec
+DELETE FROM questions WHERE story_id = @story_id;
 
--- name: DeletePlanVersionsByIdea :exec
-DELETE FROM plan_versions WHERE idea_id = @idea_id;
+-- name: DeletePlanVersionsByStory :exec
+DELETE FROM plan_versions WHERE story_id = @story_id;
 
--- name: DeleteRunEventsByIdea :exec
-DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE idea_id = @idea_id);
+-- name: DeleteRunEventsByStory :exec
+DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE story_id = @story_id);
 
--- name: DeleteStepAttemptsByIdea :exec
-DELETE FROM step_attempts WHERE run_id IN (SELECT id FROM runs WHERE idea_id = @idea_id);
+-- name: DeleteStepAttemptsByStory :exec
+DELETE FROM step_attempts WHERE run_id IN (SELECT id FROM runs WHERE story_id = @story_id);
 
--- name: DeleteReportsByIdea :exec
-DELETE FROM implementation_reports WHERE idea_id = @idea_id;
+-- name: DeleteReportsByStory :exec
+DELETE FROM implementation_reports WHERE story_id = @story_id;
 
--- name: DeleteRunsByIdea :exec
-DELETE FROM runs WHERE idea_id = @idea_id;
+-- name: DeleteRunsByStory :exec
+DELETE FROM runs WHERE story_id = @story_id;
 
 -- name: DeleteWorkResults :exec
 DELETE FROM work_results WHERE work_item_id = ANY(@ids::text[]);
@@ -230,14 +230,14 @@ DELETE FROM work_results WHERE work_item_id = ANY(@ids::text[]);
 -- name: DeleteWorkItems :exec
 DELETE FROM work_items WHERE id = ANY(@ids::text[]);
 
--- name: DeleteIdeaVersionsByIdea :exec
-DELETE FROM idea_versions WHERE idea_id = @idea_id;
+-- name: DeleteStoryVersionsByStory :exec
+DELETE FROM story_versions WHERE story_id = @story_id;
 
--- name: DeleteIdea :exec
-DELETE FROM ideas WHERE id = @id;
+-- name: DeleteStory :exec
+DELETE FROM stories WHERE id = @id;
 
--- name: SetIdeaSpace :exec
-UPDATE ideas SET space_id = @space_id, updated_at = @updated_at WHERE id = @id;
+-- name: SetStorySpace :exec
+UPDATE stories SET space_id = @space_id, updated_at = @updated_at WHERE id = @id;
 
 -- name: ListRunEventsOfItems :many
 SELECT * FROM run_events WHERE work_item_id = ANY(@work_item_ids::text[]) AND id > @after ORDER BY id LIMIT @max_rows;
@@ -278,8 +278,8 @@ WHERE work_item_id = @work_item_id AND lease_attempt < @lease_attempt AND ended_
 -- name: EndStepAttemptsOfRun :exec
 UPDATE step_attempts SET ended_at = @ended_at WHERE run_id = @run_id AND ended_at IS NULL;
 
--- name: ListStepAttemptsOfIdea :many
-SELECT a.* FROM step_attempts a JOIN runs r ON r.id = a.run_id WHERE r.idea_id = @idea_id ORDER BY a.id;
+-- name: ListStepAttemptsOfStory :many
+SELECT a.* FROM step_attempts a JOIN runs r ON r.id = a.run_id WHERE r.story_id = @story_id ORDER BY a.id;
 
 -- name: ListStepAttemptsWithEvents :many
 -- Of the given attempts, those that have at least one transcript line.

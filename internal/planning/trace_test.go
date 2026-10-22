@@ -55,7 +55,7 @@ func TestIdeaAndTaskTrace(t *testing.T) {
 	q := db.New(e.pool)
 	require.NoError(t, q.UpsertPromptBlob(e.ctx, db.UpsertPromptBlobParams{Sha256: "p-old", Name: "p", Content: "p"}))
 	require.NoError(t, e.queue.Enqueue(e.ctx, work.WorkItem{ID: "W-old", Kind: "plan"}))
-	require.NoError(t, q.InsertRun(e.ctx, db.InsertRunParams{ID: "R-old", IdeaID: task.IdeaID, Kind: contracts.KindPlan, WorkItemID: "W-old", Status: contracts.RunSucceeded,
+	require.NoError(t, q.InsertRun(e.ctx, db.InsertRunParams{ID: "R-old", StoryID: task.IdeaID, Kind: contracts.KindPlan, WorkItemID: "W-old", Status: contracts.RunSucceeded,
 		PromptSha256: "p-old", SchemaSha256: "p-old", Input: json.RawMessage(`{}`), CreatedAt: e.now}))
 	_, err := e.pool.Exec(e.ctx, `UPDATE runs SET ended_at = now(), cost_usd = 1.5 WHERE id = 'R-old'`)
 	require.NoError(t, err)
@@ -153,18 +153,18 @@ func (f *fakeTrace) item(task, kind string, cost float64, op string) {
 	ctx, q := f.e.ctx, db.New(f.e.pool)
 	wi, run := "W-fake-"+itoa(f.serial), "R-fake-"+itoa(f.serial)
 	require.NoError(f.e.t, f.e.queue.Enqueue(ctx, work.WorkItem{ID: wi, Kind: "agent"}))
-	require.NoError(f.e.t, q.InsertRun(ctx, db.InsertRunParams{ID: run, IdeaID: f.idea, Kind: contracts.KindImplementation, WorkItemID: wi,
+	require.NoError(f.e.t, q.InsertRun(ctx, db.InsertRunParams{ID: run, StoryID: f.idea, Kind: contracts.KindImplementation, WorkItemID: wi,
 		Status: contracts.RunSucceeded, PromptSha256: "p-old", SchemaSha256: "p-old", Input: json.RawMessage(`{}`), ExecutionID: task, CreatedAt: f.e.now}))
 	a, err := q.InsertStepAttempt(ctx, db.InsertStepAttemptParams{RunID: run, ExecutionID: task, UnitID: f.unitID(), StepID: kind, OperationID: op, WorkItemID: wi, LeaseAttempt: 1, StartedAt: f.e.now})
 	require.NoError(f.e.t, err)
 	if kind == "tool" {
 		code := int32(0)
-		require.NoError(f.e.t, q.InsertCommandRun(ctx, db.InsertCommandRunParams{IdeaID: f.idea, ExecutionID: task, RunID: run, StepAttemptID: a.ID, WorkItemID: wi, LeaseAttempt: 1,
+		require.NoError(f.e.t, q.InsertCommandRun(ctx, db.InsertCommandRunParams{StoryID: f.idea, ExecutionID: task, RunID: run, StepAttemptID: a.ID, WorkItemID: wi, LeaseAttempt: 1,
 			StepID: kind, UnitID: f.unitID(), OperationID: op, Command: "make", ExitCode: &code, Outcome: contracts.OutcomeTestsPassed, StartedAt: f.e.now}))
 		return
 	}
 	idea := f.idea
-	require.NoError(f.e.t, q.InsertLLMCall(ctx, db.InsertLLMCallParams{IdeaID: &idea, ExecutionID: task, RunID: &run, StepAttemptID: &a.ID, WorkItemID: wi, LeaseAttempt: 1,
+	require.NoError(f.e.t, q.InsertLLMCall(ctx, db.InsertLLMCallParams{StoryID: &idea, ExecutionID: task, RunID: &run, StepAttemptID: &a.ID, WorkItemID: wi, LeaseAttempt: 1,
 		Phase: "implementation", Role: "executor", StepID: kind, UnitID: f.unitID(), Status: "succeeded", CostUsd: &cost, StartedAt: f.e.now, CreatedAt: f.e.now}))
 }
 
@@ -247,7 +247,7 @@ func TestTaskTracePlanHoldsOnlyItsUnits(t *testing.T) {
 	direct, err := e.tasks.Create(e.ctx, contracts.CreateTaskRequest{RepoPath: "/tmp/r", Spec: "fix the typo"})
 	require.NoError(t, err)
 	// The production store keeps the request of the task in its row.
-	_, err = e.pool.Exec(e.ctx, `INSERT INTO executions (id, idea_id, req, view, created_at, updated_at) VALUES ($1, '', $2, '{}', now(), now())`,
+	_, err = e.pool.Exec(e.ctx, `INSERT INTO executions (id, story_id, req, view, created_at, updated_at) VALUES ($1, '', $2, '{}', now(), now())`,
 		direct.ID, `{"spec":"fix the typo"}`)
 	require.NoError(t, err)
 	tv, err = e.svc.TaskTrace(e.ctx, direct.ID, contracts.TraceFilter{})

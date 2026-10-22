@@ -183,7 +183,7 @@ func TestPlanThatPredatesThePolicyGetsLegacySnapshots(t *testing.T) {
 func (e *env) setStoredStatus(ideaID, unitID, status string) {
 	e.t.Helper()
 	_, err := e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = $3, selection = jsonb_set(selection, '{status}', to_jsonb($3::text))
-		WHERE idea_id = $1 AND unit_id = $2`, ideaID, unitID, status)
+		WHERE story_id = $1 AND unit_id = $2`, ideaID, unitID, status)
 	require.NoError(e.t, err)
 }
 
@@ -457,7 +457,7 @@ func TestBlockedApprovedPlanOfAFailedImplementation(t *testing.T) {
 	_, err := e.svc.DecideUnitException(e.ctx, idea.ID, 1, "hard", contracts.DecideUnitExceptionRequest{Approved: true, Reason: "ok", Author: "bea"})
 	require.ErrorIs(t, err, planning.ErrConflict, "a task implements it")
 
-	_, err = e.pool.Exec(e.ctx, `UPDATE ideas SET status = $2 WHERE id = $1`, idea.ID, contracts.IdeaImplementationFailed)
+	_, err = e.pool.Exec(e.ctx, `UPDATE stories SET status = $2 WHERE id = $1`, idea.ID, contracts.IdeaImplementationFailed)
 	require.NoError(t, err)
 	v, err := e.svc.DecideUnitException(e.ctx, idea.ID, 1, "hard", contracts.DecideUnitExceptionRequest{Approved: true, Reason: "ok", Author: "bea"})
 	require.NoError(t, err)
@@ -507,7 +507,7 @@ func (e *env) unscoreStored(ideaID, unitID string) {
 	e.t.Helper()
 	_, err := e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = 'unscored',
 		selection = jsonb_set(jsonb_set(selection, '{status}', '"unscored"'), '{scores,uncertainty,points}', 'null')
-		WHERE idea_id = $1 AND unit_id = $2`, ideaID, unitID)
+		WHERE story_id = $1 AND unit_id = $2`, ideaID, unitID)
 	require.NoError(e.t, err)
 }
 
@@ -580,7 +580,7 @@ func TestApprovedEditRules(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = 'invalid',
 		selection = jsonb_set(jsonb_set(selection, '{status}', '"invalid"'), '{risk,level}', '""')
-		WHERE idea_id = $1 AND unit_id = 'a'`, legacy2.ID)
+		WHERE story_id = $1 AND unit_id = 'a'`, legacy2.ID)
 	require.NoError(t, err)
 	require.Equal(t, contracts.SelectionInvalid, e.selections(legacy2.ID, 1)[0].Selection.Status)
 	v, err = edit(legacy2.ID, "a", contracts.EditUnitScoresRequest{Risk: &contracts.UnitRisk{Level: "R1", Reason: "local"}, Scores: []contracts.ScoreChange{

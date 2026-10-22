@@ -145,7 +145,7 @@ func TestExecutionsMigration(t *testing.T) {
 		require.NoError(t, err, sql)
 	}
 
-	_, err = provider.Up(ctx)
+	_, err = provider.UpTo(ctx, 30)
 	require.NoError(t, err)
 	assert.False(t, tableExists(t, ctx, pool, "tasks"))
 	assert.False(t, tableExists(t, ctx, pool, "task_urgent_skips"))
@@ -181,7 +181,7 @@ func TestExecutionsMigration(t *testing.T) {
 	assert.JSONEq(t, `[{"c":3}]`, attempts)
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM task_urgent_skips WHERE task_id = 'T-1'`).Scan(&n))
 	assert.Equal(t, 1, n)
-	_, err = provider.Up(ctx)
+	_, err = provider.UpTo(ctx, 30)
 	require.NoError(t, err)
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM executions`).Scan(&n))
 	assert.Equal(t, 1, n)

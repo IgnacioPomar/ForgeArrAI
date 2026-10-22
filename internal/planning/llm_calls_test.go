@@ -15,7 +15,7 @@ import (
 
 func (e *env) callsOf(ideaID string) []db.LlmCall {
 	e.t.Helper()
-	rows, err := db.New(e.pool).ListLLMCallsByIdea(e.ctx, &ideaID)
+	rows, err := db.New(e.pool).ListLLMCallsByStory(e.ctx, &ideaID)
 	require.NoError(e.t, err)
 	return rows
 }
@@ -222,7 +222,7 @@ func TestElaborationRunWithoutMessageStillWritesItsCall(t *testing.T) {
 	_, err = e.svc.PostMessage(e.ctx, idea.ID, "", contracts.PostChatMessageRequest{ContentMD: "q"})
 	require.NoError(t, err)
 	lease, _ := e.claimTurn()
-	_, err = e.pool.Exec(e.ctx, `DELETE FROM idea_chat_messages WHERE run_id = $1`, lease.WorkItemID)
+	_, err = e.pool.Exec(e.ctx, `DELETE FROM story_chat_messages WHERE run_id = $1`, lease.WorkItemID)
 	require.NoError(t, err)
 	e.publish(lease, elabOutput("s-1", "Sure.", nil))
 

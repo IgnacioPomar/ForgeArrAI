@@ -67,7 +67,7 @@ func (s *Service) AcceptRedesign(ctx context.Context, taskID string, resp contra
 		if prev != nil {
 			round = prev.Version
 		}
-		if err := q.InsertNote(ctx, db.InsertNoteParams{IdeaID: idea.ID, Round: round, Text: redesignNote(view, resp), CreatedAt: now}); err != nil {
+		if err := q.InsertNote(ctx, db.InsertNoteParams{StoryID: idea.ID, Round: round, Text: redesignNote(view, resp), CreatedAt: now}); err != nil {
 			return err
 		}
 		// A redesign is new input: it gets a round even past the limit.
@@ -186,7 +186,7 @@ func (s *Service) discardUnitBranches(ctx context.Context, q *db.Queries, taskID
 
 // redesignUnits are the completed units of the task of the idea when it
 // waits for a plan to continue with, for every planner round until then.
-func (s *Service) redesignUnits(ctx context.Context, idea db.Idea) ([]completedUnit, error) {
+func (s *Service) redesignUnits(ctx context.Context, idea db.Story) ([]completedUnit, error) {
 	view, ok, err := s.awaitingTask(ctx, idea)
 	if err != nil || !ok || view.RedesignMode != contracts.DecisionContinue {
 		return nil, err
@@ -195,7 +195,7 @@ func (s *Service) redesignUnits(ctx context.Context, idea db.Idea) ([]completedU
 }
 
 // awaitingTask returns the task of the idea when it waits for a new plan.
-func (s *Service) awaitingTask(ctx context.Context, idea db.Idea) (contracts.TaskView, bool, error) {
+func (s *Service) awaitingTask(ctx context.Context, idea db.Story) (contracts.TaskView, bool, error) {
 	if s.tasks == nil || idea.ExecutionID == "" {
 		return contracts.TaskView{}, false, nil
 	}
@@ -213,7 +213,7 @@ func (s *Service) awaitingTask(ctx context.Context, idea db.Idea) (contracts.Tas
 // idea (already APPROVED) is approved: continue goes on with the same task,
 // restart supersedes it with a new task. Nothing happens for an idea whose
 // task does not wait for a plan.
-func (s *Service) applyRedesign(ctx context.Context, q *db.Queries, idea db.Idea, plan db.GetPlanVersionRow) error {
+func (s *Service) applyRedesign(ctx context.Context, q *db.Queries, idea db.Story, plan db.GetPlanVersionRow) error {
 	view, ok, err := s.awaitingTask(ctx, idea)
 	if err != nil || !ok {
 		return err
@@ -260,7 +260,7 @@ func (s *Service) applyRedesign(ctx context.Context, q *db.Queries, idea db.Idea
 
 // stopAwaitingTask stops the task of a cancelled idea that waits for a new
 // plan.
-func (s *Service) stopAwaitingTask(ctx context.Context, idea db.Idea) error {
+func (s *Service) stopAwaitingTask(ctx context.Context, idea db.Story) error {
 	view, ok, err := s.awaitingTask(ctx, idea)
 	if err != nil || !ok {
 		return err

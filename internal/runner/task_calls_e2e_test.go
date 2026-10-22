@@ -112,11 +112,11 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, plans.ResultAccepted(ctx, lease.WorkItemID, raw))
 	for _, stmt := range []string{ // a plan that predates the selection policy
-		`DELETE FROM findings WHERE review_id IN (SELECT v.id FROM reviews v JOIN runs r ON r.id = v.run_id WHERE v.idea_id = $1 AND v.plan_version = 1 AND r.kind = 'plan')`,
-		`DELETE FROM reviews v USING runs r WHERE r.id = v.run_id AND v.idea_id = $1 AND v.plan_version = 1 AND r.kind = 'plan'`,
-		`DELETE FROM unit_selection_events WHERE idea_id = $1 AND plan_version = 1`,
-		`DELETE FROM unit_selections WHERE idea_id = $1 AND plan_version = 1`,
-		`UPDATE plan_versions SET selection_policy_version = NULL WHERE idea_id = $1 AND version = 1`,
+		`DELETE FROM findings WHERE review_id IN (SELECT v.id FROM reviews v JOIN runs r ON r.id = v.run_id WHERE v.story_id = $1 AND v.plan_version = 1 AND r.kind = 'plan')`,
+		`DELETE FROM reviews v USING runs r WHERE r.id = v.run_id AND v.story_id = $1 AND v.plan_version = 1 AND r.kind = 'plan'`,
+		`DELETE FROM unit_selection_events WHERE story_id = $1 AND plan_version = 1`,
+		`DELETE FROM unit_selections WHERE story_id = $1 AND plan_version = 1`,
+		`UPDATE plan_versions SET selection_policy_version = NULL WHERE story_id = $1 AND version = 1`,
 	} {
 		_, err := pool.Exec(ctx, stmt, idea.ID)
 		require.NoError(t, err)

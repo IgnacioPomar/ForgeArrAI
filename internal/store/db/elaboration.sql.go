@@ -12,7 +12,7 @@ import (
 )
 
 const completeChatMessage = `-- name: CompleteChatMessage :exec
-UPDATE idea_chat_messages SET status = 'done', content_md = $1, model_used = $2,
+UPDATE story_chat_messages SET status = 'done', content_md = $1, model_used = $2,
     output_json = $3, error = ''
 WHERE id = $4
 `
@@ -34,23 +34,23 @@ func (q *Queries) CompleteChatMessage(ctx context.Context, arg CompleteChatMessa
 	return err
 }
 
-const deleteIdeaChatByIdea = `-- name: DeleteIdeaChatByIdea :exec
-DELETE FROM idea_chats WHERE idea_id = $1
+const deleteStoryChatByStory = `-- name: DeleteStoryChatByStory :exec
+DELETE FROM story_chats WHERE story_id = $1
 `
 
-// The conversation goes before the runs of the idea: its messages point at them.
-func (q *Queries) DeleteIdeaChatByIdea(ctx context.Context, ideaID string) error {
-	_, err := q.db.Exec(ctx, deleteIdeaChatByIdea, ideaID)
+// The conversation goes before the runs of the story: its messages point at them.
+func (q *Queries) DeleteStoryChatByStory(ctx context.Context, storyID string) error {
+	_, err := q.db.Exec(ctx, deleteStoryChatByStory, storyID)
 	return err
 }
 
 const getActiveChatTurn = `-- name: GetActiveChatTurn :one
-SELECT id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at FROM idea_chat_messages WHERE chat_id = $1 AND role = 'assistant' AND status IN ('pending', 'running')
+SELECT id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at FROM story_chat_messages WHERE chat_id = $1 AND role = 'assistant' AND status IN ('pending', 'running')
 `
 
-func (q *Queries) GetActiveChatTurn(ctx context.Context, chatID string) (IdeaChatMessage, error) {
+func (q *Queries) GetActiveChatTurn(ctx context.Context, chatID string) (StoryChatMessage, error) {
 	row := q.db.QueryRow(ctx, getActiveChatTurn, chatID)
-	var i IdeaChatMessage
+	var i StoryChatMessage
 	err := row.Scan(
 		&i.ID,
 		&i.ChatID,
@@ -70,7 +70,7 @@ func (q *Queries) GetActiveChatTurn(ctx context.Context, chatID string) (IdeaCha
 }
 
 const getChatDraft = `-- name: GetChatDraft :one
-SELECT id, chat_id, message_id, content_md, source, applied_version, created_at FROM idea_chat_drafts WHERE id = $1 AND chat_id = $2
+SELECT id, chat_id, message_id, content_md, source, applied_version, created_at FROM story_chat_drafts WHERE id = $1 AND chat_id = $2
 `
 
 type GetChatDraftParams struct {
@@ -78,9 +78,9 @@ type GetChatDraftParams struct {
 	ChatID string
 }
 
-func (q *Queries) GetChatDraft(ctx context.Context, arg GetChatDraftParams) (IdeaChatDraft, error) {
+func (q *Queries) GetChatDraft(ctx context.Context, arg GetChatDraftParams) (StoryChatDraft, error) {
 	row := q.db.QueryRow(ctx, getChatDraft, arg.ID, arg.ChatID)
-	var i IdeaChatDraft
+	var i StoryChatDraft
 	err := row.Scan(
 		&i.ID,
 		&i.ChatID,
@@ -94,7 +94,7 @@ func (q *Queries) GetChatDraft(ctx context.Context, arg GetChatDraftParams) (Ide
 }
 
 const getChatMessage = `-- name: GetChatMessage :one
-SELECT id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at FROM idea_chat_messages WHERE id = $1 AND chat_id = $2
+SELECT id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at FROM story_chat_messages WHERE id = $1 AND chat_id = $2
 `
 
 type GetChatMessageParams struct {
@@ -102,9 +102,9 @@ type GetChatMessageParams struct {
 	ChatID string
 }
 
-func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) (IdeaChatMessage, error) {
+func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) (StoryChatMessage, error) {
 	row := q.db.QueryRow(ctx, getChatMessage, arg.ID, arg.ChatID)
-	var i IdeaChatMessage
+	var i StoryChatMessage
 	err := row.Scan(
 		&i.ID,
 		&i.ChatID,
@@ -124,12 +124,12 @@ func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) 
 }
 
 const getChatMessageByRun = `-- name: GetChatMessageByRun :one
-SELECT id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at FROM idea_chat_messages WHERE run_id = $1
+SELECT id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at FROM story_chat_messages WHERE run_id = $1
 `
 
-func (q *Queries) GetChatMessageByRun(ctx context.Context, runID *string) (IdeaChatMessage, error) {
+func (q *Queries) GetChatMessageByRun(ctx context.Context, runID *string) (StoryChatMessage, error) {
 	row := q.db.QueryRow(ctx, getChatMessageByRun, runID)
-	var i IdeaChatMessage
+	var i StoryChatMessage
 	err := row.Scan(
 		&i.ID,
 		&i.ChatID,
@@ -148,59 +148,13 @@ func (q *Queries) GetChatMessageByRun(ctx context.Context, runID *string) (IdeaC
 	return i, err
 }
 
-const getIdeaChatByIdea = `-- name: GetIdeaChatByIdea :one
-SELECT id, idea_id, tool, model, prompt_key, prompt_version, prompt_sha256, override_sha256, session_id, created_at, updated_at FROM idea_chats WHERE idea_id = $1
-`
-
-func (q *Queries) GetIdeaChatByIdea(ctx context.Context, ideaID string) (IdeaChat, error) {
-	row := q.db.QueryRow(ctx, getIdeaChatByIdea, ideaID)
-	var i IdeaChat
-	err := row.Scan(
-		&i.ID,
-		&i.IdeaID,
-		&i.Tool,
-		&i.Model,
-		&i.PromptKey,
-		&i.PromptVersion,
-		&i.PromptSha256,
-		&i.OverrideSha256,
-		&i.SessionID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getIdeaChatForUpdate = `-- name: GetIdeaChatForUpdate :one
-SELECT id, idea_id, tool, model, prompt_key, prompt_version, prompt_sha256, override_sha256, session_id, created_at, updated_at FROM idea_chats WHERE idea_id = $1 FOR UPDATE
-`
-
-func (q *Queries) GetIdeaChatForUpdate(ctx context.Context, ideaID string) (IdeaChat, error) {
-	row := q.db.QueryRow(ctx, getIdeaChatForUpdate, ideaID)
-	var i IdeaChat
-	err := row.Scan(
-		&i.ID,
-		&i.IdeaID,
-		&i.Tool,
-		&i.Model,
-		&i.PromptKey,
-		&i.PromptVersion,
-		&i.PromptSha256,
-		&i.OverrideSha256,
-		&i.SessionID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getLatestChatDraft = `-- name: GetLatestChatDraft :one
-SELECT id, chat_id, message_id, content_md, source, applied_version, created_at FROM idea_chat_drafts WHERE chat_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT id, chat_id, message_id, content_md, source, applied_version, created_at FROM story_chat_drafts WHERE chat_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1
 `
 
-func (q *Queries) GetLatestChatDraft(ctx context.Context, chatID string) (IdeaChatDraft, error) {
+func (q *Queries) GetLatestChatDraft(ctx context.Context, chatID string) (StoryChatDraft, error) {
 	row := q.db.QueryRow(ctx, getLatestChatDraft, chatID)
-	var i IdeaChatDraft
+	var i StoryChatDraft
 	err := row.Scan(
 		&i.ID,
 		&i.ChatID,
@@ -213,24 +167,70 @@ func (q *Queries) GetLatestChatDraft(ctx context.Context, chatID string) (IdeaCh
 	return i, err
 }
 
+const getStoryChatByStory = `-- name: GetStoryChatByStory :one
+SELECT id, story_id, tool, model, prompt_key, prompt_version, prompt_sha256, override_sha256, session_id, created_at, updated_at FROM story_chats WHERE story_id = $1
+`
+
+func (q *Queries) GetStoryChatByStory(ctx context.Context, storyID string) (StoryChat, error) {
+	row := q.db.QueryRow(ctx, getStoryChatByStory, storyID)
+	var i StoryChat
+	err := row.Scan(
+		&i.ID,
+		&i.StoryID,
+		&i.Tool,
+		&i.Model,
+		&i.PromptKey,
+		&i.PromptVersion,
+		&i.PromptSha256,
+		&i.OverrideSha256,
+		&i.SessionID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getStoryChatForUpdate = `-- name: GetStoryChatForUpdate :one
+SELECT id, story_id, tool, model, prompt_key, prompt_version, prompt_sha256, override_sha256, session_id, created_at, updated_at FROM story_chats WHERE story_id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetStoryChatForUpdate(ctx context.Context, storyID string) (StoryChat, error) {
+	row := q.db.QueryRow(ctx, getStoryChatForUpdate, storyID)
+	var i StoryChat
+	err := row.Scan(
+		&i.ID,
+		&i.StoryID,
+		&i.Tool,
+		&i.Model,
+		&i.PromptKey,
+		&i.PromptVersion,
+		&i.PromptSha256,
+		&i.OverrideSha256,
+		&i.SessionID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const hasActiveChatTurn = `-- name: HasActiveChatTurn :one
 SELECT EXISTS (
-    SELECT 1 FROM idea_chat_messages m JOIN idea_chats c ON c.id = m.chat_id
-    WHERE c.idea_id = $1 AND m.role = 'assistant' AND m.status IN ('pending', 'running')
+    SELECT 1 FROM story_chat_messages m JOIN story_chats c ON c.id = m.chat_id
+    WHERE c.story_id = $1 AND m.role = 'assistant' AND m.status IN ('pending', 'running')
 )::bool AS active
 `
 
 // HasActiveChatTurn tells whether the story has a turn in flight; plan and
 // review rounds share the checkout and refuse to start meanwhile.
-func (q *Queries) HasActiveChatTurn(ctx context.Context, ideaID string) (bool, error) {
-	row := q.db.QueryRow(ctx, hasActiveChatTurn, ideaID)
+func (q *Queries) HasActiveChatTurn(ctx context.Context, storyID string) (bool, error) {
+	row := q.db.QueryRow(ctx, hasActiveChatTurn, storyID)
 	var active bool
 	err := row.Scan(&active)
 	return active, err
 }
 
 const insertChatDraft = `-- name: InsertChatDraft :exec
-INSERT INTO idea_chat_drafts (id, chat_id, message_id, content_md, source, created_at)
+INSERT INTO story_chat_drafts (id, chat_id, message_id, content_md, source, created_at)
 VALUES ($1, $2, $3, $4, $5, $6)
 `
 
@@ -256,7 +256,7 @@ func (q *Queries) InsertChatDraft(ctx context.Context, arg InsertChatDraftParams
 }
 
 const insertChatMessage = `-- name: InsertChatMessage :exec
-INSERT INTO idea_chat_messages (id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at)
+INSERT INTO story_chat_messages (id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 `
 
@@ -295,15 +295,15 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 	return err
 }
 
-const insertIdeaChat = `-- name: InsertIdeaChat :exec
+const insertStoryChat = `-- name: InsertStoryChat :exec
 
-INSERT INTO idea_chats (id, idea_id, tool, model, prompt_key, prompt_version, prompt_sha256, override_sha256, session_id, created_at, updated_at)
+INSERT INTO story_chats (id, story_id, tool, model, prompt_key, prompt_version, prompt_sha256, override_sha256, session_id, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $9)
 `
 
-type InsertIdeaChatParams struct {
+type InsertStoryChatParams struct {
 	ID             string
-	IdeaID         string
+	StoryID        string
 	Tool           string
 	Model          string
 	PromptKey      string
@@ -314,10 +314,10 @@ type InsertIdeaChatParams struct {
 }
 
 // Conversations of elaboration of a story, their messages and drafts.
-func (q *Queries) InsertIdeaChat(ctx context.Context, arg InsertIdeaChatParams) error {
-	_, err := q.db.Exec(ctx, insertIdeaChat,
+func (q *Queries) InsertStoryChat(ctx context.Context, arg InsertStoryChatParams) error {
+	_, err := q.db.Exec(ctx, insertStoryChat,
 		arg.ID,
-		arg.IdeaID,
+		arg.StoryID,
 		arg.Tool,
 		arg.Model,
 		arg.PromptKey,
@@ -330,18 +330,18 @@ func (q *Queries) InsertIdeaChat(ctx context.Context, arg InsertIdeaChatParams) 
 }
 
 const listChatDrafts = `-- name: ListChatDrafts :many
-SELECT id, chat_id, message_id, content_md, source, applied_version, created_at FROM idea_chat_drafts WHERE chat_id = $1 ORDER BY created_at, id
+SELECT id, chat_id, message_id, content_md, source, applied_version, created_at FROM story_chat_drafts WHERE chat_id = $1 ORDER BY created_at, id
 `
 
-func (q *Queries) ListChatDrafts(ctx context.Context, chatID string) ([]IdeaChatDraft, error) {
+func (q *Queries) ListChatDrafts(ctx context.Context, chatID string) ([]StoryChatDraft, error) {
 	rows, err := q.db.Query(ctx, listChatDrafts, chatID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []IdeaChatDraft
+	var items []StoryChatDraft
 	for rows.Next() {
-		var i IdeaChatDraft
+		var i StoryChatDraft
 		if err := rows.Scan(
 			&i.ID,
 			&i.ChatID,
@@ -362,18 +362,18 @@ func (q *Queries) ListChatDrafts(ctx context.Context, chatID string) ([]IdeaChat
 }
 
 const listChatMessages = `-- name: ListChatMessages :many
-SELECT id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at FROM idea_chat_messages WHERE chat_id = $1 ORDER BY seq
+SELECT id, chat_id, seq, role, content_md, run_id, status, tool, model_requested, model_used, output_json, error, created_at FROM story_chat_messages WHERE chat_id = $1 ORDER BY seq
 `
 
-func (q *Queries) ListChatMessages(ctx context.Context, chatID string) ([]IdeaChatMessage, error) {
+func (q *Queries) ListChatMessages(ctx context.Context, chatID string) ([]StoryChatMessage, error) {
 	rows, err := q.db.Query(ctx, listChatMessages, chatID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []IdeaChatMessage
+	var items []StoryChatMessage
 	for rows.Next() {
-		var i IdeaChatMessage
+		var i StoryChatMessage
 		if err := rows.Scan(
 			&i.ID,
 			&i.ChatID,
@@ -400,7 +400,7 @@ func (q *Queries) ListChatMessages(ctx context.Context, chatID string) ([]IdeaCh
 }
 
 const markChatDraftApplied = `-- name: MarkChatDraftApplied :exec
-UPDATE idea_chat_drafts SET applied_version = $1 WHERE id = $2
+UPDATE story_chat_drafts SET applied_version = $1 WHERE id = $2
 `
 
 type MarkChatDraftAppliedParams struct {
@@ -414,7 +414,7 @@ func (q *Queries) MarkChatDraftApplied(ctx context.Context, arg MarkChatDraftApp
 }
 
 const nextChatMessageSeq = `-- name: NextChatMessageSeq :one
-SELECT (COALESCE(max(seq), 0) + 1)::int AS seq FROM idea_chat_messages WHERE chat_id = $1
+SELECT (COALESCE(max(seq), 0) + 1)::int AS seq FROM story_chat_messages WHERE chat_id = $1
 `
 
 func (q *Queries) NextChatMessageSeq(ctx context.Context, chatID string) (int32, error) {
@@ -425,7 +425,7 @@ func (q *Queries) NextChatMessageSeq(ctx context.Context, chatID string) (int32,
 }
 
 const requeueChatMessageByRun = `-- name: RequeueChatMessageByRun :exec
-UPDATE idea_chat_messages SET status = 'pending' WHERE run_id = $1 AND status = 'running'
+UPDATE story_chat_messages SET status = 'pending' WHERE run_id = $1 AND status = 'running'
 `
 
 func (q *Queries) RequeueChatMessageByRun(ctx context.Context, runID *string) error {
@@ -434,7 +434,7 @@ func (q *Queries) RequeueChatMessageByRun(ctx context.Context, runID *string) er
 }
 
 const setChatMessageRun = `-- name: SetChatMessageRun :exec
-UPDATE idea_chat_messages SET run_id = $1, status = $2 WHERE id = $3
+UPDATE story_chat_messages SET run_id = $1, status = $2 WHERE id = $3
 `
 
 type SetChatMessageRunParams struct {
@@ -449,7 +449,7 @@ func (q *Queries) SetChatMessageRun(ctx context.Context, arg SetChatMessageRunPa
 }
 
 const setChatMessageStatus = `-- name: SetChatMessageStatus :exec
-UPDATE idea_chat_messages SET status = $1, error = $2 WHERE id = $3
+UPDATE story_chat_messages SET status = $1, error = $2 WHERE id = $3
 `
 
 type SetChatMessageStatusParams struct {
@@ -463,11 +463,11 @@ func (q *Queries) SetChatMessageStatus(ctx context.Context, arg SetChatMessageSt
 	return err
 }
 
-const setIdeaChatModel = `-- name: SetIdeaChatModel :exec
-UPDATE idea_chats SET tool = $1, model = $2, session_id = $3, updated_at = $4 WHERE id = $5
+const setStoryChatModel = `-- name: SetStoryChatModel :exec
+UPDATE story_chats SET tool = $1, model = $2, session_id = $3, updated_at = $4 WHERE id = $5
 `
 
-type SetIdeaChatModelParams struct {
+type SetStoryChatModelParams struct {
 	Tool      string
 	Model     string
 	SessionID string
@@ -475,8 +475,8 @@ type SetIdeaChatModelParams struct {
 	ID        string
 }
 
-func (q *Queries) SetIdeaChatModel(ctx context.Context, arg SetIdeaChatModelParams) error {
-	_, err := q.db.Exec(ctx, setIdeaChatModel,
+func (q *Queries) SetStoryChatModel(ctx context.Context, arg SetStoryChatModelParams) error {
+	_, err := q.db.Exec(ctx, setStoryChatModel,
 		arg.Tool,
 		arg.Model,
 		arg.SessionID,
@@ -486,34 +486,34 @@ func (q *Queries) SetIdeaChatModel(ctx context.Context, arg SetIdeaChatModelPara
 	return err
 }
 
-const setIdeaChatOverride = `-- name: SetIdeaChatOverride :exec
-UPDATE idea_chats SET override_sha256 = $1, updated_at = $2 WHERE id = $3
+const setStoryChatOverride = `-- name: SetStoryChatOverride :exec
+UPDATE story_chats SET override_sha256 = $1, updated_at = $2 WHERE id = $3
 `
 
-type SetIdeaChatOverrideParams struct {
+type SetStoryChatOverrideParams struct {
 	OverrideSha256 *string
 	UpdatedAt      time.Time
 	ID             string
 }
 
-func (q *Queries) SetIdeaChatOverride(ctx context.Context, arg SetIdeaChatOverrideParams) error {
-	_, err := q.db.Exec(ctx, setIdeaChatOverride, arg.OverrideSha256, arg.UpdatedAt, arg.ID)
+func (q *Queries) SetStoryChatOverride(ctx context.Context, arg SetStoryChatOverrideParams) error {
+	_, err := q.db.Exec(ctx, setStoryChatOverride, arg.OverrideSha256, arg.UpdatedAt, arg.ID)
 	return err
 }
 
-const setIdeaChatPrompt = `-- name: SetIdeaChatPrompt :exec
-UPDATE idea_chats SET prompt_version = $1, prompt_sha256 = $2, updated_at = $3 WHERE id = $4
+const setStoryChatPrompt = `-- name: SetStoryChatPrompt :exec
+UPDATE story_chats SET prompt_version = $1, prompt_sha256 = $2, updated_at = $3 WHERE id = $4
 `
 
-type SetIdeaChatPromptParams struct {
+type SetStoryChatPromptParams struct {
 	PromptVersion int32
 	PromptSha256  string
 	UpdatedAt     time.Time
 	ID            string
 }
 
-func (q *Queries) SetIdeaChatPrompt(ctx context.Context, arg SetIdeaChatPromptParams) error {
-	_, err := q.db.Exec(ctx, setIdeaChatPrompt,
+func (q *Queries) SetStoryChatPrompt(ctx context.Context, arg SetStoryChatPromptParams) error {
+	_, err := q.db.Exec(ctx, setStoryChatPrompt,
 		arg.PromptVersion,
 		arg.PromptSha256,
 		arg.UpdatedAt,
@@ -522,23 +522,23 @@ func (q *Queries) SetIdeaChatPrompt(ctx context.Context, arg SetIdeaChatPromptPa
 	return err
 }
 
-const setIdeaChatSession = `-- name: SetIdeaChatSession :exec
-UPDATE idea_chats SET session_id = $1, updated_at = $2 WHERE id = $3
+const setStoryChatSession = `-- name: SetStoryChatSession :exec
+UPDATE story_chats SET session_id = $1, updated_at = $2 WHERE id = $3
 `
 
-type SetIdeaChatSessionParams struct {
+type SetStoryChatSessionParams struct {
 	SessionID string
 	UpdatedAt time.Time
 	ID        string
 }
 
-func (q *Queries) SetIdeaChatSession(ctx context.Context, arg SetIdeaChatSessionParams) error {
-	_, err := q.db.Exec(ctx, setIdeaChatSession, arg.SessionID, arg.UpdatedAt, arg.ID)
+func (q *Queries) SetStoryChatSession(ctx context.Context, arg SetStoryChatSessionParams) error {
+	_, err := q.db.Exec(ctx, setStoryChatSession, arg.SessionID, arg.UpdatedAt, arg.ID)
 	return err
 }
 
 const startChatMessageByRun = `-- name: StartChatMessageByRun :exec
-UPDATE idea_chat_messages SET status = 'running' WHERE run_id = $1 AND status = 'pending'
+UPDATE story_chat_messages SET status = 'running' WHERE run_id = $1 AND status = 'pending'
 `
 
 func (q *Queries) StartChatMessageByRun(ctx context.Context, runID *string) error {

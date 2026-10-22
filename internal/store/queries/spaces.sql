@@ -54,8 +54,8 @@ SELECT * FROM space WHERE parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::u
 SELECT parent_id::uuid AS id, count(*)::int AS children FROM space
 WHERE parent_id = ANY(@ids::uuid[]) GROUP BY parent_id;
 
--- name: CountSpaceIdeas :one
-SELECT count(*)::int FROM ideas WHERE space_id = @space_id;
+-- name: CountSpaceStories :one
+SELECT count(*)::int FROM stories WHERE space_id = @space_id;
 
 -- SpaceSubtree returns the subtree under root_id (root included), or every
 -- tree under the roots when root_id is null, by depth.

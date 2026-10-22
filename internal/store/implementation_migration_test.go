@@ -64,7 +64,7 @@ func TestImplementationMigrationBackfillsIdeas(t *testing.T) {
 	}
 	get := func(id string) state {
 		var s state
-		require.NoError(t, pool.QueryRow(ctx, `SELECT status, archived_at FROM ideas WHERE id = $1`, id).Scan(&s.status, &s.archived))
+		require.NoError(t, pool.QueryRow(ctx, `SELECT status, archived_at FROM stories WHERE id = $1`, id).Scan(&s.status, &s.archived))
 		return s
 	}
 	for _, id := range []string{"I-del", "I-green"} {

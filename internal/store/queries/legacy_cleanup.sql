@@ -6,7 +6,7 @@
 -- those that did not end whether they have attempts or not: starting the
 -- server after the migration queues the steps of a running execution again, and
 -- its first lease gives it attempts, but it is still an old execution.
-SELECT t.id, t.idea_id, t.view, t.attempts FROM executions t
+SELECT t.id, t.story_id, t.view, t.attempts FROM executions t
 WHERE t.created_at < @cutoff::timestamptz
   AND (NOT EXISTS (SELECT 1 FROM step_attempts a WHERE a.execution_id = t.id)
        OR NOT (COALESCE(t.view->>'status', '') IN ('DELIVERED', 'TESTS_GREEN', 'TESTS_FAILED', 'SUPERSEDED')
@@ -41,22 +41,22 @@ UPDATE runs SET status = 'failed', error_kind = @error_kind, message = @message,
 WHERE id = @id AND status IN ('queued', 'running');
 
 -- name: InsertLegacyCleanupReport :execrows
-INSERT INTO implementation_reports (id, idea_id, run_id, outcome, content_md, created_at)
-VALUES (@id, @idea_id, @run_id, 'failed', @content_md, @created_at)
+INSERT INTO implementation_reports (id, story_id, run_id, outcome, content_md, created_at)
+VALUES (@id, @story_id, @run_id, 'failed', @content_md, @created_at)
 ON CONFLICT (run_id) DO NOTHING;
 
--- name: ListIdeasOfExecutionsInStatus :many
-SELECT * FROM ideas
+-- name: ListStoriesOfExecutionsInStatus :many
+SELECT * FROM stories
 WHERE status = ANY(@statuses::text[]) AND execution_id = ANY(@execution_ids::text[])
 ORDER BY created_at, id
 FOR UPDATE;
 
--- name: SetIdeaStatusUnarchived :exec
-UPDATE ideas SET status = @status, status_reason = @status_reason, archived_at = NULL, updated_at = @updated_at
+-- name: SetStoryStatusUnarchived :exec
+UPDATE stories SET status = @status, status_reason = @status_reason, archived_at = NULL, updated_at = @updated_at
 WHERE id = @id;
 
 -- name: ListIntegrationOperationsInFlightOfExecutions :many
-SELECT o.* FROM integration_operations o JOIN idea_branches b ON b.id = o.idea_branch_id
+SELECT o.* FROM integration_operations o JOIN story_branches b ON b.id = o.story_branch_id
 WHERE o.status IN ('preparing', 'resolving', 'ready', 'publishing') AND b.execution_id = ANY(@execution_ids::text[])
 ORDER BY o.created_at, o.id
 FOR UPDATE OF o;
@@ -75,8 +75,8 @@ WHERE r.kind = 'implementation' AND e.step_attempt_id IS NULL;
 DELETE FROM run_events e USING runs r
 WHERE r.id = e.run_id AND r.kind = 'implementation' AND e.step_attempt_id IS NULL;
 
--- name: ListIdeaIDs :many
-SELECT id FROM ideas ORDER BY created_at, id;
+-- name: ListStoryIDs :many
+SELECT id FROM stories ORDER BY created_at, id;
 
 -- name: CountActiveOldImplementationRuns :one
 SELECT count(*) FROM runs r
@@ -85,8 +85,8 @@ WHERE kind = 'implementation' AND status IN ('queued', 'running')
        OR NOT EXISTS (SELECT 1 FROM executions t WHERE t.id = r.execution_id)
        OR EXISTS (SELECT 1 FROM executions t WHERE t.id = r.execution_id AND t.created_at < @cutoff::timestamptz));
 
--- name: ListIdeasOfLastRunsInStatus :many
-SELECT * FROM ideas
+-- name: ListStoriesOfLastRunsInStatus :many
+SELECT * FROM stories
 WHERE status = ANY(@statuses::text[]) AND last_run_id = ANY(@run_ids::text[])
 ORDER BY created_at, id
 FOR UPDATE;
@@ -99,7 +99,7 @@ SELECT count(*) FROM work_items WHERE id = ANY(@ids::text[]) AND status IN ('REA
 SELECT (SELECT count(*) FROM runs) AS runs, (SELECT count(*) FROM plan_versions) AS plan_versions,
        (SELECT count(*) FROM questions) AS questions, (SELECT count(*) FROM answers) AS answers,
        (SELECT count(*) FROM implementation_reports) AS reports, (SELECT count(*) FROM merge_reports) AS merge_reports,
-       (SELECT count(*) FROM unit_selections) AS unit_selections, (SELECT count(*) FROM ideas) AS ideas;
+       (SELECT count(*) FROM unit_selections) AS unit_selections, (SELECT count(*) FROM stories) AS stories;
 
 -- name: LockLegacyCleanup :exec
 -- Two cleanups never run at once.
@@ -108,9 +108,9 @@ SELECT pg_advisory_xact_lock(hashtextextended('legacy_cleanup', 0));
 -- name: CountWorkItems :one
 SELECT count(*) FROM work_items;
 
--- name: CountIdeaReferences :one
--- Ideas whose last run or execution no longer exists.
-SELECT count(*) FROM ideas i
+-- name: CountStoryReferences :one
+-- Stories whose last run or execution no longer exists.
+SELECT count(*) FROM stories i
 WHERE (i.last_run_id <> '' AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = i.last_run_id))
    OR (i.execution_id <> '' AND NOT EXISTS (SELECT 1 FROM executions t WHERE t.id = i.execution_id));
 

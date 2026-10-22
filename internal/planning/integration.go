@@ -31,7 +31,7 @@ var integrationTransitions = map[string][]string{
 
 // transitionIntegration moves p to status to; an integrated idea is
 // archived.
-func transitionIntegration(p *db.UpdateIdeaParams, to, reason string, now time.Time) error {
+func transitionIntegration(p *db.UpdateStoryParams, to, reason string, now time.Time) error {
 	if !slices.Contains(integrationTransitions[p.Status], to) {
 		return conflictf("invalid status transition %s → %s", p.Status, to)
 	}
@@ -74,7 +74,7 @@ func (s *Service) PrepareIntegration(ctx context.Context, ideaID, idempotencyKey
 			return err
 		}
 		if idempotencyKey != "" {
-			prev, err := q.GetIntegrationOperationByKey(ctx, db.GetIntegrationOperationByKeyParams{IdeaID: ideaID, IdempotencyKey: idempotencyKey})
+			prev, err := q.GetIntegrationOperationByKey(ctx, db.GetIntegrationOperationByKeyParams{StoryID: ideaID, IdempotencyKey: idempotencyKey})
 			switch {
 			case err == nil:
 				op = prev
@@ -92,7 +92,7 @@ func (s *Service) PrepareIntegration(ctx context.Context, ideaID, idempotencyKey
 		default:
 			return conflictf("only an idea ready to integrate can be integrated (it is %s)", idea.Status)
 		}
-		branch, err := q.GetCurrentIdeaBranch(ctx, ideaID)
+		branch, err := q.GetCurrentStoryBranch(ctx, ideaID)
 		if store.IsNoRows(err) {
 			return conflictf("the idea has no branch to integrate")
 		}
@@ -110,8 +110,8 @@ func (s *Service) PrepareIntegration(ctx context.Context, ideaID, idempotencyKey
 		now := s.now()
 		id := newID("IO")
 		if err := q.InsertIntegrationOperation(ctx, db.InsertIntegrationOperationParams{
-			ID: id, IdeaID: ideaID, IdeaBranchID: branch.ID, Strategy: contracts.IntegrationStrategyMergeNoFF, Target: branch.Target,
-			IdeaTip: branch.TipSha, Status: contracts.IntegrationOpPreparing, IdempotencyKey: idempotencyKey, CreatedAt: now,
+			ID: id, StoryID: ideaID, StoryBranchID: branch.ID, Strategy: contracts.IntegrationStrategyMergeNoFF, Target: branch.Target,
+			StoryTip: branch.TipSha, Status: contracts.IntegrationOpPreparing, IdempotencyKey: idempotencyKey, CreatedAt: now,
 		}); err != nil {
 			return err
 		}
@@ -119,7 +119,7 @@ func (s *Service) PrepareIntegration(ctx context.Context, ideaID, idempotencyKey
 		if err := transitionIntegration(&p, contracts.IdeaIntegrating, "", now); err != nil {
 			return err
 		}
-		if err := q.UpdateIdea(ctx, p); err != nil {
+		if err := q.UpdateStory(ctx, p); err != nil {
 			return err
 		}
 		_, err = s.tasks.PrepareIntegration(ctx, branch.ExecutionID, circuit.IntegrationRequest{OperationID: id, Target: branch.Target, IdeaTip: branch.TipSha})
@@ -156,8 +156,8 @@ func (s *Service) RecordIntegration(ctx context.Context, r circuit.IntegrationRe
 		if err != nil {
 			return err
 		}
-		if op.IdeaID != r.IdeaID || op.IdeaBranchID != r.IdeaBranchID {
-			return fmt.Errorf("the integration operation %s is of the branch %s of the idea %s, not of %s of %s", op.ID, op.IdeaBranchID, op.IdeaID, r.IdeaBranchID, r.IdeaID)
+		if op.StoryID != r.IdeaID || op.StoryBranchID != r.IdeaBranchID {
+			return fmt.Errorf("the integration operation %s is of the branch %s of the idea %s, not of %s of %s", op.ID, op.StoryBranchID, op.StoryID, r.IdeaBranchID, r.IdeaID)
 		}
 		if !integrationInFlight(op.Status) && op.Status != in.Status {
 			if op.Status == contracts.IntegrationOpIntegrated && in.Status == contracts.IntegrationOpPublishing && in.Checkpoint == contracts.CheckpointRefAdvanced {
@@ -173,10 +173,10 @@ func (s *Service) RecordIntegration(ctx context.Context, r circuit.IntegrationRe
 		if !integrationInFlight(in.Status) && completed == nil {
 			completed = &now
 		}
-		p := db.UpdateIntegrationOperationParams{ID: op.ID, ExpectedRevision: op.Revision, IdeaTip: in.IdeaTip, TargetTip: in.TargetTip,
+		p := db.UpdateIntegrationOperationParams{ID: op.ID, ExpectedRevision: op.Revision, StoryTip: in.IdeaTip, TargetTip: in.TargetTip,
 			CandidateRef: ref, CandidateSha: in.Candidate, ResultSha: orDefault(in.Result, op.ResultSha), Status: in.Status, Checkpoint: in.Checkpoint,
 			Reason: integrationReason(in), MergeReportID: orDefault(in.MergeReportID, op.MergeReportID), UpdatedAt: now, CompletedAt: completed}
-		if p.IdeaTip == op.IdeaTip && p.TargetTip == op.TargetTip && p.CandidateRef == op.CandidateRef && p.CandidateSha == op.CandidateSha &&
+		if p.StoryTip == op.StoryTip && p.TargetTip == op.TargetTip && p.CandidateRef == op.CandidateRef && p.CandidateSha == op.CandidateSha &&
 			p.ResultSha == op.ResultSha && p.Status == op.Status && p.Checkpoint == op.Checkpoint && p.Reason == op.Reason && p.MergeReportID == op.MergeReportID {
 			return nil
 		}
@@ -200,14 +200,14 @@ func (s *Service) RecordIntegration(ctx context.Context, r circuit.IntegrationRe
 // idea, with its branch recorded as integrated and its cleanup pending;
 // ready to integrate again otherwise.
 func (s *Service) integrationEnded(ctx context.Context, q *db.Queries, op db.IntegrationOperation, status, result, why string, now time.Time) error {
-	idea, err := lockIdea(ctx, q, op.IdeaID)
+	idea, err := lockIdea(ctx, q, op.StoryID)
 	if err != nil {
 		return err
 	}
 	if idea.Status != contracts.IdeaIntegrating {
 		return nil
 	}
-	if _, err := q.GetInFlightIntegrationOperation(ctx, op.IdeaID); err == nil {
+	if _, err := q.GetInFlightIntegrationOperation(ctx, op.StoryID); err == nil {
 		return nil
 	} else if !store.IsNoRows(err) {
 		return err
@@ -222,11 +222,11 @@ func (s *Service) integrationEnded(ctx context.Context, q *db.Queries, op db.Int
 		if err := transitionIntegration(&p, contracts.IdeaIntegrated, reason, now); err != nil {
 			return err
 		}
-		if err := q.SetIdeaBranchStatus(ctx, db.SetIdeaBranchStatusParams{ID: op.IdeaBranchID, Status: contracts.IdeaBranchIntegrated, UpdatedAt: now}); err != nil {
+		if err := q.SetStoryBranchStatus(ctx, db.SetStoryBranchStatusParams{ID: op.StoryBranchID, Status: contracts.IdeaBranchIntegrated, UpdatedAt: now}); err != nil {
 			return err
 		}
 		// Integrated and archived: its local copy is no longer needed.
-		if err := requestCleanup(ctx, q, op.IdeaID, now); err != nil {
+		if err := requestCleanup(ctx, q, op.StoryID, now); err != nil {
 			return err
 		}
 	default:
@@ -234,7 +234,7 @@ func (s *Service) integrationEnded(ctx context.Context, q *db.Queries, op db.Int
 			return err
 		}
 	}
-	return q.UpdateIdea(ctx, p)
+	return q.UpdateStory(ctx, p)
 }
 
 // PublishIntegration publishes the checked candidate of the integration
@@ -264,7 +264,7 @@ func (s *Service) PublishIntegration(ctx context.Context, ideaID, id string, req
 	)
 	err := s.tx(ctx, func(q *db.Queries) error {
 		op, err := q.GetIntegrationOperationForUpdate(ctx, id)
-		if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+		if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
 			return ErrNotFound
 		}
 		if err != nil {
@@ -285,7 +285,7 @@ func (s *Service) PublishIntegration(ctx context.Context, ideaID, id string, req
 		case int(op.Revision) != req.ExpectedRevision:
 			return conflictf("the integration %s changed: it is at revision %d, not %d", op.ID, op.Revision, req.ExpectedRevision)
 		}
-		branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
+		branch, err := q.GetStoryBranch(ctx, op.StoryBranchID)
 		if err != nil {
 			return err
 		}
@@ -337,7 +337,7 @@ func (s *Service) CancelIntegration(ctx context.Context, ideaID, id string) (con
 		return contracts.IntegrationOperation{}, conflictf("task execution is not enabled")
 	}
 	op, err := s.q().GetIntegrationOperation(ctx, id)
-	if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
 		return contracts.IntegrationOperation{}, ErrNotFound
 	}
 	if err != nil {
@@ -352,7 +352,7 @@ func (s *Service) CancelIntegration(ctx context.Context, ideaID, id string) (con
 	default:
 		return contracts.IntegrationOperation{}, conflictf("the integration %s already ended %s", op.ID, op.Status)
 	}
-	branch, err := s.q().GetIdeaBranch(ctx, op.IdeaBranchID)
+	branch, err := s.q().GetStoryBranch(ctx, op.StoryBranchID)
 	if err != nil {
 		return contracts.IntegrationOperation{}, err
 	}
@@ -380,7 +380,7 @@ func (s *Service) RespondIntegration(ctx context.Context, ideaID, id string, res
 		return contracts.IntegrationOperation{}, conflictf("task execution is not enabled")
 	}
 	op, err := s.q().GetIntegrationOperation(ctx, id)
-	if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
 		return contracts.IntegrationOperation{}, ErrNotFound
 	}
 	if err != nil {
@@ -389,7 +389,7 @@ func (s *Service) RespondIntegration(ctx context.Context, ideaID, id string, res
 	if op.Status != contracts.IntegrationOpResolving {
 		return contracts.IntegrationOperation{}, conflictf("the integration %s is %s: only a resolution of its conflicts waits for a person", op.ID, op.Status)
 	}
-	branch, err := s.q().GetIdeaBranch(ctx, op.IdeaBranchID)
+	branch, err := s.q().GetStoryBranch(ctx, op.StoryBranchID)
 	if err != nil {
 		return contracts.IntegrationOperation{}, err
 	}
@@ -419,7 +419,7 @@ func (s *Service) endLostIntegration(ctx context.Context, id, status, reason str
 			return nil
 		}
 		now := s.now()
-		rows, err := q.UpdateIntegrationOperation(ctx, db.UpdateIntegrationOperationParams{ID: op.ID, ExpectedRevision: op.Revision, IdeaTip: op.IdeaTip,
+		rows, err := q.UpdateIntegrationOperation(ctx, db.UpdateIntegrationOperationParams{ID: op.ID, ExpectedRevision: op.Revision, StoryTip: op.StoryTip,
 			TargetTip: op.TargetTip, CandidateRef: op.CandidateRef, CandidateSha: op.CandidateSha, ResultSha: op.ResultSha, Status: status,
 			Checkpoint: op.Checkpoint, Reason: reason, MergeReportID: op.MergeReportID, UpdatedAt: now, CompletedAt: &now})
 		if err != nil {
@@ -464,7 +464,7 @@ func (s *Service) reconcileIntegrations(ctx context.Context) error {
 // does not hold fails.
 func (s *Service) reconcileIntegration(ctx context.Context, op db.IntegrationOperation) error {
 	settled := !s.now().Before(op.UpdatedAt.Add(integrationGrace))
-	branch, err := s.q().GetIdeaBranch(ctx, op.IdeaBranchID)
+	branch, err := s.q().GetStoryBranch(ctx, op.StoryBranchID)
 	if err != nil {
 		return err
 	}
@@ -481,7 +481,7 @@ func (s *Service) reconcileIntegration(ctx context.Context, op db.IntegrationOpe
 		return s.endLostIntegration(ctx, op.ID, contracts.IntegrationOpFailed,
 			fmt.Sprintf("the task %s of the branch of the idea does not hold the operation: the platform lost it", branch.ExecutionID))
 	case !integrationInFlight(in.Status):
-		return s.RecordIntegration(ctx, circuit.IntegrationRecord{IdeaID: op.IdeaID, IdeaBranchID: op.IdeaBranchID, TaskID: view.ID, Integration: *in})
+		return s.RecordIntegration(ctx, circuit.IntegrationRecord{IdeaID: op.StoryID, IdeaBranchID: op.StoryBranchID, TaskID: view.ID, Integration: *in})
 	case op.Status == contracts.IntegrationOpPublishing && in.Status == contracts.IntegrationOpReady && settled:
 		reason := in.Reason
 		if reason == "" {
@@ -534,7 +534,7 @@ func (s *Service) IntegrationOperations(ctx context.Context, ideaID string) ([]c
 // IntegrationOperation returns the integration operation id of an idea.
 func (s *Service) IntegrationOperation(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error) {
 	op, err := s.q().GetIntegrationOperation(ctx, id)
-	if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
 		return contracts.IntegrationOperation{}, ErrNotFound
 	}
 	if err != nil {
@@ -545,7 +545,7 @@ func (s *Service) IntegrationOperation(ctx context.Context, ideaID, id string) (
 
 func integrationOperationView(op db.IntegrationOperation) contracts.IntegrationOperation {
 	v := contracts.IntegrationOperation{
-		ID: op.ID, IdeaID: op.IdeaID, IdeaBranchID: op.IdeaBranchID, Strategy: op.Strategy, Target: op.Target, IdeaTip: op.IdeaTip,
+		ID: op.ID, IdeaID: op.StoryID, IdeaBranchID: op.StoryBranchID, Strategy: op.Strategy, Target: op.Target, IdeaTip: op.StoryTip,
 		TargetTip: op.TargetTip, CandidateRef: op.CandidateRef, CandidateSHA: op.CandidateSha, ResultSHA: op.ResultSha, Status: op.Status,
 		Checkpoint: op.Checkpoint, Revision: int(op.Revision), IdempotencyKey: op.IdempotencyKey, Reason: op.Reason,
 		PublishKey: op.PublishKey, MergeReportID: op.MergeReportID, CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt, CompletedAt: op.CompletedAt,
@@ -600,13 +600,13 @@ func (s *Service) IntegrationTranscript(ctx context.Context, ideaID, id string, 
 	}
 	q := s.q()
 	op, err := q.GetIntegrationOperation(ctx, id)
-	if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
 		return contracts.RunEventsPage{}, ErrNotFound
 	}
 	if err != nil {
 		return contracts.RunEventsPage{}, err
 	}
-	branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
+	branch, err := q.GetStoryBranch(ctx, op.StoryBranchID)
 	if err != nil {
 		return contracts.RunEventsPage{}, err
 	}
@@ -743,7 +743,7 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 	)
 	err := s.tx(ctx, func(q *db.Queries) error {
 		op, err := q.GetIntegrationOperationForUpdate(ctx, id)
-		if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+		if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
 			return ErrNotFound
 		}
 		if err != nil {
@@ -754,7 +754,7 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 		if op.OverrideBy != "" || op.OverrideReason != "" {
 			// Asked again: the platform recorded it already. The circuit
 			// applies it if a crash left it half done, or answers as it is.
-			branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
+			branch, err := q.GetStoryBranch(ctx, op.StoryBranchID)
 			taskID = branch.ExecutionID
 			return err
 		}
@@ -778,7 +778,7 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 		} else if !store.IsNoRows(err) {
 			return err
 		}
-		branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
+		branch, err := q.GetStoryBranch(ctx, op.StoryBranchID)
 		if err != nil {
 			return err
 		}
@@ -803,7 +803,7 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 		if err := transitionIntegration(&p, contracts.IdeaIntegrating, "", now); err != nil {
 			return err
 		}
-		if err := q.UpdateIdea(ctx, p); err != nil {
+		if err := q.UpdateStory(ctx, p); err != nil {
 			return err
 		}
 		if _, err := q.InsertIntegrationComment(ctx, db.InsertIntegrationCommentParams{OperationID: op.ID, Author: author, Body: reason,
@@ -839,7 +839,7 @@ func (s *Service) undoOverride(ctx context.Context, prev db.IntegrationOperation
 		if _, err := q.UndoIntegrationOverride(ctx, db.UndoIntegrationOverrideParams{ID: prev.ID, Checkpoint: prev.Checkpoint, Reason: prev.Reason, CompletedAt: &now, UpdatedAt: now}); err != nil {
 			return err
 		}
-		idea, err := lockIdea(ctx, q, prev.IdeaID)
+		idea, err := lockIdea(ctx, q, prev.StoryID)
 		if err != nil || idea.Status != contracts.IdeaIntegrating {
 			return err
 		}
@@ -847,7 +847,7 @@ func (s *Service) undoOverride(ctx context.Context, prev db.IntegrationOperation
 		if err := transitionIntegration(&p, contracts.IdeaReadyToIntegrate, "the override of the integration "+prev.ID+" could not be applied", now); err != nil {
 			return err
 		}
-		return q.UpdateIdea(ctx, p)
+		return q.UpdateStory(ctx, p)
 	})
 	if err != nil {
 		s.log.Warn("the override of an integration that could not be applied is still recorded", "operation", prev.ID, "error", err)
@@ -859,13 +859,13 @@ func (s *Service) undoOverride(ctx context.Context, prev db.IntegrationOperation
 // operation or its task cannot be read (the override then reports why).
 func (s *Service) failingTests(ctx context.Context, ideaID, id, candidate string) ([]string, error) {
 	op, err := s.q().GetIntegrationOperation(ctx, id)
-	if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	branch, err := s.q().GetIdeaBranch(ctx, op.IdeaBranchID)
+	branch, err := s.q().GetStoryBranch(ctx, op.StoryBranchID)
 	if err != nil || branch.ExecutionID == "" {
 		return nil, nil
 	}

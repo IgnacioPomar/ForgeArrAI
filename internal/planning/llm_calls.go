@@ -100,7 +100,7 @@ func intField(m map[string]json.RawMessage, keys ...string) *int64 {
 // plan, review or elaborate received; the text itself stays in runs.input.
 func runInputRefs(r db.Run) map[string]any {
 	refs := map[string]any{
-		"idea_version":  r.IdeaVersion,
+		"idea_version":  r.StoryVersion,
 		"round":         r.Round,
 		"prompt_sha256": r.PromptSha256,
 		"schema_sha256": r.SchemaSha256,
@@ -228,7 +228,7 @@ type callSource struct {
 }
 
 func sourceOfRun(r db.Run, sent bool) json.RawMessage {
-	src := callSource{Kind: "idea", Version: r.IdeaVersion, Sent: sent}
+	src := callSource{Kind: "idea", Version: r.StoryVersion, Sent: sent}
 	if r.Kind == contracts.KindReview {
 		src = callSource{Kind: "plan", Version: deref32(r.PlanVersion), Sent: sent}
 	}
@@ -241,9 +241,9 @@ func sourceOfRun(r db.Run, sent bool) json.RawMessage {
 // answers (the plan round whose questions it carries, or the previous turn of
 // the conversation). Either may not exist.
 func callLinks(ctx context.Context, q *db.Queries, r db.Run, sessionID string, before time.Time) (previous, responds *int64, err error) {
-	ideaID := r.IdeaID
+	ideaID := r.StoryID
 	if sessionID != "" {
-		id, err := q.LatestLLMCallBySession(ctx, db.LatestLLMCallBySessionParams{IdeaID: &ideaID, SessionID: sessionID, WorkItemID: r.WorkItemID, Before: before})
+		id, err := q.LatestLLMCallBySession(ctx, db.LatestLLMCallBySessionParams{StoryID: &ideaID, SessionID: sessionID, WorkItemID: r.WorkItemID, Before: before})
 		if err == nil {
 			previous = &id
 		} else if !store.IsNoRows(err) {
@@ -260,7 +260,7 @@ func callLinks(ctx context.Context, q *db.Queries, r db.Run, sessionID string, b
 		if json.Unmarshal(r.Input, &in) != nil || in.Context.PrevPlan == nil {
 			return previous, nil, nil
 		}
-		pv, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: r.IdeaID, Version: int32(in.Context.PrevPlan.Version)})
+		pv, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: r.StoryID, Version: int32(in.Context.PrevPlan.Version)})
 		if store.IsNoRows(err) {
 			return previous, nil, nil
 		}
@@ -274,7 +274,7 @@ func callLinks(ctx context.Context, q *db.Queries, r db.Run, sessionID string, b
 			return nil, nil, err
 		}
 	case contracts.KindElaborate:
-		id, err := q.LatestLLMCallByRole(ctx, db.LatestLLMCallByRoleParams{IdeaID: &ideaID, Role: "elaborator", WorkItemID: r.WorkItemID, Before: before})
+		id, err := q.LatestLLMCallByRole(ctx, db.LatestLLMCallByRoleParams{StoryID: &ideaID, Role: "elaborator", WorkItemID: r.WorkItemID, Before: before})
 		if err == nil {
 			responds = &id
 		} else if !store.IsNoRows(err) {
@@ -316,9 +316,9 @@ func (s *Service) startRunCall(ctx context.Context, lease *work.Lease) error {
 		return err
 	}
 	round := r.Round
-	ideaID := r.IdeaID
+	ideaID := r.StoryID
 	_, err = q.InsertRunningLLMCall(ctx, db.InsertRunningLLMCallParams{
-		IdeaID: &ideaID, WorkItemID: r.WorkItemID, LeaseAttempt: max(int32(lease.Attempt), 1), Phase: phase, Role: role,
+		StoryID: &ideaID, WorkItemID: r.WorkItemID, LeaseAttempt: max(int32(lease.Attempt), 1), Phase: phase, Role: role,
 		Round: &round, Provider: r.Provider, Model: r.Model, StartedAt: now, CreatedAt: now,
 		AgentSessionID: in.SessionID, PreviousCallID: previous, PromptRef: in.PromptRef,
 		SourceRef: sourceOfRun(r, !in.Resume), RespondsToCallID: responds,
@@ -365,10 +365,10 @@ func (s *Service) recordRunCall(ctx context.Context, q *db.Queries, r db.Run, st
 		resume, _ := refs["resume"].(bool)
 		info.PromptSent = promptSentOf(resume)
 	}
-	ideaID := r.IdeaID
+	ideaID := r.StoryID
 	round := r.Round
 	p := db.InsertLLMCallParams{
-		IdeaID: &ideaID, ExecutionID: r.ExecutionID, RunID: &r.ID, WorkItemID: r.WorkItemID, LeaseAttempt: max(r.Attempt, 1),
+		StoryID: &ideaID, ExecutionID: r.ExecutionID, RunID: &r.ID, WorkItemID: r.WorkItemID, LeaseAttempt: max(r.Attempt, 1),
 		Phase: phase, Role: role, Round: &round, Provider: r.Provider, Model: r.Model, ModelsUsed: m.ModelsUsed,
 		Status: status, ErrorKind: errorKind, StartedAt: started, EndedAt: &now, CreatedAt: now,
 		Usage: m.Usage, ModelUsage: m.ModelUsage, InputRefs: rawRefs, CostUsd: m.CostUSD, DurationMs: m.DurationMS,

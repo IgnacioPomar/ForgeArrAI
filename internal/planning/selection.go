@@ -114,7 +114,7 @@ func scored(status string) bool {
 // next round; until then they block the approval of the plan version. So
 // does a ready plan without units, which the policy cannot assess. An
 // exception request leaves its unit in exception_pending for a person.
-func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.Idea, r db.Run, planStatus string, sels []unitSelection, now time.Time) error {
+func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.Story, r db.Run, planStatus string, sels []unitSelection, now time.Time) error {
 	var findings []db.InsertFindingParams
 	for i, us := range sels {
 		selRaw, err := json.Marshal(us.selection)
@@ -134,7 +134,7 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.Id
 			s.log.Warn("model proposed by the planner ignored", "idea_id", idea.ID, "round", r.Round, "unit", us.unit.ID, "model", us.proposed.Model, "effort", us.proposed.Effort)
 		}
 		if err := q.InsertUnitSelection(ctx, db.InsertUnitSelectionParams{
-			IdeaID: idea.ID, PlanVersion: r.Round, UnitID: us.unit.ID, Position: int32(i),
+			StoryID: idea.ID, PlanVersion: r.Round, UnitID: us.unit.ID, Position: int32(i),
 			Assessment: assessRaw, Selection: selRaw, Status: us.selection.Status,
 			PolicyVersion: int32(us.selection.PolicyVersion), ProposedIgnored: proposedRaw, CreatedAt: now,
 		}); err != nil {
@@ -145,7 +145,7 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.Id
 			"model": us.selection.Model, "effort": us.selection.Effort, "proposed_ignored": us.proposed,
 		})
 		if err := q.InsertUnitSelectionEvent(ctx, db.InsertUnitSelectionEventParams{
-			IdeaID: idea.ID, PlanVersion: r.Round, UnitID: us.unit.ID, Kind: "assessed", Author: authorPlanner,
+			StoryID: idea.ID, PlanVersion: r.Round, UnitID: us.unit.ID, Kind: "assessed", Author: authorPlanner,
 			Payload: payload, CreatedAt: now,
 		}); err != nil {
 			return err
@@ -155,7 +155,7 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.Id
 			// approved on its behalf.
 			payload, _ := json.Marshal(d)
 			if err := q.InsertUnitSelectionEvent(ctx, db.InsertUnitSelectionEventParams{
-				IdeaID: idea.ID, PlanVersion: r.Round, UnitID: us.unit.ID, Kind: "exception_decided", Author: d.Decision.Approver,
+				StoryID: idea.ID, PlanVersion: r.Round, UnitID: us.unit.ID, Kind: "exception_decided", Author: d.Decision.Approver,
 				Reason: d.Decision.Reason, Payload: payload, CreatedAt: now,
 			}); err != nil {
 				return err
@@ -167,7 +167,7 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.Id
 	}
 	if len(sels) == 0 && planStatus == contracts.PlanReady {
 		findings = append(findings, db.InsertFindingParams{
-			ID: newID("F"), IdeaID: idea.ID, Key: "policy_units", Severity: "major", PlanSection: policySection,
+			ID: newID("F"), StoryID: idea.ID, Key: "policy_units", Severity: "major", PlanSection: policySection,
 			Title:      "El plan no tiene unidades de desarrollo",
 			Detail:     "the plan is ready but has no units of development: the selection policy has nothing to assess and the plan cannot be approved",
 			Suggestion: "Divide el plan en al menos una unidad de desarrollo con su evaluación (puntuaciones, riesgo y, si hace falta, solicitud de excepción).",
@@ -178,7 +178,7 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.Id
 	}
 	reviewID := newID("V")
 	if err := q.InsertReview(ctx, db.InsertReviewParams{
-		ID: reviewID, IdeaID: idea.ID, PlanVersion: r.Round, RunID: r.ID, CreatedAt: now,
+		ID: reviewID, StoryID: idea.ID, PlanVersion: r.Round, RunID: r.ID, CreatedAt: now,
 		Summary: fmt.Sprintf("Política de selección: %d hallazgo(s) en las unidades del plan.", len(findings)),
 	}); err != nil {
 		return err
@@ -203,7 +203,7 @@ func policyFinding(ideaID string, us unitSelection, position int) db.InsertFindi
 		title = fmt.Sprintf("Unidad %q: sin puntuar", us.unit.ID)
 	}
 	return db.InsertFindingParams{
-		ID: newID("F"), IdeaID: ideaID, Key: "policy_" + us.unit.ID, Severity: "major",
+		ID: newID("F"), StoryID: ideaID, Key: "policy_" + us.unit.ID, Severity: "major",
 		PlanSection: policySection + us.unit.ID, Title: title, Detail: strings.Join(us.selection.Problems, "; "),
 		Suggestion: "Puntúa los cuatro factores de 0 a 2 con su motivo, indica el nivel de riesgo (R0..R3) y, si pides una excepción, que sea un modelo y un esfuerzo permitidos con su justificación.",
 		Position:   int32(position),
@@ -215,7 +215,7 @@ func policyFinding(ideaID string, us unitSelection, position int) db.InsertFindi
 // a unit assessed with another version shows the selection the active one
 // gives it, with the version it was assessed with.
 func (s *Service) UnitSelections(ctx context.Context, ideaID string, planVersion int) ([]contracts.UnitSelectionView, error) {
-	rows, err := s.q().ListUnitSelections(ctx, db.ListUnitSelectionsParams{IdeaID: ideaID, PlanVersion: int32(planVersion)})
+	rows, err := s.q().ListUnitSelections(ctx, db.ListUnitSelectionsParams{StoryID: ideaID, PlanVersion: int32(planVersion)})
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +260,7 @@ func (s *Service) UnitSelections(ctx context.Context, ideaID string, planVersion
 // the caller restricts with clampLegacyUnits (runAsPlanned is true). Without
 // units it keeps running as one implicit unit, as before the policy.
 func checkSelectionsReady(ctx context.Context, q *db.Queries, ideaID string, version int32) (runAsPlanned bool, err error) {
-	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: ideaID, Version: version})
+	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: ideaID, Version: version})
 	if err != nil {
 		return false, err
 	}
@@ -277,7 +277,7 @@ func checkSelectionsReady(ctx context.Context, q *db.Queries, ideaID string, ver
 		}
 		return false, conflictf("plan v%d predates the selection policy and its units are not scored (legacy: %s); score them in the UI or plan again", version, contracts.LegacyRequireScoring)
 	}
-	rows, err := q.ListUnitSelections(ctx, db.ListUnitSelectionsParams{IdeaID: ideaID, PlanVersion: version})
+	rows, err := q.ListUnitSelections(ctx, db.ListUnitSelectionsParams{StoryID: ideaID, PlanVersion: version})
 	if err != nil {
 		return false, err
 	}
@@ -372,7 +372,7 @@ func (s *Service) checkAssignedModels(plan db.GetPlanVersionRow, units []contrac
 //  5. checkAssignedModels: a unit of the policy keeps its assigned model;
 //  6. taskUnits, which pins the snapshots in the units of the task.
 func (s *Service) planTaskUnits(ctx context.Context, q *db.Queries, plan db.GetPlanVersionRow, model string) (units []contracts.TaskUnit, models, warnings []string, err error) {
-	runAsPlanned, err := checkSelectionsReady(ctx, q, plan.IdeaID, plan.Version)
+	runAsPlanned, err := checkSelectionsReady(ctx, q, plan.StoryID, plan.Version)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -455,7 +455,7 @@ func (s *Service) selectionSnapshots(ctx context.Context, q *db.Queries, plan db
 		}
 		return snaps, nil, nil
 	}
-	rows, err := q.ListUnitSelections(ctx, db.ListUnitSelectionsParams{IdeaID: plan.IdeaID, PlanVersion: plan.Version})
+	rows, err := q.ListUnitSelections(ctx, db.ListUnitSelectionsParams{StoryID: plan.StoryID, PlanVersion: plan.Version})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -164,7 +164,7 @@ func TestFlowsPromptsMigration(t *testing.T) {
 	_, err = provider.Up(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, all, tables())
-	assert.NotEmpty(t, columnsOf(t, pool, "ideas", "flow_id"))
+	assert.NotEmpty(t, columnsOf(t, pool, "stories", "flow_id"))
 	flow, err := q.GetGlobalDefaultFlow(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "01900000-0000-7000-8000-0000000000f1", flow.ID)

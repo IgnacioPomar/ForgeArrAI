@@ -43,32 +43,32 @@ func TestElaborationMigration(t *testing.T) {
 	assert.Equal(t, schema.sha, sSha)
 
 	exec := func(q string, args ...any) error { _, err := pool.Exec(ctx, q, args...); return err }
-	require.NoError(t, exec(`INSERT INTO idea_chats (id, idea_id, tool, model, prompt_key, prompt_version, prompt_sha256)
+	require.NoError(t, exec(`INSERT INTO story_chats (id, story_id, tool, model, prompt_key, prompt_version, prompt_sha256)
 		VALUES ('01900000-0000-7000-8000-0000000000c1', 'I-1', 'claude', 'm', 'idea-elaboration', 1, $1)`, prompt.sha))
-	assert.Error(t, exec(`INSERT INTO idea_chats (id, idea_id, tool, model, prompt_key, prompt_version, prompt_sha256)
+	assert.Error(t, exec(`INSERT INTO story_chats (id, story_id, tool, model, prompt_key, prompt_version, prompt_sha256)
 		VALUES ('01900000-0000-7000-8000-0000000000c2', 'I-1', 'claude', 'm', 'idea-elaboration', 1, $1)`, prompt.sha), "one conversation per story")
 	msg := func(id string, seq int, role, status string) error {
-		return exec(`INSERT INTO idea_chat_messages (id, chat_id, seq, role, status)
+		return exec(`INSERT INTO story_chat_messages (id, chat_id, seq, role, status)
 			VALUES ($1, '01900000-0000-7000-8000-0000000000c1', $2, $3, $4)`, id, seq, role, status)
 	}
 	require.NoError(t, msg("01900000-0000-7000-8000-0000000000a1", 1, "user", "done"))
 	require.NoError(t, msg("01900000-0000-7000-8000-0000000000a2", 2, "assistant", "running"))
 	assert.Error(t, msg("01900000-0000-7000-8000-0000000000a3", 3, "assistant", "pending"), "one turn in flight")
 	assert.Error(t, msg("01900000-0000-7000-8000-0000000000a4", 2, "user", "done"), "seq is unique per chat")
-	require.NoError(t, exec(`UPDATE idea_chat_messages SET status = 'done' WHERE seq = 2`))
+	require.NoError(t, exec(`UPDATE story_chat_messages SET status = 'done' WHERE seq = 2`))
 	require.NoError(t, msg("01900000-0000-7000-8000-0000000000a3", 3, "assistant", "pending"))
 
 	_, err = provider.DownTo(ctx, 26)
 	require.NoError(t, err)
-	assert.False(t, tableExists(t, ctx, pool, "idea_chats"))
-	assert.False(t, tableExists(t, ctx, pool, "idea_chat_messages"))
-	assert.False(t, tableExists(t, ctx, pool, "idea_chat_drafts"))
+	assert.False(t, tableExists(t, ctx, pool, "story_chats"))
+	assert.False(t, tableExists(t, ctx, pool, "story_chat_messages"))
+	assert.False(t, tableExists(t, ctx, pool, "story_chat_drafts"))
 	var n int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM prompt_templates WHERE key = 'idea-elaboration'`).Scan(&n))
 	assert.Zero(t, n)
 	_, err = provider.Up(ctx)
 	require.NoError(t, err)
-	assert.True(t, tableExists(t, ctx, pool, "idea_chat_drafts"))
+	assert.True(t, tableExists(t, ctx, pool, "story_chat_drafts"))
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM prompt_versions WHERE key = 'idea-elaboration'`).Scan(&n))
 	assert.Equal(t, 1, n)
 }

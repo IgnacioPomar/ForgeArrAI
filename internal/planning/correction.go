@@ -57,7 +57,7 @@ func (s *Service) CreateCorrection(ctx context.Context, ideaID, integrationID st
 	}
 	q := s.q()
 	op, err := q.GetIntegrationOperation(ctx, integrationID)
-	if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
 		return contracts.TaskSync{}, ErrNotFound
 	}
 	if err != nil {
@@ -70,18 +70,18 @@ func (s *Service) CreateCorrection(ctx context.Context, ideaID, integrationID st
 	default:
 		return contracts.TaskSync{}, conflictf("the integration %s is %s: only a failed or stale one is corrected", op.ID, op.Status)
 	}
-	idea, err := q.GetIdea(ctx, ideaID)
+	idea, err := q.GetStory(ctx, ideaID)
 	if err != nil {
 		return contracts.TaskSync{}, err
 	}
 	if idea.Status != contracts.IdeaReadyToIntegrate {
 		return contracts.TaskSync{}, conflictf("the idea is %s: only an idea ready to integrate is corrected", idea.Status)
 	}
-	branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
+	branch, err := q.GetStoryBranch(ctx, op.StoryBranchID)
 	if err != nil {
 		return contracts.TaskSync{}, err
 	}
-	if cur, err := q.GetCurrentIdeaBranch(ctx, ideaID); err != nil || cur.ID != branch.ID || branch.Status != contracts.IdeaBranchReady || branch.ExecutionID == "" {
+	if cur, err := q.GetCurrentStoryBranch(ctx, ideaID); err != nil || cur.ID != branch.ID || branch.Status != contracts.IdeaBranchReady || branch.ExecutionID == "" {
 		return contracts.TaskSync{}, conflictf("the branch %s of the idea is not ready to be corrected", branch.Name)
 	}
 	model, effort := orDefault(strings.TrimSpace(req.Model), defaultCorrectionModel), orDefault(strings.TrimSpace(req.Effort), defaultCorrectionEffort)
@@ -199,12 +199,12 @@ func (s *Service) followCorrection(ctx context.Context, view contracts.TaskView)
 		}
 		now := s.now()
 		if view.IdeaBranchID != "" {
-			b, err := q.GetIdeaBranchForUpdate(ctx, view.IdeaBranchID)
+			b, err := q.GetStoryBranchForUpdate(ctx, view.IdeaBranchID)
 			if err != nil {
 				return err
 			}
 			if b.Status == contracts.IdeaBranchReady {
-				if err := q.SetIdeaBranchStatus(ctx, db.SetIdeaBranchStatusParams{ID: b.ID, Status: contracts.IdeaBranchActive, UpdatedAt: now}); err != nil {
+				if err := q.SetStoryBranchStatus(ctx, db.SetStoryBranchStatusParams{ID: b.ID, Status: contracts.IdeaBranchActive, UpdatedAt: now}); err != nil {
 					return err
 				}
 			}

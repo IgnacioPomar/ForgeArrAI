@@ -26,7 +26,7 @@ const urgentSkipActor = "api"
 // when.
 func (s *Service) reserveIdeaBranch(ctx context.Context, q *db.Queries, id, ideaID string, task contracts.TaskView, target string, urgentSkip bool, now time.Time) error {
 	generation := int32(1)
-	prev, err := q.GetCurrentIdeaBranch(ctx, ideaID)
+	prev, err := q.GetCurrentStoryBranch(ctx, ideaID)
 	switch {
 	case store.IsNoRows(err):
 	case err != nil:
@@ -34,13 +34,13 @@ func (s *Service) reserveIdeaBranch(ctx context.Context, q *db.Queries, id, idea
 	default:
 		generation = prev.Generation + 1
 		if prev.Status == contracts.IdeaBranchActive || prev.Status == contracts.IdeaBranchReady {
-			if err := q.SetIdeaBranchStatus(ctx, db.SetIdeaBranchStatusParams{ID: prev.ID, Status: contracts.IdeaBranchSuperseded, UpdatedAt: now}); err != nil {
+			if err := q.SetStoryBranchStatus(ctx, db.SetStoryBranchStatusParams{ID: prev.ID, Status: contracts.IdeaBranchSuperseded, UpdatedAt: now}); err != nil {
 				return err
 			}
 		}
 	}
-	if err := q.InsertIdeaBranch(ctx, db.InsertIdeaBranchParams{
-		ID: id, IdeaID: ideaID, ExecutionID: task.ID, Generation: generation, Name: task.Branch, Target: target,
+	if err := q.InsertStoryBranch(ctx, db.InsertStoryBranchParams{
+		ID: id, StoryID: ideaID, ExecutionID: task.ID, Generation: generation, Name: task.Branch, Target: target,
 		Status: contracts.IdeaBranchActive, CreatedAt: now,
 	}); err != nil {
 		return fmt.Errorf("reserve the branch %s of the idea: %w", task.Branch, err)
@@ -56,7 +56,7 @@ func (s *Service) reserveIdeaBranch(ctx context.Context, q *db.Queries, id, idea
 // had one), the target it started from and the exact commit of the target.
 // It is recorded once; repeating it is harmless. The circuit calls it.
 func (s *Service) RecordIdeaBranch(ctx context.Context, ideaBranchID string, created contracts.IdeaBranchCreated) error {
-	rows, err := s.q().RecordIdeaBranchCreated(ctx, db.RecordIdeaBranchCreatedParams{
+	rows, err := s.q().RecordStoryBranchCreated(ctx, db.RecordStoryBranchCreatedParams{
 		ID: ideaBranchID, Name: created.Name, Target: created.Target, BaseSha: created.BaseSHA, UpdatedAt: s.now(),
 	})
 	if err != nil {
@@ -64,7 +64,7 @@ func (s *Service) RecordIdeaBranch(ctx context.Context, ideaBranchID string, cre
 	}
 	if rows == 0 {
 		// Already recorded: it must be the same branch.
-		b, err := s.q().GetIdeaBranch(ctx, ideaBranchID)
+		b, err := s.q().GetStoryBranch(ctx, ideaBranchID)
 		if err != nil {
 			return err
 		}
@@ -80,7 +80,7 @@ func (s *Service) RecordIdeaBranch(ctx context.Context, ideaBranchID string, cre
 // the store fails it answers false, since the circuit would otherwise look
 // for a free name for ever: the unique index of the names rejects a clash.
 func (s *Service) IdeaBranchTaken(name string) bool {
-	taken, err := s.q().IdeaBranchNameTaken(context.Background(), name)
+	taken, err := s.q().StoryBranchNameTaken(context.Background(), name)
 	return err == nil && taken
 }
 
@@ -98,7 +98,7 @@ func (s *Service) RecordUnitBranch(ctx context.Context, ideaBranchID, taskID, un
 		if b.Name != created.Name {
 			continue
 		}
-		if b.UnitID != unitID || b.BaseSha != created.BaseSHA || b.IdeaBranchID != ideaBranchID {
+		if b.UnitID != unitID || b.BaseSha != created.BaseSHA || b.StoryBranchID != ideaBranchID {
 			return fmt.Errorf("the unit branch %s was recorded for unit %s at %s, not for unit %s at %s", b.Name, b.UnitID, b.BaseSha, unitID, created.BaseSHA)
 		}
 		if b.Status == contracts.UnitBranchDiscarded {
@@ -109,7 +109,7 @@ func (s *Service) RecordUnitBranch(ctx context.Context, ideaBranchID, taskID, un
 		return nil
 	}
 	return s.q().InsertUnitBranch(ctx, db.InsertUnitBranchParams{
-		ID: newID("UB"), IdeaBranchID: ideaBranchID, ExecutionID: taskID, UnitID: unitID, Name: created.Name,
+		ID: newID("UB"), StoryBranchID: ideaBranchID, ExecutionID: taskID, UnitID: unitID, Name: created.Name,
 		BaseSha: created.BaseSHA, TipSha: created.BaseSHA, Status: contracts.UnitBranchActive, CreatedAt: s.now(),
 	})
 }
@@ -126,14 +126,14 @@ const ideaBranchLease = time.Hour
 func (s *Service) AcquireIdeaBranchLease(ctx context.Context, ideaBranchID, owner string) (bool, error) {
 	now := s.now()
 	expires := now.Add(ideaBranchLease)
-	rows, err := s.q().AcquireIdeaBranchLease(ctx, db.AcquireIdeaBranchLeaseParams{ID: ideaBranchID, Owner: owner, ExpiresAt: &expires, Now: now})
+	rows, err := s.q().AcquireStoryBranchLease(ctx, db.AcquireStoryBranchLeaseParams{ID: ideaBranchID, Owner: owner, ExpiresAt: &expires, Now: now})
 	return rows == 1, err
 }
 
 // ReleaseIdeaBranchLease gives the lease of the branch of an idea back, if
 // owner still holds it.
 func (s *Service) ReleaseIdeaBranchLease(ctx context.Context, ideaBranchID, owner string) error {
-	return s.q().ReleaseIdeaBranchLease(ctx, db.ReleaseIdeaBranchLeaseParams{ID: ideaBranchID, Owner: owner, Now: s.now()})
+	return s.q().ReleaseStoryBranchLease(ctx, db.ReleaseStoryBranchLeaseParams{ID: ideaBranchID, Owner: owner, Now: s.now()})
 }
 
 // RecordUnitPublication records a publication of a unit that ended
@@ -149,12 +149,12 @@ func (s *Service) RecordUnitPublication(ctx context.Context, p circuit.Published
 	}
 	return s.tx(ctx, func(q *db.Queries) error {
 		now := s.now()
-		b, err := q.GetIdeaBranchForUpdate(ctx, p.IdeaBranchID)
+		b, err := q.GetStoryBranchForUpdate(ctx, p.IdeaBranchID)
 		if err != nil {
 			return fmt.Errorf("the branch of the idea %s: %w", p.IdeaBranchID, err)
 		}
 		if status == contracts.UnitBranchPublished && b.TipSha != p.Commit {
-			rows, err := q.AdvanceIdeaBranchTip(ctx, db.AdvanceIdeaBranchTipParams{ID: b.ID, NewTip: p.Commit, ExpectedTip: p.ExpectedTip, UpdatedAt: now})
+			rows, err := q.AdvanceStoryBranchTip(ctx, db.AdvanceStoryBranchTipParams{ID: b.ID, NewTip: p.Commit, ExpectedTip: p.ExpectedTip, UpdatedAt: now})
 			if err != nil {
 				return err
 			}
@@ -185,12 +185,12 @@ func (s *Service) RecordUnitPublication(ctx context.Context, p circuit.Published
 func (s *Service) RecordIdeaFinalized(ctx context.Context, f circuit.FinalizedIdea) error {
 	return s.tx(ctx, func(q *db.Queries) error {
 		now := s.now()
-		b, err := q.GetIdeaBranchForUpdate(ctx, f.IdeaBranchID)
+		b, err := q.GetStoryBranchForUpdate(ctx, f.IdeaBranchID)
 		if err != nil {
 			return fmt.Errorf("the branch of the idea %s: %w", f.IdeaBranchID, err)
 		}
 		if b.TipSha != f.Tip {
-			rows, err := q.AdvanceIdeaBranchTip(ctx, db.AdvanceIdeaBranchTipParams{ID: b.ID, NewTip: f.Tip, ExpectedTip: f.ExpectedTip, UpdatedAt: now})
+			rows, err := q.AdvanceStoryBranchTip(ctx, db.AdvanceStoryBranchTipParams{ID: b.ID, NewTip: f.Tip, ExpectedTip: f.ExpectedTip, UpdatedAt: now})
 			if err != nil {
 				return err
 			}
@@ -201,7 +201,7 @@ func (s *Service) RecordIdeaFinalized(ctx context.Context, f circuit.FinalizedId
 		if b.Status == contracts.IdeaBranchReady {
 			return nil
 		}
-		return q.SetIdeaBranchStatus(ctx, db.SetIdeaBranchStatusParams{ID: b.ID, Status: contracts.IdeaBranchReady, UpdatedAt: now})
+		return q.SetStoryBranchStatus(ctx, db.SetStoryBranchStatusParams{ID: b.ID, Status: contracts.IdeaBranchReady, UpdatedAt: now})
 	})
 }
 
@@ -211,14 +211,14 @@ func (s *Service) RecordIdeaFinalized(ctx context.Context, f circuit.FinalizedId
 // branch recorded at another tip is refused.
 func (s *Service) RecordIdeaSynced(ctx context.Context, y circuit.SyncedIdea) error {
 	return s.tx(ctx, func(q *db.Queries) error {
-		b, err := q.GetIdeaBranchForUpdate(ctx, y.IdeaBranchID)
+		b, err := q.GetStoryBranchForUpdate(ctx, y.IdeaBranchID)
 		if err != nil {
 			return fmt.Errorf("the branch of the idea %s: %w", y.IdeaBranchID, err)
 		}
 		if b.TipSha == y.Tip {
 			return nil
 		}
-		rows, err := q.AdvanceIdeaBranchTip(ctx, db.AdvanceIdeaBranchTipParams{ID: b.ID, NewTip: y.Tip, ExpectedTip: y.ExpectedTip, UpdatedAt: s.now()})
+		rows, err := q.AdvanceStoryBranchTip(ctx, db.AdvanceStoryBranchTipParams{ID: b.ID, NewTip: y.Tip, ExpectedTip: y.ExpectedTip, UpdatedAt: s.now()})
 		if err != nil {
 			return err
 		}

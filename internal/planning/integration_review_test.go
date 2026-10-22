@@ -149,7 +149,7 @@ func TestOverrideThatTheCircuitRefusesIsUndone(t *testing.T) {
 	_, err := e.pool.Exec(e.ctx, `UPDATE integration_operations SET status = 'failed', checkpoint = 'candidate_created', reason = 'check review has findings',
 		completed_at = now(), revision = revision + 1 WHERE id = $1`, op.ID)
 	require.NoError(t, err)
-	_, err = e.pool.Exec(e.ctx, `UPDATE ideas SET status = 'READY_TO_INTEGRATE' WHERE id = $1`, idea.ID)
+	_, err = e.pool.Exec(e.ctx, `UPDATE stories SET status = 'READY_TO_INTEGRATE' WHERE id = $1`, idea.ID)
 	require.NoError(t, err)
 	failed := e.operation(idea.ID, op.ID)
 	require.Equal(t, contracts.IntegrationOpFailed, failed.Status)
@@ -235,7 +235,7 @@ func TestOverrideOfACandidateWithFailingTestsNeedsAnAcknowledgement(t *testing.T
 	_, err := e.pool.Exec(e.ctx, `UPDATE integration_operations SET status = 'failed', checkpoint = 'candidate_created', reason = 'check unit-tests failed',
 		completed_at = now(), revision = revision + 1 WHERE id = $1`, op.ID)
 	require.NoError(t, err)
-	_, err = e.pool.Exec(e.ctx, `UPDATE ideas SET status = 'READY_TO_INTEGRATE' WHERE id = $1`, idea.ID)
+	_, err = e.pool.Exec(e.ctx, `UPDATE stories SET status = 'READY_TO_INTEGRATE' WHERE id = $1`, idea.ID)
 	require.NoError(t, err)
 	failed := e.operation(idea.ID, op.ID)
 	req := contracts.OverrideIntegrationRequest{CandidateSHA: candidateSHA, ExpectedRevision: failed.Revision, Reason: "ya lo he revisado", Author: "ana"}

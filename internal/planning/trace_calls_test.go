@@ -312,7 +312,7 @@ func TestTracePendingTaskPauseWithTheIdeaNotPaused(t *testing.T) {
 	idea := e.approvedIdea("")
 	e.execute(idea.ID)
 	e.ask(e.claimAgent(), "Which timeout?")
-	_, err := e.pool.Exec(e.ctx, `UPDATE ideas SET status = $2 WHERE id = $1`, idea.ID, contracts.IdeaReadyToIntegrate)
+	_, err := e.pool.Exec(e.ctx, `UPDATE stories SET status = $2 WHERE id = $1`, idea.ID, contracts.IdeaReadyToIntegrate)
 	require.NoError(t, err)
 
 	v, err := e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})

@@ -17,7 +17,7 @@ Una fila por invocación de un LLM: elaboración, plan, revisión, ejecutor, adv
 
 | Grupo | Columnas |
 |---|---|
-| Identidad y enlaces | `id`, `idea_id`, `execution_id` (`''` si no es de una tarea), `run_id` → `runs` (NULL mientras la llamada está `running`, porque el run se crea con el resultado), `step_attempt_id` → `step_attempts` (NULL si no hay intento), `work_item_id`, `lease_attempt` |
+| Identidad y enlaces | `id`, `story_id`, `execution_id` (`''` si no es de una tarea), `run_id` → `runs` (NULL mientras la llamada está `running`, porque el run se crea con el resultado), `step_attempt_id` → `step_attempts` (NULL si no hay intento), `work_item_id`, `lease_attempt` |
 | Contexto | `phase` (`elaboration`, `plan`, `review`, `implementation`, `integration`), `role` (`elaborator`, `planner`, `reviewer`, `executor`, `adversary`, `resolver`), `step_id`, `unit_id`, `operation_id`, `round` |
 | Modelo y resultado | `provider`, `model`, `models_used`, `status` (`running`, `succeeded`, `failed`, `cancelled`), `error_kind` |
 | Coste y tiempo | `cost_usd`, `num_turns`, `duration_ms`, `started_at`, `ended_at`, `created_at` |
@@ -28,7 +28,7 @@ Una fila por invocación de un LLM: elaboración, plan, revisión, ejecutor, adv
 | Prompt, skill y origen | `prompt_sent` (`full`, `delta` o `none`), `prompt_ref` (`clave@versión`), `skill_ref` (solo en el adversario), `source_ref` (jsonb `{kind, version, sent}`: qué versión de plan o historia leyó la llamada) |
 | Respuestas | `responds_to_call_id` → `llm_calls`: la llamada a la que contesta esta (p. ej. la que recoge las respuestas de una ronda) |
 
-Índices: (`idea_id`, `started_at`), (`idea_id`, `status`), `execution_id`, `run_id` y `step_attempt_id`.
+Índices: (`story_id`, `started_at`), (`story_id`, `status`), `execution_id`, `run_id` y `step_attempt_id`.
 
 La migración `00029` es aditiva y no hace backfill: las filas anteriores tienen los valores por defecto (`resumed = false`, `prompt_sent = 'none'`, `source_ref = {}`, etc.).
 
@@ -42,7 +42,7 @@ Una fila por cada ejecución de un paso `tool` (antes vivía en `ToolOutput` den
 
 | Grupo | Columnas |
 |---|---|
-| Identidad y enlaces | `id`, `idea_id`, `execution_id`, `run_id`, `step_attempt_id`, `work_item_id`, `lease_attempt` |
+| Identidad y enlaces | `id`, `story_id`, `execution_id`, `run_id`, `step_attempt_id`, `work_item_id`, `lease_attempt` |
 | Contexto | `step_id`, `unit_id`, `operation_id` |
 | Comando | `command`, `dir`, `target_commit` |
 | Resultado | `exit_code` (NULL si no llegó a ejecutarse), `outcome`, `classification`, `diagnostic` |

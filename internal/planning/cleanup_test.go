@@ -215,7 +215,7 @@ func TestTheReconciliationAppliesALostCleanupResult(t *testing.T) {
 
 	require.NoError(t, e.svc.Reconcile(e.ctx))
 	assert.Equal(t, contracts.CleanupDone, e.cleanup(idea.ID).State)
-	rows, err := db.New(e.pool).ListPendingIdeaCleanups(e.ctx)
+	rows, err := db.New(e.pool).ListPendingStoryCleanups(e.ctx)
 	require.NoError(t, err)
 	assert.Empty(t, rows)
 }

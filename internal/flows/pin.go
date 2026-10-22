@@ -22,7 +22,7 @@ const resumeSuffix = "-fix"
 func (s *Service) PinIdeaFlow(ctx context.Context, ideaID string) (contracts.FlowRef, error) {
 	var ref contracts.FlowRef
 	err := s.read(ctx, func(q *db.Queries) error {
-		idea, err := notFound(q.GetIdea(ctx, ideaID))
+		idea, err := notFound(q.GetStory(ctx, ideaID))
 		if err != nil {
 			return err
 		}

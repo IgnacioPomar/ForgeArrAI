@@ -71,7 +71,7 @@ func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output 
 			s.log.Info("result for an ended run ignored", "run_id", r.ID, "status", r.Status)
 			return nil
 		}
-		idea, err := lockIdea(ctx, q, r.IdeaID)
+		idea, err := lockIdea(ctx, q, r.StoryID)
 		if err != nil {
 			return err
 		}
@@ -96,7 +96,7 @@ func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output 
 	return err
 }
 
-func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r db.Run, raw json.RawMessage) error {
+func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Story, r db.Run, raw json.RawMessage) error {
 	var out contracts.PlanOutput
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return fmt.Errorf("%w: %v", contracts.ErrInvalidPlanResult, err)
@@ -126,7 +126,7 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 	// If ideas are restructured (e.g. an idea tree), move this proposal to
 	// wherever ideas are created or reorganized.
 	if err := q.InsertPlanVersion(ctx, db.InsertPlanVersionParams{
-		IdeaID: idea.ID, Version: r.Round, RunID: r.ID, Status: out.Result.Status, Summary: out.Result.Summary,
+		StoryID: idea.ID, Version: r.Round, RunID: r.ID, Status: out.Result.Status, Summary: out.Result.Summary,
 		PlanMd: out.Result.PlanMarkdown, Assumptions: assumptions,
 		ProposedTitle: strings.TrimSpace(out.Result.ProposedTitle), ProposedBranch: gitname.Slug(out.Result.ProposedBranch),
 		ProposedRisk: out.Result.ProposedRisk,
@@ -136,7 +136,7 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 	}
 	// The plan version is assessed under the policy, whatever its units:
 	// it no longer follows the legacy rules of the plans that predate it.
-	if err := q.SetPlanSelectionPolicyVersion(ctx, db.SetPlanSelectionPolicyVersionParams{IdeaID: idea.ID, Version: r.Round, SelectionPolicyVersion: ptr32(polVersion)}); err != nil {
+	if err := q.SetPlanSelectionPolicyVersion(ctx, db.SetPlanSelectionPolicyVersionParams{StoryID: idea.ID, Version: r.Round, SelectionPolicyVersion: ptr32(polVersion)}); err != nil {
 		return err
 	}
 	if err := s.storeSelections(ctx, q, idea, r, out.Result.Status, sels, now); err != nil {
@@ -145,7 +145,7 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 	for i, qq := range out.Result.Questions {
 		opts, _ := json.Marshal(qq.Options)
 		if err := q.InsertQuestion(ctx, db.InsertQuestionParams{
-			IdeaID: idea.ID, Round: r.Round, Key: qq.ID, Text: qq.Text, Why: qq.Why, Options: opts,
+			StoryID: idea.ID, Round: r.Round, Key: qq.ID, Text: qq.Text, Why: qq.Why, Options: opts,
 			Recommended: qq.Recommended, AllowFreeText: qq.AllowFreeText, MultiSelect: qq.MultiSelect, Blocking: qq.Blocking,
 			Position: int32(i),
 		}); err != nil {
@@ -178,10 +178,10 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Idea, r 
 		p.StatusReason = roundLimitReason(int(idea.MaxRounds))
 	}
 	p.UpdatedAt = now
-	return q.UpdateIdea(ctx, p)
+	return q.UpdateStory(ctx, p)
 }
 
-func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Idea, r db.Run, raw json.RawMessage) error {
+func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Story, r db.Run, raw json.RawMessage) error {
 	var out contracts.ReviewOutput
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return fmt.Errorf("%w: %v", contracts.ErrInvalidPlanResult, err)
@@ -191,7 +191,7 @@ func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Idea, 
 	}
 	now := s.now()
 	reviewID := newID("V")
-	if err := q.InsertReview(ctx, db.InsertReviewParams{ID: reviewID, IdeaID: idea.ID, PlanVersion: deref32(r.PlanVersion), RunID: r.ID, Summary: out.Result.Summary, CreatedAt: now}); err != nil {
+	if err := q.InsertReview(ctx, db.InsertReviewParams{ID: reviewID, StoryID: idea.ID, PlanVersion: deref32(r.PlanVersion), RunID: r.ID, Summary: out.Result.Summary, CreatedAt: now}); err != nil {
 		return err
 	}
 	for i, f := range out.Result.Findings {
@@ -200,7 +200,7 @@ func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Idea, 
 			key = fmt.Sprintf("F%d", i+1)
 		}
 		if err := q.InsertFinding(ctx, db.InsertFindingParams{
-			ID: newID("F"), ReviewID: reviewID, IdeaID: idea.ID, Key: key, Severity: f.Severity,
+			ID: newID("F"), ReviewID: reviewID, StoryID: idea.ID, Key: key, Severity: f.Severity,
 			PlanSection: f.PlanSection, Title: f.Title, Detail: f.Detail, Suggestion: f.Suggestion, Position: int32(i),
 		}); err != nil {
 			return err
@@ -218,7 +218,7 @@ func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Idea, 
 	}
 	p := ideaParams(idea)
 	p.UpdatedAt = now
-	return q.UpdateIdea(ctx, p)
+	return q.UpdateStory(ctx, p)
 }
 
 func finishParams(r db.Run, status, sessionID, modeUsed, fallback, baseCommit, branchHead string, m contracts.RunMetrics, subagents, output json.RawMessage, planVersion *int32, now time.Time) db.FinishRunParams {
@@ -301,7 +301,7 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 		if !isActive(r.Status) || r.Kind == contracts.KindImplementation {
 			return nil
 		}
-		idea, err := lockIdea(ctx, q, r.IdeaID)
+		idea, err := lockIdea(ctx, q, r.StoryID)
 		if err != nil {
 			return err
 		}
@@ -346,7 +346,7 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 			p.Status = contracts.IdeaFailed
 			p.StatusReason = fmt.Sprintf("round %d failed (%s): %s", r.Round, kind, tail(message, 500))
 		}
-		return q.UpdateIdea(ctx, p)
+		return q.UpdateStory(ctx, p)
 	})
 }
 

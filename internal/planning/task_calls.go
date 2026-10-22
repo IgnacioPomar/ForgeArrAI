@@ -121,7 +121,7 @@ func (s *Service) writeTaskExecution(ctx context.Context, taskID, workItemID str
 // ToolOutput (or, if it failed without one, from the spec it was given).
 func recordCommandRun(ctx context.Context, q *db.Queries, view contracts.TaskView, ex contracts.ExecutionView, a db.StepAttempt, spec *contracts.ToolSpec, output json.RawMessage, fail *work.FailureSubmission, now time.Time) error {
 	p := db.InsertCommandRunParams{
-		IdeaID: view.IdeaID, ExecutionID: view.ID, RunID: a.RunID, StepAttemptID: a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
+		StoryID: view.IdeaID, ExecutionID: view.ID, RunID: a.RunID, StepAttemptID: a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
 		StepID: ex.StepID, UnitID: ex.Unit, OperationID: ex.Operation, StartedAt: a.StartedAt, EndedAt: &now,
 	}
 	if spec != nil {
@@ -210,7 +210,7 @@ func (f taskCallFacts) skillRef() string {
 func sourceOfTask(run db.Run, sent bool) json.RawMessage {
 	src := callSource{Kind: "plan", Version: deref32(run.PlanVersion), Sent: sent}
 	if run.PlanVersion == nil {
-		src = callSource{Kind: "idea", Version: run.IdeaVersion, Sent: sent}
+		src = callSource{Kind: "idea", Version: run.StoryVersion, Sent: sent}
 	}
 	raw, _ := json.Marshal(src)
 	return raw
@@ -233,7 +233,7 @@ func taskCallLinks(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 	}
 	if previous == nil && f.wantResume && f.sessionID != "" && view.IdeaID != "" {
 		ideaID := view.IdeaID
-		id, err := q.LatestLLMCallBySession(ctx, db.LatestLLMCallBySessionParams{IdeaID: &ideaID, SessionID: f.sessionID, WorkItemID: ex.WorkItemID, Before: before})
+		id, err := q.LatestLLMCallBySession(ctx, db.LatestLLMCallBySessionParams{StoryID: &ideaID, SessionID: f.sessionID, WorkItemID: ex.WorkItemID, Before: before})
 		if err == nil {
 			previous = &id
 		} else if !store.IsNoRows(err) {
@@ -312,7 +312,7 @@ func (s *Service) startTaskCall(ctx context.Context, taskID string, lease *work.
 			SourceRef: sourceOfTask(run, !f.wantResume), RespondsToCallID: responds,
 		}
 		if view.IdeaID != "" {
-			p.IdeaID = &view.IdeaID
+			p.StoryID = &view.IdeaID
 		}
 		_, err = q.InsertRunningLLMCall(ctx, p)
 		return err
@@ -370,7 +370,7 @@ func (s *Service) closeTaskCalls(ctx context.Context, view contracts.TaskView) {
 func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, flow *contracts.FlowRef, ex contracts.ExecutionView, idx int, a db.StepAttempt, run db.Run, action contracts.RunnerAction, output json.RawMessage, fail *work.FailureSubmission, now time.Time) error {
 	f := taskFacts(flow, ex, a, run, action)
 	role, promptRef, sha := f.role, f.promptRef, f.promptSha
-	refs := map[string]any{"idea_version": run.IdeaVersion, "task_round": ex.Round, "attempt_number": a.Number}
+	refs := map[string]any{"idea_version": run.StoryVersion, "task_round": ex.Round, "attempt_number": a.Number}
 	if run.PlanVersion != nil {
 		refs["plan_version"] = *run.PlanVersion
 	}
@@ -397,7 +397,7 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 		StartedAt: a.StartedAt, EndedAt: &now, CreatedAt: now,
 	}
 	if view.IdeaID != "" {
-		c.IdeaID = &view.IdeaID
+		c.StoryID = &view.IdeaID
 	}
 	round := int32(ex.Round)
 	c.Round = &round

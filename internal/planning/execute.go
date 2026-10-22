@@ -142,9 +142,9 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 // and created by the runner from the exact tip of the target branch, which is
 // never modified; urgentSkip starts it with the checks of the publish_unit
 // gate switched off. A task without code keeps the legacy lifecycle.
-func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model string, urgentSkip, acceptBase bool) (contracts.TaskView, error) {
+func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Story, model string, urgentSkip, acceptBase bool) (contracts.TaskView, error) {
 	ideaID := idea.ID
-	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: ideaID, Version: *idea.ApprovedPlanVersion})
+	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: ideaID, Version: *idea.ApprovedPlanVersion})
 	if err != nil {
 		if store.IsNoRows(err) {
 			return contracts.TaskView{}, conflictf("the approved plan version is missing")
@@ -260,7 +260,7 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Idea, model
 
 // startImplementation records the run that follows task and moves the idea
 // to IMPLEMENTING with it.
-func (s *Service) startImplementation(ctx context.Context, q *db.Queries, idea db.Idea, task contracts.TaskView, flow *contracts.FlowRef, spec, model string, warnings []string, now time.Time) error {
+func (s *Service) startImplementation(ctx context.Context, q *db.Queries, idea db.Story, task contracts.TaskView, flow *contracts.FlowRef, spec, model string, warnings []string, now time.Time) error {
 	run, err := s.insertImplementationRun(ctx, q, idea, task, flow, spec, warnings, now)
 	if err != nil {
 		return err
@@ -270,10 +270,10 @@ func (s *Service) startImplementation(ctx context.Context, q *db.Queries, idea d
 		return err
 	}
 	p.LastRunID = run.ID
-	if err := q.UpdateIdea(ctx, p); err != nil {
+	if err := q.UpdateStory(ctx, p); err != nil {
 		return err
 	}
-	return q.SetIdeaExecution(ctx, db.SetIdeaExecutionParams{ID: idea.ID, ExecutionID: task.ID, ExecutionModel: model, UpdatedAt: now})
+	return q.SetStoryExecution(ctx, db.SetStoryExecutionParams{ID: idea.ID, ExecutionID: task.ID, ExecutionModel: model, UpdatedAt: now})
 }
 
 // taskUnits turns the units of the approved plan into the units of the task
@@ -408,7 +408,7 @@ func flowModels(flow *contracts.FlowRef, units []contracts.TaskUnit, model strin
 // one. It is empty when neither does; a flow that depends on the risk
 // (a "risk:" in a "when" or a "required_when") cannot then run, and the
 // creation is refused with the reason.
-func (s *Service) resolveRisk(ctx context.Context, q *db.Queries, idea db.Idea, proposed string, flow *contracts.FlowRef) (string, error) {
+func (s *Service) resolveRisk(ctx context.Context, q *db.Queries, idea db.Story, proposed string, flow *contracts.FlowRef) (string, error) {
 	risk := proposed
 	if risk == "" {
 		r, err := q.ResolveSpaceRisk(ctx, idea.SpaceID)

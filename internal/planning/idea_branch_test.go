@@ -28,9 +28,9 @@ func (e *implEnv) codeNotebook(name, branch string) string {
 	return nb.ID
 }
 
-func (e *implEnv) ideaBranches(ideaID string) []db.IdeaBranch {
+func (e *implEnv) ideaBranches(ideaID string) []db.StoryBranch {
 	e.t.Helper()
-	rows, err := db.New(e.pool).ListIdeaBranches(e.ctx, ideaID)
+	rows, err := db.New(e.pool).ListStoryBranches(e.ctx, ideaID)
 	require.NoError(e.t, err)
 	return rows
 }
@@ -233,7 +233,7 @@ func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	rows, err := db.New(e.pool).ListExecutionUnitBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	assert.Equal(t, task.IdeaBranchID, rows[0].IdeaBranchID)
+	assert.Equal(t, task.IdeaBranchID, rows[0].StoryBranchID)
 	assert.Equal(t, "sub", rows[0].UnitID)
 	assert.Equal(t, branch, rows[0].Name)
 	assert.Equal(t, base, rows[0].BaseSha)
@@ -332,7 +332,7 @@ func TestPublicationWaitsWhileAnotherOperationHoldsTheIdeaBranch(t *testing.T) {
 	task := e.execute(idea.ID)
 	q := db.New(e.pool)
 	later := e.now.Add(time.Hour)
-	rows, err := q.AcquireIdeaBranchLease(e.ctx, db.AcquireIdeaBranchLeaseParams{ID: task.IdeaBranchID, Owner: "integration:IO-1", ExpiresAt: &later, Now: e.now})
+	rows, err := q.AcquireStoryBranchLease(e.ctx, db.AcquireStoryBranchLeaseParams{ID: task.IdeaBranchID, Owner: "integration:IO-1", ExpiresAt: &later, Now: e.now})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, rows)
 
@@ -346,7 +346,7 @@ func TestPublicationWaitsWhileAnotherOperationHoldsTheIdeaBranch(t *testing.T) {
 	require.ErrorIs(t, err, work.ErrNoWork)
 	assert.Equal(t, "integration:IO-1", e.ideaBranches(idea.ID)[0].LeaseOwner, "the lease of the other operation is left alone")
 
-	require.NoError(t, q.ReleaseIdeaBranchLease(e.ctx, db.ReleaseIdeaBranchLeaseParams{ID: task.IdeaBranchID, Owner: "integration:IO-1", Now: e.now}))
+	require.NoError(t, q.ReleaseStoryBranchLease(e.ctx, db.ReleaseStoryBranchLeaseParams{ID: task.IdeaBranchID, Owner: "integration:IO-1", Now: e.now}))
 	_, err = e.tasks.Respond(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
 	require.NoError(t, e.svc.TaskChanged(e.ctx, task.ID))

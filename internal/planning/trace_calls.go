@@ -74,7 +74,7 @@ func (s *Service) annotateCalls(ctx context.Context, q *db.Queries, ideaID strin
 }
 
 func (s *Service) annotateIdea(ctx context.Context, q *db.Queries, ideaID string, calls []db.LlmCall, a *callAnnotations) error {
-	idea, err := q.GetIdea(ctx, ideaID)
+	idea, err := q.GetStory(ctx, ideaID)
 	if err != nil {
 		return err
 	}
@@ -96,7 +96,7 @@ func (s *Service) annotateIdea(ctx context.Context, q *db.Queries, ideaID string
 	return s.annotateIntegrations(ctx, q, ideaID, calls, a)
 }
 
-func (s *Service) annotatePlans(ctx context.Context, q *db.Queries, idea db.Idea, byRun map[string]db.LlmCall, a *callAnnotations) error {
+func (s *Service) annotatePlans(ctx context.Context, q *db.Queries, idea db.Story, byRun map[string]db.LlmCall, a *callAnnotations) error {
 	plans, err := q.ListPlanVersions(ctx, idea.ID)
 	if err != nil {
 		return err
@@ -159,7 +159,7 @@ func (s *Service) annotatePlans(ctx context.Context, q *db.Queries, idea db.Idea
 	return nil
 }
 
-func (s *Service) annotateReviews(ctx context.Context, q *db.Queries, idea db.Idea, byRun map[string]db.LlmCall, a *callAnnotations) error {
+func (s *Service) annotateReviews(ctx context.Context, q *db.Queries, idea db.Story, byRun map[string]db.LlmCall, a *callAnnotations) error {
 	reviews, err := q.ListReviews(ctx, idea.ID)
 	if err != nil {
 		return err
@@ -202,8 +202,8 @@ func (s *Service) annotateReviews(ctx context.Context, q *db.Queries, idea db.Id
 	return nil
 }
 
-func (s *Service) annotateElaboration(ctx context.Context, q *db.Queries, idea db.Idea, byRun map[string]db.LlmCall, a *callAnnotations) error {
-	chat, err := q.GetIdeaChatByIdea(ctx, idea.ID)
+func (s *Service) annotateElaboration(ctx context.Context, q *db.Queries, idea db.Story, byRun map[string]db.LlmCall, a *callAnnotations) error {
+	chat, err := q.GetStoryChatByStory(ctx, idea.ID)
 	if store.IsNoRows(err) {
 		return nil
 	}
@@ -264,7 +264,7 @@ func (s *Service) integrationWaits(ctx context.Context, q *db.Queries, a *callAn
 		if s.tasks == nil {
 			return false, 0
 		}
-		branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
+		branch, err := q.GetStoryBranch(ctx, op.StoryBranchID)
 		if err != nil {
 			return false, 0
 		}

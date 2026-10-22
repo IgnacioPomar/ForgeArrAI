@@ -31,7 +31,7 @@ func latestPlan(ctx context.Context, q *db.Queries, ideaID string) (*db.GetPlanV
 }
 
 // checkOpen rejects changes to an idea that reached a terminal status.
-func checkOpen(idea db.Idea) error {
+func checkOpen(idea db.Story) error {
 	switch idea.Status {
 	case contracts.IdeaApproved:
 		return conflictf("the idea is approved")
@@ -55,7 +55,7 @@ func checkNoActiveRun(ctx context.Context, q *db.Queries, ideaID string) error {
 	if turn {
 		return conflictf("a turn of the elaboration conversation is still running: wait for it or cancel it")
 	}
-	n, err := q.CountActiveRunsByIdea(ctx, ideaID)
+	n, err := q.CountActiveRunsByStory(ctx, ideaID)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func replay(ctx context.Context, q *db.Queries, ideaID, key string) (*db.Run, er
 	if key == "" {
 		return nil, nil
 	}
-	r, err := q.GetRunByRequestKey(ctx, db.GetRunByRequestKeyParams{IdeaID: ideaID, RequestKey: &key})
+	r, err := q.GetRunByRequestKey(ctx, db.GetRunByRequestKeyParams{StoryID: ideaID, RequestKey: &key})
 	if store.IsNoRows(err) {
 		return nil, nil
 	}
@@ -126,7 +126,7 @@ func (s *Service) StartRound(ctx context.Context, ideaID, requestKey string, req
 // startRound enqueues the next planner round of a locked idea that may
 // start one. completed are the units its task already implemented, when the
 // task continues after a redesign.
-func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, requestKey string, req contracts.StartRoundRequest, completed []completedUnit) (db.Run, error) {
+func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Story, requestKey string, req contracts.StartRoundRequest, completed []completedUnit) (db.Run, error) {
 	ideaID := idea.ID
 	prev, err := latestPlan(ctx, q, ideaID)
 	if err != nil {
@@ -176,7 +176,7 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 			if v.Recommended != "" {
 				selected = append(selected, v.Recommended)
 			}
-			if err := q.InsertAnswer(ctx, db.InsertAnswerParams{IdeaID: ideaID, Round: int32(v.Round), QuestionKey: v.ID, Selected: selected, Assumed: true, CreatedAt: now}); err != nil {
+			if err := q.InsertAnswer(ctx, db.InsertAnswerParams{StoryID: ideaID, Round: int32(v.Round), QuestionKey: v.ID, Selected: selected, Assumed: true, CreatedAt: now}); err != nil {
 				return db.Run{}, err
 			}
 		}
@@ -189,7 +189,7 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 		latestRound = int(prev.Version)
 	}
 	views := questionViews(questions, answers, latestRound)
-	if err := q.MarkAnswersUsed(ctx, db.MarkAnswersUsedParams{IdeaID: ideaID, UsedInRound: ptr32(round)}); err != nil {
+	if err := q.MarkAnswersUsed(ctx, db.MarkAnswersUsedParams{StoryID: ideaID, UsedInRound: ptr32(round)}); err != nil {
 		return db.Run{}, err
 	}
 	noteRows, err := q.ListNotes(ctx, ideaID)
@@ -204,7 +204,7 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 			newNotes = append(newNotes, nc)
 		}
 	}
-	if err := q.MarkNotesUsed(ctx, db.MarkNotesUsedParams{IdeaID: ideaID, UsedInRound: ptr32(round)}); err != nil {
+	if err := q.MarkNotesUsed(ctx, db.MarkNotesUsedParams{StoryID: ideaID, UsedInRound: ptr32(round)}); err != nil {
 		return db.Run{}, err
 	}
 
@@ -216,7 +216,7 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 	for _, r := range reviews {
 		reviewPlan[r.ID] = int(r.PlanVersion)
 	}
-	sent, err := q.MarkFindingsSent(ctx, db.MarkFindingsSentParams{IdeaID: ideaID, Round: ptr32(round)})
+	sent, err := q.MarkFindingsSent(ctx, db.MarkFindingsSentParams{StoryID: ideaID, Round: ptr32(round)})
 	if err != nil {
 		return db.Run{}, err
 	}
@@ -225,7 +225,7 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 		findings = append(findings, findingContext{PlanVersion: reviewPlan[f.ReviewID], Severity: f.Severity, Section: f.PlanSection, Title: f.Title, Detail: f.Detail, Suggestion: f.Suggestion, Note: f.TriageNote})
 	}
 
-	body, err := q.GetIdeaVersion(ctx, db.GetIdeaVersionParams{IdeaID: ideaID, Version: idea.CurrentVersion})
+	body, err := q.GetStoryVersion(ctx, db.GetStoryVersionParams{StoryID: ideaID, Version: idea.CurrentVersion})
 	if err != nil {
 		return db.Run{}, err
 	}
@@ -247,7 +247,7 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 	}
 	if prev != nil {
 		rc.PrevPlan = &prevPlan{Version: int(prev.Version), Status: prev.Status, Markdown: prev.PlanMd}
-		rc.IdeaChanged = prev.IdeaVersion != idea.CurrentVersion
+		rc.IdeaChanged = prev.StoryVersion != idea.CurrentVersion
 	}
 
 	// The first round and stateless rounds start a new session; a
@@ -271,15 +271,15 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 	action := contracts.RunnerAction{IdeaID: ideaID, Round: round, MaxCorrections: int(idea.MaxRounds), Plan: spec, Workspace: workspaceAt("", src)}
 	input := map[string]any{"context": rc, "resume": resume, "session_id": sessionID, "prompt": prompt, "stateless_prompt": spec.StatelessPrompt, "prompt_ref": planPromptBlob.refString()}
 	run, err := s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
-		ID: runID, IdeaID: ideaID, Kind: contracts.KindPlan, Round: int32(round), RequestKey: keyPtr(requestKey),
-		Provider: "claude", Model: model, Mode: mode, IdeaVersion: idea.CurrentVersion,
+		ID: runID, StoryID: ideaID, Kind: contracts.KindPlan, Round: int32(round), RequestKey: keyPtr(requestKey),
+		Provider: "claude", Model: model, Mode: mode, StoryVersion: idea.CurrentVersion,
 	}, planPromptBlob, planSchemaBlob, planItemSchema, contracts.ModelCapability(contracts.CapabilityPlanClaude, model), input)
 	if err != nil {
 		return db.Run{}, err
 	}
 	p := ideaParams(idea)
 	p.Status, p.StatusReason, p.UpdatedAt = contracts.IdeaPlanning, "", now
-	if err := q.UpdateIdea(ctx, p); err != nil {
+	if err := q.UpdateStory(ctx, p); err != nil {
 		return db.Run{}, err
 	}
 	return run, nil
@@ -288,7 +288,7 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, idea db.Idea, r
 // workspace is the read-only checkout of the base commit of the idea (the
 // branch until a first run records it), or none for an idea without
 // repository. Only where the checkout is located matters to its callers.
-func workspace(idea db.Idea, src codeSource) *contracts.Workspace {
+func workspace(idea db.Story, src codeSource) *contracts.Workspace {
 	return workspaceAt(idea.BaseCommit, src)
 }
 
@@ -310,7 +310,7 @@ func workspaceAt(base string, src codeSource) *contracts.Workspace {
 	return &contracts.Workspace{RepoPath: src.RepoPath, RepoURL: src.RepoURL, Branch: src.Branch, BaseRef: ref, ReadOnly: true, ContextRepos: src.Context}
 }
 
-func (s *Service) enqueueRun(ctx context.Context, q *db.Queries, idea db.Idea, action contracts.RunnerAction, run db.InsertRunParams, prompt, schema blob, itemSchema work.Schema, capability string, input any) (db.Run, error) {
+func (s *Service) enqueueRun(ctx context.Context, q *db.Queries, idea db.Story, action contracts.RunnerAction, run db.InsertRunParams, prompt, schema blob, itemSchema work.Schema, capability string, input any) (db.Run, error) {
 	for _, b := range []blob{prompt, schema} {
 		if err := q.UpsertPromptBlob(ctx, db.UpsertPromptBlobParams{Sha256: b.ref().SHA256, Name: b.name, Content: b.content}); err != nil {
 			return db.Run{}, err
@@ -422,18 +422,18 @@ func (s *Service) SubmitAnswers(ctx context.Context, ideaID, requestKey string, 
 			if selected == nil {
 				selected = []string{}
 			}
-			if err := q.InsertAnswer(ctx, db.InsertAnswerParams{IdeaID: ideaID, Round: int32(req.Round), QuestionKey: a.QuestionID, Selected: selected, FreeText: strings.TrimSpace(a.FreeText), CreatedAt: now}); err != nil {
+			if err := q.InsertAnswer(ctx, db.InsertAnswerParams{StoryID: ideaID, Round: int32(req.Round), QuestionKey: a.QuestionID, Selected: selected, FreeText: strings.TrimSpace(a.FreeText), CreatedAt: now}); err != nil {
 				return err
 			}
 		}
 		for i, n := range notes {
-			if err := q.InsertNote(ctx, db.InsertNoteParams{IdeaID: ideaID, Round: int32(req.Round), Position: int32(i), Text: n, RequestKey: keyPtr(requestKey), CreatedAt: now}); err != nil {
+			if err := q.InsertNote(ctx, db.InsertNoteParams{StoryID: ideaID, Round: int32(req.Round), Position: int32(i), Text: n, RequestKey: keyPtr(requestKey), CreatedAt: now}); err != nil {
 				return err
 			}
 		}
 		p := ideaParams(idea)
 		p.UpdatedAt = now
-		return q.UpdateIdea(ctx, p)
+		return q.UpdateStory(ctx, p)
 	})
 }
 
@@ -458,12 +458,12 @@ func (s *Service) ForceReady(ctx context.Context, ideaID string, version int) er
 		if prev.Status == contracts.PlanReady || prev.ForcedReady {
 			return nil
 		}
-		if err := q.ForcePlanReady(ctx, db.ForcePlanReadyParams{IdeaID: ideaID, Version: int32(version)}); err != nil {
+		if err := q.ForcePlanReady(ctx, db.ForcePlanReadyParams{StoryID: ideaID, Version: int32(version)}); err != nil {
 			return err
 		}
 		p := ideaParams(idea)
 		p.Status, p.StatusReason, p.UpdatedAt = contracts.IdeaPlanReady, "forced as ready by the user", s.now()
-		return q.UpdateIdea(ctx, p)
+		return q.UpdateStory(ctx, p)
 	})
 }
 
@@ -498,7 +498,7 @@ func (s *Service) Approve(ctx context.Context, ideaID string, version int) error
 		if prev.Status != contracts.PlanReady && !prev.ForcedReady {
 			return conflictf("plan v%d still needs answers: answer, or force it as ready", version)
 		}
-		n, err := q.CountBlockingFindings(ctx, db.CountBlockingFindingsParams{IdeaID: ideaID, PlanVersion: int32(version)})
+		n, err := q.CountBlockingFindings(ctx, db.CountBlockingFindingsParams{StoryID: ideaID, PlanVersion: int32(version)})
 		if err != nil {
 			return err
 		}
@@ -512,7 +512,7 @@ func (s *Service) Approve(ctx context.Context, ideaID string, version int) error
 		p := ideaParams(idea)
 		p.Status, p.StatusReason = contracts.IdeaApproved, ""
 		p.ApprovedPlanVersion, p.ApprovedAt, p.UpdatedAt = ptr32(version), &now, now
-		if err := q.UpdateIdea(ctx, p); err != nil {
+		if err := q.UpdateStory(ctx, p); err != nil {
 			return err
 		}
 		// The new plan of a task that requested a redesign applies at once.
@@ -545,7 +545,7 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 		if err := checkNoActiveRun(ctx, q, ideaID); err != nil {
 			return err
 		}
-		plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: ideaID, Version: int32(req.PlanVersion)})
+		plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: ideaID, Version: int32(req.PlanVersion)})
 		if store.IsNoRows(err) {
 			return invalidf("plan version %d does not exist", req.PlanVersion)
 		}
@@ -562,7 +562,7 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 		if err := s.checkRunnable(ctx, q, contracts.CapabilityReviewCodex, model); err != nil {
 			return err
 		}
-		body, err := q.GetIdeaVersion(ctx, db.GetIdeaVersionParams{IdeaID: ideaID, Version: plan.IdeaVersion})
+		body, err := q.GetStoryVersion(ctx, db.GetStoryVersionParams{StoryID: ideaID, Version: plan.StoryVersion})
 		if err != nil {
 			return err
 		}
@@ -603,7 +603,7 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 			return err
 		}
 		runID := newID("R")
-		input := reviewInput(idea.Title, int(plan.IdeaVersion), body.BodyMd, decisions, notes, int(plan.Version), plan.PlanMd, planUnits(plan.Units), planSplits(plan.SplitSuggestions))
+		input := reviewInput(idea.Title, int(plan.StoryVersion), body.BodyMd, decisions, notes, int(plan.Version), plan.PlanMd, planUnits(plan.Units), planSplits(plan.SplitSuggestions))
 		spec := &contracts.ReviewSpec{
 			RunID: runID, Provider: "codex", Model: model,
 			Prompt: reviewPromptBlob.content, PromptRef: reviewPromptBlob.ref(), Input: input,
@@ -612,8 +612,8 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 		}
 		action := contracts.RunnerAction{IdeaID: ideaID, Round: int(plan.Version), Review: spec, Workspace: workspaceAt(planBase, src)}
 		run, err = s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
-			ID: runID, IdeaID: ideaID, Kind: contracts.KindReview, Round: plan.Version, RequestKey: keyPtr(requestKey),
-			Provider: "codex", Model: model, IdeaVersion: plan.IdeaVersion, PlanVersion: ptr32(int(plan.Version)),
+			ID: runID, StoryID: ideaID, Kind: contracts.KindReview, Round: plan.Version, RequestKey: keyPtr(requestKey),
+			Provider: "codex", Model: model, StoryVersion: plan.StoryVersion, PlanVersion: ptr32(int(plan.Version)),
 		}, reviewPromptBlob, reviewSchemaBlob, reviewItemSchema, contracts.ModelCapability(contracts.CapabilityReviewCodex, model), map[string]any{"input": input, "plan_version": plan.Version, "prompt_ref": reviewPromptBlob.refString()})
 		return err
 	})
@@ -640,7 +640,7 @@ func (s *Service) TriageFinding(ctx context.Context, findingID string, req contr
 		if f.SentInRound != nil {
 			return conflictf("the finding was already sent to the planner in round %d", *f.SentInRound)
 		}
-		idea, err := lockIdea(ctx, q, f.IdeaID)
+		idea, err := lockIdea(ctx, q, f.StoryID)
 		if err != nil {
 			return err
 		}

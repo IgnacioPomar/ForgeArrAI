@@ -37,7 +37,7 @@ type codeSource struct {
 
 func (c codeSource) hasCode() bool { return c.RepoPath != "" || c.RepoURL != "" }
 
-func codeOf(ctx context.Context, q *db.Queries, idea db.Idea) (codeSource, error) {
+func codeOf(ctx context.Context, q *db.Queries, idea db.Story) (codeSource, error) {
 	src := codeSource{RepoPath: idea.RepoPath, Branch: idea.Branch}
 	sp, err := q.GetSpace(ctx, idea.SpaceID)
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 )
 
 const insertUnitBudgetEvent = `-- name: InsertUnitBudgetEvent :exec
-INSERT INTO unit_budget_events (execution_id, seq, idea_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at)
+INSERT INTO unit_budget_events (execution_id, seq, story_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (execution_id, seq) DO NOTHING
 `
@@ -20,7 +20,7 @@ ON CONFLICT (execution_id, seq) DO NOTHING
 type InsertUnitBudgetEventParams struct {
 	ExecutionID  string
 	Seq          int32
-	IdeaID       string
+	StoryID      string
 	UnitID       string
 	Kind         string
 	Dimension    string
@@ -38,7 +38,7 @@ func (q *Queries) InsertUnitBudgetEvent(ctx context.Context, arg InsertUnitBudge
 	_, err := q.db.Exec(ctx, insertUnitBudgetEvent,
 		arg.ExecutionID,
 		arg.Seq,
-		arg.IdeaID,
+		arg.StoryID,
 		arg.UnitID,
 		arg.Kind,
 		arg.Dimension,
@@ -55,28 +55,28 @@ func (q *Queries) InsertUnitBudgetEvent(ctx context.Context, arg InsertUnitBudge
 }
 
 const listExecutionUnitViews = `-- name: ListExecutionUnitViews :many
-SELECT id, idea_id, jsonb_build_object('id', id, 'units', COALESCE(view->'units', '[]'::jsonb))::jsonb AS view
+SELECT id, story_id, jsonb_build_object('id', id, 'units', COALESCE(view->'units', '[]'::jsonb))::jsonb AS view
 FROM executions
-WHERE ($1::text = '' OR idea_id = $1::text)
+WHERE ($1::text = '' OR story_id = $1::text)
   AND created_at >= $2::timestamptz
 ORDER BY created_at, id
 `
 
 type ListExecutionUnitViewsParams struct {
-	IdeaID string
-	Since  time.Time
+	StoryID string
+	Since   time.Time
 }
 
 type ListExecutionUnitViewsRow struct {
-	ID     string
-	IdeaID string
-	View   json.RawMessage
+	ID      string
+	StoryID string
+	View    json.RawMessage
 }
 
 // Only the units of the view (the calibration needs no more), optionally of
-// one idea and of the executions created since a date.
+// one story and of the executions created since a date.
 func (q *Queries) ListExecutionUnitViews(ctx context.Context, arg ListExecutionUnitViewsParams) ([]ListExecutionUnitViewsRow, error) {
-	rows, err := q.db.Query(ctx, listExecutionUnitViews, arg.IdeaID, arg.Since)
+	rows, err := q.db.Query(ctx, listExecutionUnitViews, arg.StoryID, arg.Since)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (q *Queries) ListExecutionUnitViews(ctx context.Context, arg ListExecutionU
 	var items []ListExecutionUnitViewsRow
 	for rows.Next() {
 		var i ListExecutionUnitViewsRow
-		if err := rows.Scan(&i.ID, &i.IdeaID, &i.View); err != nil {
+		if err := rows.Scan(&i.ID, &i.StoryID, &i.View); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -96,7 +96,7 @@ func (q *Queries) ListExecutionUnitViews(ctx context.Context, arg ListExecutionU
 }
 
 const listExecutions = `-- name: ListExecutions :many
-SELECT id, idea_id, req, view, attempts, created_at, updated_at FROM executions ORDER BY created_at, id
+SELECT id, story_id, req, view, attempts, created_at, updated_at FROM executions ORDER BY created_at, id
 `
 
 func (q *Queries) ListExecutions(ctx context.Context) ([]Execution, error) {
@@ -110,7 +110,7 @@ func (q *Queries) ListExecutions(ctx context.Context) ([]Execution, error) {
 		var i Execution
 		if err := rows.Scan(
 			&i.ID,
-			&i.IdeaID,
+			&i.StoryID,
 			&i.Req,
 			&i.View,
 			&i.Attempts,
@@ -128,7 +128,7 @@ func (q *Queries) ListExecutions(ctx context.Context) ([]Execution, error) {
 }
 
 const listUnitBudgetEvents = `-- name: ListUnitBudgetEvents :many
-SELECT execution_id, seq, idea_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at FROM unit_budget_events WHERE execution_id = $1 ORDER BY seq
+SELECT execution_id, seq, story_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at FROM unit_budget_events WHERE execution_id = $1 ORDER BY seq
 `
 
 func (q *Queries) ListUnitBudgetEvents(ctx context.Context, executionID string) ([]UnitBudgetEvent, error) {
@@ -143,7 +143,7 @@ func (q *Queries) ListUnitBudgetEvents(ctx context.Context, executionID string) 
 		if err := rows.Scan(
 			&i.ExecutionID,
 			&i.Seq,
-			&i.IdeaID,
+			&i.StoryID,
 			&i.UnitID,
 			&i.Kind,
 			&i.Dimension,
@@ -166,20 +166,20 @@ func (q *Queries) ListUnitBudgetEvents(ctx context.Context, executionID string) 
 	return items, nil
 }
 
-const setIdeaExecution = `-- name: SetIdeaExecution :exec
-UPDATE ideas SET execution_id = $1, execution_model = $2, updated_at = $3
+const setStoryExecution = `-- name: SetStoryExecution :exec
+UPDATE stories SET execution_id = $1, execution_model = $2, updated_at = $3
 WHERE id = $4
 `
 
-type SetIdeaExecutionParams struct {
+type SetStoryExecutionParams struct {
 	ExecutionID    string
 	ExecutionModel string
 	UpdatedAt      time.Time
 	ID             string
 }
 
-func (q *Queries) SetIdeaExecution(ctx context.Context, arg SetIdeaExecutionParams) error {
-	_, err := q.db.Exec(ctx, setIdeaExecution,
+func (q *Queries) SetStoryExecution(ctx context.Context, arg SetStoryExecutionParams) error {
+	_, err := q.db.Exec(ctx, setStoryExecution,
 		arg.ExecutionID,
 		arg.ExecutionModel,
 		arg.UpdatedAt,
@@ -189,7 +189,7 @@ func (q *Queries) SetIdeaExecution(ctx context.Context, arg SetIdeaExecutionPara
 }
 
 const upsertExecution = `-- name: UpsertExecution :exec
-INSERT INTO executions (id, idea_id, req, view, attempts, created_at, updated_at)
+INSERT INTO executions (id, story_id, req, view, attempts, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (id) DO UPDATE SET req = EXCLUDED.req, view = EXCLUDED.view,
     attempts = EXCLUDED.attempts, updated_at = EXCLUDED.updated_at
@@ -197,7 +197,7 @@ ON CONFLICT (id) DO UPDATE SET req = EXCLUDED.req, view = EXCLUDED.view,
 
 type UpsertExecutionParams struct {
 	ID        string
-	IdeaID    string
+	StoryID   string
 	Req       json.RawMessage
 	View      json.RawMessage
 	Attempts  json.RawMessage
@@ -208,7 +208,7 @@ type UpsertExecutionParams struct {
 func (q *Queries) UpsertExecution(ctx context.Context, arg UpsertExecutionParams) error {
 	_, err := q.db.Exec(ctx, upsertExecution,
 		arg.ID,
-		arg.IdeaID,
+		arg.StoryID,
 		arg.Req,
 		arg.View,
 		arg.Attempts,

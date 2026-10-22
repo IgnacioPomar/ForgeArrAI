@@ -11,55 +11,55 @@ import (
 	"time"
 )
 
-const deleteUnitSelectionEventsByIdea = `-- name: DeleteUnitSelectionEventsByIdea :exec
-DELETE FROM unit_selection_events WHERE idea_id = $1
+const deleteUnitSelectionEventsByStory = `-- name: DeleteUnitSelectionEventsByStory :exec
+DELETE FROM unit_selection_events WHERE story_id = $1
 `
 
-func (q *Queries) DeleteUnitSelectionEventsByIdea(ctx context.Context, ideaID string) error {
-	_, err := q.db.Exec(ctx, deleteUnitSelectionEventsByIdea, ideaID)
+func (q *Queries) DeleteUnitSelectionEventsByStory(ctx context.Context, storyID string) error {
+	_, err := q.db.Exec(ctx, deleteUnitSelectionEventsByStory, storyID)
 	return err
 }
 
-const deleteUnitSelectionsByIdea = `-- name: DeleteUnitSelectionsByIdea :exec
-DELETE FROM unit_selections WHERE idea_id = $1
+const deleteUnitSelectionsByStory = `-- name: DeleteUnitSelectionsByStory :exec
+DELETE FROM unit_selections WHERE story_id = $1
 `
 
-func (q *Queries) DeleteUnitSelectionsByIdea(ctx context.Context, ideaID string) error {
-	_, err := q.db.Exec(ctx, deleteUnitSelectionsByIdea, ideaID)
+func (q *Queries) DeleteUnitSelectionsByStory(ctx context.Context, storyID string) error {
+	_, err := q.db.Exec(ctx, deleteUnitSelectionsByStory, storyID)
 	return err
 }
 
 const getPlanSelectionPolicyVersion = `-- name: GetPlanSelectionPolicyVersion :one
-SELECT selection_policy_version FROM plan_versions WHERE idea_id = $1 AND version = $2
+SELECT selection_policy_version FROM plan_versions WHERE story_id = $1 AND version = $2
 `
 
 type GetPlanSelectionPolicyVersionParams struct {
-	IdeaID  string
+	StoryID string
 	Version int32
 }
 
 func (q *Queries) GetPlanSelectionPolicyVersion(ctx context.Context, arg GetPlanSelectionPolicyVersionParams) (*int32, error) {
-	row := q.db.QueryRow(ctx, getPlanSelectionPolicyVersion, arg.IdeaID, arg.Version)
+	row := q.db.QueryRow(ctx, getPlanSelectionPolicyVersion, arg.StoryID, arg.Version)
 	var selection_policy_version *int32
 	err := row.Scan(&selection_policy_version)
 	return selection_policy_version, err
 }
 
 const getUnitSelection = `-- name: GetUnitSelection :one
-SELECT idea_id, plan_version, unit_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at FROM unit_selections WHERE idea_id = $1 AND plan_version = $2 AND unit_id = $3
+SELECT story_id, plan_version, unit_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at FROM unit_selections WHERE story_id = $1 AND plan_version = $2 AND unit_id = $3
 `
 
 type GetUnitSelectionParams struct {
-	IdeaID      string
+	StoryID     string
 	PlanVersion int32
 	UnitID      string
 }
 
 func (q *Queries) GetUnitSelection(ctx context.Context, arg GetUnitSelectionParams) (UnitSelection, error) {
-	row := q.db.QueryRow(ctx, getUnitSelection, arg.IdeaID, arg.PlanVersion, arg.UnitID)
+	row := q.db.QueryRow(ctx, getUnitSelection, arg.StoryID, arg.PlanVersion, arg.UnitID)
 	var i UnitSelection
 	err := row.Scan(
-		&i.IdeaID,
+		&i.StoryID,
 		&i.PlanVersion,
 		&i.UnitID,
 		&i.Position,
@@ -75,12 +75,12 @@ func (q *Queries) GetUnitSelection(ctx context.Context, arg GetUnitSelectionPara
 }
 
 const insertUnitSelection = `-- name: InsertUnitSelection :exec
-INSERT INTO unit_selections (idea_id, plan_version, unit_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at)
+INSERT INTO unit_selections (story_id, plan_version, unit_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
 `
 
 type InsertUnitSelectionParams struct {
-	IdeaID          string
+	StoryID         string
 	PlanVersion     int32
 	UnitID          string
 	Position        int32
@@ -94,7 +94,7 @@ type InsertUnitSelectionParams struct {
 
 func (q *Queries) InsertUnitSelection(ctx context.Context, arg InsertUnitSelectionParams) error {
 	_, err := q.db.Exec(ctx, insertUnitSelection,
-		arg.IdeaID,
+		arg.StoryID,
 		arg.PlanVersion,
 		arg.UnitID,
 		arg.Position,
@@ -109,12 +109,12 @@ func (q *Queries) InsertUnitSelection(ctx context.Context, arg InsertUnitSelecti
 }
 
 const insertUnitSelectionEvent = `-- name: InsertUnitSelectionEvent :exec
-INSERT INTO unit_selection_events (idea_id, plan_version, unit_id, kind, author, reason, payload, created_at)
+INSERT INTO unit_selection_events (story_id, plan_version, unit_id, kind, author, reason, payload, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 `
 
 type InsertUnitSelectionEventParams struct {
-	IdeaID      string
+	StoryID     string
 	PlanVersion int32
 	UnitID      string
 	Kind        string
@@ -126,7 +126,7 @@ type InsertUnitSelectionEventParams struct {
 
 func (q *Queries) InsertUnitSelectionEvent(ctx context.Context, arg InsertUnitSelectionEventParams) error {
 	_, err := q.db.Exec(ctx, insertUnitSelectionEvent,
-		arg.IdeaID,
+		arg.StoryID,
 		arg.PlanVersion,
 		arg.UnitID,
 		arg.Kind,
@@ -139,16 +139,16 @@ func (q *Queries) InsertUnitSelectionEvent(ctx context.Context, arg InsertUnitSe
 }
 
 const listUnitSelectionEvents = `-- name: ListUnitSelectionEvents :many
-SELECT id, idea_id, plan_version, unit_id, kind, author, reason, payload, created_at FROM unit_selection_events WHERE idea_id = $1 AND plan_version = $2 ORDER BY id
+SELECT id, story_id, plan_version, unit_id, kind, author, reason, payload, created_at FROM unit_selection_events WHERE story_id = $1 AND plan_version = $2 ORDER BY id
 `
 
 type ListUnitSelectionEventsParams struct {
-	IdeaID      string
+	StoryID     string
 	PlanVersion int32
 }
 
 func (q *Queries) ListUnitSelectionEvents(ctx context.Context, arg ListUnitSelectionEventsParams) ([]UnitSelectionEvent, error) {
-	rows, err := q.db.Query(ctx, listUnitSelectionEvents, arg.IdeaID, arg.PlanVersion)
+	rows, err := q.db.Query(ctx, listUnitSelectionEvents, arg.StoryID, arg.PlanVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func (q *Queries) ListUnitSelectionEvents(ctx context.Context, arg ListUnitSelec
 		var i UnitSelectionEvent
 		if err := rows.Scan(
 			&i.ID,
-			&i.IdeaID,
+			&i.StoryID,
 			&i.PlanVersion,
 			&i.UnitID,
 			&i.Kind,
@@ -178,16 +178,16 @@ func (q *Queries) ListUnitSelectionEvents(ctx context.Context, arg ListUnitSelec
 }
 
 const listUnitSelections = `-- name: ListUnitSelections :many
-SELECT idea_id, plan_version, unit_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at FROM unit_selections WHERE idea_id = $1 AND plan_version = $2 ORDER BY position, unit_id
+SELECT story_id, plan_version, unit_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at FROM unit_selections WHERE story_id = $1 AND plan_version = $2 ORDER BY position, unit_id
 `
 
 type ListUnitSelectionsParams struct {
-	IdeaID      string
+	StoryID     string
 	PlanVersion int32
 }
 
 func (q *Queries) ListUnitSelections(ctx context.Context, arg ListUnitSelectionsParams) ([]UnitSelection, error) {
-	rows, err := q.db.Query(ctx, listUnitSelections, arg.IdeaID, arg.PlanVersion)
+	rows, err := q.db.Query(ctx, listUnitSelections, arg.StoryID, arg.PlanVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +196,7 @@ func (q *Queries) ListUnitSelections(ctx context.Context, arg ListUnitSelections
 	for rows.Next() {
 		var i UnitSelection
 		if err := rows.Scan(
-			&i.IdeaID,
+			&i.StoryID,
 			&i.PlanVersion,
 			&i.UnitID,
 			&i.Position,
@@ -220,38 +220,38 @@ func (q *Queries) ListUnitSelections(ctx context.Context, arg ListUnitSelections
 
 const setPlanSelectionPolicyVersion = `-- name: SetPlanSelectionPolicyVersion :exec
 UPDATE plan_versions SET selection_policy_version = $1
-WHERE idea_id = $2 AND version = $3
+WHERE story_id = $2 AND version = $3
 `
 
 type SetPlanSelectionPolicyVersionParams struct {
 	SelectionPolicyVersion *int32
-	IdeaID                 string
+	StoryID                string
 	Version                int32
 }
 
 func (q *Queries) SetPlanSelectionPolicyVersion(ctx context.Context, arg SetPlanSelectionPolicyVersionParams) error {
-	_, err := q.db.Exec(ctx, setPlanSelectionPolicyVersion, arg.SelectionPolicyVersion, arg.IdeaID, arg.Version)
+	_, err := q.db.Exec(ctx, setPlanSelectionPolicyVersion, arg.SelectionPolicyVersion, arg.StoryID, arg.Version)
 	return err
 }
 
 const updatePlanVersionUnits = `-- name: UpdatePlanVersionUnits :exec
-UPDATE plan_versions SET units = $1 WHERE idea_id = $2 AND version = $3
+UPDATE plan_versions SET units = $1 WHERE story_id = $2 AND version = $3
 `
 
 type UpdatePlanVersionUnitsParams struct {
 	Units   json.RawMessage
-	IdeaID  string
+	StoryID string
 	Version int32
 }
 
 func (q *Queries) UpdatePlanVersionUnits(ctx context.Context, arg UpdatePlanVersionUnitsParams) error {
-	_, err := q.db.Exec(ctx, updatePlanVersionUnits, arg.Units, arg.IdeaID, arg.Version)
+	_, err := q.db.Exec(ctx, updatePlanVersionUnits, arg.Units, arg.StoryID, arg.Version)
 	return err
 }
 
 const updateUnitSelection = `-- name: UpdateUnitSelection :exec
 UPDATE unit_selections SET selection = $1, status = $2, policy_version = $3, updated_at = $4
-WHERE idea_id = $5 AND plan_version = $6 AND unit_id = $7
+WHERE story_id = $5 AND plan_version = $6 AND unit_id = $7
 `
 
 type UpdateUnitSelectionParams struct {
@@ -259,7 +259,7 @@ type UpdateUnitSelectionParams struct {
 	Status        string
 	PolicyVersion int32
 	UpdatedAt     time.Time
-	IdeaID        string
+	StoryID       string
 	PlanVersion   int32
 	UnitID        string
 }
@@ -270,7 +270,7 @@ func (q *Queries) UpdateUnitSelection(ctx context.Context, arg UpdateUnitSelecti
 		arg.Status,
 		arg.PolicyVersion,
 		arg.UpdatedAt,
-		arg.IdeaID,
+		arg.StoryID,
 		arg.PlanVersion,
 		arg.UnitID,
 	)
