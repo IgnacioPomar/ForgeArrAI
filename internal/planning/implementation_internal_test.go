@@ -16,25 +16,25 @@ func TestImplementationTransitions(t *testing.T) {
 	now := time.Date(2026, 10, 12, 9, 0, 0, 0, time.UTC)
 	earlier := now.Add(-time.Hour)
 	all := []string{
-		contracts.IdeaDraft, contracts.IdeaPlanning, contracts.IdeaAwaitingAnswers, contracts.IdeaPlanReady, contracts.IdeaRoundLimit,
-		contracts.IdeaFailed, contracts.IdeaApproved, contracts.IdeaCancelled,
-		contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaImplementationFailed, contracts.IdeaReadyToIntegrate, contracts.IdeaPaused,
+		contracts.StoryDraft, contracts.StoryPlanning, contracts.StoryAwaitingAnswers, contracts.StoryPlanReady, contracts.StoryRoundLimit,
+		contracts.StoryFailed, contracts.StoryApproved, contracts.StoryCancelled,
+		contracts.StoryImplementing, contracts.StoryDelivered, contracts.StoryImplementationFailed, contracts.StoryReadyToIntegrate, contracts.StoryPaused,
 	}
 	valid := map[[2]string]bool{
-		{contracts.IdeaApproved, contracts.IdeaImplementing}:             true,
-		{contracts.IdeaImplementationFailed, contracts.IdeaImplementing}: true,
-		{contracts.IdeaImplementing, contracts.IdeaDelivered}:            true,
-		{contracts.IdeaImplementing, contracts.IdeaReadyToIntegrate}:     true,
-		{contracts.IdeaPaused, contracts.IdeaReadyToIntegrate}:           true,
-		{contracts.IdeaPaused, contracts.IdeaImplementing}:               true,
-		{contracts.IdeaPaused, contracts.IdeaDelivered}:                  true,
-		{contracts.IdeaPaused, contracts.IdeaImplementationFailed}:       true,
-		{contracts.IdeaImplementing, contracts.IdeaPaused}:               true,
-		{contracts.IdeaImplementing, contracts.IdeaImplementationFailed}: true,
-		{contracts.IdeaReadyToIntegrate, contracts.IdeaImplementing}:     true, // a correction unit reopens it
+		{contracts.StoryApproved, contracts.StoryImplementing}:             true,
+		{contracts.StoryImplementationFailed, contracts.StoryImplementing}: true,
+		{contracts.StoryImplementing, contracts.StoryDelivered}:            true,
+		{contracts.StoryImplementing, contracts.StoryReadyToIntegrate}:     true,
+		{contracts.StoryPaused, contracts.StoryReadyToIntegrate}:           true,
+		{contracts.StoryPaused, contracts.StoryImplementing}:               true,
+		{contracts.StoryPaused, contracts.StoryDelivered}:                  true,
+		{contracts.StoryPaused, contracts.StoryImplementationFailed}:       true,
+		{contracts.StoryImplementing, contracts.StoryPaused}:               true,
+		{contracts.StoryImplementing, contracts.StoryImplementationFailed}: true,
+		{contracts.StoryReadyToIntegrate, contracts.StoryImplementing}:     true, // a correction unit reopens it
 	}
 	for _, from := range all {
-		for _, to := range []string{contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaImplementationFailed, contracts.IdeaReadyToIntegrate} {
+		for _, to := range []string{contracts.StoryImplementing, contracts.StoryDelivered, contracts.StoryImplementationFailed, contracts.StoryReadyToIntegrate} {
 			p := db.UpdateStoryParams{Status: from}
 			err := transitionImplementation(&p, to, "", now)
 			if valid[[2]string{from, to}] {
@@ -47,32 +47,32 @@ func TestImplementationTransitions(t *testing.T) {
 		}
 	}
 
-	p := db.UpdateStoryParams{Status: contracts.IdeaImplementing}
-	require.NoError(t, transitionImplementation(&p, contracts.IdeaDelivered, "", now))
+	p := db.UpdateStoryParams{Status: contracts.StoryImplementing}
+	require.NoError(t, transitionImplementation(&p, contracts.StoryDelivered, "", now))
 	require.NotNil(t, p.ArchivedAt, "delivered is archived")
 	assert.Equal(t, now, *p.ArchivedAt)
 
-	p = db.UpdateStoryParams{Status: contracts.IdeaImplementing, ArchivedAt: &earlier}
-	require.NoError(t, transitionImplementation(&p, contracts.IdeaReadyToIntegrate, "", now))
+	p = db.UpdateStoryParams{Status: contracts.StoryImplementing, ArchivedAt: &earlier}
+	require.NoError(t, transitionImplementation(&p, contracts.StoryReadyToIntegrate, "", now))
 	assert.Nil(t, p.ArchivedAt, "ready to integrate stays in the list: its integration archives it")
 
-	p = db.UpdateStoryParams{Status: contracts.IdeaImplementing}
-	require.NoError(t, transitionImplementation(&p, contracts.IdeaImplementationFailed, "boom", now))
+	p = db.UpdateStoryParams{Status: contracts.StoryImplementing}
+	require.NoError(t, transitionImplementation(&p, contracts.StoryImplementationFailed, "boom", now))
 	assert.Nil(t, p.ArchivedAt, "failed is not archived")
 	assert.Equal(t, "boom", p.StatusReason)
 
-	p = db.UpdateStoryParams{Status: contracts.IdeaImplementationFailed, ArchivedAt: &earlier}
-	require.NoError(t, transitionImplementation(&p, contracts.IdeaImplementing, "", now))
+	p = db.UpdateStoryParams{Status: contracts.StoryImplementationFailed, ArchivedAt: &earlier}
+	require.NoError(t, transitionImplementation(&p, contracts.StoryImplementing, "", now))
 	assert.Nil(t, p.ArchivedAt, "a retry brings the idea back to the list")
 }
 
-func TestTaskOutcome(t *testing.T) {
-	assert.Equal(t, contracts.ReportDelivered, taskOutcome(contracts.TaskDelivered))
-	assert.Equal(t, contracts.ReportDelivered, taskOutcome(contracts.TaskTestsGreen))
-	assert.Equal(t, contracts.ReportFailed, taskOutcome(contracts.TaskBlockedFailure))
-	assert.Equal(t, contracts.ReportFailed, taskOutcome(contracts.TaskBlockedCorrectionLimit))
-	for _, s := range []string{contracts.TaskImplementing, contracts.TaskTesting, contracts.TaskCorrecting} {
-		assert.Empty(t, taskOutcome(s), s)
+func TestExecutionOutcome(t *testing.T) {
+	assert.Equal(t, contracts.ReportDelivered, executionOutcome(contracts.ExecutionDelivered))
+	assert.Equal(t, contracts.ReportDelivered, executionOutcome(contracts.ExecutionTestsGreen))
+	assert.Equal(t, contracts.ReportFailed, executionOutcome(contracts.ExecutionBlockedFailure))
+	assert.Equal(t, contracts.ReportFailed, executionOutcome(contracts.ExecutionBlockedCorrectionLimit))
+	for _, s := range []string{contracts.ExecutionImplementing, contracts.ExecutionTesting, contracts.ExecutionCorrecting} {
+		assert.Empty(t, executionOutcome(s), s)
 	}
 }
 
@@ -81,21 +81,21 @@ func TestBuildReport(t *testing.T) {
 		raw, _ := json.Marshal(v)
 		return raw
 	}
-	task := contracts.TaskView{ID: "T-1", Branch: "forge/T-1", LastCommit: "abc123", Executions: []contracts.ExecutionView{
+	execution := contracts.ExecutionView{ID: "T-1", Branch: "forge/T-1", LastCommit: "abc123", Attempts: []contracts.AttemptView{
 		{StepID: "implement", Kind: "agent", Outcome: "delivered"},
 		{StepID: "tests", Kind: "tool", TargetCommit: "abc123", Outcome: contracts.OutcomeTestsPassed},
 	}}
 
-	task.LastHandoff = handoff(map[string]any{"summary": "s", "report_md": "## Resumen\n\nHecho.\n"})
-	md := buildReport(reportInput{Outcome: contracts.ReportDelivered, Task: task, RunID: "R-1"})
+	execution.LastHandoff = handoff(map[string]any{"summary": "s", "report_md": "## Resumen\n\nHecho.\n"})
+	md := buildReport(reportInput{Outcome: contracts.ReportDelivered, Execution: execution, RunID: "R-1"})
 	assert.Contains(t, md, "## Resumen\n\nHecho.")
 	assert.Contains(t, md, "## Enlaces")
 	assert.Contains(t, md, "`forge/T-1` (commit `abc123`)")
 	assert.Contains(t, md, "[R-1](/runs/R-1)")
 	assert.NotContains(t, md, "Informe generado por la plataforma")
 
-	task.LastHandoff = handoff(map[string]any{"summary": "Sub added", "files_changed": []string{"calc.go"}, "notes": "edge cases"})
-	md = buildReport(reportInput{Outcome: contracts.ReportDelivered, Task: task, RunID: "R-1", LastAgentMessage: "Elegí enteros."})
+	execution.LastHandoff = handoff(map[string]any{"summary": "Sub added", "files_changed": []string{"calc.go"}, "notes": "edge cases"})
+	md = buildReport(reportInput{Outcome: contracts.ReportDelivered, Execution: execution, RunID: "R-1", LastAgentMessage: "Elegí enteros."})
 	for _, section := range []string{"## Resumen", "## Cambios", "## Decisiones y desviaciones respecto al plan", "## Verificación", "## Pendientes y riesgos", "## Enlaces"} {
 		assert.Contains(t, md, section)
 	}
@@ -105,10 +105,10 @@ func TestBuildReport(t *testing.T) {
 	assert.Contains(t, md, "tests_passed")
 	assert.Contains(t, md, "edge cases")
 
-	failed := contracts.TaskView{ID: "T-2", Branch: "forge/T-2", Status: contracts.TaskBlockedFailure, Executions: []contracts.ExecutionView{
+	failed := contracts.ExecutionView{ID: "T-2", Branch: "forge/T-2", Status: contracts.ExecutionBlockedFailure, Attempts: []contracts.AttemptView{
 		{StepID: "implement", Kind: "agent", Status: "failed", ErrorKind: "agent_failed", Message: "claude exited with code 1"},
 	}}
-	md = buildReport(reportInput{Outcome: contracts.ReportFailed, Task: failed, RunID: "R-2", ErrorKind: "agent_failed", Reason: "implement failed: agent_failed"})
+	md = buildReport(reportInput{Outcome: contracts.ReportFailed, Execution: failed, RunID: "R-2", ErrorKind: "agent_failed", Reason: "implement failed: agent_failed"})
 	assert.Contains(t, md, "La implementación falló (agent_failed)")
 	assert.Contains(t, md, "## Qué se intentó")
 	assert.Contains(t, md, "Implementación: failed · agent_failed — claude exited with code 1")

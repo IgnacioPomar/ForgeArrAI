@@ -49,7 +49,7 @@ func (e *env) reader(ctx context.Context) (legacycleanup.Reader, error) {
 		return nil, err
 	}
 	svc := planning.New(e.pool, queue, planning.Config{}, time.Now, nil)
-	svc.SetTasks(tasks)
+	svc.SetExecutions(tasks)
 	return svc, nil
 }
 
@@ -61,7 +61,7 @@ func (e *env) exec(sql string, args ...any) {
 
 func (e *env) idea(status, taskID, lastRun string) string {
 	e.t.Helper()
-	v, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Title: "Story", Body: "Do it.", MaxRounds: 3})
+	v, err := e.svc.CreateStory(e.ctx, contracts.CreateStoryRequest{Title: "Story", Body: "Do it.", MaxRounds: 3})
 	require.NoError(e.t, err)
 	e.exec(`UPDATE stories SET status = $2, execution_id = $3, last_run_id = $4 WHERE id = $1`, v.ID, status, taskID, lastRun)
 	return v.ID
@@ -85,12 +85,12 @@ const flowDefinition = `{"schema_version": 3, "policy": "development",
 // flow, with the given executions.
 func (e *env) task(id, ideaID, status string, created time.Time, items ...string) {
 	e.t.Helper()
-	view := contracts.TaskView{ID: id, IdeaID: ideaID, Status: status, CreatedAt: created, UpdatedAt: created,
-		Units:        []contracts.TaskUnitView{{ID: "sub", Title: "Sub"}},
-		Flow:         &contracts.TaskFlowView{Stage: "unit", Steps: []contracts.FlowStepView{{ID: "implement", Stage: "unit", Kind: "agent", Status: "RUNNING"}}},
-		PauseHistory: []contracts.TaskPause{{Reason: contracts.PauseGate}}}
-	if status == contracts.TaskWaitingHuman {
-		view.Pause = &contracts.TaskPause{Reason: contracts.PauseGate}
+	view := contracts.ExecutionView{ID: id, StoryID: ideaID, Status: status, CreatedAt: created, UpdatedAt: created,
+		Tasks:        []contracts.ExecutionTaskView{{ID: "sub", Title: "Sub"}},
+		Flow:         &contracts.ExecutionFlowView{Stage: "unit", Steps: []contracts.FlowStepView{{ID: "implement", Stage: "unit", Kind: "agent", Status: "RUNNING"}}},
+		PauseHistory: []contracts.ExecutionPause{{Reason: contracts.PauseGate}}}
+	if status == contracts.ExecutionWaitingHuman {
+		view.Pause = &contracts.ExecutionPause{Reason: contracts.PauseGate}
 	}
 	var execs []map[string]any
 	for _, it := range items {
@@ -152,7 +152,7 @@ func (e *env) count(sql string, args ...any) int {
 	return n
 }
 
-func (e *env) taskDocs(id string) (view contracts.TaskView, raw map[string]json.RawMessage, execs string) {
+func (e *env) taskDocs(id string) (view contracts.ExecutionView, raw map[string]json.RawMessage, execs string) {
 	e.t.Helper()
 	var v, x []byte
 	require.NoError(e.t, e.pool.QueryRow(e.ctx, `SELECT view, attempts FROM executions WHERE id = $1`, id).Scan(&v, &x))
@@ -171,14 +171,14 @@ func TestCleanupEndsAnActiveLegacyExecution(t *testing.T) {
 	old := e.now.Add(-time.Hour)
 	e.item("T-old-u1-implement-r0", "LEASED")
 	e.item("T-old-u1-tests-r0", "READY")
-	idea := e.idea(contracts.IdeaImplementing, "T-old", "R-old")
-	e.task("T-old", idea, contracts.TaskImplementing, old, "T-old-u1-implement-r0", "T-old-u1-tests-r0")
+	idea := e.idea(contracts.StoryImplementing, "T-old", "R-old")
+	e.task("T-old", idea, contracts.ExecutionImplementing, old, "T-old-u1-implement-r0", "T-old-u1-tests-r0")
 	e.run("R-old", idea, "T-old", "T-old-u1-implement-r0", contracts.RunRunning, 0)
 	items := e.count(`SELECT count(*) FROM work_items`)
 
 	// Created after the new storage started: not touched.
 	e.item("T-new-u1-implement-r0", "READY")
-	e.task("T-new", "", contracts.TaskImplementing, e.now.Add(time.Hour), "T-new-u1-implement-r0")
+	e.task("T-new", "", contracts.ExecutionImplementing, e.now.Add(time.Hour), "T-new-u1-implement-r0")
 	items++
 
 	counts, err := e.cleaner().Run(e.ctx, legacycleanup.Options{})
@@ -196,7 +196,7 @@ func TestCleanupEndsAnActiveLegacyExecution(t *testing.T) {
 	assert.Equal(t, "FAILED", e.itemStatus("T-old-u1-tests-r0"))
 	assert.Equal(t, "READY", e.itemStatus("T-new-u1-implement-r0"), "a task of the new storage is left alone")
 	assert.Equal(t, contracts.RunFailed, e.runStatus("R-old"))
-	assert.Equal(t, contracts.IdeaImplementationFailed, e.ideaStatus(idea))
+	assert.Equal(t, contracts.StoryImplementationFailed, e.ideaStatus(idea))
 	assert.Equal(t, items, e.count(`SELECT count(*) FROM work_items`), "nothing is queued")
 	assert.Zero(t, e.count(`SELECT count(*) FROM work_items WHERE id LIKE 'T-old%' AND status IN ('READY', 'LEASED')`))
 	assert.Zero(t, e.count(`SELECT count(*) FROM run_events WHERE run_id = 'R-old'`))
@@ -204,19 +204,19 @@ func TestCleanupEndsAnActiveLegacyExecution(t *testing.T) {
 	assert.Equal(t, 1, e.count(`SELECT count(*) FROM runs WHERE id = 'R-old'`), "no run is deleted")
 
 	view, raw, execs := e.taskDocs("T-old")
-	assert.Equal(t, contracts.TaskBlockedFailure, view.Status)
+	assert.Equal(t, contracts.ExecutionBlockedFailure, view.Status)
 	assert.NotEmpty(t, view.BlockedReason)
 	assert.Nil(t, view.Pause)
-	assert.Len(t, view.Units, 1, "the units stay")
+	assert.Len(t, view.Tasks, 1, "the units stay")
 	assert.NotContains(t, raw, "flow")
 	assert.NotContains(t, raw, "pause_history")
 	assert.JSONEq(t, `[]`, execs)
 	nv, _, _ := e.taskDocs("T-new")
-	assert.Equal(t, contracts.TaskImplementing, nv.Status)
+	assert.Equal(t, contracts.ExecutionImplementing, nv.Status)
 	assert.NotNil(t, nv.Flow)
 
 	// The story still loads.
-	_, err = e.svc.GetIdea(e.ctx, idea)
+	_, err = e.svc.GetStory(e.ctx, idea)
 	require.NoError(t, err)
 
 	again, err := e.cleaner().Run(e.ctx, legacycleanup.Options{})
@@ -229,8 +229,8 @@ func TestDryRunOnlyCounts(t *testing.T) {
 	e := setup(t)
 	old := e.now.Add(-time.Hour)
 	e.item("T-old-u1-implement-r0", "LEASED")
-	idea := e.idea(contracts.IdeaPaused, "T-old", "R-old")
-	e.task("T-old", idea, contracts.TaskWaitingHuman, old, "T-old-u1-implement-r0")
+	idea := e.idea(contracts.StoryPaused, "T-old", "R-old")
+	e.task("T-old", idea, contracts.ExecutionWaitingHuman, old, "T-old-u1-implement-r0")
 	e.run("R-old", idea, "T-old", "T-old-u1-implement-r0", contracts.RunRunning, 0)
 
 	dry, err := e.cleaner().Run(e.ctx, legacycleanup.Options{DryRun: true})
@@ -243,10 +243,10 @@ func TestDryRunOnlyCounts(t *testing.T) {
 
 	assert.Equal(t, "LEASED", e.itemStatus("T-old-u1-implement-r0"))
 	assert.Equal(t, contracts.RunRunning, e.runStatus("R-old"))
-	assert.Equal(t, contracts.IdeaPaused, e.ideaStatus(idea))
+	assert.Equal(t, contracts.StoryPaused, e.ideaStatus(idea))
 	assert.Equal(t, 1, e.count(`SELECT count(*) FROM run_events`))
 	view, raw, _ := e.taskDocs("T-old")
-	assert.Equal(t, contracts.TaskWaitingHuman, view.Status)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, view.Status)
 	assert.Contains(t, raw, "flow")
 	assert.Zero(t, e.count(`SELECT count(*) FROM implementation_reports`))
 
@@ -262,14 +262,14 @@ func TestCleanupKeepsAttemptsAndFinishedStories(t *testing.T) {
 	e := setup(t)
 	old := e.now.Add(-time.Hour)
 	e.item("T-done-u1-implement-r0", "DONE")
-	idea := e.idea(contracts.IdeaImplementationFailed, "T-done", "R-done")
-	e.task("T-done", idea, contracts.TaskBlockedExecutionError, old, "T-done-u1-implement-r0")
+	idea := e.idea(contracts.StoryImplementationFailed, "T-done", "R-done")
+	e.task("T-done", idea, contracts.ExecutionBlockedError, old, "T-done-u1-implement-r0")
 	e.run("R-done", idea, "T-done", "T-done-u1-implement-r0", contracts.RunFailed, 0)
 
 	// Created before the cutoff but already tracked by attempts.
 	e.item("T-mid-u1-implement-r0", "DONE")
-	mid := e.idea(contracts.IdeaDelivered, "T-mid", "R-mid")
-	e.task("T-mid", mid, contracts.TaskDelivered, old, "T-mid-u1-implement-r0")
+	mid := e.idea(contracts.StoryDelivered, "T-mid", "R-mid")
+	e.task("T-mid", mid, contracts.ExecutionDelivered, old, "T-mid-u1-implement-r0")
 	e.run("R-mid", mid, "T-mid", "T-mid-u1-implement-r0", contracts.RunSucceeded, 0)
 	attempt := e.attempt("R-mid", "T-mid", "T-mid-u1-implement-r0")
 	e.exec(`INSERT INTO run_events (run_id, work_item_id, attempt, seq, ts, stream, line, step_attempt_id) VALUES ('R-mid', 'T-mid-u1-implement-r0', 1, 9, now(), 'claude', 'tracked', $1)`, attempt)
@@ -283,8 +283,8 @@ func TestCleanupKeepsAttemptsAndFinishedStories(t *testing.T) {
 	assert.Equal(t, 1, counts.TasksEmptied)
 	assert.Equal(t, 2, counts.RunEventsDeleted, "the line of the run of T-done and the one of T-mid without attempt")
 
-	assert.Equal(t, contracts.IdeaImplementationFailed, e.ideaStatus(idea))
-	assert.Equal(t, contracts.TaskBlockedExecutionError, func() string { v, _, _ := e.taskDocs("T-done"); return v.Status }())
+	assert.Equal(t, contracts.StoryImplementationFailed, e.ideaStatus(idea))
+	assert.Equal(t, contracts.ExecutionBlockedError, func() string { v, _, _ := e.taskDocs("T-done"); return v.Status }())
 	assert.Equal(t, 1, e.count(`SELECT count(*) FROM run_events WHERE step_attempt_id = $1`, attempt))
 	_, raw, execs := e.taskDocs("T-mid")
 	assert.Contains(t, raw, "flow", "a task with attempts is not legacy")
@@ -297,10 +297,10 @@ func TestCleanupFailsLegacyIntegrations(t *testing.T) {
 	e := setup(t)
 	old := e.now.Add(-time.Hour)
 	e.item("T-int-op1-prepare", "LEASED")
-	idea := e.idea(contracts.IdeaIntegrating, "T-int", "")
-	view := contracts.TaskView{ID: "T-int", IdeaID: idea, Status: contracts.TaskDelivered, CreatedAt: old, UpdatedAt: old,
-		Flow:            &contracts.TaskFlowView{Stage: "final", Steps: []contracts.FlowStepView{}},
-		IdeaIntegration: &contracts.TaskIdeaIntegration{OperationID: "IO-1", Status: contracts.IntegrationOpPreparing, Target: "main", IdeaTip: "abc"}}
+	idea := e.idea(contracts.StoryIntegrating, "T-int", "")
+	view := contracts.ExecutionView{ID: "T-int", StoryID: idea, Status: contracts.ExecutionDelivered, CreatedAt: old, UpdatedAt: old,
+		Flow:             &contracts.ExecutionFlowView{Stage: "final", Steps: []contracts.FlowStepView{}},
+		StoryIntegration: &contracts.ExecutionStoryIntegration{OperationID: "IO-1", Status: contracts.IntegrationOpPreparing, Target: "main", StoryTip: "abc"}}
 	rawView, err := json.Marshal(view)
 	require.NoError(t, err)
 	require.NoError(t, e.q.UpsertExecution(e.ctx, db.UpsertExecutionParams{ID: "T-int", StoryID: idea, Req: json.RawMessage(`{}`), View: rawView,
@@ -316,16 +316,16 @@ func TestCleanupFailsLegacyIntegrations(t *testing.T) {
 	assert.Zero(t, counts.TasksEmptied)
 	assert.Equal(t, 1, counts.WorkItemsFailed)
 
-	assert.Equal(t, contracts.IdeaReadyToIntegrate, e.ideaStatus(idea))
+	assert.Equal(t, contracts.StoryReadyToIntegrate, e.ideaStatus(idea))
 	assert.Equal(t, "FAILED", e.itemStatus("T-int-op1-prepare"))
 	var status, reason string
 	require.NoError(t, e.pool.QueryRow(e.ctx, `SELECT status, reason FROM integration_operations WHERE id = 'IO-1'`).Scan(&status, &reason))
 	assert.Equal(t, contracts.IntegrationOpFailed, status)
 	assert.NotEmpty(t, reason)
 	got, _, _ := e.taskDocs("T-int")
-	require.NotNil(t, got.IdeaIntegration)
-	assert.Equal(t, contracts.IntegrationOpFailed, got.IdeaIntegration.Status)
-	assert.Equal(t, contracts.TaskDelivered, got.Status)
+	require.NotNil(t, got.StoryIntegration)
+	assert.Equal(t, contracts.IntegrationOpFailed, got.StoryIntegration.Status)
+	assert.Equal(t, contracts.ExecutionDelivered, got.Status)
 	assert.NotNil(t, got.Flow, "the flow of a task that can still be integrated stays")
 }
 
@@ -334,14 +334,14 @@ func TestCleanupAbortsWhenAStoryDoesNotLoad(t *testing.T) {
 	e := setup(t)
 	old := e.now.Add(-time.Hour)
 	e.item("T-old-u1-implement-r0", "LEASED")
-	idea := e.idea(contracts.IdeaImplementing, "T-old", "R-gone")
-	e.task("T-old", idea, contracts.TaskImplementing, old, "T-old-u1-implement-r0")
+	idea := e.idea(contracts.StoryImplementing, "T-old", "R-gone")
+	e.task("T-old", idea, contracts.ExecutionImplementing, old, "T-old-u1-implement-r0")
 
 	_, err := e.cleaner().Run(e.ctx, legacycleanup.Options{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nothing was changed")
 	assert.Equal(t, "LEASED", e.itemStatus("T-old-u1-implement-r0"))
-	assert.Equal(t, contracts.IdeaImplementing, e.ideaStatus(idea))
+	assert.Equal(t, contracts.StoryImplementing, e.ideaStatus(idea))
 }
 
 // A task that ended while its run was still active (the server stopped
@@ -350,21 +350,21 @@ func TestCleanupFailsTheStoryOfAFinishedTaskWithAnActiveRun(t *testing.T) {
 	e := setup(t)
 	old := e.now.Add(-time.Hour)
 	e.item("T-old-u1-implement-r0", "LEASED")
-	idea := e.idea(contracts.IdeaImplementing, "T-old", "R-old")
-	e.task("T-old", idea, contracts.TaskDelivered, old, "T-old-u1-implement-r0")
+	idea := e.idea(contracts.StoryImplementing, "T-old", "R-old")
+	e.task("T-old", idea, contracts.ExecutionDelivered, old, "T-old-u1-implement-r0")
 	e.run("R-old", idea, "T-old", "T-old-u1-implement-r0", contracts.RunRunning, 0)
-	paused := e.idea(contracts.IdeaPaused, "T-old", "")
+	paused := e.idea(contracts.StoryPaused, "T-old", "")
 
 	counts, err := e.cleaner().Run(e.ctx, legacycleanup.Options{})
 	require.NoError(t, err)
 	assert.Zero(t, counts.TasksBlocked)
 	assert.Equal(t, 1, counts.RunsFailed)
 	assert.Equal(t, 2, counts.IdeasFailed)
-	assert.Equal(t, contracts.IdeaImplementationFailed, e.ideaStatus(idea))
-	assert.Equal(t, contracts.IdeaImplementationFailed, e.ideaStatus(paused))
+	assert.Equal(t, contracts.StoryImplementationFailed, e.ideaStatus(idea))
+	assert.Equal(t, contracts.StoryImplementationFailed, e.ideaStatus(paused))
 	assert.Equal(t, contracts.RunFailed, e.runStatus("R-old"))
 	view, _, _ := e.taskDocs("T-old")
-	assert.Equal(t, contracts.TaskDelivered, view.Status)
+	assert.Equal(t, contracts.ExecutionDelivered, view.Status)
 }
 
 // What is read of a story is never deleted: the plans, their questions and
@@ -374,8 +374,8 @@ func TestCleanupKeepsWhatTheStoriesAreReadFrom(t *testing.T) {
 	e := setup(t)
 	old := e.now.Add(-time.Hour)
 	e.item("T-old-u1-implement-r0", "LEASED")
-	idea := e.idea(contracts.IdeaImplementing, "T-old", "R-old")
-	e.task("T-old", idea, contracts.TaskImplementing, old, "T-old-u1-implement-r0")
+	idea := e.idea(contracts.StoryImplementing, "T-old", "R-old")
+	e.task("T-old", idea, contracts.ExecutionImplementing, old, "T-old-u1-implement-r0")
 	e.run("R-old", idea, "T-old", "T-old-u1-implement-r0", contracts.RunRunning, 0)
 
 	e.item("W-plan", "DONE")
@@ -408,8 +408,8 @@ func TestCheckAfterReportsWhatIsLeft(t *testing.T) {
 	e := setup(t)
 	old := e.now.Add(-time.Hour)
 	e.item("T-old-u1-implement-r0", "DONE")
-	idea := e.idea(contracts.IdeaImplementationFailed, "T-old", "R-old")
-	e.task("T-old", idea, contracts.TaskBlockedFailure, old, "T-old-u1-implement-r0", "T-old-u1-tests-r0")
+	idea := e.idea(contracts.StoryImplementationFailed, "T-old", "R-old")
+	e.task("T-old", idea, contracts.ExecutionBlockedFailure, old, "T-old-u1-implement-r0", "T-old-u1-tests-r0")
 	e.run("R-old", idea, "T-old", "T-old-u1-implement-r0", contracts.RunFailed, 0)
 	c := e.cleaner()
 	legacy := []string{"T-old"}
@@ -455,12 +455,12 @@ func TestCleanupLeavesIntegrationsOfNewTasks(t *testing.T) {
 	e := setup(t)
 	old := e.now.Add(-time.Hour)
 	e.item("T-old-u1-implement-r0", "LEASED")
-	other := e.idea(contracts.IdeaImplementing, "T-old", "")
-	e.task("T-old", other, contracts.TaskImplementing, old, "T-old-u1-implement-r0")
+	other := e.idea(contracts.StoryImplementing, "T-old", "")
+	e.task("T-old", other, contracts.ExecutionImplementing, old, "T-old-u1-implement-r0")
 
 	e.item("T-new-op1-prepare", "LEASED")
-	idea := e.idea(contracts.IdeaIntegrating, "T-new", "")
-	e.task("T-new", idea, contracts.TaskDelivered, e.now.Add(time.Hour), "T-new-op1-prepare")
+	idea := e.idea(contracts.StoryIntegrating, "T-new", "")
+	e.task("T-new", idea, contracts.ExecutionDelivered, e.now.Add(time.Hour), "T-new-op1-prepare")
 	e.exec(`INSERT INTO story_branches (id, story_id, execution_id, generation, name, target, base_sha, tip_sha, status) VALUES ('IB-1', $1, 'T-new', 1, 'forge/story', 'main', 'a', 'b', 'ready')`, idea)
 	e.exec(`INSERT INTO integration_operations (id, story_id, story_branch_id, strategy, target, story_tip, target_tip, status) VALUES ('IO-1', $1, 'IB-1', 'merge_no_ff', 'main', 'b', 'a', 'preparing')`, idea)
 
@@ -468,12 +468,12 @@ func TestCleanupLeavesIntegrationsOfNewTasks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, counts.LegacyTasks)
 	assert.Zero(t, counts.IntegrationsFailed)
-	assert.Equal(t, contracts.IdeaIntegrating, e.ideaStatus(idea))
+	assert.Equal(t, contracts.StoryIntegrating, e.ideaStatus(idea))
 	assert.Equal(t, "LEASED", e.itemStatus("T-new-op1-prepare"))
 	var status string
 	require.NoError(t, e.pool.QueryRow(e.ctx, `SELECT status FROM integration_operations WHERE id = 'IO-1'`).Scan(&status))
 	assert.Equal(t, contracts.IntegrationOpPreparing, status)
-	assert.Equal(t, contracts.IdeaImplementationFailed, e.ideaStatus(other))
+	assert.Equal(t, contracts.StoryImplementationFailed, e.ideaStatus(other))
 }
 
 // Without the new storage (the migration is not recorded) nothing is
@@ -481,8 +481,8 @@ func TestCleanupLeavesIntegrationsOfNewTasks(t *testing.T) {
 func TestCleanupNeedsTheMigration(t *testing.T) {
 	e := setup(t)
 	e.item("T-old-u1-implement-r0", "LEASED")
-	idea := e.idea(contracts.IdeaImplementing, "T-old", "")
-	e.task("T-old", idea, contracts.TaskImplementing, e.now.Add(-time.Hour), "T-old-u1-implement-r0")
+	idea := e.idea(contracts.StoryImplementing, "T-old", "")
+	e.task("T-old", idea, contracts.ExecutionImplementing, e.now.Add(-time.Hour), "T-old-u1-implement-r0")
 	e.exec(`DELETE FROM goose_db_version WHERE version_id = 25`)
 
 	_, err := e.cleaner().Run(e.ctx, legacycleanup.Options{DryRun: true})
@@ -499,8 +499,8 @@ func TestCleanupEndsAnOldActiveTaskThatAlreadyHasAnAttempt(t *testing.T) {
 	old := e.now.Add(-time.Hour)
 	e.item("T-old-u1-implement-r0", "LEASED")
 	e.item("T-old-u1-tests-r0", "READY")
-	idea := e.idea(contracts.IdeaImplementing, "T-old", "R-old")
-	e.task("T-old", idea, contracts.TaskImplementing, old, "T-old-u1-implement-r0", "T-old-u1-tests-r0")
+	idea := e.idea(contracts.StoryImplementing, "T-old", "R-old")
+	e.task("T-old", idea, contracts.ExecutionImplementing, old, "T-old-u1-implement-r0", "T-old-u1-tests-r0")
 	e.run("R-old", idea, "T-old", "T-old-u1-implement-r0", contracts.RunRunning, 0)
 	attempt := e.attempt("R-old", "T-old", "T-old-u1-implement-r0")
 	e.exec(`INSERT INTO run_events (run_id, work_item_id, attempt, seq, ts, stream, line, step_attempt_id) VALUES ('R-old', 'T-old-u1-implement-r0', 1, 7, now(), 'claude', 'tracked', $1)`, attempt)
@@ -516,12 +516,12 @@ func TestCleanupEndsAnOldActiveTaskThatAlreadyHasAnAttempt(t *testing.T) {
 	assert.Zero(t, counts.TasksEmptied)
 	assert.Zero(t, counts.TasksKept)
 	assert.Equal(t, contracts.RunFailed, e.runStatus("R-old"))
-	assert.Equal(t, contracts.IdeaImplementationFailed, e.ideaStatus(idea))
+	assert.Equal(t, contracts.StoryImplementationFailed, e.ideaStatus(idea))
 	assert.Equal(t, "FAILED", e.itemStatus("T-old-u1-implement-r0"))
 	assert.Equal(t, "FAILED", e.itemStatus("T-old-u1-tests-r0"))
 	assert.Equal(t, 1, e.count(`SELECT count(*) FROM run_events WHERE step_attempt_id = $1`, attempt))
 	view, raw, execs := e.taskDocs("T-old")
-	assert.Equal(t, contracts.TaskBlockedFailure, view.Status)
+	assert.Equal(t, contracts.ExecutionBlockedFailure, view.Status)
 
 	// Its attempts are closed, and what it recorded of its steps stays, with
 	// the step that ran marked failed: nothing shows as running.
@@ -532,11 +532,11 @@ func TestCleanupEndsAnOldActiveTaskThatAlreadyHasAnAttempt(t *testing.T) {
 	assert.NotEqual(t, "[]", execs)
 	reader, err := e.reader(e.ctx)
 	require.NoError(t, err)
-	progress, err := reader.IdeaProgress(e.ctx, idea)
+	progress, err := reader.StoryProgress(e.ctx, idea)
 	require.NoError(t, err)
-	require.True(t, progress.HasTasks)
+	require.True(t, progress.HasExecutions)
 	found := false
-	for _, tk := range progress.Tasks {
+	for _, tk := range progress.Executions {
 		for _, st := range tk.Steps {
 			assert.NotEqual(t, contracts.ProgressRunning, st.Status, st.ID)
 			for _, a := range st.Attempts {
@@ -567,14 +567,14 @@ func TestCleanupEndsAnOldActiveTaskThatAlreadyHasAnAttempt(t *testing.T) {
 func TestCleanupEndsRunsOfNoTask(t *testing.T) {
 	e := setup(t)
 	e.item("W-none", "READY")
-	none := e.idea(contracts.IdeaImplementing, "", "R-none")
+	none := e.idea(contracts.StoryImplementing, "", "R-none")
 	e.run("R-none", none, "", "W-none", contracts.RunQueued, 0)
 	e.item("W-gone", "LEASED")
-	gone := e.idea(contracts.IdeaPaused, "T-gone", "R-gone")
+	gone := e.idea(contracts.StoryPaused, "T-gone", "R-gone")
 	e.run("R-gone", gone, "T-gone", "W-gone", contracts.RunRunning, 0)
 	e.item("W-new", "READY")
-	fresh := e.idea(contracts.IdeaImplementing, "T-new", "R-new")
-	e.task("T-new", fresh, contracts.TaskImplementing, e.now.Add(time.Hour), "W-new")
+	fresh := e.idea(contracts.StoryImplementing, "T-new", "R-new")
+	e.task("T-new", fresh, contracts.ExecutionImplementing, e.now.Add(time.Hour), "W-new")
 	e.run("R-new", fresh, "T-new", "W-new", contracts.RunQueued, 0)
 
 	// Attempts left open: of a run that is failed (the task of the attempt is
@@ -600,8 +600,8 @@ func TestCleanupEndsRunsOfNoTask(t *testing.T) {
 	assert.Equal(t, contracts.RunFailed, e.runStatus("R-gone"))
 	assert.Equal(t, "FAILED", e.itemStatus("W-none"))
 	assert.Equal(t, "FAILED", e.itemStatus("W-gone"))
-	assert.Equal(t, contracts.IdeaImplementationFailed, e.ideaStatus(none))
-	assert.Equal(t, contracts.IdeaImplementationFailed, e.ideaStatus(gone))
+	assert.Equal(t, contracts.StoryImplementationFailed, e.ideaStatus(none))
+	assert.Equal(t, contracts.StoryImplementationFailed, e.ideaStatus(gone))
 	assert.Equal(t, contracts.RunQueued, e.runStatus("R-new"))
 	ended := func(id int64) bool {
 		a, err := e.q.GetStepAttempt(e.ctx, id)
@@ -611,7 +611,7 @@ func TestCleanupEndsRunsOfNoTask(t *testing.T) {
 	assert.True(t, ended(byRun), "closed by its run")
 	assert.True(t, ended(byItem), "closed by its work item")
 	assert.False(t, ended(kept), "an attempt of the new storage stays open")
-	assert.Equal(t, contracts.IdeaImplementing, e.ideaStatus(fresh))
+	assert.Equal(t, contracts.StoryImplementing, e.ideaStatus(fresh))
 	assert.Equal(t, "READY", e.itemStatus("W-new"))
 
 	c := e.cleaner()
@@ -630,8 +630,8 @@ func TestCheckAfterReportsOpenAttempts(t *testing.T) {
 	e := setup(t)
 	old := e.now.Add(-time.Hour)
 	e.item("T-old-u1-implement-r0", "DONE")
-	idea := e.idea(contracts.IdeaImplementationFailed, "T-old", "R-old")
-	e.task("T-old", idea, contracts.TaskBlockedFailure, old, "T-old-u1-implement-r0")
+	idea := e.idea(contracts.StoryImplementationFailed, "T-old", "R-old")
+	e.task("T-old", idea, contracts.ExecutionBlockedFailure, old, "T-old-u1-implement-r0")
 	e.run("R-old", idea, "T-old", "T-old-u1-implement-r0", contracts.RunFailed, 0)
 	c := e.cleaner()
 	before, err := c.Snapshot(e.ctx)
@@ -657,8 +657,8 @@ func TestDryRunWithATaskThatHasAttempts(t *testing.T) {
 	e := setup(t)
 	old := e.now.Add(-time.Hour)
 	e.item("T-old-u1-implement-r0", "LEASED")
-	idea := e.idea(contracts.IdeaImplementing, "T-old", "R-old")
-	e.task("T-old", idea, contracts.TaskImplementing, old, "T-old-u1-implement-r0")
+	idea := e.idea(contracts.StoryImplementing, "T-old", "R-old")
+	e.task("T-old", idea, contracts.ExecutionImplementing, old, "T-old-u1-implement-r0")
 	e.run("R-old", idea, "T-old", "T-old-u1-implement-r0", contracts.RunRunning, 0)
 	attempt := e.attempt("R-old", "T-old", "T-old-u1-implement-r0")
 	open := func() int {
@@ -672,7 +672,7 @@ func TestDryRunWithATaskThatHasAttempts(t *testing.T) {
 	assert.Equal(t, 1, dry.TasksBlocked)
 	assert.Equal(t, 1, open(), "a dry run closes nothing")
 	view, _, _ := e.taskDocs("T-old")
-	assert.Equal(t, contracts.TaskImplementing, view.Status)
+	assert.Equal(t, contracts.ExecutionImplementing, view.Status)
 
 	real, err := e.cleaner().Run(e.ctx, legacycleanup.Options{})
 	require.NoError(t, err)

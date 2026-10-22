@@ -22,20 +22,20 @@ import (
 	"dor/pkg/contracts"
 )
 
-func TestIdeasArchiveReportsAndRunsAPI(t *testing.T) {
+func TestStoriesArchiveReportsAndRunsAPI(t *testing.T) {
 	h := spacesHandler(t)
-	create := func(title string) contracts.IdeaView {
+	create := func(title string) contracts.StoryView {
 		t.Helper()
 		rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"`+title+`","body_md":"Add a Sub function."}`, nil)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-		return decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+		return decodeAs[contracts.StoryView](t, rec.Body.Bytes())
 	}
 	list := func(query string) []string {
 		t.Helper()
 		rec := do(t, h, http.MethodGet, "/api/v1/ideas"+query, "", nil)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		ids := []string{}
-		for _, i := range decodeAs[[]contracts.IdeaSummary](t, rec.Body.Bytes()) {
+		for _, i := range decodeAs[[]contracts.StorySummary](t, rec.Body.Bytes()) {
 			ids = append(ids, i.ID)
 		}
 		return ids
@@ -44,9 +44,9 @@ func TestIdeasArchiveReportsAndRunsAPI(t *testing.T) {
 
 	rec := do(t, h, http.MethodPost, "/api/v1/ideas/"+a.ID+"/archive", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	view := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+	view := decodeAs[contracts.StoryView](t, rec.Body.Bytes())
 	assert.True(t, view.Archived)
-	assert.Equal(t, contracts.IdeaDraft, view.Status, "archiving does not change the status")
+	assert.Equal(t, contracts.StoryDraft, view.Status, "archiving does not change the status")
 
 	assert.Equal(t, []string{b.ID}, list(""), "archived ideas are excluded by default")
 	assert.ElementsMatch(t, []string{a.ID, b.ID}, list("?include_archived=true"))
@@ -55,7 +55,7 @@ func TestIdeasArchiveReportsAndRunsAPI(t *testing.T) {
 
 	rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+a.ID+"/unarchive", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.False(t, decodeAs[contracts.IdeaView](t, rec.Body.Bytes()).Archived)
+	assert.False(t, decodeAs[contracts.StoryView](t, rec.Body.Bytes()).Archived)
 	assert.ElementsMatch(t, []string{a.ID, b.ID}, list(""))
 	rec = do(t, h, http.MethodPost, "/api/v1/ideas/nope/archive", "", nil)
 	assertError(t, rec, http.StatusNotFound, server.CodeNotFound)
@@ -80,7 +80,7 @@ func TestIdeasArchiveReportsAndRunsAPI(t *testing.T) {
 	assertError(t, rec, http.StatusNotFound, server.CodeNotFound)
 }
 
-func TestArchivedIdeasAPI(t *testing.T) {
+func TestArchivedStoriesAPI(t *testing.T) {
 	h := spacesHandler(t)
 	rec := do(t, h, http.MethodPost, "/api/v1/spaces", `{"parent_id":"`+space.PersonalID+`","type":"project","name":"Cuaderno"}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -93,7 +93,7 @@ func TestArchivedIdeasAPI(t *testing.T) {
 		t.Helper()
 		rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"`+title+`","body_md":"x","space_id":"`+spaceID+`"}`, nil)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-		id := decodeAs[contracts.IdeaView](t, rec.Body.Bytes()).ID
+		id := decodeAs[contracts.StoryView](t, rec.Body.Bytes()).ID
 		time.Sleep(2 * time.Millisecond) // distinct archived_at
 		rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+id+"/archive", "", nil)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -105,7 +105,7 @@ func TestArchivedIdeasAPI(t *testing.T) {
 		t.Helper()
 		rec := do(t, h, http.MethodGet, "/api/v1/ideas/archived"+query, "", nil)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		p := decodeAs[contracts.IdeaPage](t, rec.Body.Bytes())
+		p := decodeAs[contracts.StoryPage](t, rec.Body.Bytes())
 		ids := []string{}
 		for _, i := range p.Items {
 			ids = append(ids, i.ID)
@@ -144,10 +144,10 @@ func TestAnswersWithNotesStartRound(t *testing.T) {
 
 	rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	idea := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+	story := decodeAs[contracts.StoryView](t, rec.Body.Bytes())
 
 	// A first plan, ready, as the runner would report it.
-	_, err := svc.StartRound(ctx, idea.ID, "", contracts.StartRoundRequest{})
+	_, err := svc.StartRound(ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, err := queue.ClaimFor(ctx, "runner-1", caps)
 	require.NoError(t, err)
@@ -162,14 +162,14 @@ func TestAnswersWithNotesStartRound(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, svc.ResultAccepted(ctx, lease.WorkItemID, raw))
 
-	rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+idea.ID+"/answers", `{"round":1,"answers":[],"notes":["Use Cobra"],"start_next_round":true}`, map[string]string{"Idempotency-Key": "k1"})
+	rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+story.ID+"/answers", `{"round":1,"answers":[],"notes":["Use Cobra"],"start_next_round":true}`, map[string]string{"Idempotency-Key": "k1"})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	view := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+	view := decodeAs[contracts.StoryView](t, rec.Body.Bytes())
 	require.Len(t, view.Notes, 1)
 	assert.Equal(t, "Use Cobra", view.Notes[0].Text)
 	require.NotNil(t, view.Notes[0].UsedInRound)
 	assert.Equal(t, 2, *view.Notes[0].UsedInRound)
-	assert.Equal(t, contracts.IdeaPlanning, view.Status)
+	assert.Equal(t, contracts.StoryPlanning, view.Status)
 	require.NotEmpty(t, view.Runs)
 	assert.Equal(t, contracts.RunQueued, view.Runs[len(view.Runs)-1].Status)
 }
@@ -182,20 +182,20 @@ func TestIntegrationAndMergeReportAPI(t *testing.T) {
 
 	rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	idea := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+	story := decodeAs[contracts.StoryView](t, rec.Body.Bytes())
 
-	rec = do(t, h, http.MethodGet, "/api/v1/ideas/"+idea.ID+"/merge-reports", "", nil)
+	rec = do(t, h, http.MethodGet, "/api/v1/ideas/"+story.ID+"/merge-reports", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `[]`, rec.Body.String())
 
 	for _, path := range []string{"/api/v1/merge-reports/nope", "/api/v1/merge-reports/nope?format=md",
-		"/api/v1/ideas/" + idea.ID + "/integrations/nope"} {
+		"/api/v1/ideas/" + story.ID + "/integrations/nope"} {
 		rec = do(t, h, http.MethodGet, path, "", nil)
 		assert.Equal(t, http.StatusNotFound, rec.Code, path)
 	}
 
 	// Without task execution or a finished idea nothing is prepared.
-	rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+idea.ID+"/integration/prepare", "", nil)
+	rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+story.ID+"/integration/prepare", "", nil)
 	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 
 	rec = do(t, h, http.MethodPatch, "/api/v1/tasks/T-1", `{"reason":"x"}`, nil)
@@ -250,8 +250,8 @@ func TestStepAttemptTranscriptAPI(t *testing.T) {
 			}))
 		}
 	}
-	read := func(task string, id int64, query string) *httptest.ResponseRecorder {
-		return do(t, h, http.MethodGet, "/api/v1/tasks/"+task+"/attempts/"+strconv.FormatInt(id, 10)+"/transcript"+query, "", nil)
+	read := func(execution string, id int64, query string) *httptest.ResponseRecorder {
+		return do(t, h, http.MethodGet, "/api/v1/tasks/"+execution+"/attempts/"+strconv.FormatInt(id, 10)+"/transcript"+query, "", nil)
 	}
 
 	rec := read("T-1", second, "?cursor=0&limit=2")
@@ -288,19 +288,19 @@ func TestStepAttemptTranscriptAPI(t *testing.T) {
 
 // The progress of an idea is served by the idea; one that does not exist is
 // a 404, and an idea that never ran has no tasks, a list and not null.
-func TestIdeaProgressAPI(t *testing.T) {
+func TestStoryProgressAPI(t *testing.T) {
 	h := spacesHandler(t)
 	rec := do(t, h, http.MethodGet, "/api/v1/ideas/I-nope/progress", "", nil)
 	assertError(t, rec, http.StatusNotFound, server.CodeNotFound)
 
 	rec = do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	idea := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
-	rec = do(t, h, http.MethodGet, "/api/v1/ideas/"+idea.ID+"/progress", "", nil)
+	story := decodeAs[contracts.StoryView](t, rec.Body.Bytes())
+	rec = do(t, h, http.MethodGet, "/api/v1/ideas/"+story.ID+"/progress", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	p := decodeAs[contracts.IdeaProgressView](t, rec.Body.Bytes())
-	assert.Equal(t, idea.ID, p.IdeaID)
-	assert.False(t, p.HasTasks)
+	p := decodeAs[contracts.StoryProgressView](t, rec.Body.Bytes())
+	assert.Equal(t, story.ID, p.StoryID)
+	assert.False(t, p.HasExecutions)
 	assert.JSONEq(t, `[]`, string(mustField(t, rec.Body.Bytes(), "tasks")))
 }
 

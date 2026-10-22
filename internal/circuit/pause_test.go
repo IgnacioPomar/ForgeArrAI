@@ -16,7 +16,7 @@ import (
 
 func asks(commit, session string, questions ...string) contracts.AgentOutput {
 	return contracts.AgentOutput{
-		Outcome: contracts.OutcomeNeedsHuman, Commit: commit, SessionID: session, UnitBase: "base0",
+		Outcome: contracts.OutcomeNeedsHuman, Commit: commit, SessionID: session, TaskBase: "base0",
 		Handoff:    json.RawMessage(`{"summary":"waiting","commit":"` + commit + `"}`),
 		NeedsHuman: &contracts.NeedsHuman{Questions: questions},
 	}
@@ -35,7 +35,7 @@ func redesigns(commit, session string) contracts.AgentOutput {
 func TestQuestionsPauseAndResumeTheSameSession(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, flowTask(testFlow))
+	execution, err := c.Create(ctx, flowExecution(testFlow))
 	require.NoError(t, err)
 
 	var session string
@@ -43,44 +43,44 @@ func TestQuestionsPauseAndResumeTheSameSession(t *testing.T) {
 		session = a.Agent.SessionID
 		return asks("base0", session, "Which storage?", "Which port?")
 	})
-	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got, _ := c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	assert.Equal(t, "unit 1/2 (Add Sub): implement asks 2 question(s)", got.BlockedReason)
-	assert.Equal(t, contracts.UnitWaiting, got.Units[0].Status)
-	assert.Equal(t, "base0", got.Units[0].BaseCommit, "the base of the unit is known for the squash")
+	assert.Equal(t, contracts.TaskWaiting, got.Tasks[0].Status)
+	assert.Equal(t, "base0", got.Tasks[0].BaseCommit, "the base of the unit is known for the squash")
 	assert.Equal(t, "RUNNING", flowStatus(t, got)["implement"])
 	require.NotNil(t, got.Pause)
-	assert.Equal(t, contracts.TaskPause{
-		Reason: contracts.PauseQuestions, Stage: "unit", StepID: "implement", Unit: "sub", Message: "implement asks 2 question(s)",
+	assert.Equal(t, contracts.ExecutionPause{
+		Reason: contracts.PauseQuestions, Stage: "unit", StepID: "implement", Task: "sub", Message: "implement asks 2 question(s)",
 		Questions: []string{"Which storage?", "Which port?"}, Commit: "base0", CreatedAt: t0,
 	}, *got.Pause)
 	_, err = q.Claim(ctx, "r1")
 	assert.ErrorIs(t, err, work.ErrNoWork, "a paused task queues nothing")
 
 	// Invalid responses change nothing.
-	for _, bad := range []contracts.TaskHumanResponse{
+	for _, bad := range []contracts.ExecutionHumanResponse{
 		{Answers: []string{"Postgres"}},
 		{Answers: []string{"Postgres", " "}},
 		{Decision: contracts.DecisionApprove},
 		{Answers: []string{"Postgres", "8080"}, Decision: contracts.DecisionStop},
 	} {
-		_, err := c.Respond(ctx, task.ID, bad)
+		_, err := c.Respond(ctx, execution.ID, bad)
 		assert.ErrorIs(t, err, circuit.ErrInvalid, "%+v", bad)
 	}
-	_, err = c.Respond(ctx, "T-missing", contracts.TaskHumanResponse{Decision: contracts.DecisionStop})
+	_, err = c.Respond(ctx, "T-missing", contracts.ExecutionHumanResponse{Decision: contracts.DecisionStop})
 	assert.ErrorIs(t, err, circuit.ErrNotFound)
 
-	view, err := c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Answers: []string{"Postgres", "8080"}, Note: "keep it simple"})
+	view, err := c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Answers: []string{"Postgres", "8080"}, Note: "keep it simple"})
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskImplementing, view.Status)
+	assert.Equal(t, contracts.ExecutionImplementing, view.Status)
 	assert.Nil(t, view.Pause)
 	assert.Empty(t, view.BlockedReason)
 	require.Len(t, view.PauseHistory, 1)
 	assert.Equal(t, []string{"Postgres", "8080"}, view.PauseHistory[0].Response.Answers)
 	assert.Equal(t, t0, *view.PauseHistory[0].RespondedAt)
-	assert.Equal(t, contracts.UnitImplementing, view.Units[0].Status)
+	assert.Equal(t, contracts.TaskImplementing, view.Tasks[0].Status)
 
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionStop})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionStop})
 	assert.ErrorIs(t, err, circuit.ErrConflict, "the task no longer waits")
 
 	_, err = q.ClaimFor(ctx, "r2", caps("opus", "haiku"))
@@ -96,12 +96,12 @@ func TestQuestionsPauseAndResumeTheSameSession(t *testing.T) {
 	assert.Empty(t, action.Agent.Diagnostics)
 	complete(t, c, q, lease, deliveredFiles("c1", session, "a.md"))
 
-	got, _ = c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskTesting, got.Status)
+	got, _ = c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionTesting, got.Status)
 	assert.Equal(t, "c1", got.LastCommit)
-	ex := got.Executions[1]
+	ex := got.Attempts[1]
 	assert.Equal(t, "human", ex.FeedbackFrom)
-	assert.Equal(t, task.ID+"-u1-implement-r0-2", ex.WorkItemID)
+	assert.Equal(t, execution.ID+"-u1-implement-r0-2", ex.WorkItemID)
 	step(t, c, q, "fmt", func(contracts.RunnerAction) any { return passed("c1") })
 }
 
@@ -110,21 +110,21 @@ func TestQuestionsPauseAndResumeTheSameSession(t *testing.T) {
 func TestRedesignRejectedResumesTheSession(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, flowTask(testFlow))
+	execution, err := c.Create(ctx, flowExecution(testFlow))
 	require.NoError(t, err)
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return redesigns("base0", a.Agent.SessionID) })
-	got, _ := c.Get(ctx, task.ID)
+	got, _ := c.Get(ctx, execution.ID)
 	require.NotNil(t, got.Pause)
 	assert.Equal(t, contracts.PauseRedesign, got.Pause.Reason)
 	assert.Equal(t, "add a queue unit first", got.Pause.Redesign.Proposal)
 	assert.Contains(t, got.BlockedReason, "implement requests a redesign: the plan needs a queue")
 
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Answers: []string{"no"}})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Answers: []string{"no"}})
 	assert.ErrorIs(t, err, circuit.ErrInvalid)
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionApprove})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionApprove})
 	assert.ErrorIs(t, err, circuit.ErrInvalid)
 
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: " Reject ", Note: "a queue is out of scope"})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: " Reject ", Note: "a queue is out of scope"})
 	require.NoError(t, err)
 	_, action := claimFor(t, q, "r1", caps("opus", "haiku"))
 	assert.True(t, action.Agent.Resume)
@@ -137,30 +137,30 @@ func TestHumanGate(t *testing.T) {
 	def := untestedFlow(`{"id": "review", "kind": "human", "after": ["implement"]}, {"id": "t", "kind": "tool", "tool": "t", "after": ["review"]}`,
 		`"t": {"command": "true"}`)
 	for _, tc := range []struct {
-		decision, status, unit string
+		decision, status, task string
 	}{
-		{contracts.DecisionApprove, contracts.TaskTesting, contracts.UnitTesting},
-		{contracts.DecisionStop, contracts.TaskBlockedHumanStep, contracts.UnitFailed},
+		{contracts.DecisionApprove, contracts.ExecutionTesting, contracts.TaskTesting},
+		{contracts.DecisionStop, contracts.ExecutionBlockedHumanStep, contracts.TaskFailed},
 	} {
 		t.Run(tc.decision, func(t *testing.T) {
 			c, q := setup(t)
 			ctx := context.Background()
-			req := flowTask(def)
+			req := flowExecution(def)
 			req.Integrate = false
-			task, err := c.Create(ctx, req)
+			execution, err := c.Create(ctx, req)
 			require.NoError(t, err)
 			step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c1", a.Agent.SessionID) })
-			got, _ := c.Get(ctx, task.ID)
-			require.Equal(t, contracts.TaskWaitingHuman, got.Status)
+			got, _ := c.Get(ctx, execution.ID)
+			require.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 			assert.Equal(t, contracts.PauseGate, got.Pause.Reason)
 			assert.Equal(t, "review", got.Pause.StepID)
-			_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+			_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 			assert.ErrorIs(t, err, circuit.ErrInvalid)
 
-			view, err := c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: tc.decision, Note: "not now"})
+			view, err := c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: tc.decision, Note: "not now"})
 			require.NoError(t, err)
 			assert.Equal(t, tc.status, view.Status)
-			assert.Equal(t, tc.unit, view.Units[0].Status)
+			assert.Equal(t, tc.task, view.Tasks[0].Status)
 			if tc.decision == contracts.DecisionStop {
 				assert.Equal(t, "unit 1/2 (Add Sub): stopped by a person at review (step review waits for a person): not now", view.BlockedReason)
 				_, err = q.Claim(ctx, "r1")
@@ -179,42 +179,42 @@ func TestHumanGate(t *testing.T) {
 func TestCorrectionLimitRetryOrStop(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, devTask(1))
+	execution, err := c.Create(ctx, devExecution(1))
 	require.NoError(t, err)
 	fail := func(commit string) {
 		lease, action := claim(t, q, "r1")
 		require.Equal(t, "implement", action.StepID)
-		complete(t, c, q, lease, delivered(commit, task.SessionID))
+		complete(t, c, q, lease, delivered(commit, execution.SessionID))
 		lease, _ = claim(t, q, "r1")
 		complete(t, c, q, lease, tested(contracts.OutcomeTestsFailed, commit))
 	}
 	fail("c1")
 	fail("c2")
-	got, _ := c.Get(ctx, task.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got, _ := c.Get(ctx, execution.ID)
+	require.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	assert.Equal(t, contracts.PauseLimit, got.Pause.Reason)
 	assert.Equal(t, "c2", got.Pause.TestedCommit)
 	assert.Equal(t, "implement", got.Pause.FeedbackTo)
 
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Note: "No legacy systems; omit that case and continue."})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Note: "No legacy systems; omit that case and continue."})
 	require.NoError(t, err)
 	lease, action := claim(t, q, "r1")
 	assert.True(t, action.Agent.Resume)
-	assert.Equal(t, task.SessionID, action.Agent.SessionID)
+	assert.Equal(t, execution.SessionID, action.Agent.SessionID)
 	assert.Equal(t, "c2", action.Agent.TestedCommit)
 	assert.Contains(t, action.Agent.Diagnostics, "--- FAIL: TestSum")
 	assert.Contains(t, action.Agent.Diagnostics, "Instruction from the person on retry\n\nNo legacy systems; omit that case and continue.")
 	assert.Empty(t, action.Agent.HumanReply)
 	assert.Equal(t, 2, action.Round)
-	complete(t, c, q, lease, delivered("c3", task.SessionID))
+	complete(t, c, q, lease, delivered("c3", execution.SessionID))
 	lease, _ = claim(t, q, "r1")
 	complete(t, c, q, lease, tested(contracts.OutcomeTestsFailed, "c3"))
 
-	got, _ = c.Get(ctx, task.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, got.Status, "the new budget is one correction too")
-	view, err := c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionStop})
+	got, _ = c.Get(ctx, execution.ID)
+	require.Equal(t, contracts.ExecutionWaitingHuman, got.Status, "the new budget is one correction too")
+	view, err := c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionStop})
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskBlockedCorrectionLimit, view.Status)
+	assert.Equal(t, contracts.ExecutionBlockedCorrectionLimit, view.Status)
 	assert.Contains(t, view.BlockedReason, "stopped by a person at tests")
 	assert.Len(t, view.PauseHistory, 2)
 	_, err = q.Claim(ctx, "r1")
@@ -226,59 +226,59 @@ func TestAttemptLimitRetry(t *testing.T) {
 	def := untestedFlow(`{"id": "flaky", "kind": "tool", "tool": "t", "after": ["implement"], "max_attempts": 1}`, `"t": {"command": "true"}`)
 	c, q := setup(t)
 	ctx := context.Background()
-	req := flowTask(def)
-	req.Units, req.Integrate = nil, false
-	task, err := c.Create(ctx, req)
+	req := flowExecution(def)
+	req.Tasks, req.Integrate = nil, false
+	execution, err := c.Create(ctx, req)
 	require.NoError(t, err)
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c1", a.Agent.SessionID) })
 	step(t, c, q, "flaky", func(contracts.RunnerAction) any { return tested(contracts.OutcomeTestsFailed, "c1") })
-	got, _ := c.Get(ctx, task.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got, _ := c.Get(ctx, execution.ID)
+	require.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	assert.Empty(t, got.Pause.FeedbackTo)
 
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
 	step(t, c, q, "flaky", func(contracts.RunnerAction) any { return passed("c1") })
-	got, _ = c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskDelivered, got.Status)
+	got, _ = c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionDelivered, got.Status)
 }
 
 // A pause survives a restart and is answered afterwards; another task goes on
 // while one waits.
-func TestPauseSurvivesRestartAndOtherTasksGoOn(t *testing.T) {
+func TestPauseSurvivesRestartAndOtherExecutionsGoOn(t *testing.T) {
 	ctx := context.Background()
 	c, q := setup(t)
 	store := circuit.NewMemStore()
 	require.NoError(t, c.Restore(ctx, store))
-	paused, err := c.Create(ctx, devTask(1))
+	paused, err := c.Create(ctx, devExecution(1))
 	require.NoError(t, err)
 	lease, action := claim(t, q, "r1")
 	complete(t, c, q, lease, asks("base", action.Agent.SessionID, "Which?"))
-	other, err := c.Create(ctx, devTask(1))
+	other, err := c.Create(ctx, devExecution(1))
 	require.NoError(t, err)
 
 	lease, action = claim(t, q, "r1")
-	assert.Equal(t, other.ID, action.TaskID, "the runner goes on with the other task")
+	assert.Equal(t, other.ID, action.ExecutionID, "the runner goes on with the other task")
 	complete(t, c, q, lease, delivered("o1", other.SessionID))
 	lease, _ = claim(t, q, "r1")
 	complete(t, c, q, lease, tested(contracts.OutcomeTestsPassed, "o1"))
 	got, _ := c.Get(ctx, other.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status)
 
 	restarted := circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, restarted.Restore(ctx, store))
 	got, _ = restarted.Get(ctx, paused.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	require.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	assert.Equal(t, []string{"Which?"}, got.Pause.Questions)
-	_, err = restarted.Respond(ctx, paused.ID, contracts.TaskHumanResponse{Answers: []string{"That one"}})
+	_, err = restarted.Respond(ctx, paused.ID, contracts.ExecutionHumanResponse{Answers: []string{"That one"}})
 	require.NoError(t, err)
 	lease, action = claim(t, q, "r1")
-	assert.Equal(t, paused.ID, action.TaskID)
+	assert.Equal(t, paused.ID, action.ExecutionID)
 	assert.Contains(t, action.Agent.HumanReply, "Answer: That one")
 	complete(t, restarted, q, lease, delivered("p1", paused.SessionID))
 	lease, _ = claim(t, q, "r1")
 	complete(t, restarted, q, lease, tested(contracts.OutcomeTestsPassed, "p1"))
 	got, _ = restarted.Get(ctx, paused.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status)
 	assert.Len(t, got.PauseHistory, 1)
 }

@@ -14,7 +14,7 @@ import (
 type fakeCalibration struct{}
 
 func (fakeCalibration) Calibration(_ context.Context, f contracts.CalibrationFilter) (contracts.CalibrationReport, error) {
-	return contracts.CalibrationReport{Tasks: 2, Units: len(f.IdeaID)}, nil
+	return contracts.CalibrationReport{Executions: 2, Tasks: len(f.StoryID)}, nil
 }
 
 func TestCalibrationAPI(t *testing.T) {

@@ -59,7 +59,7 @@ func (w *Worker) runElaborate(ctx context.Context, action *contracts.RunnerActio
 	acc := &metricsAcc{start: time.Now()}
 	ctx, cancel := withTimeout(ctx, spec.TimeoutSeconds)
 	defer cancel()
-	dir, base, _, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.IdeaID, action.Workspace)
+	dir, base, _, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.StoryID, action.Workspace)
 	if err != nil {
 		return contracts.ElaborateOutput{}, workspaceError(err)
 	}
@@ -77,7 +77,7 @@ func (w *Worker) runElaborate(ctx context.Context, action *contracts.RunnerActio
 		timeoutSeconds: spec.TimeoutSeconds,
 		acc:            acc,
 		header: func(label, sessionID string) string {
-			return fmt.Sprintf("━━ elaboración · historia %s · mensaje %d · %s · %s · sesión %s", action.IdeaID, action.Round, spec.Model, label, short(sessionID))
+			return fmt.Sprintf("━━ elaboración · historia %s · mensaje %d · %s · %s · sesión %s", action.StoryID, action.Round, spec.Model, label, short(sessionID))
 		},
 		args: func(sessionID string, resume bool) []string {
 			return append(elaborateArgs(spec, sessionID, resume), w.cfg.PlanClaudeArgs...)
@@ -112,7 +112,7 @@ func (w *Worker) runElaborateCodex(ctx context.Context, action *contracts.Runner
 	spec := action.Elaborate
 	ctx, cancel := withTimeout(ctx, spec.TimeoutSeconds)
 	defer cancel()
-	dir, base, _, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.IdeaID, action.Workspace)
+	dir, base, _, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.StoryID, action.Workspace)
 	if err != nil {
 		return contracts.ElaborateOutput{}, workspaceError(err)
 	}
@@ -138,7 +138,7 @@ func (w *Worker) runElaborateCodex(ctx context.Context, action *contracts.Runner
 		prompt: "Answer the last message of the conversation on stdin. The final message must be only the JSON object of the output schema.",
 		input:  input, timeoutSeconds: spec.TimeoutSeconds,
 		header: func(label, _ string) string {
-			return fmt.Sprintf("━━ elaboración · historia %s · mensaje %d · codex %s · %s", action.IdeaID, action.Round, spec.Model, label)
+			return fmt.Sprintf("━━ elaboración · historia %s · mensaje %d · codex %s · %s", action.StoryID, action.Round, spec.Model, label)
 		},
 		parse: func(raw []byte, rerr error) error {
 			result = contracts.ElaborationOutput{}

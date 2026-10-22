@@ -18,11 +18,11 @@ import (
 
 // A redesign is rejected through the task; accepting it (continue or
 // restart) needs planning, which opens the new plan round.
-func TestRespondTaskRoutesRedesignDecisions(t *testing.T) {
+func TestRespondExecutionRoutesRedesignDecisions(t *testing.T) {
 	ctx := context.Background()
 	q := work.New(work.NewMemStore(), time.Now, time.Minute)
-	tasks := circuit.New(q, time.Now)
-	task, err := tasks.Create(ctx, contracts.CreateTaskRequest{RepoPath: "/repo", Spec: "the plan"})
+	executions := circuit.New(q, time.Now)
+	execution, err := executions.Create(ctx, contracts.CreateExecutionRequest{RepoPath: "/repo", Spec: "the plan"})
 	require.NoError(t, err)
 	lease, err := q.Claim(ctx, "r1")
 	require.NoError(t, err)
@@ -34,37 +34,37 @@ func TestRespondTaskRoutesRedesignDecisions(t *testing.T) {
 	require.NoError(t, err)
 	_, err = q.Complete(ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: "r1", Attempt: lease.Attempt, InputGitCommit: lease.InputGitCommit, IdempotencyKey: "k", Output: raw})
 	require.NoError(t, err)
-	require.NoError(t, tasks.ResultAccepted(ctx, lease.WorkItemID, raw))
+	require.NoError(t, executions.ResultAccepted(ctx, lease.WorkItemID, raw))
 
-	h := server.NewHandler(server.Deps{Tasks: tasks, NewRequestID: func() string { return "req-1" }})
-	path := "/api/v1/tasks/" + task.ID + "/respond"
+	h := server.NewHandler(server.Deps{Executions: executions, NewRequestID: func() string { return "req-1" }})
+	path := "/api/v1/tasks/" + execution.ID + "/respond"
 	for _, d := range []string{"continue", " Restart "} {
 		rec := do(t, h, http.MethodPost, path, `{"decision":"`+d+`"}`, nil)
 		assert.Equal(t, http.StatusNotImplemented, rec.Code, d)
 	}
-	got, err := tasks.Get(ctx, task.ID)
+	got, err := executions.Get(ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status, "nothing changed")
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status, "nothing changed")
 
 	rec := do(t, h, http.MethodPost, path, `{"decision":"reject"}`, nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	var view contracts.TaskView
+	var view contracts.ExecutionView
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
-	assert.Equal(t, contracts.TaskImplementing, view.Status)
+	assert.Equal(t, contracts.ExecutionImplementing, view.Status)
 }
 
 // The author of a budget extension is the authenticated caller; the declared
 // name is only a label.
-func TestRespondTaskAuditsWhoExtendsTheBudget(t *testing.T) {
+func TestRespondExecutionAuditsWhoExtendsTheBudget(t *testing.T) {
 	ctx := context.Background()
 	q := work.New(work.NewMemStore(), time.Now, time.Minute)
-	tasks := circuit.New(q, time.Now)
+	executions := circuit.New(q, time.Now)
 	sel := &contracts.SelectionSnapshot{
-		UnitSelection: contracts.UnitSelection{Model: "m", Budget: contracts.UnitBudget{MaxCostUSD: 1}, Delegation: contracts.PolicyDelegation{AllowSubagents: true}, Status: contracts.SelectionReady},
+		TaskSelection: contracts.TaskSelection{Model: "m", Budget: contracts.TaskBudget{MaxCostUSD: 1}, Delegation: contracts.PolicyDelegation{AllowSubagents: true}, Status: contracts.SelectionReady},
 		BudgetEnforce: true,
 	}
-	task, err := tasks.Create(ctx, contracts.CreateTaskRequest{RepoPath: "/repo", Spec: "the plan", Model: "m",
-		Units: []contracts.TaskUnit{{ID: "a", Title: "A", Spec: "a", Model: "m", Selection: sel}}})
+	execution, err := executions.Create(ctx, contracts.CreateExecutionRequest{RepoPath: "/repo", Spec: "the plan", Model: "m",
+		Tasks: []contracts.ExecutionTask{{ID: "a", Title: "A", Spec: "a", Model: "m", Selection: sel}}})
 	require.NoError(t, err)
 	lease, err := q.ClaimFor(ctx, "r1", []string{contracts.ModelCapability(contracts.CapabilityImplement, "m"), contracts.CapabilityBudgetCap})
 	require.NoError(t, err)
@@ -72,16 +72,16 @@ func TestRespondTaskAuditsWhoExtendsTheBudget(t *testing.T) {
 	require.NoError(t, err)
 	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: "r1", Attempt: lease.Attempt, ErrorKind: "budget_exhausted", Metrics: metrics}
 	require.NoError(t, q.Fail(ctx, sub))
-	require.NoError(t, tasks.FailureRecorded(ctx, sub, "cap"))
+	require.NoError(t, executions.FailureRecorded(ctx, sub, "cap"))
 
-	h := server.NewHandler(server.Deps{Tasks: tasks, APIToken: "tok", NewRequestID: func() string { return "req-1" }})
-	path := "/api/v1/tasks/" + task.ID + "/respond"
+	h := server.NewHandler(server.Deps{Executions: executions, APIToken: "tok", NewRequestID: func() string { return "req-1" }})
+	path := "/api/v1/tasks/" + execution.ID + "/respond"
 	auth := map[string]string{"Authorization": "Bearer tok"}
 	rec := do(t, h, http.MethodPost, path, `{"decision":"retry"}`, auth)
 	assert.Equal(t, http.StatusBadRequest, rec.Code, "a retry of a budget pause needs an extension")
 	rec = do(t, h, http.MethodPost, path, `{"decision":"retry","note":"go","budget":{"extra_usd":2,"author":"ana"}}`, auth)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	var view contracts.TaskView
+	var view contracts.ExecutionView
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
 	require.Len(t, view.BudgetEvents, 5, "three thresholds, the pause and the extension")
 	ext := view.BudgetEvents[4]

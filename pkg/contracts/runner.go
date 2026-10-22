@@ -27,9 +27,9 @@ type RunnerAction struct {
 	InputGitCommit string    `json:"input_git_commit"`
 	Attempt        int       `json:"attempt"`
 
-	TaskID string `json:"task_id,omitempty"`
-	StepID string `json:"step_id,omitempty"` // id of the step in the flow of the task: implement, unit_tests, integrate…
-	Round  int    `json:"round,omitempty"`   // correction round of the unit, 0 for the first implementation
+	ExecutionID string `json:"task_id,omitempty"`
+	StepID      string `json:"step_id,omitempty"` // id of the step in the flow of the task: implement, unit_tests, integrate…
+	Round       int    `json:"round,omitempty"`   // correction round of the unit, 0 for the first implementation
 	// MaxCorrections is the visible correction limit of the task.
 	MaxCorrections int        `json:"max_corrections,omitempty"`
 	Workspace      *Workspace `json:"workspace,omitempty"`
@@ -37,8 +37,8 @@ type RunnerAction struct {
 	Agent          *AgentSpec `json:"agent,omitempty"`
 	// Integrate is set on KindIntegrate actions.
 	Integrate *IntegrateSpec `json:"integrate,omitempty"`
-	// PublishUnit is set on KindPublishUnit actions.
-	PublishUnit *PublishUnitSpec `json:"publish_unit,omitempty"`
+	// PublishTask is set on KindPublishTask actions.
+	PublishTask *PublishTaskSpec `json:"publish_unit,omitempty"`
 	// SyncTarget is set on KindSyncTarget actions.
 	SyncTarget *SyncTargetSpec `json:"sync_target,omitempty"`
 	// IntegrationPrepare is set on KindIntegrationPrepare actions.
@@ -47,17 +47,17 @@ type RunnerAction struct {
 	IntegrationPublish *IntegrationPublishSpec `json:"integration_publish,omitempty"`
 	// IntegrationCancel is set on KindIntegrationCancel actions.
 	IntegrationCancel *IntegrationCancelSpec `json:"integration_cancel,omitempty"`
-	// CleanupIdea is set on KindCleanupIdea actions.
-	CleanupIdea *CleanupIdeaSpec `json:"cleanup_idea,omitempty"`
+	// CleanupStory is set on KindCleanupStory actions.
+	CleanupStory *CleanupStorySpec `json:"cleanup_idea,omitempty"`
 	// ResolveConflicts is set on KindResolveConflicts actions.
 	ResolveConflicts *ResolveConflictsSpec `json:"resolve_conflicts,omitempty"`
 	// IntegrationAdopt is set on KindIntegrationAdopt actions.
 	IntegrationAdopt *IntegrationAdoptSpec `json:"integration_adopt,omitempty"`
 
-	// IdeaID is set by the planning phase; its actions carry Plan or Review.
-	IdeaID string      `json:"idea_id,omitempty"`
-	Plan   *PlanSpec   `json:"plan,omitempty"`
-	Review *ReviewSpec `json:"review,omitempty"`
+	// StoryID is set by the planning phase; its actions carry Plan or Review.
+	StoryID string      `json:"idea_id,omitempty"`
+	Plan    *PlanSpec   `json:"plan,omitempty"`
+	Review  *ReviewSpec `json:"review,omitempty"`
 	// Elaborate is set on KindElaborate actions.
 	Elaborate *ElaborateSpec `json:"elaborate,omitempty"`
 }
@@ -77,20 +77,20 @@ type Workspace struct {
 	Branch   string `json:"branch"`
 	BaseRef  string `json:"base_ref"`
 	ReadOnly bool   `json:"read_only,omitempty"`
-	// IdeaBranch makes Branch the branch of an idea (LifecycleIdeaBranchV1):
+	// StoryBranch makes Branch the branch of an idea (LifecycleStoryBranchV1):
 	// the runner creates it from the exact tip of BaseRef, atomically and
 	// with a numeric suffix if the name is taken, instead of taking it as
-	// it finds it. IdeaBaseSHA is set once the runner reported the branch
+	// it finds it. StoryBaseSHA is set once the runner reported the branch
 	// created: Branch then exists and is only reused.
-	IdeaBranch  bool   `json:"idea_branch,omitempty"`
-	IdeaBaseSHA string `json:"idea_base_sha,omitempty"`
-	// IdeaExpectedBase is the commit the plan of the idea was written
+	StoryBranch  bool   `json:"idea_branch,omitempty"`
+	StoryBaseSHA string `json:"idea_base_sha,omitempty"`
+	// StoryExpectedBase is the commit the plan of the idea was written
 	// against. When set, the runner does not create the branch if BaseRef no
 	// longer resolves to it (base_moved).
-	IdeaExpectedBase string `json:"idea_expected_base,omitempty"`
-	// Unit is the unit the action works on in LifecycleIdeaBranchV1: it runs
+	StoryExpectedBase string `json:"idea_expected_base,omitempty"`
+	// Unit is the unit the action works on in LifecycleStoryBranchV1: it runs
 	// in a worktree of its own, on the branch of the unit, not on Branch.
-	Unit *WorkspaceUnit `json:"unit,omitempty"`
+	Task *WorkspaceTask `json:"unit,omitempty"`
 	// Integration is set on the checks of the integration gate of an idea:
 	// they run on its candidate, not on Branch nor on a unit.
 	Integration *WorkspaceIntegration `json:"integration,omitempty"`
@@ -99,18 +99,18 @@ type Workspace struct {
 	ContextRepos []ContextRepo `json:"context_repos,omitempty"`
 }
 
-// WorkspaceUnit is the unit of a task with a branch per idea. Its branch
+// WorkspaceTask is the unit of a task with a branch per idea. Its branch
 // (agent_<yyyymmddThhmmss>) is created by the runner from Base, the
 // published tip of the branch of the idea (its current tip when empty),
 // atomically and with a numeric suffix if the name is taken. Branch is set
 // once the runner reported the branch created: it is then only reused.
-type WorkspaceUnit struct {
+type WorkspaceTask struct {
 	Index  int    `json:"index"` // 1-based
 	ID     string `json:"id"`
 	Base   string `json:"base,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	// Candidate is set on the checks of the publish_unit gate: the squashed
-	// candidate of the unit (PublishUnitOutput.Candidate). The action runs
+	// candidate of the unit (PublishTaskOutput.Candidate). The action runs
 	// in a detached worktree of it, <workdir>/tasks/<task>/units/<n>/publish,
 	// not on the branch of the unit.
 	Candidate string `json:"candidate,omitempty"`
@@ -151,11 +151,11 @@ const CapabilityIntegrate = "integrate"
 const CapabilityIntegrateChecked = "integrate-checked"
 
 // Kinds of the steps of the lifecycle with a branch per idea
-// (LifecycleIdeaBranchV1), run by the runner that holds the repository.
+// (LifecycleStoryBranchV1), run by the runner that holds the repository.
 const (
-	// KindPublishUnit squashes the approved branch of a unit into one
+	// KindPublishTask squashes the approved branch of a unit into one
 	// commit on the branch of the idea.
-	KindPublishUnit = "publish_unit"
+	KindPublishTask = "publish_unit"
 	// KindSyncTarget merges the target branch into the branch of the idea
 	// before a correction unit starts.
 	KindSyncTarget = "sync_target"
@@ -173,16 +173,16 @@ const (
 	// KindIntegrationAdopt verifies the merge a person resolved and pushed
 	// and puts it on the candidate branch.
 	KindIntegrationAdopt = "integration_adopt"
-	// KindCleanupIdea removes the worktrees, branches and references an
+	// KindCleanupStory removes the worktrees, branches and references an
 	// archived idea no longer needs.
-	KindCleanupIdea = "cleanup_idea"
+	KindCleanupStory = "cleanup_idea"
 )
 
-// CapabilityIdeaBranches is announced by runners that run the kinds above,
+// CapabilityStoryBranches is announced by runners that run the kinds above,
 // so an older runner never receives them.
-const CapabilityIdeaBranches = "idea-branches"
+const CapabilityStoryBranches = "idea-branches"
 
-// Phases of the publication of a unit (PublishUnitSpec.Phase). Prepare
+// Phases of the publication of a unit (PublishTaskSpec.Phase). Prepare
 // creates the squashed candidate without moving the branch of the idea;
 // advance moves it from the expected tip to the candidate with
 // compare-and-swap and removes the branch and worktrees of the unit.
@@ -191,8 +191,8 @@ const (
 	PublishAdvance = "advance"
 )
 
-// PublishUnitSpec asks the runner holding the branches of a task to publish
-// the approved branch of a unit, UnitBranch at SourceTip, into the branch of
+// PublishTaskSpec asks the runner holding the branches of a task to publish
+// the approved branch of a unit, TaskBranch at SourceTip, into the branch of
 // the idea as one commit (a squash) whose only parent is ExpectedTip, the
 // published tip of the idea. The commit is titled Title, with the trailers
 // Forge-Idea, Forge-Unit, Forge-Operation, Forge-Source-Branch and
@@ -200,15 +200,15 @@ const (
 // published. OperationID identifies the publication: it is derived from the
 // branch of the idea, the unit and SourceTip. PrivateRef keeps SourceTip
 // once the branch of the unit is removed.
-type PublishUnitSpec struct {
+type PublishTaskSpec struct {
 	Phase       string `json:"phase"`
 	OperationID string `json:"operation_id"`
-	IdeaID      string `json:"idea_id,omitempty"`
-	UnitID      string `json:"unit_id"`
+	StoryID     string `json:"idea_id,omitempty"`
+	TaskID      string `json:"unit_id"`
 	Title       string `json:"title"`
-	IdeaBranch  string `json:"idea_branch"`
+	StoryBranch string `json:"idea_branch"`
 	ExpectedTip string `json:"expected_tip"`
-	UnitBranch  string `json:"unit_branch"`
+	TaskBranch  string `json:"unit_branch"`
 	SourceTip   string `json:"source_tip"`
 	PrivateRef  string `json:"private_ref"`
 	// Candidate is the commit prepare created (advance).
@@ -224,26 +224,26 @@ const (
 	// nothing is committed, and the branch and worktrees of the unit are
 	// gone.
 	OutcomeNoChanges = "no_changes"
-	// OutcomeIdeaMoved: the branch of the idea is not at the expected tip
+	// OutcomeStoryMoved: the branch of the idea is not at the expected tip
 	// (nor at the candidate); nothing was touched.
-	OutcomeIdeaMoved = "idea_moved"
+	OutcomeStoryMoved = "idea_moved"
 	// OutcomeBlocked: the branch of the idea is checked out in a worktree
 	// with uncommitted changes and cannot advance; nothing was touched.
 	OutcomeBlocked = "blocked"
 )
 
-// PublishUnitOutput is the result of a publish_unit action. Candidate is the
+// PublishTaskOutput is the result of a publish_unit action. Candidate is the
 // squashed commit (prepared, published) and CandidateTree its tree, which is
-// SourceTree, the tree of the source tip; IdeaTip is the tip of the branch of
+// SourceTree, the tree of the source tip; StoryTip is the tip of the branch of
 // the idea after the action (the one found when it moved). Reason explains
 // no_changes, idea_moved and blocked. Cleaned lists what was removed (the
 // worktrees and the branch of the unit) and Warnings what was left and why.
-type PublishUnitOutput struct {
+type PublishTaskOutput struct {
 	Outcome       string   `json:"outcome"`
 	Candidate     string   `json:"candidate,omitempty"`
 	CandidateTree string   `json:"candidate_tree,omitempty"`
 	SourceTree    string   `json:"source_tree,omitempty"`
-	IdeaTip       string   `json:"idea_tip,omitempty"`
+	StoryTip      string   `json:"idea_tip,omitempty"`
 	PrivateRef    string   `json:"private_ref,omitempty"`
 	Reason        string   `json:"reason,omitempty"`
 	Cleaned       []string `json:"cleaned,omitempty"`
@@ -262,8 +262,8 @@ type PublishUnitOutput struct {
 // Repeating it finds the idea already synced by the same operation.
 type SyncTargetSpec struct {
 	OperationID string `json:"operation_id"`
-	IdeaID      string `json:"idea_id,omitempty"`
-	IdeaBranch  string `json:"idea_branch"`
+	StoryID     string `json:"idea_id,omitempty"`
+	StoryBranch string `json:"idea_branch"`
 	ExpectedTip string `json:"expected_tip"`
 	Target      string `json:"target"`
 }
@@ -271,18 +271,18 @@ type SyncTargetSpec struct {
 // Outcomes of a sync_target action: OutcomeSynced, the idea is at the merge
 // commit (Candidate); OutcomeNoChanges, the idea already contains the target;
 // OutcomeConflicts, the merge stops on Conflicts and nothing moved;
-// OutcomeIdeaMoved and OutcomeBlocked as in publish_unit.
+// OutcomeStoryMoved and OutcomeBlocked as in publish_unit.
 const OutcomeSynced = "synced"
 
 // SyncTargetOutput is the result of a sync_target action. Candidate is the
-// merge commit and CandidateTree its tree; IdeaTip the tip of the idea after
+// merge commit and CandidateTree its tree; StoryTip the tip of the idea after
 // the action and TargetTip the tip of the target that was merged.
 type SyncTargetOutput struct {
 	Outcome       string                `json:"outcome"`
 	Candidate     string                `json:"candidate,omitempty"`
 	CandidateTree string                `json:"candidate_tree,omitempty"`
-	IdeaTip       string                `json:"idea_tip,omitempty"`
-	IdeaTree      string                `json:"idea_tree,omitempty"`
+	StoryTip      string                `json:"idea_tip,omitempty"`
+	StoryTree     string                `json:"idea_tree,omitempty"`
 	TargetTip     string                `json:"target_tip,omitempty"`
 	Conflicts     []IntegrationConflict `json:"conflicts,omitempty"`
 	Reason        string                `json:"reason,omitempty"`
@@ -294,7 +294,7 @@ type SyncTargetOutput struct {
 // CandidateRef (refs/heads/forge/integrations/<op>) is created at the tip of
 // the local branch Target and, in a worktree of its own
 // (<workdir>/tasks/<task>/integrations/<op>/candidate), it receives the
-// merge --no-ff of IdeaBranch at IdeaTip: always a merge commit, first
+// merge --no-ff of StoryBranch at StoryTip: always a merge commit, first
 // parent the target, second the idea, titled Title, with the trailers
 // Forge-Idea, Forge-Operation, Forge-Idea-Branch, Forge-Idea-Tip,
 // Forge-Target and Forge-Target-Tip. The worktree is removed once the merge
@@ -303,9 +303,9 @@ type SyncTargetOutput struct {
 // reuses the candidate while it is the merge of the same tips.
 type IntegrationPrepareSpec struct {
 	OperationID  string `json:"operation_id"`
-	IdeaID       string `json:"idea_id,omitempty"`
-	IdeaBranch   string `json:"idea_branch"`
-	IdeaTip      string `json:"idea_tip"`
+	StoryID      string `json:"idea_id,omitempty"`
+	StoryBranch  string `json:"idea_branch"`
+	StoryTip     string `json:"idea_tip"`
 	Target       string `json:"target"`
 	CandidateRef string `json:"candidate_ref"`
 	Title        string `json:"title"`
@@ -315,7 +315,7 @@ type IntegrationPrepareSpec struct {
 // candidate is the merge commit, to be checked), OutcomeNoChanges (the idea
 // adds nothing to the target: it is already contained in it, or the merge
 // leaves the tree of the target as it was; there is no candidate) and
-// OutcomeIdeaMoved (the branch of the idea is not at the expected tip;
+// OutcomeStoryMoved (the branch of the idea is not at the expected tip;
 // nothing was touched).
 const (
 	// OutcomeConflicts: the merge stopped on conflicts. The candidate
@@ -351,12 +351,12 @@ type IntegrationConflict struct {
 }
 
 // IntegrationPrepareOutput is the result of an integration_prepare action.
-// TargetTip is the tip of the target the candidate starts from, IdeaTip the
+// TargetTip is the tip of the target the candidate starts from, StoryTip the
 // one of the idea (the one found when it moved) and MergeBase their merge
 // base. Candidate is the merge commit (prepared) and CandidateTree its tree;
 // FastForward says that the target had not moved since the idea started, so
 // a fast-forward was possible: the merge commit is made all the same, and
-// its tree is IdeaTree. Worktree is the worktree of the candidate where a
+// its tree is StoryTree. Worktree is the worktree of the candidate where a
 // merge in conflict is left; the one of a prepared candidate is removed once
 // its merge commit exists, so that the candidate branch is checked out
 // nowhere. Reason explains every outcome but prepared and
@@ -367,8 +367,8 @@ type IntegrationPrepareOutput struct {
 	CandidateRef  string                `json:"candidate_ref,omitempty"`
 	Candidate     string                `json:"candidate,omitempty"`
 	CandidateTree string                `json:"candidate_tree,omitempty"`
-	IdeaTip       string                `json:"idea_tip,omitempty"`
-	IdeaTree      string                `json:"idea_tree,omitempty"`
+	StoryTip      string                `json:"idea_tip,omitempty"`
+	StoryTree     string                `json:"idea_tree,omitempty"`
 	TargetTip     string                `json:"target_tip,omitempty"`
 	TargetTree    string                `json:"target_tree,omitempty"`
 	MergeBase     string                `json:"merge_base,omitempty"`
@@ -385,16 +385,16 @@ type IntegrationPrepareOutput struct {
 // publish the candidate of the integration operation OperationID: the local
 // branch Target advances from TargetTip, the tip the candidate was merged
 // on, to exactly Candidate, the merge commit the integration gate checked
-// (first parent TargetTip, second IdeaTip, on CandidateRef), with
+// (first parent TargetTip, second StoryTip, on CandidateRef), with
 // compare-and-swap: by fast-forward in the worktree that has Target checked
 // out, only if it is clean, or atomically otherwise. Nothing is pushed.
 // Repeating it is harmless: a target that already holds the candidate is
 // integrated without publishing again.
 type IntegrationPublishSpec struct {
 	OperationID  string `json:"operation_id"`
-	IdeaID       string `json:"idea_id,omitempty"`
-	IdeaBranch   string `json:"idea_branch"`
-	IdeaTip      string `json:"idea_tip"`
+	StoryID      string `json:"idea_id,omitempty"`
+	StoryBranch  string `json:"idea_branch"`
+	StoryTip     string `json:"idea_tip"`
 	Target       string `json:"target"`
 	TargetTip    string `json:"target_tip"`
 	CandidateRef string `json:"candidate_ref"`
@@ -404,7 +404,7 @@ type IntegrationPublishSpec struct {
 	// branch may stand at another state of the operation (the target tip, or the
 	// resolution of another attempt), and the runner moves it to Candidate with
 	// compare-and-swap, after verifying that Candidate merges exactly TargetTip
-	// and IdeaTip. Without it a branch that is not at Candidate makes it stale.
+	// and StoryTip. Without it a branch that is not at Candidate makes it stale.
 	RepointCandidateRef bool `json:"repoint_candidate_ref,omitempty"`
 }
 
@@ -424,7 +424,7 @@ const (
 // IntegrationPublishOutput is the result of an integration_publish action.
 // Candidate is the commit published, TargetTip the tip of the target after
 // the action (the candidate once integrated, the one found otherwise) and
-// IdeaTip the tip found on the branch of the idea. AlreadyIntegrated says that
+// StoryTip the tip found on the branch of the idea. AlreadyIntegrated says that
 // the target held the candidate before the action, as an earlier attempt whose
 // result was lost left it: nothing was published again. Reason explains every
 // outcome but integrated. Once the target holds the candidate, the candidate
@@ -434,7 +434,7 @@ type IntegrationPublishOutput struct {
 	Outcome           string   `json:"outcome"`
 	Candidate         string   `json:"candidate,omitempty"`
 	TargetTip         string   `json:"target_tip,omitempty"`
-	IdeaTip           string   `json:"idea_tip,omitempty"`
+	StoryTip          string   `json:"idea_tip,omitempty"`
 	AlreadyIntegrated bool     `json:"already_integrated,omitempty"`
 	Reason            string   `json:"reason,omitempty"`
 	Cleaned           []string `json:"cleaned,omitempty"`
@@ -446,12 +446,12 @@ type IntegrationPublishOutput struct {
 // worktrees (<workdir>/tasks/<task>/integrations/<op>/candidate and
 // /check) and its candidate branch CandidateRef. The candidate branch is
 // removed when what it holds is the operation's (Candidate, or a commit made
-// by the operation) or is already in Target or in IdeaBranch; otherwise it is
+// by the operation) or is already in Target or in StoryBranch; otherwise it is
 // left. Neither the target nor the idea is touched.
 type IntegrationCancelSpec struct {
 	OperationID  string `json:"operation_id"`
-	IdeaID       string `json:"idea_id,omitempty"`
-	IdeaBranch   string `json:"idea_branch"`
+	StoryID      string `json:"idea_id,omitempty"`
+	StoryBranch  string `json:"idea_branch"`
 	Target       string `json:"target"`
 	CandidateRef string `json:"candidate_ref"`
 	Candidate    string `json:"candidate,omitempty"`
@@ -474,7 +474,7 @@ type IntegrationCancelOutput struct {
 // RoleConflictResolver is the agent role that resolves the conflicts of the
 // merge of an idea into its target (KindResolveConflicts). Its model and its
 // versioned prompt come from the registry of roles (internal/registry) and
-// are fixed in the task when it is created (CreateTaskRequest.ConflictResolver).
+// are fixed in the task when it is created (CreateExecutionRequest.ConflictResolver).
 const RoleConflictResolver = "conflict-resolver"
 
 // AgentRole is an agent of the platform that no step of the flow declares,
@@ -488,7 +488,7 @@ type AgentRole struct {
 }
 
 // ResolveConflictsSpec asks the runner holding the branch of an idea to
-// resolve the conflicts the merge --no-ff (Strategy) of IdeaBranch at IdeaTip
+// resolve the conflicts the merge --no-ff (Strategy) of StoryBranch at StoryTip
 // into Target at TargetTip stopped on, in the worktree of the candidate
 // (<workdir>/tasks/<task>/integrations/<op>/candidate, on CandidateRef). An
 // agent with Role runs there with Model, its prompt rendered by the server
@@ -497,7 +497,7 @@ type AgentRole struct {
 // moves a ref. The runner then verifies its resolution (no unmerged path
 // left, nothing unstaged, no conflict marker, every conflicted path explained
 // and every other path it changed justified) and makes the merge commit
-// itself, titled Title, first parent TargetTip and second IdeaTip, on
+// itself, titled Title, first parent TargetTip and second StoryTip, on
 // CandidateRef. Attempt numbers the attempt among MaxAttempts.
 // PreviousCandidate is a resolution an earlier attempt committed that its
 // gate rejected: the merge starts again from its tree, so that the agent
@@ -506,10 +506,10 @@ type AgentRole struct {
 // conflicts, in order.
 type ResolveConflictsSpec struct {
 	OperationID       string                `json:"operation_id"`
-	IdeaID            string                `json:"idea_id,omitempty"`
+	StoryID           string                `json:"idea_id,omitempty"`
 	Strategy          string                `json:"strategy"`
-	IdeaBranch        string                `json:"idea_branch"`
-	IdeaTip           string                `json:"idea_tip"`
+	StoryBranch       string                `json:"idea_branch"`
+	StoryTip          string                `json:"idea_tip"`
 	Target            string                `json:"target"`
 	TargetTip         string                `json:"target_tip"`
 	MergeBase         string                `json:"merge_base,omitempty"`
@@ -557,7 +557,7 @@ type ConflictResolution struct {
 
 // ResolveConflictsOutput is the result of a resolve_conflicts action.
 // Candidate is the merge commit made on the resolution (resolved), of tree
-// CandidateTree, on TargetTip and IdeaTip. AutoMergeTree is the tree git
+// CandidateTree, on TargetTip and StoryTip. AutoMergeTree is the tree git
 // merged on its own (with the conflicts in it); ChangedPaths are the paths
 // the resolution changed from it, Conflicted the paths that were in conflict
 // and OutsidePaths those of ChangedPaths that were not. Resolutions and
@@ -570,7 +570,7 @@ type ResolveConflictsOutput struct {
 	Candidate      string               `json:"candidate,omitempty"`
 	CandidateTree  string               `json:"candidate_tree,omitempty"`
 	TargetTip      string               `json:"target_tip,omitempty"`
-	IdeaTip        string               `json:"idea_tip,omitempty"`
+	StoryTip       string               `json:"idea_tip,omitempty"`
 	AutoMergeTree  string               `json:"auto_merge_tree,omitempty"`
 	Conflicted     []string             `json:"conflicted,omitempty"`
 	ChangedPaths   []string             `json:"changed_paths,omitempty"`
@@ -602,7 +602,7 @@ type ResolveConflictsOutput struct {
 // OperationID: Commit, which the person pushed to the branch Branch. The runner
 // fetches Branch (when the repository has an origin) and verifies, without
 // AI, that Commit is on it and is a merge commit whose parents are exactly
-// TargetTip and IdeaTip, in that order, that no conflict marker is left in the
+// TargetTip and StoryTip, in that order, that no conflict marker is left in the
 // paths that were in conflict (Conflicts) nor in those it changed from the
 // automatic merge, and that it does not drop what the idea adds. Only then
 // the candidate branch CandidateRef, which stands at the target tip or at the
@@ -611,9 +611,9 @@ type ResolveConflictsOutput struct {
 // Neither the target nor the idea move, and nothing is pushed.
 type IntegrationAdoptSpec struct {
 	OperationID  string                `json:"operation_id"`
-	IdeaID       string                `json:"idea_id,omitempty"`
-	IdeaBranch   string                `json:"idea_branch"`
-	IdeaTip      string                `json:"idea_tip"`
+	StoryID      string                `json:"idea_id,omitempty"`
+	StoryBranch  string                `json:"idea_branch"`
+	StoryTip     string                `json:"idea_tip"`
 	Target       string                `json:"target"`
 	TargetTip    string                `json:"target_tip"`
 	CandidateRef string                `json:"candidate_ref"`
@@ -639,7 +639,7 @@ type IntegrationAdoptOutput struct {
 	Candidate     string   `json:"candidate,omitempty"`
 	CandidateTree string   `json:"candidate_tree,omitempty"`
 	TargetTip     string   `json:"target_tip,omitempty"`
-	IdeaTip       string   `json:"idea_tip,omitempty"`
+	StoryTip      string   `json:"idea_tip,omitempty"`
 	AutoMergeTree string   `json:"auto_merge_tree,omitempty"`
 	Conflicted    []string `json:"conflicted,omitempty"`
 	ChangedPaths  []string `json:"changed_paths,omitempty"`
@@ -650,7 +650,7 @@ type IntegrationAdoptOutput struct {
 	Warnings      []string `json:"warnings,omitempty"`
 }
 
-// CleanupIdeaSpec asks the runner that holds the repository of an archived
+// CleanupStorySpec asks the runner that holds the repository of an archived
 // idea to remove from its local copy what the idea no longer needs. Every
 // name comes from what the platform recorded of the idea; the runner also
 // checks that what it removes is the idea's and leaves anything else:
@@ -660,7 +660,7 @@ type IntegrationAdoptOutput struct {
 //     (<workdir>/ideas/<idea>/), listing first what they held uncommitted;
 //   - the candidate branches of the integration operations (Candidates),
 //     when what they hold is the operation's (see IntegrationCancelSpec);
-//   - the agent_ branches of the units (UnitBranches, and those the runner
+//   - the agent_ branches of the units (TaskBranches, and those the runner
 //     created for Tasks);
 //   - refs/forge/ideas/<idea>/ and refs/forge/abandoned/<task>/;
 //   - the branches of the idea and of its legacy tasks (Branches), only when
@@ -668,12 +668,12 @@ type IntegrationAdoptOutput struct {
 //     thing an idea archived without integrating keeps.
 //
 // The targets are never touched. Repeating it finds nothing left to remove.
-type CleanupIdeaSpec struct {
+type CleanupStorySpec struct {
 	OperationID  string             `json:"operation_id"`
-	IdeaID       string             `json:"idea_id"`
-	Tasks        []string           `json:"tasks,omitempty"`
+	StoryID      string             `json:"idea_id"`
+	Executions   []string           `json:"tasks,omitempty"`
 	Branches     []CleanupBranch    `json:"branches,omitempty"`
-	UnitBranches []string           `json:"unit_branches,omitempty"`
+	TaskBranches []string           `json:"unit_branches,omitempty"`
 	Candidates   []CleanupCandidate `json:"candidates,omitempty"`
 }
 
@@ -691,7 +691,7 @@ type CleanupCandidate struct {
 	OperationID string `json:"operation_id"`
 	Ref         string `json:"ref"`
 	Candidate   string `json:"candidate,omitempty"`
-	IdeaBranch  string `json:"idea_branch,omitempty"`
+	StoryBranch string `json:"idea_branch,omitempty"`
 	Target      string `json:"target,omitempty"`
 }
 
@@ -699,13 +699,13 @@ type CleanupCandidate struct {
 // everything it was asked to remove.
 const OutcomeCleaned = "cleaned"
 
-// CleanupIdeaOutput is the result of a cleanup_idea action. Cleaned lists
+// CleanupStoryOutput is the result of a cleanup_idea action. Cleaned lists
 // what was removed (with the commit a branch or ref was at), Kept what was
 // deliberately left (the branch of an idea not integrated) and Warnings what
 // it found and did not touch, or what a worktree held uncommitted before it
 // was removed. Errors are removals that failed: the cleanup did not finish.
 // RemovedBranches are the names of the branches removed.
-type CleanupIdeaOutput struct {
+type CleanupStoryOutput struct {
 	Outcome         string   `json:"outcome"`
 	Cleaned         []string `json:"cleaned,omitempty"`
 	Kept            []string `json:"kept,omitempty"`
@@ -732,7 +732,7 @@ type IntegrateSpec struct {
 	Commit       string `json:"commit"`
 	// Units is the number of units of development of the task (one commit
 	// each); 0 for a task without units.
-	Units int `json:"units,omitempty"`
+	Tasks int `json:"units,omitempty"`
 	// Phase is IntegratePrepare, IntegrateAdvance or empty (one-shot).
 	// Prepare integrates Commit; advance moves the base from ExpectedBase
 	// to Candidate, both taken from the output of prepare.
@@ -795,11 +795,11 @@ type ToolSpec struct {
 	// Commit asks the runner to commit what the command changed (a
 	// formatter, an autofix) and to report it in ToolOutput.Commit.
 	Commit bool `json:"commit,omitempty"`
-	// UnitBase is the commit the current unit started from, when the tool
+	// TaskBase is the commit the current unit started from, when the tool
 	// runs in the unit stage: what the tool commits is squashed into the
 	// commit of the unit, which stays one commit. Unused with a branch per
 	// idea, whose units keep their commits until they are published.
-	UnitBase string `json:"unit_base,omitempty"`
+	TaskBase string `json:"unit_base,omitempty"`
 }
 
 // AgentSpec describes an agent intervention. A correction resumes SessionID
@@ -820,14 +820,14 @@ type AgentSpec struct {
 	// Effort is the effort level of the agent CLI; empty is its default.
 	Effort string `json:"effort,omitempty"`
 	// Unit is the unit of development to implement, when the task has
-	// units. UnitBase is the commit where the unit started: the runner
+	// units. TaskBase is the commit where the unit started: the runner
 	// squashes the commits of the unit into one on top of it (empty: HEAD
 	// before the agent runs). With a branch per idea (Workspace.Unit) they
-	// are not squashed: the unit is published as one commit. PreviousUnits
+	// are not squashed: the unit is published as one commit. PreviousTasks
 	// summarise the units already done.
-	Unit          *AgentUnit    `json:"unit,omitempty"`
-	UnitBase      string        `json:"unit_base,omitempty"`
-	PreviousUnits []UnitSummary `json:"previous_units,omitempty"`
+	Task          *AgentTask    `json:"unit,omitempty"`
+	TaskBase      string        `json:"unit_base,omitempty"`
+	PreviousTasks []TaskSummary `json:"previous_units,omitempty"`
 	// Prompt is rendered by the server from the versioned template
 	// PromptRef, whose text hashes to PromptSha256. The runner replaces
 	// {{handoff_path}}, which only it knows. Empty: the runner builds its
@@ -845,7 +845,7 @@ type AgentSpec struct {
 	// stopped.
 	HumanReply string `json:"human_reply,omitempty"`
 	// ResetTo, on the agent that starts a unit after a redesign, is the
-	// commit the worktree goes back to before the agent runs (UnitBase,
+	// commit the worktree goes back to before the agent runs (TaskBase,
 	// the last green commit). What the worktree held past it stays under
 	// refs/forge/abandoned/<task>/.
 	ResetTo string `json:"reset_to,omitempty"`
@@ -905,10 +905,10 @@ type ToolOutput struct {
 	// trusted.
 	TreeChanged bool `json:"tree_changed,omitempty"`
 	Discarded   bool `json:"discarded,omitempty"`
-	// IdeaBranch and UnitBranch report the branches the runner created for
+	// StoryBranch and TaskBranch report the branches the runner created for
 	// the task when the tool was the first to need them (see AgentOutput).
-	IdeaBranch *IdeaBranchCreated `json:"idea_branch,omitempty"`
-	UnitBranch *UnitBranchCreated `json:"unit_branch,omitempty"`
+	StoryBranch *StoryBranchCreated `json:"idea_branch,omitempty"`
+	TaskBranch  *TaskBranchCreated  `json:"unit_branch,omitempty"`
 }
 
 // AgentOutput is the result published when an agent delivers.
@@ -940,16 +940,16 @@ type AgentOutput struct {
 	// circuit checks them against the selection; ModelsUsed is only the
 	// fallback of a run that delegated but streamed no subagent event.
 	SubagentModels []string `json:"subagent_models,omitempty"`
-	// UnitBase is the commit the unit started from (see AgentSpec.UnitBase).
-	UnitBase string `json:"unit_base,omitempty"`
+	// TaskBase is the commit the unit started from (see AgentSpec.TaskBase).
+	TaskBase string `json:"unit_base,omitempty"`
 	// Findings of an agent whose step outputs findings (an adversary).
 	Findings []Finding `json:"findings,omitempty"`
-	// IdeaBranch reports the branch of the idea the runner created, until
-	// the server has recorded it (Workspace.IdeaBaseSHA).
-	IdeaBranch *IdeaBranchCreated `json:"idea_branch,omitempty"`
-	// UnitBranch reports the branch of the unit the runner created, until
-	// the server has recorded it (WorkspaceUnit.Branch).
-	UnitBranch *UnitBranchCreated `json:"unit_branch,omitempty"`
+	// StoryBranch reports the branch of the idea the runner created, until
+	// the server has recorded it (Workspace.StoryBaseSHA).
+	StoryBranch *StoryBranchCreated `json:"idea_branch,omitempty"`
+	// TaskBranch reports the branch of the unit the runner created, until
+	// the server has recorded it (WorkspaceTask.Branch).
+	TaskBranch *TaskBranchCreated `json:"unit_branch,omitempty"`
 	// NeedsHuman is set with OutcomeNeedsHuman. Commit is then the HEAD
 	// where the agent stopped, which may have no new commit.
 	NeedsHuman *NeedsHuman `json:"needs_human,omitempty"`
@@ -957,18 +957,18 @@ type AgentOutput struct {
 	Invocation *Invocation `json:"invocation,omitempty"`
 }
 
-// IdeaBranchCreated is the branch of an idea as the runner created it: the
+// StoryBranchCreated is the branch of an idea as the runner created it: the
 // effective Name (suffixed if the wanted one existed), the Target branch it
 // was created from and BaseSHA, the exact tip of the target at that moment.
-type IdeaBranchCreated struct {
+type StoryBranchCreated struct {
 	Name    string `json:"name"`
 	Target  string `json:"target"`
 	BaseSHA string `json:"base_sha"`
 }
 
-// UnitBranchCreated is the branch of a unit as the runner created it: the
+// TaskBranchCreated is the branch of a unit as the runner created it: the
 // effective Name and BaseSHA, the published tip of the idea it started from.
-type UnitBranchCreated struct {
+type TaskBranchCreated struct {
 	Name    string `json:"name"`
 	BaseSHA string `json:"base_sha"`
 }
@@ -1060,9 +1060,9 @@ type FailureMetrics struct {
 	// stopped at its cost cap or time limit (budget_exhausted, time_limit):
 	// the runner commits what the agent left uncommitted as work in
 	// progress, so that the session resumes there once a person extends the
-	// budget. UnitBase is the base of the unit (see AgentOutput.UnitBase).
+	// budget. TaskBase is the base of the unit (see AgentOutput.TaskBase).
 	WIPCommit string `json:"wip_commit,omitempty"`
-	UnitBase  string `json:"unit_base,omitempty"`
+	TaskBase  string `json:"unit_base,omitempty"`
 }
 
 // ErrorResponse is the body of every non-2xx API response.
@@ -1085,9 +1085,9 @@ type AgentInfo struct {
 	Features []string `json:"features,omitempty"`
 }
 
-// AgentUnit is the unit of development an agent implements: Index (1-based)
+// AgentTask is the unit of development an agent implements: Index (1-based)
 // of Total, with its own scope in Spec.
-type AgentUnit struct {
+type AgentTask struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	Index int    `json:"index"`
@@ -1095,8 +1095,8 @@ type AgentUnit struct {
 	Spec  string `json:"spec,omitempty"`
 }
 
-// UnitSummary is a unit already done, as given to the next ones.
-type UnitSummary struct {
+// TaskSummary is a unit already done, as given to the next ones.
+type TaskSummary struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
 	Commit  string `json:"commit,omitempty"`

@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/workflows"
 	"dor/internal/space"
+	"dor/internal/workflows"
 	"dor/pkg/contracts"
 )
 
@@ -24,15 +24,15 @@ func TestV2FlowIsNotRunnable(t *testing.T) {
 	_, err = e.pool.Exec(ctx, `INSERT INTO workflow_versions (workflow_id, version, status, definition_json, published_at)
 		VALUES ($1, 1, 'published', $2::jsonb, now())`, v2ID, flowV2JSON)
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SetIdeaWorkflow(ctx, idea, &[]string{v2ID}[0]))
+	require.NoError(t, e.svc.SetStoryWorkflow(ctx, idea, &[]string{v2ID}[0]))
 
-	res, err := e.svc.ResolveIdea(ctx, idea)
+	res, err := e.svc.ResolveStory(ctx, idea)
 	require.NoError(t, err)
 	assert.False(t, res.Runnable)
 	assert.Equal(t, "legacy", res.Policy)
 	assert.Equal(t, "the flow Antiguo@1 is v2; publish a v4 version", res.NotRunnableReason)
 
-	_, err = e.svc.PinIdeaWorkflow(ctx, idea)
+	_, err = e.svc.PinStoryWorkflow(ctx, idea)
 	assert.ErrorIs(t, err, workflows.ErrNotRunnable)
 
 	// The global default is the v3 seed and runs.
@@ -50,7 +50,7 @@ func TestPinIdeaFlow(t *testing.T) {
 	ctx := context.Background()
 	idea := newIdea(t, e, space.PersonalID)
 
-	ref, err := e.svc.PinIdeaWorkflow(ctx, idea)
+	ref, err := e.svc.PinStoryWorkflow(ctx, idea)
 	require.NoError(t, err)
 	assert.Equal(t, seedFlowID, ref.FlowID)
 	assert.Equal(t, "Por defecto", ref.Name)
@@ -68,11 +68,11 @@ func TestPinIdeaFlow(t *testing.T) {
 	// A newer published resume prompt is pinned; a draft is not.
 	_, err = e.svc.SaveSkillDraft(ctx, "implementer-fix", contracts.SavePromptDraftRequest{Content: "Fix it: {{diagnostics}}"})
 	require.NoError(t, err)
-	ref, _ = e.svc.PinIdeaWorkflow(ctx, idea)
+	ref, _ = e.svc.PinStoryWorkflow(ctx, idea)
 	assert.Equal(t, "implementer-fix@1", ref.Prompts[1].Ref)
 	_, err = e.svc.PublishSkill(ctx, "implementer-fix")
 	require.NoError(t, err)
-	ref, _ = e.svc.PinIdeaWorkflow(ctx, idea)
+	ref, _ = e.svc.PinStoryWorkflow(ctx, idea)
 	assert.Equal(t, "implementer-fix@2", ref.Prompts[1].Ref)
 	assert.Equal(t, "Fix it: {{diagnostics}}", ref.Prompts[1].Content)
 
@@ -85,8 +85,8 @@ func TestPinIdeaFlow(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.svc.PublishWorkflow(ctx, f.ID)
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SetIdeaWorkflow(ctx, idea, &f.ID))
-	ref, err = e.svc.PinIdeaWorkflow(ctx, idea)
+	require.NoError(t, e.svc.SetStoryWorkflow(ctx, idea, &f.ID))
+	ref, err = e.svc.PinStoryWorkflow(ctx, idea)
 	require.NoError(t, err)
 	assert.Equal(t, f.ID, ref.FlowID)
 	assert.Equal(t, []contracts.PinnedPrompt{{Ref: "solo@1", Sha256: workflows.Hash("Do {{unit.spec}}"), Content: "Do {{unit.spec}}"}}, ref.Prompts)

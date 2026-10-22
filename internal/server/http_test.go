@@ -286,7 +286,7 @@ func TestReadOnlyAPIToken(t *testing.T) {
 		RunnerToken:      "rt",
 		APIToken:         "at",
 		ReadOnlyAPIToken: "ro",
-		Tasks:            fakeTasks{},
+		Executions:       fakeExecutions{},
 		Logger:           slog.New(slog.NewTextHandler(&logs, nil)),
 		NewRequestID:     func() string { return "req-1" },
 	})
@@ -335,30 +335,32 @@ func TestAPIAuthUnsetTokens(t *testing.T) {
 	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/tasks", "", nil), http.StatusUnauthorized, server.CodeUnauthorized)
 }
 
-// fakeTasks serves an empty task list; the other operations are not reached
+// fakeExecutions serves an empty task list; the other operations are not reached
 // by these tests.
-type fakeTasks struct{}
+type fakeExecutions struct{}
 
-func (fakeTasks) Create(context.Context, contracts.CreateTaskRequest) (contracts.TaskView, error) {
-	return contracts.TaskView{}, errors.New("not used")
+func (fakeExecutions) Create(context.Context, contracts.CreateExecutionRequest) (contracts.ExecutionView, error) {
+	return contracts.ExecutionView{}, errors.New("not used")
 }
 
-func (fakeTasks) Get(context.Context, string) (contracts.TaskView, error) {
-	return contracts.TaskView{}, errors.New("not used")
+func (fakeExecutions) Get(context.Context, string) (contracts.ExecutionView, error) {
+	return contracts.ExecutionView{}, errors.New("not used")
 }
 
-func (fakeTasks) List(context.Context) []contracts.TaskView { return []contracts.TaskView{} }
+func (fakeExecutions) List(context.Context) []contracts.ExecutionView {
+	return []contracts.ExecutionView{}
+}
 
-func (fakeTasks) ResultAccepted(context.Context, string, json.RawMessage) error {
+func (fakeExecutions) ResultAccepted(context.Context, string, json.RawMessage) error {
 	return errors.New("not used")
 }
 
-func (fakeTasks) FailureRecorded(context.Context, work.FailureSubmission, string) error {
+func (fakeExecutions) FailureRecorded(context.Context, work.FailureSubmission, string) error {
 	return errors.New("not used")
 }
 
-func (fakeTasks) Respond(context.Context, string, contracts.TaskHumanResponse) (contracts.TaskView, error) {
-	return contracts.TaskView{}, errors.New("not used")
+func (fakeExecutions) Respond(context.Context, string, contracts.ExecutionHumanResponse) (contracts.ExecutionView, error) {
+	return contracts.ExecutionView{}, errors.New("not used")
 }
 
 // Without a Deps.Logger the read-only path still answers and logs nothing
@@ -366,7 +368,7 @@ func (fakeTasks) Respond(context.Context, string, contracts.TaskHumanResponse) (
 func TestReadOnlyAPITokenWithoutLogger(t *testing.T) {
 	h := server.NewHandler(server.Deps{
 		ReadOnlyAPIToken: "ro",
-		Tasks:            fakeTasks{},
+		Executions:       fakeExecutions{},
 		NewRequestID:     func() string { return "req-1" },
 	})
 	rec := do(t, h, http.MethodGet, "/api/v1/tasks", "", map[string]string{"Authorization": "Bearer ro"})

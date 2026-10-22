@@ -29,16 +29,16 @@ type callAnnotations struct {
 	operation []contracts.TraceCall
 	// views are the task views read in this request: building one is not
 	// cheap, so each task is read once.
-	views map[string]*contracts.TaskView
+	views map[string]*contracts.ExecutionView
 }
 
-// taskView reads a task once per request; nil when it cannot be read.
-func (s *Service) taskView(ctx context.Context, a *callAnnotations, id string) *contracts.TaskView {
+// executionView reads a task once per request; nil when it cannot be read.
+func (s *Service) executionView(ctx context.Context, a *callAnnotations, id string) *contracts.ExecutionView {
 	if v, ok := a.views[id]; ok {
 		return v
 	}
-	var out *contracts.TaskView
-	if tv, err := s.tasks.Get(ctx, id); err == nil {
+	var out *contracts.ExecutionView
+	if tv, err := s.executions.Get(ctx, id); err == nil {
 		out = &tv
 	}
 	a.views[id] = out
@@ -62,19 +62,19 @@ func (a *callAnnotations) setPending(id int64, kind string, count int) {
 // annotateCalls derives, from all the calls of an idea (not only the ones the
 // request shows: what is superseded or pending depends on the rest), the
 // extras of each one. A task without idea only has its task pauses.
-func (s *Service) annotateCalls(ctx context.Context, q *db.Queries, ideaID string, calls []db.LlmCall) (*callAnnotations, error) {
-	a := &callAnnotations{byCall: map[int64]*callExtra{}, views: map[string]*contracts.TaskView{}}
-	if ideaID != "" {
-		if err := s.annotateIdea(ctx, q, ideaID, calls, a); err != nil {
+func (s *Service) annotateCalls(ctx context.Context, q *db.Queries, storyID string, calls []db.LlmCall) (*callAnnotations, error) {
+	a := &callAnnotations{byCall: map[int64]*callExtra{}, views: map[string]*contracts.ExecutionView{}}
+	if storyID != "" {
+		if err := s.annotateStory(ctx, q, storyID, calls, a); err != nil {
 			return nil, err
 		}
 	}
-	s.annotateTaskPauses(ctx, calls, a)
+	s.annotateExecutionPauses(ctx, calls, a)
 	return a, nil
 }
 
-func (s *Service) annotateIdea(ctx context.Context, q *db.Queries, ideaID string, calls []db.LlmCall, a *callAnnotations) error {
-	idea, err := q.GetStory(ctx, ideaID)
+func (s *Service) annotateStory(ctx context.Context, q *db.Queries, storyID string, calls []db.LlmCall, a *callAnnotations) error {
+	story, err := q.GetStory(ctx, storyID)
 	if err != nil {
 		return err
 	}
@@ -84,32 +84,32 @@ func (s *Service) annotateIdea(ctx context.Context, q *db.Queries, ideaID string
 			byRun[*c.RunID] = c
 		}
 	}
-	if err := s.annotatePlans(ctx, q, idea, byRun, a); err != nil {
+	if err := s.annotatePlans(ctx, q, story, byRun, a); err != nil {
 		return err
 	}
-	if err := s.annotateReviews(ctx, q, idea, byRun, a); err != nil {
+	if err := s.annotateReviews(ctx, q, story, byRun, a); err != nil {
 		return err
 	}
-	if err := s.annotateElaboration(ctx, q, idea, byRun, a); err != nil {
+	if err := s.annotateElaboration(ctx, q, story, byRun, a); err != nil {
 		return err
 	}
-	return s.annotateIntegrations(ctx, q, ideaID, calls, a)
+	return s.annotateIntegrations(ctx, q, storyID, calls, a)
 }
 
-func (s *Service) annotatePlans(ctx context.Context, q *db.Queries, idea db.Story, byRun map[string]db.LlmCall, a *callAnnotations) error {
-	plans, err := q.ListPlanVersions(ctx, idea.ID)
+func (s *Service) annotatePlans(ctx context.Context, q *db.Queries, story db.Story, byRun map[string]db.LlmCall, a *callAnnotations) error {
+	plans, err := q.ListPlanVersions(ctx, story.ID)
 	if err != nil {
 		return err
 	}
-	questions, err := q.ListQuestions(ctx, idea.ID)
+	questions, err := q.ListQuestions(ctx, story.ID)
 	if err != nil {
 		return err
 	}
-	answers, err := q.ListAnswers(ctx, idea.ID)
+	answers, err := q.ListAnswers(ctx, story.ID)
 	if err != nil {
 		return err
 	}
-	notes, err := q.ListNotes(ctx, idea.ID)
+	notes, err := q.ListNotes(ctx, story.ID)
 	if err != nil {
 		return err
 	}
@@ -123,7 +123,7 @@ func (s *Service) annotatePlans(ctx context.Context, q *db.Queries, idea db.Stor
 			open++
 		}
 	}
-	asks := idea.Status == contracts.IdeaAwaitingAnswers || idea.Status == contracts.IdeaRoundLimit
+	asks := story.Status == contracts.StoryAwaitingAnswers || story.Status == contracts.StoryRoundLimit
 	asked := map[int32]bool{}
 	for _, qu := range questions {
 		asked[qu.Round] = true
@@ -159,16 +159,16 @@ func (s *Service) annotatePlans(ctx context.Context, q *db.Queries, idea db.Stor
 	return nil
 }
 
-func (s *Service) annotateReviews(ctx context.Context, q *db.Queries, idea db.Story, byRun map[string]db.LlmCall, a *callAnnotations) error {
-	reviews, err := q.ListReviews(ctx, idea.ID)
+func (s *Service) annotateReviews(ctx context.Context, q *db.Queries, story db.Story, byRun map[string]db.LlmCall, a *callAnnotations) error {
+	reviews, err := q.ListReviews(ctx, story.ID)
 	if err != nil {
 		return err
 	}
-	findings, err := q.ListFindings(ctx, idea.ID)
+	findings, err := q.ListFindings(ctx, story.ID)
 	if err != nil {
 		return err
 	}
-	plans, err := q.ListPlanVersions(ctx, idea.ID)
+	plans, err := q.ListPlanVersions(ctx, story.ID)
 	if err != nil {
 		return err
 	}
@@ -202,8 +202,8 @@ func (s *Service) annotateReviews(ctx context.Context, q *db.Queries, idea db.St
 	return nil
 }
 
-func (s *Service) annotateElaboration(ctx context.Context, q *db.Queries, idea db.Story, byRun map[string]db.LlmCall, a *callAnnotations) error {
-	chat, err := q.GetStoryChatByStory(ctx, idea.ID)
+func (s *Service) annotateElaboration(ctx context.Context, q *db.Queries, story db.Story, byRun map[string]db.LlmCall, a *callAnnotations) error {
+	chat, err := q.GetStoryChatByStory(ctx, story.ID)
 	if store.IsNoRows(err) {
 		return nil
 	}
@@ -225,7 +225,7 @@ func (s *Service) annotateElaboration(ctx context.Context, q *db.Queries, idea d
 		}
 	}
 	waiting := -1 // the last message, when it is a finished answer that waits for the user
-	if n := len(msgs); n > 0 && idea.Status == contracts.IdeaDraft {
+	if n := len(msgs); n > 0 && story.Status == contracts.StoryDraft {
 		if m := msgs[n-1]; m.Role == contracts.ChatRoleAssistant && m.Status == contracts.ChatDone {
 			waiting = n - 1
 		}
@@ -261,18 +261,18 @@ func (s *Service) integrationWaits(ctx context.Context, q *db.Queries, a *callAn
 	case contracts.IntegrationOpReady:
 		return true, 1
 	case contracts.IntegrationOpResolving:
-		if s.tasks == nil {
+		if s.executions == nil {
 			return false, 0
 		}
 		branch, err := q.GetStoryBranch(ctx, op.StoryBranchID)
 		if err != nil {
 			return false, 0
 		}
-		tv := s.taskView(ctx, a, branch.ExecutionID)
-		if tv == nil || tv.IdeaIntegration == nil || tv.IdeaIntegration.OperationID != op.ID {
+		tv := s.executionView(ctx, a, branch.ExecutionID)
+		if tv == nil || tv.StoryIntegration == nil || tv.StoryIntegration.OperationID != op.ID {
 			return false, 0
 		}
-		if r := tv.IdeaIntegration.Resolution; r != nil && r.Pause != nil {
+		if r := tv.StoryIntegration.Resolution; r != nil && r.Pause != nil {
 			return true, len(r.Pause.Questions)
 		}
 	}
@@ -293,8 +293,8 @@ func operationCallStatus(status string) string {
 	return contracts.RunSucceeded
 }
 
-func (s *Service) annotateIntegrations(ctx context.Context, q *db.Queries, ideaID string, calls []db.LlmCall, a *callAnnotations) error {
-	ops, err := q.ListIntegrationOperations(ctx, ideaID)
+func (s *Service) annotateIntegrations(ctx context.Context, q *db.Queries, storyID string, calls []db.LlmCall, a *callAnnotations) error {
+	ops, err := q.ListIntegrationOperations(ctx, storyID)
 	if err != nil {
 		return err
 	}
@@ -312,7 +312,7 @@ func (s *Service) annotateIntegrations(ctx context.Context, q *db.Queries, ideaI
 		c, hasCall := latestOf[op.ID]
 		if !hasCall {
 			row := contracts.TraceCall{
-				Kind: contracts.TraceKindOperation, Phase: "integration", Role: "integration", OperationID: op.ID, IdeaID: ideaID,
+				Kind: contracts.TraceKindOperation, Phase: "integration", Role: "integration", OperationID: op.ID, StoryID: storyID,
 				Status: operationCallStatus(op.Status), StartedAt: op.CreatedAt, EndedAt: op.CompletedAt,
 			}
 			if waits {
@@ -347,13 +347,13 @@ func integrationClosed(status string) bool {
 
 // pickPauseCall is the call a task paused at: the latest one of the step the
 // pause names, or the latest of the task when none matches.
-func pickPauseCall(calls []db.LlmCall, p *contracts.TaskPause) *db.LlmCall {
+func pickPauseCall(calls []db.LlmCall, p *contracts.ExecutionPause) *db.LlmCall {
 	var pick, last *db.LlmCall
 	for i, c := range calls {
 		if last == nil || c.ID > last.ID {
 			last = &calls[i]
 		}
-		if c.StepID == p.StepID && (p.Unit == "" || c.TaskID == p.Unit) && (pick == nil || c.ID > pick.ID) {
+		if c.StepID == p.StepID && (p.Task == "" || c.TaskID == p.Task) && (pick == nil || c.ID > pick.ID) {
 			pick = &calls[i]
 		}
 	}
@@ -363,48 +363,48 @@ func pickPauseCall(calls []db.LlmCall, p *contracts.TaskPause) *db.LlmCall {
 	return pick
 }
 
-// annotateTaskPauses marks the call a paused task stopped at: the latest one
+// annotateExecutionPauses marks the call a paused task stopped at: the latest one
 // of the step the pause names, or the latest of the task.
-func (s *Service) annotateTaskPauses(ctx context.Context, calls []db.LlmCall, a *callAnnotations) {
+func (s *Service) annotateExecutionPauses(ctx context.Context, calls []db.LlmCall, a *callAnnotations) {
 	// The idea does not always move to PAUSED (a correction task pauses with
 	// the idea in another status), so no status of the idea gates the search.
 	// Each task view is built once per request, whatever reads it.
-	if s.tasks == nil {
+	if s.executions == nil {
 		return
 	}
-	byTask := map[string][]db.LlmCall{}
+	byExecution := map[string][]db.LlmCall{}
 	var ids []string
 	for _, c := range calls {
 		if c.ExecutionID == "" || c.OperationID != "" {
 			continue
 		}
-		if byTask[c.ExecutionID] == nil {
+		if byExecution[c.ExecutionID] == nil {
 			ids = append(ids, c.ExecutionID)
 		}
-		byTask[c.ExecutionID] = append(byTask[c.ExecutionID], c)
+		byExecution[c.ExecutionID] = append(byExecution[c.ExecutionID], c)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if !s.tasks.WaitingHuman(id) {
+		if !s.executions.WaitingHuman(id) {
 			continue // only a task that waits has a pause: its view is not built
 		}
-		tv := s.taskView(ctx, a, id)
-		if tv == nil || tv.Status != contracts.TaskWaitingHuman || tv.Pause == nil || tv.Pause.Response != nil {
+		tv := s.executionView(ctx, a, id)
+		if tv == nil || tv.Status != contracts.ExecutionWaitingHuman || tv.Pause == nil || tv.Pause.Response != nil {
 			continue
 		}
-		if pick := pickPauseCall(byTask[id], tv.Pause); pick != nil {
-			a.setPending(pick.ID, contracts.PendingTaskPause, len(tv.Pause.Questions))
+		if pick := pickPauseCall(byExecution[id], tv.Pause); pick != nil {
+			a.setPending(pick.ID, contracts.PendingExecutionPause, len(tv.Pause.Questions))
 		}
 	}
 }
 
 // traceSource reads the source of a call row; nil when it has none.
-func traceSource(ideaID string, raw json.RawMessage) *contracts.TraceSource {
+func traceSource(storyID string, raw json.RawMessage) *contracts.TraceSource {
 	var cs callSource
 	if len(raw) == 0 || json.Unmarshal(raw, &cs) != nil || cs.Kind == "" {
 		return nil
 	}
-	return &contracts.TraceSource{Kind: cs.Kind, Version: int(cs.Version), Sent: cs.Sent, Link: fmt.Sprintf("/api/v1/ideas/%s", ideaID)}
+	return &contracts.TraceSource{Kind: cs.Kind, Version: int(cs.Version), Sent: cs.Sent, Link: fmt.Sprintf("/api/v1/ideas/%s", storyID)}
 }
 
 // summarizePending counts the calls that wait for a person and names the

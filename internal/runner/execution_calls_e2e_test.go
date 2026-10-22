@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"dor/internal/circuit"
-	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/runner"
 	"dor/internal/server"
@@ -23,6 +22,7 @@ import (
 	"dor/internal/store/db"
 	"dor/internal/store/storetest"
 	"dor/internal/work"
+	"dor/internal/workflows"
 	"dor/pkg/client"
 	"dor/pkg/contracts"
 )
@@ -33,7 +33,7 @@ import (
 // leaves one llm_calls row (executor or adversary) with the estimate of the
 // runner, every tool execution one command_runs row, and the cost of the
 // calls adds up to the cost of the implementation run.
-func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
+func TestExecutionCallsAreRecordedEndToEnd(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_AUTHOR_NAME", "test")
@@ -48,15 +48,15 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 	queue := work.New(store.NewWorkStore(pool), time.Now, 5*time.Second)
 	plans := planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}}, time.Now, nil)
 	flowSvc := workflows.New(pool, nil, time.Now, nil)
-	tasks := circuit.New(queue, time.Now)
-	plans.SetTasks(tasks)
+	executions := circuit.New(queue, time.Now)
+	plans.SetExecutions(executions)
 	plans.SetFlows(flowSvc)
-	tasks.SetBranchTaken(plans.IdeaBranchTaken)
-	tasks.SetIdeaBranchRecorder(plans.RecordIdeaBranch)
-	tasks.SetUnitBranchRecorder(plans.RecordUnitBranch)
-	tasks.SetPublications(plans)
-	tasks.SetIntegrations(plans)
-	ts := httptest.NewServer(server.NewHandler(server.Deps{Queue: queue, Planning: plans, Tasks: tasks}))
+	executions.SetBranchTaken(plans.StoryBranchTaken)
+	executions.SetStoryBranchRecorder(plans.RecordStoryBranch)
+	executions.SetTaskBranchRecorder(plans.RecordTaskBranch)
+	executions.SetPublications(plans)
+	executions.SetIntegrations(plans)
+	ts := httptest.NewServer(server.NewHandler(server.Deps{Queue: queue, Planning: plans, Executions: executions}))
 	t.Cleanup(ts.Close)
 
 	// The flow: implement, tests, adversary.
@@ -94,11 +94,11 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 
 	// An approved plan without units (the legacy plan runs as one implicit
 	// unit), published by hand as the planner would.
-	idea, err := plans.CreateIdea(ctx, contracts.CreateIdeaRequest{Title: "Sum", Body: "Make Sum add.", SpaceID: nb.ID, MaxRounds: 3})
+	story, err := plans.CreateStory(ctx, contracts.CreateStoryRequest{Title: "Sum", Body: "Make Sum add.", SpaceID: nb.ID, MaxRounds: 3})
 	require.NoError(t, err)
 	planCaps := []string{contracts.CapabilityPlanClaude, "plan:claude/claude-opus-5-5"}
 	plans.RunnerSeen(ctx, "planner", planCaps, nil)
-	_, err = plans.StartRound(ctx, idea.ID, "", contracts.StartRoundRequest{})
+	_, err = plans.StartRound(ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, err := queue.ClaimFor(ctx, "planner", planCaps)
 	require.NoError(t, err)
@@ -118,10 +118,10 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 		`DELETE FROM task_selections WHERE story_id = $1 AND plan_version = 1`,
 		`UPDATE plan_versions SET selection_policy_version = NULL WHERE story_id = $1 AND version = 1`,
 	} {
-		_, err := pool.Exec(ctx, stmt, idea.ID)
+		_, err := pool.Exec(ctx, stmt, story.ID)
 		require.NoError(t, err)
 	}
-	require.NoError(t, plans.Approve(ctx, idea.ID, 1))
+	require.NoError(t, plans.Approve(ctx, story.ID, 1))
 
 	// The runner that implements it.
 	fake, err := filepath.Abs("testdata/fake-claude.sh")
@@ -144,26 +144,26 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 		<-done
 	})
 
-	var task contracts.TaskView
+	var execution contracts.ExecutionView
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		task, err = plans.Execute(ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+		execution, err = plans.Execute(ctx, story.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 		if err == nil {
 			break
 		}
 		require.True(t, time.Now().Before(deadline), "the runner never announced itself: %v", err)
 		time.Sleep(50 * time.Millisecond)
 	}
-	var view contracts.TaskView
+	var view contracts.ExecutionView
 	for deadline = time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		view, err = tasks.Get(ctx, task.ID)
+		view, err = executions.Get(ctx, execution.ID)
 		require.NoError(t, err)
-		if view.Status == contracts.TaskTestsGreen || view.Status == contracts.TaskDelivered || view.Status == contracts.TaskWaitingHuman ||
-			view.Status == contracts.TaskBlockedFailure || view.Status == contracts.TaskBlockedCorrectionLimit || view.Status == contracts.TaskBlockedExecutionError {
+		if view.Status == contracts.ExecutionTestsGreen || view.Status == contracts.ExecutionDelivered || view.Status == contracts.ExecutionWaitingHuman ||
+			view.Status == contracts.ExecutionBlockedFailure || view.Status == contracts.ExecutionBlockedCorrectionLimit || view.Status == contracts.ExecutionBlockedError {
 			break
 		}
 	}
-	require.Contains(t, []string{contracts.TaskTestsGreen, contracts.TaskDelivered}, view.Status, view.BlockedReason)
+	require.Contains(t, []string{contracts.ExecutionTestsGreen, contracts.ExecutionDelivered}, view.Status, view.BlockedReason)
 
 	// The circuit reaches the final status before planning has applied the last
 	// result: wait for the implementation run to end, which happens after the
@@ -171,7 +171,7 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 	q := db.New(pool)
 	var run db.Run
 	for deadline = time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		attempts, err := q.ListStepAttemptsOfExecution(ctx, task.ID)
+		attempts, err := q.ListStepAttemptsOfExecution(ctx, execution.ID)
 		require.NoError(t, err)
 		if len(attempts) == 0 {
 			continue
@@ -184,11 +184,11 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 	}
 	require.NotEmpty(t, run.ID)
 	require.NotEqual(t, contracts.RunRunning, run.Status, "the run of the task never ended")
-	calls, err := q.ListLLMCallsByExecution(ctx, task.ID)
+	calls, err := q.ListLLMCallsByExecution(ctx, execution.ID)
 	require.NoError(t, err)
-	cmds, err := q.ListCommandRunsByExecution(ctx, task.ID)
+	cmds, err := q.ListCommandRunsByExecution(ctx, execution.ID)
 	require.NoError(t, err)
-	attempts, err := q.ListStepAttemptsOfExecution(ctx, task.ID)
+	attempts, err := q.ListStepAttemptsOfExecution(ctx, execution.ID)
 	require.NoError(t, err)
 	byItem := map[string]db.StepAttempt{}
 	for _, a := range attempts {
@@ -196,7 +196,7 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 	}
 
 	agents, tools, adversaries := 0, 0, 0
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		switch ex.Kind {
 		case "agent":
 			agents++

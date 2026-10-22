@@ -33,19 +33,19 @@ const integrateFlow = `{
   "tools": {"unit-tests": {"command": "go test -json ./...", "evaluator": "go-test-json"}}
 }`
 
-// deliverUnit runs the single unit of a task on integrateFlow to current
+// deliverTask runs the single unit of a task on integrateFlow to current
 // evidence on A: the final stage then prepares its integration. It returns
 // the task and the session the unit was reviewed in.
-func deliverUnit(t *testing.T, c *circuit.Circuit, q *work.Queue) (contracts.TaskView, string) {
+func deliverTask(t *testing.T, c *circuit.Circuit, q *work.Queue) (contracts.ExecutionView, string) {
 	t.Helper()
-	req := flowTask(integrateFlow)
-	req.Units = req.Units[:1]
-	task, err := c.Create(context.Background(), req)
+	req := flowExecution(integrateFlow)
+	req.Tasks = req.Tasks[:1]
+	execution, err := c.Create(context.Background(), req)
 	require.NoError(t, err)
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("A", a.Agent.SessionID) })
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("A") })
 	review := step(t, c, q, "review", reviewed("A"))
-	return task, review.Agent.SessionID
+	return execution, review.Agent.SessionID
 }
 
 // integratePhase runs the next integrate item, which must be of phase, with
@@ -61,7 +61,7 @@ func baseMoved(candidate, tip string) contracts.IntegrateOutput {
 	return contracts.IntegrateOutput{Outcome: contracts.OutcomeBaseMoved, Branch: "forge/T", Commit: candidate, Commits: 1, Candidate: candidate, BaseTip: tip, Moved: true}
 }
 
-func get(t *testing.T, c *circuit.Circuit, id string) contracts.TaskView {
+func get(t *testing.T, c *circuit.Circuit, id string) contracts.ExecutionView {
 	t.Helper()
 	v, err := c.Get(context.Background(), id)
 	require.NoError(t, err)
@@ -82,12 +82,12 @@ func noWork(t *testing.T, q *work.Queue) {
 func TestRebasedCandidateIsCheckedBeforeTheBaseAdvances(t *testing.T) {
 	ctx := context.Background()
 	c, q := setup(t)
-	task, unitSession := deliverUnit(t, c, q)
+	execution, taskSession := deliverTask(t, c, q)
 
 	spec := integratePhase(t, c, q, contracts.IntegratePrepare, prepared("C", "b1", "patch-C", "patch-A"))
 	assert.Equal(t, "A", spec.Commit)
-	got := get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskIntegrating, got.Status)
+	got := get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionIntegrating, got.Status)
 	assert.Equal(t, "C", got.LastCommit, "the worktree holds the candidate")
 	assert.Equal(t, contracts.IntegrationChecking, got.IntegrationState.Phase)
 	assert.Equal(t, map[string]string{"unit-tests": "running@C", "review": "pending@"}, evidence(got, "integration", ""))
@@ -99,8 +99,8 @@ func TestRebasedCandidateIsCheckedBeforeTheBaseAdvances(t *testing.T) {
 		assert.Equal(t, "C", a.Tool.TargetCommit)
 		return tested(contracts.OutcomeTestsFailed, "C")
 	})
-	got = get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got = get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	require.NotNil(t, got.Pause)
 	assert.Equal(t, contracts.PauseLimit, got.Pause.Reason)
 	assert.Equal(t, "integrate", got.Pause.StepID)
@@ -112,20 +112,20 @@ func TestRebasedCandidateIsCheckedBeforeTheBaseAdvances(t *testing.T) {
 	assert.Nil(t, got.Integration)
 	noWork(t, q)
 
-	_, err := c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err := c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
 	spec = integratePhase(t, c, q, contracts.IntegratePrepare, prepared("C", "b1", "patch-C", "patch-C"))
 	assert.Equal(t, "C", spec.Commit, "prepared again from the candidate in the worktree")
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("C") })
 	review := step(t, c, q, "review", reviewed("C"))
 	assert.Equal(t, "findings", review.Agent.Output)
-	assert.NotEqual(t, unitSession, review.Agent.SessionID, "the candidate is reviewed in a session of its own")
+	assert.NotEqual(t, taskSession, review.Agent.SessionID, "the candidate is reviewed in a session of its own")
 	assert.Equal(t, "opus", review.Agent.Model)
 
 	spec = integratePhase(t, c, q, contracts.IntegrateAdvance, integrated(contracts.IntegrateModeCommit, "C"))
-	assert.Equal(t, contracts.IntegrateSpec{TargetBranch: "HEAD", Commit: "C", Units: 1, Phase: contracts.IntegrateAdvance, ExpectedBase: "b1", Candidate: "C"}, *spec)
-	got = get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status, got.BlockedReason)
+	assert.Equal(t, contracts.IntegrateSpec{TargetBranch: "HEAD", Commit: "C", Tasks: 1, Phase: contracts.IntegrateAdvance, ExpectedBase: "b1", Candidate: "C"}, *spec)
+	got = get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status, got.BlockedReason)
 	assert.Equal(t, "C", got.GreenCommit)
 	assert.Equal(t, map[string]string{"unit-tests": "passed@C", "review": "passed@C"}, evidence(got, "integration", ""))
 	assert.Equal(t, contracts.IntegrationDone, got.IntegrationState.Phase)
@@ -139,9 +139,9 @@ func TestRebasedCandidateIsCheckedBeforeTheBaseAdvances(t *testing.T) {
 func TestReviewIsKeptOnTheSamePatch(t *testing.T) {
 	t.Run("rebased, same patch", func(t *testing.T) {
 		c, q := setup(t)
-		task, _ := deliverUnit(t, c, q)
+		execution, _ := deliverTask(t, c, q)
 		integratePhase(t, c, q, contracts.IntegratePrepare, prepared("C", "b1", "patch-A", "patch-A"))
-		got := get(t, c, task.ID)
+		got := get(t, c, execution.ID)
 		assert.Equal(t, map[string]string{"unit-tests": "running@C", "review": "passed@C"}, evidence(got, "integration", ""))
 		kept := eventsOf(got, contracts.EventIntegration)
 		require.Len(t, kept, 1)
@@ -151,18 +151,18 @@ func TestReviewIsKeptOnTheSamePatch(t *testing.T) {
 		step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("C") })
 		spec := integratePhase(t, c, q, contracts.IntegrateAdvance, integrated(contracts.IntegrateModeCommit, "C"))
 		assert.Equal(t, "C", spec.Candidate, "no new review")
-		got = get(t, c, task.ID)
-		assert.Equal(t, contracts.TaskTestsGreen, got.Status, got.BlockedReason)
+		got = get(t, c, execution.ID)
+		assert.Equal(t, contracts.ExecutionTestsGreen, got.Status, got.BlockedReason)
 		assert.Equal(t, "C", got.GreenCommit)
 	})
 	t.Run("fast-forward", func(t *testing.T) {
 		c, q := setup(t)
-		task, _ := deliverUnit(t, c, q)
+		execution, _ := deliverTask(t, c, q)
 		integratePhase(t, c, q, contracts.IntegratePrepare, prepared("A", "b0", "patch-A", "patch-A"))
 		spec := integratePhase(t, c, q, contracts.IntegrateAdvance, integrated(contracts.IntegrateModeCommit, "A"))
 		assert.Equal(t, "b0", spec.ExpectedBase)
-		got := get(t, c, task.ID)
-		assert.Equal(t, contracts.TaskTestsGreen, got.Status, got.BlockedReason)
+		got := get(t, c, execution.ID)
+		assert.Equal(t, contracts.ExecutionTestsGreen, got.Status, got.BlockedReason)
 		assert.Empty(t, evidence(got, "integration", ""), "nothing ran again")
 		assert.Equal(t, "A", got.GreenCommit)
 	})
@@ -174,7 +174,7 @@ func TestReviewIsKeptOnTheSamePatch(t *testing.T) {
 func TestBaseMovedPreparesTheCandidateAgainUpToTheLimit(t *testing.T) {
 	ctx := context.Background()
 	c, q := setup(t)
-	task, _ := deliverUnit(t, c, q)
+	execution, _ := deliverTask(t, c, q)
 	head := "A"
 	for i := 1; i <= contracts.MaxIntegrationMoves+1; i++ {
 		candidate, tip := fmt.Sprintf("C%d", i), fmt.Sprintf("b%d", i)
@@ -188,8 +188,8 @@ func TestBaseMovedPreparesTheCandidateAgainUpToTheLimit(t *testing.T) {
 		assert.Equal(t, tip, spec.ExpectedBase)
 		head = candidate
 	}
-	got := get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got := get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	require.NotNil(t, got.Pause)
 	assert.Equal(t, contracts.PauseLimit, got.Pause.Reason)
 	assert.Equal(t, "integrate", got.Pause.StepID)
@@ -200,13 +200,13 @@ func TestBaseMovedPreparesTheCandidateAgainUpToTheLimit(t *testing.T) {
 	assert.Nil(t, got.Integration)
 	noWork(t, q)
 
-	_, err := c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err := c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
 	integratePhase(t, c, q, contracts.IntegratePrepare, prepared("C5", "b5", "patch-A", "patch-C4"))
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("C5") })
 	integratePhase(t, c, q, contracts.IntegrateAdvance, integrated(contracts.IntegrateModeCommit, "C5"))
-	got = get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status, got.BlockedReason)
+	got = get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status, got.BlockedReason)
 	assert.Equal(t, "C5", got.GreenCommit)
 	assert.Equal(t, 0, got.IntegrationState.Moves)
 }
@@ -218,13 +218,13 @@ func TestIntegrationSurvivesRestart(t *testing.T) {
 	c, q := setup(t)
 	store := circuit.NewMemStore()
 	require.NoError(t, c.Restore(ctx, store))
-	task, _ := deliverUnit(t, c, q)
+	execution, _ := deliverTask(t, c, q)
 	integratePhase(t, c, q, contracts.IntegratePrepare, prepared("C", "b1", "patch-A", "patch-A"))
-	before := get(t, c, task.ID)
+	before := get(t, c, execution.ID)
 
 	c = circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, c.Restore(ctx, store))
-	after := get(t, c, task.ID)
+	after := get(t, c, execution.ID)
 	assert.Equal(t, before.IntegrationState, after.IntegrationState)
 	assert.Equal(t, before.Checks, after.Checks)
 	assert.Equal(t, before.Flow, after.Flow)
@@ -232,19 +232,19 @@ func TestIntegrationSurvivesRestart(t *testing.T) {
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("C") })
 	spec := integratePhase(t, c, q, contracts.IntegrateAdvance, integrated(contracts.IntegrateModeCommit, "C"))
 	assert.Equal(t, "C", spec.Candidate)
-	assert.Equal(t, contracts.TaskTestsGreen, get(t, c, task.ID).Status)
+	assert.Equal(t, contracts.ExecutionTestsGreen, get(t, c, execution.ID).Status)
 }
 
 // A check of the candidate must not change it: a reviewer that commits on
 // it stops the integration.
 func TestReviewerThatCommitsOnTheCandidateStopsTheIntegration(t *testing.T) {
 	c, q := setup(t)
-	task, _ := deliverUnit(t, c, q)
+	execution, _ := deliverTask(t, c, q)
 	integratePhase(t, c, q, contracts.IntegratePrepare, prepared("C", "b1", "patch-C", "patch-A"))
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("C") })
 	step(t, c, q, "review", reviewed("D"))
-	got := get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got := get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	assert.Contains(t, got.Pause.Message, "review changed the code of the integration candidate C")
 	assert.Equal(t, "D", got.LastCommit)
 	assert.Equal(t, "stale@C", evidence(got, "integration", "")["unit-tests"])

@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/work"
+	"dor/internal/workflows"
 	"dor/pkg/contracts"
 )
 
@@ -54,32 +54,32 @@ func TestExecuteRefusesAV2Flow(t *testing.T) {
 		"unit":[{"id":"implement","kind":"agent","prompt":"implementer@1","session":"unit"}],
 		"final":[{"id":"integrate","kind":"integrate"}]}`)
 	require.NoError(t, err)
-	idea := e.approvedIdea("")
-	require.NoError(t, flowSvc.SetIdeaWorkflow(e.ctx, idea.ID, &[]string{v2ID}[0]))
-	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+	story := e.approvedStory("")
+	require.NoError(t, flowSvc.SetStoryWorkflow(e.ctx, story.ID, &[]string{v2ID}[0]))
+	_, err = e.svc.Execute(e.ctx, story.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrFlowNotRunnable)
 	assert.Contains(t, err.Error(), "Antiguo@1 is v2; publish a v4 version")
-	assert.Equal(t, contracts.IdeaApproved, e.get(idea.ID).Status)
+	assert.Equal(t, contracts.StoryApproved, e.get(story.ID).Status)
 }
 
 // With flows enabled, Execute pins the flow of the idea (here the global
 // default) in the task: the agent receives the prompt rendered from the
 // versioned template, the flow brings its unit tests, and a failure goes
 // back to the same session with the resume prompt.
-func TestExecutePinsTheFlowOfTheIdea(t *testing.T) {
+func TestExecutePinsTheFlowOfTheStory(t *testing.T) {
 	e := setupImpl(t)
 	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
-	idea := e.approvedIdea("")
-	task := e.execute(idea.ID)
-	require.NotNil(t, task.Flow)
-	assert.Equal(t, "Por defecto", task.Flow.Name)
-	assert.Equal(t, 4, task.Flow.Version, "the seed v4 is version 3, this test publishes the next one")
-	assert.True(t, task.Flow.HasTests)
-	assert.Equal(t, "development", task.Policy)
+	story := e.approvedStory("")
+	execution := e.execute(story.ID)
+	require.NotNil(t, execution.Flow)
+	assert.Equal(t, "Por defecto", execution.Flow.Name)
+	assert.Equal(t, 4, execution.Flow.Version, "the seed v4 is version 3, this test publishes the next one")
+	assert.True(t, execution.Flow.HasTests)
+	assert.Equal(t, "development", execution.Policy)
 
-	run := e.run(e.get(idea.ID).LastRunID)
+	run := e.run(e.get(story.ID).LastRunID)
 	var input struct {
 		Flow map[string]any `json:"flow"`
 	}
@@ -90,7 +90,7 @@ func TestExecutePinsTheFlowOfTheIdea(t *testing.T) {
 	var action contracts.RunnerAction
 	require.NoError(t, json.Unmarshal(lease.Payload, &action))
 	assert.Equal(t, "implementer@1", action.Agent.PromptRef)
-	assert.Contains(t, action.Agent.Prompt, "working in a git worktree on branch "+task.Branch)
+	assert.Contains(t, action.Agent.Prompt, "working in a git worktree on branch "+execution.Branch)
 	assert.Contains(t, action.Agent.Prompt, "{{handoff_path}}", "the runner fills the handoff path")
 	assert.Contains(t, action.Agent.Prompt, "(command: go test -json ./...)")
 	assert.Equal(t, []string{"go", "test", "-json", "./..."}, action.Agent.TestCommand)
@@ -106,7 +106,7 @@ func TestExecutePinsTheFlowOfTheIdea(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.queue.Complete(e.ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: "runner-1", Attempt: lease.Attempt, InputGitCommit: lease.InputGitCommit, IdempotencyKey: "t1", Output: raw})
 	require.NoError(t, err)
-	require.NoError(t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+	require.NoError(t, e.executions.ResultAccepted(e.ctx, lease.WorkItemID, raw))
 	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
 
 	lease = e.claimAgent()
@@ -115,5 +115,5 @@ func TestExecutePinsTheFlowOfTheIdea(t *testing.T) {
 	assert.Equal(t, "implementer-fix@1", action.Agent.PromptRef)
 	assert.Contains(t, action.Agent.Prompt, "This is correction round 1 of 3.")
 	assert.Contains(t, action.Agent.Prompt, "--- FAIL: TestSub")
-	assert.Equal(t, contracts.IdeaImplementing, e.get(idea.ID).Status)
+	assert.Equal(t, contracts.StoryImplementing, e.get(story.ID).Status)
 }

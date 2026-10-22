@@ -20,7 +20,7 @@ const (
 
 // Status is the state shown in the viewer's status bar.
 type Status struct {
-	TaskID         string `json:"task_id,omitempty"`
+	ExecutionID    string `json:"task_id,omitempty"`
 	SessionID      string `json:"session_id,omitempty"`
 	StepID         string `json:"step_id,omitempty"`
 	State          string `json:"state"`

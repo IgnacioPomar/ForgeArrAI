@@ -14,26 +14,26 @@ import (
 )
 
 // deliver creates the task worktree of r and commits each file in it.
-func deliver(t *testing.T, r runnerRepo, task string, files ...string) (dir, head string) {
+func deliver(t *testing.T, r runnerRepo, execution string, files ...string) (dir, head string) {
 	t.Helper()
-	dir, err := ensureWorktree(context.Background(), r.workdir, r.clone, task, r.ws(task))
+	dir, err := ensureWorktree(context.Background(), r.workdir, r.clone, execution, r.ws(execution))
 	require.NoError(t, err)
 	for _, f := range files {
-		head = commitFile(t, dir, f, "from "+task+"\n")
+		head = commitFile(t, dir, f, "from "+execution+"\n")
 	}
 	return dir, head
 }
 
-func integrate(t *testing.T, r runnerRepo, task, commit string) contracts.IntegrateOutput {
+func integrate(t *testing.T, r runnerRepo, execution, commit string) contracts.IntegrateOutput {
 	t.Helper()
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
 	out, err := w.runIntegrate(context.Background(), &contracts.RunnerAction{
-		Kind: contracts.KindIntegrate, TaskID: task, StepID: "integrate", Workspace: r.ws(task),
+		Kind: contracts.KindIntegrate, ExecutionID: execution, StepID: "integrate", Workspace: r.ws(execution),
 		Integrate: &contracts.IntegrateSpec{TargetBranch: "main", Commit: commit},
 	}, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	assert.Equal(t, contracts.OutcomeIntegrated, out.Outcome)
-	assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", task, "worktree"), "the task worktree is removed")
+	assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", execution, "worktree"), "the task worktree is removed")
 	return out
 }
 
@@ -144,7 +144,7 @@ func TestIntegrateRejectsAnotherCommit(t *testing.T) {
 	deliver(t, r, "T-1", "feature.txt")
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
 	_, err := w.runIntegrate(context.Background(), &contracts.RunnerAction{
-		TaskID: "T-1", Workspace: r.ws("T-1"),
+		ExecutionID: "T-1", Workspace: r.ws("T-1"),
 		Integrate: &contracts.IntegrateSpec{TargetBranch: "main", Commit: "0123456789abcdef"},
 	}, slog.New(slog.DiscardHandler))
 	var dErr *deliveryError
@@ -152,31 +152,31 @@ func TestIntegrateRejectsAnotherCommit(t *testing.T) {
 	assert.Equal(t, "workspace", dErr.kind)
 }
 
-func runPhase(t *testing.T, r runnerRepo, task string, spec contracts.IntegrateSpec) (contracts.IntegrateOutput, error) {
+func runPhase(t *testing.T, r runnerRepo, execution string, spec contracts.IntegrateSpec) (contracts.IntegrateOutput, error) {
 	t.Helper()
 	spec.TargetBranch = "main"
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
 	return w.runIntegrate(context.Background(), &contracts.RunnerAction{
-		Kind: contracts.KindIntegrate, TaskID: task, StepID: "integrate", Workspace: r.ws(task), Integrate: &spec,
+		Kind: contracts.KindIntegrate, ExecutionID: execution, StepID: "integrate", Workspace: r.ws(execution), Integrate: &spec,
 	}, slog.New(slog.DiscardHandler))
 }
 
-func prepare(t *testing.T, r runnerRepo, task, commit string) contracts.IntegrateOutput {
+func prepare(t *testing.T, r runnerRepo, execution, commit string) contracts.IntegrateOutput {
 	t.Helper()
-	out, err := runPhase(t, r, task, contracts.IntegrateSpec{Phase: contracts.IntegratePrepare, Commit: commit})
+	out, err := runPhase(t, r, execution, contracts.IntegrateSpec{Phase: contracts.IntegratePrepare, Commit: commit})
 	require.NoError(t, err)
 	return out
 }
 
-func advance(t *testing.T, r runnerRepo, task string, prepared contracts.IntegrateOutput) contracts.IntegrateOutput {
+func advance(t *testing.T, r runnerRepo, execution string, prepared contracts.IntegrateOutput) contracts.IntegrateOutput {
 	t.Helper()
-	out, err := runPhase(t, r, task, contracts.IntegrateSpec{Phase: contracts.IntegrateAdvance, Commit: prepared.Candidate, Candidate: prepared.Candidate, ExpectedBase: prepared.BaseTip})
+	out, err := runPhase(t, r, execution, contracts.IntegrateSpec{Phase: contracts.IntegrateAdvance, Commit: prepared.Candidate, Candidate: prepared.Candidate, ExpectedBase: prepared.BaseTip})
 	require.NoError(t, err)
 	return out
 }
 
-func worktreeOf(r runnerRepo, task string) string {
-	return filepath.Join(r.workdir, "tasks", task, "worktree")
+func worktreeOf(r runnerRepo, execution string) string {
+	return filepath.Join(r.workdir, "tasks", execution, "worktree")
 }
 
 func TestPrepareRebasesWithoutMovingTheBase(t *testing.T) {

@@ -127,7 +127,7 @@ type PlanResult struct {
 	// Units split the plan into ordered units of development, one commit
 	// each; SplitSuggestions are unrelated parts that should be ideas of
 	// their own. Both are empty in results of planners that predate them.
-	Units            []PlanUnit        `json:"units,omitempty"`
+	Tasks            []PlanTask        `json:"units,omitempty"`
 	SplitSuggestions []SplitSuggestion `json:"split_suggestions,omitempty"`
 }
 
@@ -136,21 +136,21 @@ type PlanResult struct {
 var RiskLevels = []string{"low", "medium", "high"}
 
 // Complexity levels of a unit of development.
-var UnitComplexities = []string{"low", "medium", "high"}
+var TaskComplexities = []string{"low", "medium", "high"}
 
 // EffortLevels of the implementation agent (Claude Code effort).
 var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
-// PlanUnit is a unit of development of a plan: a small, ordered part that
+// PlanTask is a unit of development of a plan: a small, ordered part that
 // leaves the tree building and the tests green, delivered as one commit.
 // Assessment is what the planner scored; the server computes the model, the
-// effort and the budget from it with the selection policy (UnitSelection)
+// effort and the budget from it with the selection policy (TaskSelection)
 // and derives Complexity from the total. The server never reads a Model or
 // Effort proposed by the planner: in a scored unit they are a copy of the
 // selection the policy assigned when the plan arrived (empty until the unit
 // is ready); only plans that predate the policy (legacy) carry those of
 // the planner.
-type PlanUnit struct {
+type PlanTask struct {
 	ID               string          `json:"id"`
 	Title            string          `json:"title"`
 	Goal             string          `json:"goal"`
@@ -159,7 +159,7 @@ type PlanUnit struct {
 	ComplexityReason string          `json:"complexity_reason"`
 	Model            string          `json:"model"`
 	Effort           string          `json:"effort"`
-	Assessment       *UnitAssessment `json:"assessment,omitempty"`
+	Assessment       *TaskAssessment `json:"assessment,omitempty"`
 }
 
 // SplitSuggestion is a part of the idea unrelated to the rest, proposed as

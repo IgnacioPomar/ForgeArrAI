@@ -52,9 +52,9 @@ type roundContext struct {
 	Title        string                  `json:"title"`
 	Round        int                     `json:"round"`
 	MaxRounds    int                     `json:"max_rounds"`
-	IdeaVersion  int                     `json:"idea_version"`
-	Idea         string                  `json:"idea_md"`
-	IdeaChanged  bool                    `json:"idea_changed"` // since the previous plan
+	StoryVersion int                     `json:"idea_version"`
+	Story        string                  `json:"idea_md"`
+	StoryChanged bool                    `json:"idea_changed"` // since the previous plan
 	RepoPath     string                  `json:"repo_path,omitempty"`
 	RepoURL      string                  `json:"repo_url,omitempty"`
 	Branch       string                  `json:"branch,omitempty"`
@@ -72,12 +72,12 @@ type roundContext struct {
 	PolicyVersion int                        `json:"selection_policy_version,omitempty"`
 	// Completed are the units the task of the idea already implemented,
 	// when it continues after a redesign: the new plan keeps them.
-	Completed []completedUnit `json:"completed_units,omitempty"`
+	Completed []completedTask `json:"completed_units,omitempty"`
 }
 
-// completedUnit is a unit of the approved plan already implemented and
+// completedTask is a unit of the approved plan already implemented and
 // committed.
-type completedUnit struct {
+type completedTask struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
 	Commit string `json:"commit"`
@@ -192,32 +192,32 @@ func writeContextRepos(b *strings.Builder, repos []contracts.ContextRepo) {
 }
 
 // writeCompleted lists the units already implemented, which the plan keeps.
-func writeCompleted(b *strings.Builder, units []completedUnit) {
-	if len(units) == 0 {
+func writeCompleted(b *strings.Builder, tasks []completedTask) {
+	if len(tasks) == 0 {
 		return
 	}
 	b.WriteString("## Units already implemented\n\nThe implementation of the approved plan stopped for a redesign and goes on from where it stopped. These units are implemented and committed: keep them first in `units`, unchanged and with the same ids, and replan only the units after them.\n\n")
-	for i, u := range units {
+	for i, u := range tasks {
 		fmt.Fprintf(b, "%d. **%s** (`%s`), commit `%s`\n", i+1, u.Title, u.ID, u.Commit)
 	}
 	b.WriteString("\n")
 }
 
-func writeTask(b *strings.Builder, c roundContext) {
+func writeExecution(b *strings.Builder, c roundContext) {
 	writeCompleted(b, c.Completed)
 	fmt.Fprintf(b, "## Task\n\nThis is planner round %d of at most %d. Return the complete plan in the structured result.", c.Round, c.MaxRounds)
 	if c.Round >= c.MaxRounds {
 		b.WriteString(" This is the last round: avoid new questions unless the plan would be wrong without them.")
 	}
 	b.WriteString("\n")
-	writeUnitGuide(b, c.Policy, c.PolicyVersion)
+	writeTaskGuide(b, c.Policy, c.PolicyVersion)
 }
 
 // statelessPrompt contains the whole versioned context: it is used for a
 // new session (first round, stateless mode or a failed resume).
 func statelessPrompt(c roundContext) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Idea: %s (version %d)\n\n%s\n\n", c.Title, c.IdeaVersion, strings.TrimSpace(c.Idea))
+	fmt.Fprintf(&b, "# Idea: %s (version %d)\n\n%s\n\n", c.Title, c.StoryVersion, strings.TrimSpace(c.Story))
 	writeRepo(&b, c)
 	if c.PrevPlan != nil {
 		fmt.Fprintf(&b, "## Your previous plan (round %d, %s)\n\n%s\n\n", c.PrevPlan.Version, c.PrevPlan.Status, strings.TrimSpace(c.PrevPlan.Markdown))
@@ -237,7 +237,7 @@ func statelessPrompt(c roundContext) string {
 		writeFindings(&b, c.Findings)
 		b.WriteString("\n")
 	}
-	writeTask(&b, c)
+	writeExecution(&b, c)
 	return b.String()
 }
 
@@ -245,8 +245,8 @@ func statelessPrompt(c roundContext) string {
 func resumePrompt(c roundContext) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Round %d\n\n", c.Round)
-	if c.IdeaChanged {
-		fmt.Fprintf(&b, "## The user updated the idea (version %d)\n\n%s\n\n", c.IdeaVersion, strings.TrimSpace(c.Idea))
+	if c.StoryChanged {
+		fmt.Fprintf(&b, "## The user updated the idea (version %d)\n\n%s\n\n", c.StoryVersion, strings.TrimSpace(c.Story))
 	}
 	if len(c.NewAnswers) > 0 {
 		b.WriteString("## Answers to your questions\n\n")
@@ -263,18 +263,18 @@ func resumePrompt(c roundContext) string {
 		writeFindings(&b, c.Findings)
 		b.WriteString("\n")
 	}
-	if !c.IdeaChanged && len(c.NewAnswers) == 0 && len(c.Findings) == 0 && len(c.NewNotes) == 0 {
+	if !c.StoryChanged && len(c.NewAnswers) == 0 && len(c.Findings) == 0 && len(c.NewNotes) == 0 {
 		b.WriteString("The user asked for another round without new input: review your plan, improve it and return it complete.\n\n")
 	}
-	writeTask(&b, c)
+	writeExecution(&b, c)
 	return b.String()
 }
 
 // reviewInput is the pinned material given to the reviewer: the idea, the
 // user's decisions and the plan, never the planner's reasoning.
-func reviewInput(title string, ideaVersion int, idea string, history []answeredQ, notes []noteContext, planVersion int, plan string, units []contracts.PlanUnit, splits []contracts.SplitSuggestion) string {
+func reviewInput(title string, storyVersion int, story string, history []answeredQ, notes []noteContext, planVersion int, plan string, tasks []contracts.PlanTask, splits []contracts.SplitSuggestion) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Idea: %s (version %d)\n\n%s\n\n", title, ideaVersion, strings.TrimSpace(idea))
+	fmt.Fprintf(&b, "# Idea: %s (version %d)\n\n%s\n\n", title, storyVersion, strings.TrimSpace(story))
 	if len(history) > 0 || len(notes) > 0 {
 		b.WriteString("# Decisions of the user\n\n")
 		writeAnswers(&b, history)
@@ -288,15 +288,15 @@ func reviewInput(title string, ideaVersion int, idea string, history []answeredQ
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "# Plan to review (version %d)\n\n%s\n", planVersion, strings.TrimSpace(plan))
-	writeUnits(&b, units, splits)
+	writeTasks(&b, tasks, splits)
 	return b.String()
 }
 
-// writeUnitGuide explains how the units are assessed: the planner scores
+// writeTaskGuide explains how the units are assessed: the planner scores
 // them and the selection policy assigns the model, the effort and the
 // budget. It lists the bands and the exceptions of the active policy; no
 // model is offered for the planner to choose.
-func writeUnitGuide(b *strings.Builder, pol *contracts.SelectionPolicy, version int) {
+func writeTaskGuide(b *strings.Builder, pol *contracts.SelectionPolicy, version int) {
 	b.WriteString("\n## Units of development\n\nSplit the plan into `units` (as many as needed, no maximum) and move unrelated parts to `split_suggestions`. Give every unit its `assessment`: score `uncertainty`, `coupling`, `coordination` and `verification` from 0 to 2 with a reason each, and evaluate its risk apart (`R0`..`R3`). You do not choose the model nor the effort: the server adds up the points and assigns them with the selection policy; risk only adds safeguards.")
 	if pol == nil {
 		b.WriteString(" No selection policy is published yet: score the units anyway.\n")
@@ -329,13 +329,13 @@ func writeUnitGuide(b *strings.Builder, pol *contracts.SelectionPolicy, version 
 	b.WriteString(" Otherwise leave `exception_request` null.\n")
 }
 
-// writeUnits renders the units of development and the split suggestions of
+// writeTasks renders the units of development and the split suggestions of
 // a plan for the reviewer: the scores and the risk of each unit, or the
 // model and effort of a plan that predates the selection policy.
-func writeUnits(b *strings.Builder, units []contracts.PlanUnit, splits []contracts.SplitSuggestion) {
-	if len(units) > 0 {
+func writeTasks(b *strings.Builder, tasks []contracts.PlanTask, splits []contracts.SplitSuggestion) {
+	if len(tasks) > 0 {
 		b.WriteString("\n## Units\n\n")
-		for i, u := range units {
+		for i, u := range tasks {
 			fmt.Fprintf(b, "%d. **%s** (`%s`) — ", i+1, u.Title, u.ID)
 			if a := u.Assessment; a != nil {
 				fmt.Fprintf(b, "%s; risk %s", scoreLine(a.Scores), orDash(a.Risk.Level))
@@ -361,7 +361,7 @@ func writeUnits(b *strings.Builder, units []contracts.PlanUnit, splits []contrac
 
 // scoreLine renders the points of the four factors and their total; a
 // factor without points shows a dash.
-func scoreLine(s contracts.UnitScores) string {
+func scoreLine(s contracts.TaskScores) string {
 	parts := make([]string, 0, len(contracts.ScoreFactors))
 	total := 0
 	for _, name := range contracts.ScoreFactors {

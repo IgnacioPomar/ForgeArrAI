@@ -19,11 +19,11 @@ import (
 func TestAgentSpecCarriesTheEnforcementOfTheSnapshot(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	req := unitTask(3)
+	req := taskExecution(3)
 	req.Model = "haiku"
-	req.Units = []contracts.TaskUnit{
+	req.Tasks = []contracts.ExecutionTask{
 		{ID: "a", Title: "A", Spec: "a", Model: "haiku", Selection: &contracts.SelectionSnapshot{
-			UnitSelection: contracts.UnitSelection{Model: "haiku", Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}, Status: contracts.SelectionReady},
+			TaskSelection: contracts.TaskSelection{Model: "haiku", Effort: "low", Budget: contracts.TaskBudget{MaxCostUSD: 3, MaxMinutes: 40}, Status: contracts.SelectionReady},
 			BudgetEnforce: true,
 		}},
 		{ID: "b", Title: "B", Spec: "b", Model: "haiku", Selection: &contracts.SelectionSnapshot{Legacy: true, BudgetEnforce: true}},
@@ -49,7 +49,7 @@ func TestAgentSpecCarriesTheEnforcementOfTheSnapshot(t *testing.T) {
 func TestFailureMetricsAreKeptWithTheFailedExecution(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, devTask(3))
+	execution, err := c.Create(ctx, devExecution(3))
 	require.NoError(t, err)
 	lease, _ := claim(t, q, "r1")
 
@@ -61,11 +61,11 @@ func TestFailureMetricsAreKeptWithTheFailedExecution(t *testing.T) {
 	require.NoError(t, q.Fail(ctx, sub))
 	require.NoError(t, c.FailureRecorded(ctx, sub, "cost cap"))
 
-	got, err := c.Get(ctx, task.ID)
+	got, err := c.Get(ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "budget_exhausted", got.Executions[0].ErrorKind)
+	assert.Equal(t, "budget_exhausted", got.Attempts[0].ErrorKind)
 	var kept contracts.FailureMetrics
-	require.NoError(t, json.Unmarshal(got.Executions[0].Output, &kept))
+	require.NoError(t, json.Unmarshal(got.Attempts[0].Output, &kept))
 	require.NotNil(t, kept.CostUSD)
 	assert.Equal(t, 0.5, *kept.CostUSD)
 	assert.Equal(t, []string{"claude-haiku-5-5"}, kept.ModelsUsed)
@@ -91,13 +91,13 @@ func TestRecoveryAfterAFailedRunGetsTheBalanceItLeft(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, q := setup(t)
 			ctx := context.Background()
-			req := unitTask(3)
+			req := taskExecution(3)
 			req.Model = "haiku"
-			req.Units = []contracts.TaskUnit{{ID: "a", Title: "A", Spec: "a", Model: "haiku", Selection: &contracts.SelectionSnapshot{
-				UnitSelection: contracts.UnitSelection{Model: "haiku", Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}, Status: contracts.SelectionReady},
+			req.Tasks = []contracts.ExecutionTask{{ID: "a", Title: "A", Spec: "a", Model: "haiku", Selection: &contracts.SelectionSnapshot{
+				TaskSelection: contracts.TaskSelection{Model: "haiku", Effort: "low", Budget: contracts.TaskBudget{MaxCostUSD: 3, MaxMinutes: 40}, Status: contracts.SelectionReady},
 				BudgetEnforce: true,
 			}}}
-			task, err := c.Create(ctx, req)
+			execution, err := c.Create(ctx, req)
 			require.NoError(t, err)
 			all := append(caps("haiku"), contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort)
 			lease, first := claimFor(t, q, "r1", all)
@@ -111,25 +111,25 @@ func TestRecoveryAfterAFailedRunGetsTheBalanceItLeft(t *testing.T) {
 			require.NoError(t, q.Fail(ctx, sub))
 			require.NoError(t, c.FailureRecorded(ctx, sub, "failed"))
 			if tc.wantUSD == 0 {
-				got, err := c.Get(ctx, task.ID)
+				got, err := c.Get(ctx, execution.ID)
 				require.NoError(t, err)
-				assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+				assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 				require.NotNil(t, got.Pause)
 				require.NotNil(t, got.Pause.Budget)
 				assert.Equal(t, contracts.BudgetCost, got.Pause.Budget.Dimension)
 				require.NotNil(t, got.Pause.Budget.Failure, "the real error of the run is kept")
 				assert.Equal(t, "agent_failed", got.Pause.Budget.Failure.ErrorKind)
-				_, err = c.ResumeFailure(ctx, task.ID, lease.WorkItemID)
+				_, err = c.ResumeFailure(ctx, execution.ID, lease.WorkItemID)
 				assert.ErrorIs(t, err, circuit.ErrConflict, "nothing to recover: the task waits for an extension")
 				// The extension recovers the run with the new balance.
-				_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 1}})
+				_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 1}})
 				require.NoError(t, err)
 				_, retry := claimFor(t, q, "r1", all)
 				require.True(t, retry.Agent.Recovery)
 				assert.InDelta(t, 1.0, retry.Agent.Enforcement.MaxBudgetUSD, 1e-9)
 				return
 			}
-			_, err = c.ResumeFailure(ctx, task.ID, lease.WorkItemID)
+			_, err = c.ResumeFailure(ctx, execution.ID, lease.WorkItemID)
 			require.NoError(t, err)
 
 			_, retry := claimFor(t, q, "r1", all)

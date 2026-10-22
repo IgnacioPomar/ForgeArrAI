@@ -18,7 +18,7 @@ import (
 // to a review with a blocking finding: the operation failed on its checks.
 func failedReview(t *testing.T) (*circuit.Circuit, *work.Queue, *fakePublications, *fakeIntegrations, string) {
 	t.Helper()
-	c, q, pubs, ins, id := readyTask(t, true)
+	c, q, pubs, ins, id := readyExecution(t, true)
 	prepareIO1(t, c, id)
 	preparation(t, c, q, mergedAt("m4in", "t2"))
 	step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("m1", "t2") })
@@ -27,12 +27,12 @@ func failedReview(t *testing.T) (*circuit.Circuit, *work.Queue, *fakePublication
 		out.Findings = []contracts.Finding{{Severity: "should", Title: "No test pins the complexity"}}
 		return out
 	})
-	in := get(t, c, id).IdeaIntegration
+	in := get(t, c, id).StoryIntegration
 	require.Equal(t, contracts.IntegrationOpFailed, in.Status, in.Reason)
 	return c, q, pubs, ins, id
 }
 
-func override(c *circuit.Circuit, id, candidate, reason string) (contracts.TaskView, error) {
+func override(c *circuit.Circuit, id, candidate, reason string) (contracts.ExecutionView, error) {
 	return c.OverrideIntegration(context.Background(), id, circuit.IntegrationOverrideRequest{OperationID: "IO-1", Candidate: candidate, By: "ana", Reason: reason})
 }
 
@@ -45,7 +45,7 @@ func TestIntegrationOverrideAcceptsAFailedCandidate(t *testing.T) {
 
 	view, err := override(c, id, "m1", "  el hallazgo es solo un test que falta  ")
 	require.NoError(t, err)
-	in := view.IdeaIntegration
+	in := view.StoryIntegration
 	assert.Equal(t, contracts.IntegrationOpReady, in.Status)
 	assert.Equal(t, contracts.CheckpointChecked, in.Checkpoint)
 	assert.Empty(t, in.Reason)
@@ -73,10 +73,10 @@ func TestIntegrationOverrideAcceptsAFailedCandidate(t *testing.T) {
 	// Asked again it answers as it is, and the candidate is published as any other.
 	again, err := override(c, id, "m1", "otra vez")
 	require.NoError(t, err)
-	assert.Equal(t, in.Override, again.IdeaIntegration.Override, "the first decision stands")
+	assert.Equal(t, in.Override, again.StoryIntegration.Override, "the first decision stands")
 	_, err = c.PublishIntegration(context.Background(), id, circuit.IntegrationPublishRequest{OperationID: "IO-1", Candidate: "m1"})
 	require.NoError(t, err)
-	assert.Equal(t, contracts.IntegrationOpPublishing, get(t, c, id).IdeaIntegration.Status)
+	assert.Equal(t, contracts.IntegrationOpPublishing, get(t, c, id).StoryIntegration.Status)
 	_ = q
 }
 
@@ -87,21 +87,21 @@ func TestIntegrationOverridePreconditions(t *testing.T) {
 		assert.ErrorIs(t, err, circuit.ErrConflict)
 		_, err = override(c, id, "m1", "   ")
 		assert.ErrorIs(t, err, circuit.ErrConflict)
-		assert.Equal(t, contracts.IntegrationOpFailed, get(t, c, id).IdeaIntegration.Status)
+		assert.Equal(t, contracts.IntegrationOpFailed, get(t, c, id).StoryIntegration.Status)
 	})
 	t.Run("only a failed operation", func(t *testing.T) {
-		c, q, _, _, id := readyTask(t, true)
+		c, q, _, _, id := readyExecution(t, true)
 		prepareIO1(t, c, id)
 		preparation(t, c, q, mergedAt("b4se", "t1"))
-		require.Equal(t, contracts.IntegrationOpReady, get(t, c, id).IdeaIntegration.Status)
+		require.Equal(t, contracts.IntegrationOpReady, get(t, c, id).StoryIntegration.Status)
 		_, err := override(c, id, "m1", "no hace falta")
 		assert.ErrorIs(t, err, circuit.ErrConflict)
 	})
 	t.Run("not one that failed without a candidate", func(t *testing.T) {
-		c, q, _, _, id := readyTask(t, true)
+		c, q, _, _, id := readyExecution(t, true)
 		prepareIO1(t, c, id)
 		preparation(t, c, q, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeOperationalError, Reason: "git exploded"})
-		require.Equal(t, contracts.IntegrationOpFailed, get(t, c, id).IdeaIntegration.Status)
+		require.Equal(t, contracts.IntegrationOpFailed, get(t, c, id).StoryIntegration.Status)
 		_, err := override(c, id, "", "adelante")
 		assert.ErrorIs(t, err, circuit.ErrConflict)
 	})
@@ -110,7 +110,7 @@ func TestIntegrationOverridePreconditions(t *testing.T) {
 		ins.fail = assert.AnError
 		_, err := override(c, id, "m1", "adelante")
 		require.Error(t, err)
-		in := get(t, c, id).IdeaIntegration
+		in := get(t, c, id).StoryIntegration
 		assert.Equal(t, contracts.IntegrationOpFailed, in.Status)
 		assert.Nil(t, in.Override)
 	})
@@ -125,19 +125,19 @@ func TestIntegrationGateWithoutReviewSkipsItOnACleanMerge(t *testing.T) {
 	c.SetIntegrations(ins)
 	flow := strings.Replace(integrationFlow(true), `"unit": [`, `"gates": {"integration": {"check_types": ["unit", "system"]}},
   "unit": [`, 1)
-	task, err := c.Create(context.Background(), finalizeTask(flow))
+	execution, err := c.Create(context.Background(), finalizeExecution(flow))
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	step(t, c, q, "review", func(a contracts.RunnerAction) any { return delivered("c1", a.Agent.SessionID) })
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se"))
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t1"))
 	systemTests(t, c, q, "s1", nil)
-	prepareIO1(t, c, task.ID)
+	prepareIO1(t, c, execution.ID)
 	preparation(t, c, q, mergedAt("m4in", "t2"))
 	step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("m1", "t2") })
 	step(t, c, q, "system_tests", func(a contracts.RunnerAction) any { return passedTree("m1", "t2") })
 
-	in := get(t, c, task.ID).IdeaIntegration
+	in := get(t, c, execution.ID).StoryIntegration
 	assert.Equal(t, contracts.IntegrationOpReady, in.Status, in.Reason)
 	noWork(t, q)
 }
@@ -146,28 +146,28 @@ func TestIntegrationGateWithoutReviewSkipsItOnACleanMerge(t *testing.T) {
 // not only a failed check: here the branch of the idea was held by another
 // operation when the gate was about to run.
 func TestIntegrationOverrideOfAFailureThatWasNotACheck(t *testing.T) {
-	c, q, pubs, _, id := readyTask(t, true)
+	c, q, pubs, _, id := readyExecution(t, true)
 	prepareIO1(t, c, id)
 	pubs.other = true
 	preparation(t, c, q, mergedAt("m4in", "t2"))
-	in := get(t, c, id).IdeaIntegration
+	in := get(t, c, id).StoryIntegration
 	require.Equal(t, contracts.IntegrationOpFailed, in.Status)
 	require.Contains(t, in.Reason, "held by another operation")
 
 	pubs.other = false
 	view, err := override(c, id, "m1", "el otro proceso ya terminó")
 	require.NoError(t, err)
-	assert.Equal(t, contracts.IntegrationOpReady, view.IdeaIntegration.Status)
-	require.NotNil(t, view.IdeaIntegration.Override)
-	assert.Empty(t, view.IdeaIntegration.Override.Checks, "no check failed")
-	assert.Contains(t, view.IdeaIntegration.Override.Failure, "held by another operation")
+	assert.Equal(t, contracts.IntegrationOpReady, view.StoryIntegration.Status)
+	require.NotNil(t, view.StoryIntegration.Override)
+	assert.Empty(t, view.StoryIntegration.Override.Checks, "no check failed")
+	assert.Contains(t, view.StoryIntegration.Override.Failure, "held by another operation")
 }
 
 // The reviewer of a candidate is told which checks already passed on that
 // exact commit, so that it does not run the whole suite again; nothing is
 // said of a check that failed or of the review itself.
 func TestIntegrationReviewerIsToldWhatAlreadyPassed(t *testing.T) {
-	c, q, _, _, id := readyTask(t, true)
+	c, q, _, _, id := readyExecution(t, true)
 	prepareIO1(t, c, id)
 	preparation(t, c, q, mergedAt("m4in", "t2"))
 	step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("m1", "t2") })

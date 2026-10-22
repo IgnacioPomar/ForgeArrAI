@@ -16,10 +16,10 @@ import (
 	"dor/pkg/contracts"
 )
 
-// The publication of a unit (LifecycleIdeaBranchV1) closes its stage: the
+// The publication of a unit (LifecycleStoryBranchV1) closes its stage: the
 // publish_unit step of the flow, or the one the circuit adds after every
 // other step of the stage when the flow has none (implicitPublish). It is a
-// state machine (TaskUnitView.Publication): preparing → checking →
+// state machine (ExecutionTaskView.Publication): preparing → checking →
 // advancing → done. Prepare squashes the approved tip of the unit into one
 // commit on the published tip of the idea, the candidate, and moves
 // nothing. The publish_unit gate decides what the candidate needs: the
@@ -41,60 +41,60 @@ var publishSchema = work.Schema{Required: []string{"outcome"}, Properties: map[s
 	"candidate_tree": "string", "source_tree": "string", "idea_tip": "string", "private_ref": "string", "reason": "string",
 	"cleaned": "array", "warnings": "array"}}
 
-// PublishedUnit is a publication that ended, as the circuit records it: the
-// unit UnitID of TaskID moved the branch of the idea IdeaBranchID from
+// PublishedTask is a publication that ended, as the circuit records it: the
+// unit TaskID of ExecutionID moved the branch of the idea StoryBranchID from
 // ExpectedTip to Commit, its squash (OutcomePublished), or left it at
 // ExpectedTip (OutcomeNoChanges, Commit empty). Its private tip SourceTip
-// stays under PrivateRef; its branch UnitBranch is gone.
-type PublishedUnit struct {
-	IdeaBranchID string
-	TaskID       string
-	UnitID       string
-	UnitBranch   string
-	OperationID  string
-	Outcome      string
-	ExpectedTip  string
-	Commit       string
-	SourceTip    string
-	PrivateRef   string
+// stays under PrivateRef; its branch TaskBranch is gone.
+type PublishedTask struct {
+	StoryBranchID string
+	ExecutionID   string
+	TaskID        string
+	TaskBranch    string
+	OperationID   string
+	Outcome       string
+	ExpectedTip   string
+	Commit        string
+	SourceTip     string
+	PrivateRef    string
 }
 
 // Publications serializes and records the publications of units into the
 // branches of their ideas. Its methods are called under the mutex of the
 // circuit.
 type Publications interface {
-	// AcquireIdeaBranchLease takes, or renews, the lease of the branch of
+	// AcquireStoryBranchLease takes, or renews, the lease of the branch of
 	// the idea for owner; false when another operation holds it.
-	AcquireIdeaBranchLease(ctx context.Context, ideaBranchID, owner string) (bool, error)
-	// ReleaseIdeaBranchLease gives the lease back if owner still holds it.
-	ReleaseIdeaBranchLease(ctx context.Context, ideaBranchID, owner string) error
-	// RecordUnitPublication records a publication that ended: the new tip
+	AcquireStoryBranchLease(ctx context.Context, storyBranchID, owner string) (bool, error)
+	// ReleaseStoryBranchLease gives the lease back if owner still holds it.
+	ReleaseStoryBranchLease(ctx context.Context, storyBranchID, owner string) error
+	// RecordTaskPublication records a publication that ended: the new tip
 	// of the branch of the idea, with compare-and-swap, and the outcome of
 	// the branch of the unit. Recording it again is harmless.
-	RecordUnitPublication(ctx context.Context, p PublishedUnit) error
+	RecordTaskPublication(ctx context.Context, p PublishedTask) error
 	// RecordMergeReport stores the merge report of a publication and returns
 	// its id: it creates the provisional report of the operation, replaces
 	// it while it is provisional, or makes it final and immutable. A final
 	// report is not changed by a later one.
 	RecordMergeReport(ctx context.Context, r PublicationReport) (string, error)
-	// RecordIdeaFinalized records that the branch of the idea is ready to
+	// RecordStoryFinalized records that the branch of the idea is ready to
 	// integrate at its tip: the tip moves with compare-and-swap only when the
 	// task worked on the branch of the idea itself. Recording it again is
 	// harmless.
-	RecordIdeaFinalized(ctx context.Context, f FinalizedIdea) error
-	// RecordIdeaSynced records that the target was merged into the branch of
+	RecordStoryFinalized(ctx context.Context, f FinalizedStory) error
+	// RecordStorySynced records that the target was merged into the branch of
 	// the idea: the tip moves from the expected one to the merge commit with
 	// compare-and-swap. Recording it again is harmless.
-	RecordIdeaSynced(ctx context.Context, s SyncedIdea) error
+	RecordStorySynced(ctx context.Context, s SyncedStory) error
 }
 
-// SyncedIdea says that the branch IdeaBranchID of TaskID moved from
+// SyncedStory says that the branch StoryBranchID of ExecutionID moved from
 // ExpectedTip to Tip, a merge of the target into it.
-type SyncedIdea struct {
-	IdeaBranchID string
-	TaskID       string
-	ExpectedTip  string
-	Tip          string
+type SyncedStory struct {
+	StoryBranchID string
+	ExecutionID   string
+	ExpectedTip   string
+	Tip           string
 }
 
 // SetPublications sets where the publications of units are serialized and
@@ -110,8 +110,8 @@ func (c *Circuit) SetPublications(p Publications) {
 // and units, when its flow has no publish_unit step, the step that
 // publishes each unit after every other step of the stage. A task without
 // units works on the branch of the idea itself: it has nothing to publish.
-func implicitPublish(req contracts.CreateTaskRequest, def *workflowdef.Definition) {
-	if contracts.EffectiveLifecycle(req.Lifecycle) != contracts.LifecycleIdeaBranchV1 || len(req.Units) == 0 || len(def.Unit) == 0 ||
+func implicitPublish(req contracts.CreateExecutionRequest, def *workflowdef.Definition) {
+	if contracts.EffectiveLifecycle(req.Lifecycle) != contracts.LifecycleStoryBranchV1 || len(req.Tasks) == 0 || len(def.Unit) == 0 ||
 		slices.ContainsFunc(def.Unit, func(s workflowdef.Step) bool { return s.Kind == workflowdef.KindPublishUnit }) {
 		return
 	}
@@ -136,27 +136,27 @@ func (f *flowRun) publishStep() (workflowdef.Step, bool) {
 	return workflowdef.Step{}, false
 }
 
-// pubUnit is the unit whose work is published: the current unit or, in the
+// pubTask is the unit whose work is published: the current unit or, in the
 // final stage of a task with units, the unit of the final stage (the repair
 // of the idea). nil before the final stage starts and without a branch per
 // idea.
-func (t *task) pubUnit() *contracts.TaskUnitView {
+func (t *execution) pubTask() *contracts.ExecutionTaskView {
 	if t.view.Flow == nil {
 		return nil
 	}
-	if u := t.unit(); u != nil {
+	if u := t.task(); u != nil {
 		return u
 	}
-	if t.ideaBranches() && t.stage() == workflowdef.StageFinal {
-		return t.view.FinalUnit
+	if t.storyBranches() && t.stage() == workflowdef.StageFinal {
+		return t.view.FinalTask
 	}
 	return nil
 }
 
-// publication is the publication of the unit being published (pubUnit); nil
+// publication is the publication of the unit being published (pubTask); nil
 // before it starts.
-func (t *task) publication() *contracts.UnitPublication {
-	if u := t.pubUnit(); u != nil {
+func (t *execution) publication() *contracts.TaskPublication {
+	if u := t.pubTask(); u != nil {
 		return u.Publication
 	}
 	return nil
@@ -165,7 +165,7 @@ func (t *task) publication() *contracts.UnitPublication {
 // publicationCandidate is the squash of the unit while the publication
 // checks it or advances the idea to it: the head of the publish scope. It is
 // "" otherwise.
-func (t *task) publicationCandidate() string {
+func (t *execution) publicationCandidate() string {
 	p := t.publication()
 	if p == nil || (p.Phase != contracts.PublicationChecking && p.Phase != contracts.PublicationAdvancing) {
 		return ""
@@ -176,7 +176,7 @@ func (t *task) publicationCandidate() string {
 // candidate is the commit the checks of a gate run on in a worktree apart:
 // the squash of a unit while its publication checks it, or the tip of the
 // idea while the finalize_idea gate does. It is "" otherwise.
-func (t *task) candidate() string {
+func (t *execution) candidate() string {
 	if c := t.publicationCandidate(); c != "" {
 		return c
 	}
@@ -188,46 +188,46 @@ func (t *task) candidate() string {
 
 // closingStep is the step that closes the current stage with a branch per
 // idea: publish_unit in the unit stage, finalize_idea in the final one.
-func (t *task) closingStep() (workflowdef.Step, bool) {
+func (t *execution) closingStep() (workflowdef.Step, bool) {
 	if t.stage() == workflowdef.StageFinal {
 		return t.flow.finalizeStep()
 	}
 	return t.flow.publishStep()
 }
 
-// unitComplexities are the complexities of the units of the task ([""]
+// taskComplexities are the complexities of the units of the task ([""]
 // without them).
-func (t *task) unitComplexities() []string {
+func (t *execution) taskComplexities() []string {
 	out := []string{""}
-	if len(t.req.Units) > 0 {
+	if len(t.req.Tasks) > 0 {
 		out = out[:0]
-		for _, u := range t.req.Units {
+		for _, u := range t.req.Tasks {
 			out = append(out, u.Complexity)
 		}
 	}
 	return out
 }
 
-// ideaKey names the idea in the hidden refs of the repository: the idea of
+// storyKey names the idea in the hidden refs of the repository: the idea of
 // the task or, for a task created without one, the branch of the idea.
-func (t *task) ideaKey() string {
-	if t.req.IdeaID != "" {
-		return t.req.IdeaID
+func (t *execution) storyKey() string {
+	if t.req.StoryID != "" {
+		return t.req.StoryID
 	}
-	return t.view.IdeaBranchID
+	return t.view.StoryBranchID
 }
 
 // publishOperation is the id of the publication of tip of unit into the
-// branch of the idea ideaBranchID: publishing the same tip of the same unit
+// branch of the idea storyBranchID: publishing the same tip of the same unit
 // again is the same operation, with the same squash.
-func publishOperation(ideaBranchID, unit, tip string) string {
-	sum := sha256.Sum256([]byte(ideaBranchID + "\x00" + unit + "\x00" + tip))
+func publishOperation(storyBranchID, task, tip string) string {
+	sum := sha256.Sum256([]byte(storyBranchID + "\x00" + task + "\x00" + tip))
 	return "PU-" + hex.EncodeToString(sum[:8])
 }
 
-// unitTitle is the title of the squash of a unit: the first line of its
+// taskTitle is the title of the squash of a unit: the first line of its
 // title as it is, or its id when it has none.
-func unitTitle(u contracts.TaskUnitView) string {
+func taskTitle(u contracts.ExecutionTaskView) string {
 	for _, line := range strings.Split(u.Title, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			return line
@@ -239,31 +239,31 @@ func unitTitle(u contracts.TaskUnitView) string {
 // startPublication starts the publication of the current unit on its head,
 // the commit whose evidence closed the stage. Run again after a pause, it
 // prepares the same publication again, which finds out what was done.
-func (c *Circuit) startPublication(ctx context.Context, t *task, step workflowdef.Step) error {
-	u, source := t.pubUnit(), t.view.LastCommit
-	if u.UnitBranch == "" || source == "" || t.ideaTip() == "" {
+func (c *Circuit) startPublication(ctx context.Context, t *execution, step workflowdef.Step) error {
+	u, source := t.pubTask(), t.view.LastCommit
+	if u.TaskBranch == "" || source == "" || t.storyTip() == "" {
 		c.stopPublication(ctx, t, step, fmt.Sprintf("unit %s cannot be published: the runner did not report its branch, its commit or the branch of the idea", u.ID), "")
 		return nil
 	}
 	p := u.Publication
 	if p == nil || p.SourceTip != source {
-		op := publishOperation(t.view.IdeaBranchID, u.ID, source)
-		p = &contracts.UnitPublication{OperationID: op, SourceBranch: u.UnitBranch, SourceTip: source, PrivateRef: gitname.IdeaUnitRef(t.ideaKey(), op)}
+		op := publishOperation(t.view.StoryBranchID, u.ID, source)
+		p = &contracts.TaskPublication{OperationID: op, SourceBranch: u.TaskBranch, SourceTip: source, PrivateRef: gitname.StoryTaskRef(t.storyKey(), op)}
 		u.Publication = p
 	}
 	if p.PrivateRef == "" {
-		c.stopPublication(ctx, t, step, fmt.Sprintf("the idea %q cannot name a ref of the repository", t.ideaKey()), "")
+		c.stopPublication(ctx, t, step, fmt.Sprintf("the idea %q cannot name a ref of the repository", t.storyKey()), "")
 		return nil
 	}
-	p.ExpectedTip, p.Reason = t.ideaTip(), ""
-	u.Status = contracts.UnitPublishing
-	t.view.Status = contracts.TaskPublishing
+	p.ExpectedTip, p.Reason = t.storyTip(), ""
+	u.Status = contracts.TaskPublishing
+	t.view.Status = contracts.ExecutionPublishing
 	return c.preparePublication(ctx, t, step)
 }
 
 // preparePublication queues the prepare phase, under the lease.
-func (c *Circuit) preparePublication(ctx context.Context, t *task, step workflowdef.Step) error {
-	if !c.holdIdeaBranch(ctx, t, step) {
+func (c *Circuit) preparePublication(ctx context.Context, t *execution, step workflowdef.Step) error {
+	if !c.holdStoryBranch(ctx, t, step) {
 		return nil
 	}
 	p := t.publication()
@@ -273,15 +273,15 @@ func (c *Circuit) preparePublication(ctx context.Context, t *task, step workflow
 	return c.enqueuePublish(ctx, t, step, contracts.PublishPrepare)
 }
 
-// holdIdeaBranch takes, or renews, the lease of the branch of the idea for
+// holdStoryBranch takes, or renews, the lease of the branch of the idea for
 // the publication, and reports whether it holds it. When another operation
 // holds it, or it cannot be taken, the publication stops: a retry tries
 // again.
-func (c *Circuit) holdIdeaBranch(ctx context.Context, t *task, step workflowdef.Step) bool {
+func (c *Circuit) holdStoryBranch(ctx context.Context, t *execution, step workflowdef.Step) bool {
 	if c.publications == nil {
 		return true
 	}
-	ok, err := c.publications.AcquireIdeaBranchLease(ctx, t.view.IdeaBranchID, t.publication().OperationID)
+	ok, err := c.publications.AcquireStoryBranchLease(ctx, t.view.StoryBranchID, t.publication().OperationID)
 	switch {
 	case err != nil:
 		c.stopPublication(ctx, t, step, fmt.Sprintf("the lease of the branch of the idea %s could not be taken", t.view.Branch), err.Error())
@@ -292,31 +292,31 @@ func (c *Circuit) holdIdeaBranch(ctx context.Context, t *task, step workflowdef.
 	return err == nil && ok
 }
 
-// releaseIdeaBranch gives back the lease of the publication, if any.
-func (c *Circuit) releaseIdeaBranch(ctx context.Context, t *task) {
+// releaseStoryBranch gives back the lease of the publication, if any.
+func (c *Circuit) releaseStoryBranch(ctx context.Context, t *execution) {
 	if p := t.publication(); p != nil && c.publications != nil {
 		// A lease left behind expires: the error changes nothing else.
-		_ = c.publications.ReleaseIdeaBranchLease(ctx, t.view.IdeaBranchID, p.OperationID)
+		_ = c.publications.ReleaseStoryBranchLease(ctx, t.view.StoryBranchID, p.OperationID)
 	}
 }
 
 // enqueuePublish queues a phase of the publication on the runner that holds
 // the branches of the task; only a runner that runs publish_unit gets it.
-func (c *Circuit) enqueuePublish(ctx context.Context, t *task, step workflowdef.Step, phase string) error {
-	u, p := t.pubUnit(), t.publication()
-	spec := contracts.PublishUnitSpec{Phase: phase, OperationID: p.OperationID, IdeaID: t.req.IdeaID, UnitID: u.ID, Title: unitTitle(*u),
-		IdeaBranch: t.view.Branch, ExpectedTip: p.ExpectedTip, UnitBranch: p.SourceBranch, SourceTip: p.SourceTip, PrivateRef: p.PrivateRef}
+func (c *Circuit) enqueuePublish(ctx context.Context, t *execution, step workflowdef.Step, phase string) error {
+	u, p := t.pubTask(), t.publication()
+	spec := contracts.PublishTaskSpec{Phase: phase, OperationID: p.OperationID, StoryID: t.req.StoryID, TaskID: u.ID, Title: taskTitle(*u),
+		StoryBranch: t.view.Branch, ExpectedTip: p.ExpectedTip, TaskBranch: p.SourceBranch, SourceTip: p.SourceTip, PrivateRef: p.PrivateRef}
 	input := p.SourceTip
 	if phase == contracts.PublishAdvance {
 		spec.Candidate, input = p.Candidate, p.Candidate
 	}
-	return c.enqueue(ctx, t, step.ID, contracts.KindPublishUnit, input, t.view.OwnerRunner, publishSchema,
-		contracts.RunnerAction{PublishUnit: &spec}, execution{phase: phase})
+	return c.enqueue(ctx, t, step.ID, contracts.KindPublishTask, input, t.view.OwnerRunner, publishSchema,
+		contracts.RunnerAction{PublishTask: &spec}, attempt{phase: phase})
 }
 
 // publishDone applies the result of a phase of the publication. Only the
 // awaited phase counts.
-func (c *Circuit) publishDone(ctx context.Context, t *task, step workflowdef.Step, ex *execution, out contracts.PublishUnitOutput) error {
+func (c *Circuit) publishDone(ctx context.Context, t *execution, step workflowdef.Step, ex *attempt, out contracts.PublishTaskOutput) error {
 	p := t.publication()
 	if p == nil || p.Phase == contracts.PublicationDone || t.latest(step.ID) != ex || t.flowStep(step.ID).Status != string(workflowdef.StepRunning) {
 		ex.message = "the publication no longer awaits this phase: result ignored"
@@ -342,8 +342,8 @@ func (c *Circuit) publishDone(ctx context.Context, t *task, step workflowdef.Ste
 		return c.published(ctx, t, step, out)
 	case contracts.OutcomeNoChanges:
 		return c.published(ctx, t, step, out)
-	case contracts.OutcomeIdeaMoved, contracts.OutcomeBlocked:
-		c.stopPublication(ctx, t, step, fmt.Sprintf("unit %s was not published into %s", t.pubUnit().ID, t.view.Branch), out.Reason)
+	case contracts.OutcomeStoryMoved, contracts.OutcomeBlocked:
+		c.stopPublication(ctx, t, step, fmt.Sprintf("unit %s was not published into %s", t.pubTask().ID, t.view.Branch), out.Reason)
 		return nil
 	}
 	c.stopPublication(ctx, t, step, fmt.Sprintf("the runner reported the unknown publication outcome %q", out.Outcome), out.Reason)
@@ -353,10 +353,10 @@ func (c *Circuit) publishDone(ctx context.Context, t *task, step workflowdef.Ste
 // publishDemand is what the publish_unit gate demands of the candidate of
 // the current unit. Like the requirements of the unit, a check whose step
 // was skipped by its condition is not demanded.
-func (t *task) publishDemand() workflowdef.GateDemand {
+func (t *execution) publishDemand() workflowdef.GateDemand {
 	complexities := []string{t.complexity()}
-	if t.unit() == nil {
-		complexities = t.unitComplexities() // the repair of the final stage
+	if t.task() == nil {
+		complexities = t.taskComplexities() // the repair of the final stage
 	}
 	d := workflowdef.GateRequirements(t.flow.def, workflowdef.GatePublishUnit, t.req.Risk, complexities, t.view.UrgentSkipPublishChecks, t.publishSafeties()...)
 	d.Checks = slices.DeleteFunc(d.Checks, func(r workflowdef.CheckView) bool {
@@ -367,15 +367,15 @@ func (t *task) publishDemand() workflowdef.GateDemand {
 }
 
 // publishCandidate is the candidate the gate checks.
-func (t *task) publishCandidate() workflowdef.Candidate {
+func (t *execution) publishCandidate() workflowdef.Candidate {
 	p := t.publication()
-	return workflowdef.Candidate{Unit: t.pubUnit().ID, Commit: p.Candidate, Tree: p.CandidateTree}
+	return workflowdef.Candidate{Unit: t.pubTask().ID, Commit: p.Candidate, Tree: p.CandidateTree}
 }
 
 // checkPublication runs the first check the candidate still lacks, in the
 // order of the flow, one at a time, and advances the idea once none is
 // left.
-func (c *Circuit) checkPublication(ctx context.Context, t *task, publish workflowdef.Step) error {
+func (c *Circuit) checkPublication(ctx context.Context, t *execution, publish workflowdef.Step) error {
 	_ = c.reportPublication(ctx, t, contracts.MergeOutcomeInProgress, "", false)
 	pending := workflowdef.GatePending(t.ledger(), t.publishDemand(), t.publishCandidate(), t.flow.hashes)
 	if len(pending) == 0 {
@@ -386,13 +386,13 @@ func (c *Circuit) checkPublication(ctx context.Context, t *task, publish workflo
 		c.stopPublication(ctx, t, publish, fmt.Sprintf("check %s of the publish_unit gate is not produced by a tool", pending[0].ID), "")
 		return nil
 	}
-	return c.enqueueTool(ctx, t, step, execution{})
+	return c.enqueueTool(ctx, t, step, attempt{})
 }
 
 // advancePublication queues the advance of the idea to the candidate, from
 // the tip it was prepared on, under the lease.
-func (c *Circuit) advancePublication(ctx context.Context, t *task, step workflowdef.Step) error {
-	if !c.holdIdeaBranch(ctx, t, step) {
+func (c *Circuit) advancePublication(ctx context.Context, t *execution, step workflowdef.Step) error {
+	if !c.holdStoryBranch(ctx, t, step) {
 		return nil
 	}
 	t.publication().Phase = contracts.PublicationAdvancing
@@ -403,7 +403,7 @@ func (c *Circuit) advancePublication(ctx context.Context, t *task, step workflow
 // publishChecked applies the result of a check of the gate run on the
 // candidate. Only the awaited run counts; one that fails, or that changes
 // the candidate, stops the publication without moving the idea.
-func (c *Circuit) publishChecked(ctx context.Context, t *task, step workflowdef.Step, ex *execution, output json.RawMessage) error {
+func (c *Circuit) publishChecked(ctx context.Context, t *execution, step workflowdef.Step, ex *attempt, output json.RawMessage) error {
 	var out contracts.ToolOutput
 	if err := json.Unmarshal(output, &out); err != nil {
 		return err
@@ -418,7 +418,7 @@ func (c *Circuit) publishChecked(ctx context.Context, t *task, step workflowdef.
 	verdict := c.recordCheck(t, step, ex, check, passed, diag, out.TargetCommit, out.TargetTree)
 	p := t.publication()
 	publish, ok := t.closingStep()
-	awaited := ok && p != nil && p.Phase == contracts.PublicationChecking && t.view.Status == contracts.TaskPublishing && t.latest(step.ID) == ex
+	awaited := ok && p != nil && p.Phase == contracts.PublicationChecking && t.view.Status == contracts.ExecutionPublishing && t.latest(step.ID) == ex
 	switch {
 	case !awaited || verdict == workflowdef.VerdictDuplicate:
 		return nil
@@ -426,7 +426,7 @@ func (c *Circuit) publishChecked(ctx context.Context, t *task, step workflowdef.
 		// Its evidence went stale while it ran: it runs again.
 		return c.checkPublication(ctx, t, publish)
 	case out.Commit != "" && out.Commit != out.TargetCommit:
-		c.stopPublication(ctx, t, publish, fmt.Sprintf("%s changed the candidate %s of unit %s", step.ID, shortSHA(p.Candidate), t.pubUnit().ID),
+		c.stopPublication(ctx, t, publish, fmt.Sprintf("%s changed the candidate %s of unit %s", step.ID, shortSHA(p.Candidate), t.pubTask().ID),
 			fmt.Sprintf("A check of the candidate must not change it: %s committed %s on it.", step.ID, out.Commit))
 		return nil
 	case !passed:
@@ -435,7 +435,7 @@ func (c *Circuit) publishChecked(ctx context.Context, t *task, step workflowdef.
 			why = "could not run (" + out.Classification + ")"
 		}
 		c.stopPublication(ctx, t, publish, fmt.Sprintf("check %s %s on the candidate %s of unit %s (its squash on %s)",
-			check.ID, why, shortSHA(p.Candidate), t.pubUnit().ID, shortSHA(p.ExpectedTip)), diag)
+			check.ID, why, shortSHA(p.Candidate), t.pubTask().ID, shortSHA(p.ExpectedTip)), diag)
 		return nil
 	}
 	return c.checkPublication(ctx, t, publish)
@@ -445,8 +445,8 @@ func (c *Circuit) publishChecked(ctx context.Context, t *task, step workflowdef.
 // candidate (or found nothing to publish): the platform records the new tip
 // and the unit is done; if it cannot, the task waits for a person and a
 // retry records it.
-func (c *Circuit) published(ctx context.Context, t *task, step workflowdef.Step, out contracts.PublishUnitOutput) error {
-	u, p := t.pubUnit(), t.publication()
+func (c *Circuit) published(ctx context.Context, t *execution, step workflowdef.Step, out contracts.PublishTaskOutput) error {
+	u, p := t.pubTask(), t.publication()
 	tip, reason := p.ExpectedTip, contracts.ReasonNoChanges
 	if out.Outcome == contracts.OutcomePublished {
 		p.Candidate, tip, reason = out.Candidate, out.Candidate, contracts.ReasonPublished
@@ -455,12 +455,12 @@ func (c *Circuit) published(ctx context.Context, t *task, step workflowdef.Step,
 		}
 	}
 	if c.publications != nil {
-		rec := PublishedUnit{IdeaBranchID: t.view.IdeaBranchID, TaskID: t.view.ID, UnitID: u.ID, UnitBranch: p.SourceBranch, OperationID: p.OperationID,
+		rec := PublishedTask{StoryBranchID: t.view.StoryBranchID, ExecutionID: t.view.ID, TaskID: u.ID, TaskBranch: p.SourceBranch, OperationID: p.OperationID,
 			Outcome: out.Outcome, ExpectedTip: p.ExpectedTip, SourceTip: p.SourceTip, PrivateRef: p.PrivateRef}
 		if out.Outcome == contracts.OutcomePublished {
 			rec.Commit = tip
 		}
-		if err := c.publications.RecordUnitPublication(ctx, rec); err != nil {
+		if err := c.publications.RecordTaskPublication(ctx, rec); err != nil {
 			c.stopPublication(ctx, t, step, fmt.Sprintf("unit %s reached %s at %s, but the platform could not record it", u.ID, t.view.Branch, shortSHA(tip)),
 				err.Error()+"\nA retry prepares the publication again: it finds the branch of the idea already there and records it.")
 			return nil
@@ -471,25 +471,25 @@ func (c *Circuit) published(ctx context.Context, t *task, step workflowdef.Step,
 			err.Error()+"\nA retry prepares the publication again: it finds the branch of the idea already there and reports it.")
 		return nil
 	}
-	c.releaseIdeaBranch(ctx, t)
+	c.releaseStoryBranch(ctx, t)
 	p.Phase, p.Outcome, p.Reason = contracts.PublicationDone, out.Outcome, out.Reason
 	if out.Outcome == contracts.OutcomePublished {
 		u.SquashCommit = tip
 	}
-	t.view.IdeaTipSHA = tip
+	t.view.StoryTipSHA = tip
 	switch {
 	case out.Outcome == contracts.OutcomePublished && p.CandidateTree != "":
-		t.view.IdeaTipTree = p.CandidateTree
+		t.view.StoryTipTree = p.CandidateTree
 	case out.Outcome == contracts.OutcomeNoChanges && out.SourceTree != "":
 		// A unit that changes nothing leaves the tree of the tip as its own.
-		t.view.IdeaTipTree = out.SourceTree
+		t.view.StoryTipTree = out.SourceTree
 	}
-	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: c.clock(), Kind: contracts.EventPublication, Unit: u.ID, StepID: step.ID,
+	t.view.Events = append(t.view.Events, contracts.ExecutionEvent{At: c.clock(), Kind: contracts.EventPublication, Task: u.ID, StepID: step.ID,
 		Reason: reason, OldCommit: p.ExpectedTip, NewCommit: tip})
 	if step.Kind == workflowdef.KindFinalizeIdea {
 		// The repair of the final stage is in the idea: finalize it.
 		t.view.LastCommit = tip
-		t.carryFinalEvidence(p.SourceTip, tip, t.view.IdeaTipTree, c.clock())
+		t.carryFinalEvidence(p.SourceTip, tip, t.view.StoryTipTree, c.clock())
 		return c.finalizeGate(ctx, t, step)
 	}
 	t.stepDone(step)
@@ -499,21 +499,21 @@ func (c *Circuit) published(ctx context.Context, t *task, step workflowdef.Step,
 // stopPublication pauses the task on the publish step, which failed, and
 // gives the lease back. Everything of the unit is kept: a retry prepares the
 // publication again.
-func (c *Circuit) stopPublication(ctx context.Context, t *task, step workflowdef.Step, message, diagnostics string) {
-	c.releaseIdeaBranch(ctx, t)
+func (c *Circuit) stopPublication(ctx context.Context, t *execution, step workflowdef.Step, message, diagnostics string) {
+	c.releaseStoryBranch(ctx, t)
 	if p := t.publication(); p != nil {
 		p.Reason = message
 	}
 	_ = c.reportPublication(ctx, t, contracts.MergeOutcomePaused, strings.TrimSpace(message+"\n"+diagnostics), false)
 	t.flowStep(step.ID).Status = string(workflowdef.StepFailed)
-	t.pause(contracts.TaskPause{Reason: contracts.PauseLimit, StepID: step.ID, Message: message + "; human intervention required",
+	t.pause(contracts.ExecutionPause{Reason: contracts.PauseLimit, StepID: step.ID, Message: message + "; human intervention required",
 		Diagnostics: diagnostics})
 }
 
 // publishing reports whether ex belongs to the publication of a unit: a
 // phase of it, or a check of its gate.
-func publishing(ex *execution) bool {
-	return ex.kind == contracts.KindPublishUnit || ex.scope == workflowdef.ScopePublish
+func publishing(ex *attempt) bool {
+	return ex.kind == contracts.KindPublishTask || ex.scope == workflowdef.ScopePublish
 }
 
 // mergeOutcome is the outcome of a merge report for the outcome of a
@@ -525,41 +525,41 @@ func mergeOutcome(outcome string) string {
 	return contracts.MergeOutcomeNoChanges
 }
 
-// unitSafety is the risk evaluation pinned in unit i of the task: its
+// taskSafety is the risk evaluation pinned in unit i of the task: its
 // unit_risk level and the checks the policy requires for it. A unit without
 // a snapshot (a legacy one) has an unknown level and no safeguards.
-func (t *task) unitSafety(i int) workflowdef.UnitSafety {
-	if i < 0 || i >= len(t.req.Units) || t.req.Units[i].Selection == nil {
+func (t *execution) taskSafety(i int) workflowdef.UnitSafety {
+	if i < 0 || i >= len(t.req.Tasks) || t.req.Tasks[i].Selection == nil {
 		return workflowdef.UnitSafety{}
 	}
-	s := t.req.Units[i].Selection
+	s := t.req.Tasks[i].Selection
 	return workflowdef.UnitSafety{Risk: s.Risk.Level, Safeguards: s.RequiredChecks}
 }
 
-// unitSafeties are the safeties of every unit of the task, aligned with
-// unitComplexities (none without units).
-func (t *task) unitSafeties() []workflowdef.UnitSafety {
-	out := make([]workflowdef.UnitSafety, len(t.req.Units))
+// taskSafeties are the safeties of every unit of the task, aligned with
+// taskComplexities (none without units).
+func (t *execution) taskSafeties() []workflowdef.UnitSafety {
+	out := make([]workflowdef.UnitSafety, len(t.req.Tasks))
 	for i := range out {
-		out[i] = t.unitSafety(i)
+		out[i] = t.taskSafety(i)
 	}
 	return out
 }
 
 // currentSafety is the safety of the unit being run (none in the final stage).
-func (t *task) currentSafety() workflowdef.UnitSafety {
-	if t.unit() == nil {
+func (t *execution) currentSafety() workflowdef.UnitSafety {
+	if t.task() == nil {
 		return workflowdef.UnitSafety{}
 	}
-	return t.unitSafety(t.view.CurrentUnit)
+	return t.taskSafety(t.view.CurrentTask)
 }
 
 // publishSafeties are the safeties aligned with the complexities of
 // publishDemand: the one of the current unit, or every unit's in the final
 // stage.
-func (t *task) publishSafeties() []workflowdef.UnitSafety {
-	if t.unit() == nil {
-		return t.unitSafeties()
+func (t *execution) publishSafeties() []workflowdef.UnitSafety {
+	if t.task() == nil {
+		return t.taskSafeties()
 	}
 	return []workflowdef.UnitSafety{t.currentSafety()}
 }
@@ -567,14 +567,14 @@ func (t *task) publishSafeties() []workflowdef.UnitSafety {
 // unmetSafeguards are the events, one per unit and safeguard, for the
 // safeguards pinned in the selections that no unit check of the flow
 // satisfies: with this flow they demand nothing, and the task records it.
-func unmetSafeguards(units []contracts.TaskUnit, def workflowdef.Definition, at time.Time) []contracts.TaskEvent {
-	var out []contracts.TaskEvent
-	for _, u := range units {
+func unmetSafeguards(tasks []contracts.ExecutionTask, def workflowdef.Definition, at time.Time) []contracts.ExecutionEvent {
+	var out []contracts.ExecutionEvent
+	for _, u := range tasks {
 		if u.Selection == nil {
 			continue
 		}
 		for _, name := range workflowdef.UnmatchedSafeguards(def, u.Selection.RequiredChecks) {
-			out = append(out, contracts.TaskEvent{At: at, Kind: contracts.EventSafeguardUnmet, Unit: u.ID, CheckID: name,
+			out = append(out, contracts.ExecutionEvent{At: at, Kind: contracts.EventSafeguardUnmet, Task: u.ID, CheckID: name,
 				Reason: "no unit check of the flow satisfies the safeguard " + name})
 		}
 	}

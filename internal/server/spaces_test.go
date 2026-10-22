@@ -146,15 +146,15 @@ func TestSpacesAPI(t *testing.T) {
 	// Ideas by notebook, with and without the notebooks below.
 	rec = do(t, h, http.MethodPost, "/api/v1/ideas", `{"body_md":"Roadmap de sdk","space_id":"`+sdk.ID+`"}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	ideas := func(query string) int {
+	stories := func(query string) int {
 		rec := do(t, h, http.MethodGet, "/api/v1/ideas?"+query, "", nil)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		return len(decodeAs[[]contracts.IdeaSummary](t, rec.Body.Bytes()))
+		return len(decodeAs[[]contracts.StorySummary](t, rec.Body.Bytes()))
 	}
-	assert.Equal(t, 1, ideas("space_id="+sdk.ID))
-	assert.Equal(t, 0, ideas("space_id="+company.ID))
-	assert.Equal(t, 1, ideas("space_id="+company.ID+"&include_descendants=true"))
-	assert.Equal(t, 0, ideas("space_id="+other.ID+"&include_descendants=true"))
+	assert.Equal(t, 1, stories("space_id="+sdk.ID))
+	assert.Equal(t, 0, stories("space_id="+company.ID))
+	assert.Equal(t, 1, stories("space_id="+company.ID+"&include_descendants=true"))
+	assert.Equal(t, 0, stories("space_id="+other.ID+"&include_descendants=true"))
 
 	// Archive with and without cascade; delete only empty notebooks.
 	rec = do(t, h, http.MethodPost, "/api/v1/spaces/"+company.ID+"/archive", "", nil)

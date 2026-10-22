@@ -11,45 +11,45 @@ import (
 	"dor/pkg/contracts"
 )
 
-// IdeaProgress builds how far the development of an idea is. The tasks come
+// StoryProgress builds how far the development of an idea is. The tasks come
 // from the execution task, or before it runs from the approved plan; the
 // steps from the flow pinned in the task, or before it runs from the flow
 // that would run it. The attempts come from step_attempts, by their own
 // identity: the text of a work item id is never read.
-func (s *Service) IdeaProgress(ctx context.Context, ideaID string) (contracts.IdeaProgressView, error) {
+func (s *Service) StoryProgress(ctx context.Context, storyID string) (contracts.StoryProgressView, error) {
 	q := s.q()
-	idea, err := q.GetStory(ctx, ideaID)
+	story, err := q.GetStory(ctx, storyID)
 	if store.IsNoRows(err) {
-		return contracts.IdeaProgressView{}, ErrNotFound
+		return contracts.StoryProgressView{}, ErrNotFound
 	}
 	if err != nil {
-		return contracts.IdeaProgressView{}, err
+		return contracts.StoryProgressView{}, err
 	}
-	out := contracts.IdeaProgressView{IdeaID: idea.ID, TaskID: idea.ExecutionID, Tasks: []contracts.ProgressTaskView{}}
+	out := contracts.StoryProgressView{StoryID: story.ID, ExecutionID: story.ExecutionID, Executions: []contracts.ProgressExecutionView{}}
 
-	var task *contracts.TaskView
-	if idea.ExecutionID != "" && s.tasks != nil {
-		v, err := s.tasks.Get(ctx, idea.ExecutionID)
+	var execution *contracts.ExecutionView
+	if story.ExecutionID != "" && s.executions != nil {
+		v, err := s.executions.Get(ctx, story.ExecutionID)
 		switch {
 		case err == nil:
-			task = &v
+			execution = &v
 		case !errors.Is(err, circuit.ErrNotFound):
-			return contracts.IdeaProgressView{}, err
+			return contracts.StoryProgressView{}, err
 		}
 	}
-	if task == nil {
-		out.TaskID = ""
+	if execution == nil {
+		out.ExecutionID = ""
 	}
 
-	def, flow, err := s.progressFlow(ctx, q, idea, task)
+	def, flow, err := s.progressFlow(ctx, q, story, execution)
 	if err != nil {
-		return contracts.IdeaProgressView{}, err
+		return contracts.StoryProgressView{}, err
 	}
 	out.Flow = flow
 
-	all, err := q.ListStepAttemptsOfStory(ctx, ideaID)
+	all, err := q.ListStepAttemptsOfStory(ctx, storyID)
 	if err != nil {
-		return contracts.IdeaProgressView{}, err
+		return contracts.StoryProgressView{}, err
 	}
 	ids := make([]int64, len(all))
 	for i, a := range all {
@@ -59,7 +59,7 @@ func (s *Service) IdeaProgress(ctx context.Context, ideaID string) (contracts.Id
 	if len(ids) > 0 {
 		rows, err := q.ListStepAttemptsWithEvents(ctx, ids)
 		if err != nil {
-			return contracts.IdeaProgressView{}, err
+			return contracts.StoryProgressView{}, err
 		}
 		for _, id := range rows {
 			if id != nil {
@@ -68,44 +68,44 @@ func (s *Service) IdeaProgress(ctx context.Context, ideaID string) (contracts.Id
 		}
 	}
 	pr := progressBuilder{def: def, withLines: withLines}
-	if task != nil {
-		pr.risk = task.Risk
+	if execution != nil {
+		pr.risk = execution.Risk
 	}
 	for _, a := range all {
 		switch {
 		case a.OperationID != "":
 			pr.integration = append(pr.integration, a)
-		case task != nil && a.ExecutionID == task.ID:
+		case execution != nil && a.ExecutionID == execution.ID:
 			pr.own = append(pr.own, a)
 		}
 	}
 
-	units, err := s.progressUnits(ctx, q, idea, task)
+	tasks, err := s.progressTasks(ctx, q, story, execution)
 	if err != nil {
-		return contracts.IdeaProgressView{}, err
+		return contracts.StoryProgressView{}, err
 	}
-	out.HasTasks = len(units) > 0
-	for i, u := range units {
-		out.Tasks = append(out.Tasks, pr.task(task, i, u))
+	out.HasExecutions = len(tasks) > 0
+	for i, u := range tasks {
+		out.Executions = append(out.Executions, pr.execution(execution, i, u))
 	}
-	for _, t := range out.Tasks {
+	for _, t := range out.Executions {
 		out.Summary.Total++
-		if t.Status == contracts.UnitDone {
+		if t.Status == contracts.TaskDone {
 			out.Summary.Done++
 		}
 	}
-	out.Final = pr.final(task)
-	if task != nil {
-		out.Current = pr.current(task, out.Tasks, out.Final)
+	out.Final = pr.final(execution)
+	if execution != nil {
+		out.Current = pr.current(execution, out.Executions, out.Final)
 	}
 
-	ops, err := q.ListIntegrationOperations(ctx, ideaID)
+	ops, err := q.ListIntegrationOperations(ctx, storyID)
 	if err != nil {
-		return contracts.IdeaProgressView{}, err
+		return contracts.StoryProgressView{}, err
 	}
 	if len(ops) > 0 {
 		op := pickOperation(ops)
-		out.Integration = pr.operation(task, op)
+		out.Integration = pr.operation(execution, op)
 		if out.Current == nil {
 			out.Current = integrationCurrent(out.Integration)
 		}
@@ -116,11 +116,11 @@ func (s *Service) IdeaProgress(ctx context.Context, ideaID string) (contracts.Id
 // progressFlow returns the definition of the flow of the idea: the pinned one
 // of its execution task or, before it runs, the one that would run it. The
 // definition is nil when there is none (the steps are then empty).
-func (s *Service) progressFlow(ctx context.Context, q *db.Queries, idea db.Story, task *contracts.TaskView) (*workflowdef.Definition, contracts.ProgressFlow, error) {
+func (s *Service) progressFlow(ctx context.Context, q *db.Queries, story db.Story, execution *contracts.ExecutionView) (*workflowdef.Definition, contracts.ProgressFlow, error) {
 	var ref *contracts.FlowRef
 	pinned := false
-	if task != nil {
-		r, err := s.tasks.PinnedFlow(task.ID)
+	if execution != nil {
+		r, err := s.executions.PinnedFlow(execution.ID)
 		if err != nil && !errors.Is(err, circuit.ErrNotFound) {
 			return nil, contracts.ProgressFlow{}, err
 		}
@@ -132,7 +132,7 @@ func (s *Service) progressFlow(ctx context.Context, q *db.Queries, idea db.Story
 		// Not executed yet, or a task without a pinned flow (an old one): the
 		// flow that would run the idea, not pinned. No flow that can run is
 		// not an error, the view just has no steps.
-		if r, err := s.flows.PinIdeaWorkflow(ctx, idea.ID); err == nil {
+		if r, err := s.flows.PinStoryWorkflow(ctx, story.ID); err == nil {
 			ref = &r
 		}
 	}
@@ -146,44 +146,44 @@ func (s *Service) progressFlow(ctx context.Context, q *db.Queries, idea db.Story
 	return &def, contracts.ProgressFlow{FlowID: ref.FlowID, Name: ref.Name, Version: ref.Version, Pinned: pinned}, nil
 }
 
-// progressUnit is a task of the view before its steps are known.
-type progressUnit struct {
+// progressTask is a task of the view before its steps are known.
+type progressTask struct {
 	id, title, model, effort, commit, status string
 	round                                    int
 	// complexity is the one of the unit in the approved plan; empty is unknown.
 	complexity string
 	selection  *contracts.SelectionSnapshot
 	legacy     bool
-	budget     *contracts.UnitBudgetView
+	budget     *contracts.TaskBudgetView
 }
 
-// progressUnits lists the tasks in order: those of the execution task, or
+// progressTasks lists the tasks in order: those of the execution task, or
 // else those of the approved plan.
-func (s *Service) progressUnits(ctx context.Context, q *db.Queries, idea db.Story, task *contracts.TaskView) ([]progressUnit, error) {
-	var planned []contracts.PlanUnit
-	if idea.ApprovedPlanVersion != nil {
-		plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: idea.ID, Version: *idea.ApprovedPlanVersion})
+func (s *Service) progressTasks(ctx context.Context, q *db.Queries, story db.Story, execution *contracts.ExecutionView) ([]progressTask, error) {
+	var planned []contracts.PlanTask
+	if story.ApprovedPlanVersion != nil {
+		plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: story.ID, Version: *story.ApprovedPlanVersion})
 		if err != nil && !store.IsNoRows(err) {
 			return nil, err
 		}
 		if err == nil {
-			planned = planUnits(plan.Tasks)
+			planned = planTasks(plan.Tasks)
 		}
 	}
 	complexity := map[string]string{}
 	for _, u := range planned {
 		complexity[u.ID] = u.Complexity
 	}
-	if task != nil && len(task.Units) > 0 {
-		out := make([]progressUnit, len(task.Units))
-		for i, u := range task.Units {
-			out[i] = progressUnit{id: u.ID, title: u.Title, model: u.Model, effort: u.Effort, commit: u.Commit, status: u.Status, round: u.Round, complexity: complexity[u.ID], selection: u.Selection, legacy: u.Legacy, budget: u.Budget}
+	if execution != nil && len(execution.Tasks) > 0 {
+		out := make([]progressTask, len(execution.Tasks))
+		for i, u := range execution.Tasks {
+			out[i] = progressTask{id: u.ID, title: u.Title, model: u.Model, effort: u.Effort, commit: u.Commit, status: u.Status, round: u.Round, complexity: complexity[u.ID], selection: u.Selection, legacy: u.Legacy, budget: u.Budget}
 		}
 		return out, nil
 	}
-	var out []progressUnit
+	var out []progressTask
 	for _, u := range planned {
-		out = append(out, progressUnit{id: u.ID, title: u.Title, model: u.Model, effort: u.Effort, status: contracts.UnitPending, complexity: u.Complexity})
+		out = append(out, progressTask{id: u.ID, title: u.Title, model: u.Model, effort: u.Effort, status: contracts.TaskPending, complexity: u.Complexity})
 	}
 	return out, nil
 }
@@ -218,13 +218,13 @@ type progressBuilder struct {
 
 // attemptsOf are the attempts of a step of a unit, oldest first. The final
 // stage works in the unit "final" or in none.
-func attemptsOf(list []db.StepAttempt, unit, step string) []db.StepAttempt {
+func attemptsOf(list []db.StepAttempt, task, step string) []db.StepAttempt {
 	var out []db.StepAttempt
 	for _, a := range list {
 		if a.StepID != step {
 			continue
 		}
-		if a.TaskID == unit || (unit == "" && a.TaskID == contracts.FinalUnitID) {
+		if a.TaskID == task || (task == "" && a.TaskID == contracts.FinalTaskID) {
 			out = append(out, a)
 		}
 	}
@@ -265,26 +265,26 @@ func stateOf(steps []contracts.FlowStepView, stage workflowdef.Stage) map[string
 	return m
 }
 
-func (b progressBuilder) liveUnit(task *contracts.TaskView, i int) bool {
-	return task != nil && task.Flow != nil && task.Flow.Stage == string(workflowdef.StageUnit) && i == task.CurrentUnit
+func (b progressBuilder) liveTask(execution *contracts.ExecutionView, i int) bool {
+	return execution != nil && execution.Flow != nil && execution.Flow.Stage == string(workflowdef.StageUnit) && i == execution.CurrentTask
 }
 
 // task builds one task of the view: live steps for the current one, the
 // kept ones for a closed one, previewed for a future one (see preview).
-func (b progressBuilder) task(task *contracts.TaskView, i int, u progressUnit) contracts.ProgressTaskView {
-	v := contracts.ProgressTaskView{ID: u.id, Title: u.title, Model: u.model, Effort: u.effort, Commit: u.commit, Status: u.status, Round: u.round, Selection: u.selection, Legacy: u.legacy, Budget: u.budget, Steps: []contracts.ProgressStepView{}}
+func (b progressBuilder) execution(execution *contracts.ExecutionView, i int, u progressTask) contracts.ProgressExecutionView {
+	v := contracts.ProgressExecutionView{ID: u.id, Title: u.title, Model: u.model, Effort: u.effort, Commit: u.commit, Status: u.status, Round: u.round, Selection: u.selection, Legacy: u.legacy, Budget: u.budget, Steps: []contracts.ProgressStepView{}}
 	if b.def == nil {
 		return v
 	}
-	live := b.liveUnit(task, i)
-	v.Current = live && u.status != contracts.UnitDone
+	live := b.liveTask(execution, i)
+	v.Current = live && u.status != contracts.TaskDone
 	var states map[string]string
-	closed := u.status == contracts.UnitDone || u.status == contracts.UnitFailed
+	closed := u.status == contracts.TaskDone || u.status == contracts.TaskFailed
 	switch {
 	case live:
-		states = stateOf(task.Flow.Steps, workflowdef.StageUnit)
-	case task != nil && i < len(task.Units) && len(task.Units[i].Steps) > 0:
-		states = stateOf(task.Units[i].Steps, workflowdef.StageUnit)
+		states = stateOf(execution.Flow.Steps, workflowdef.StageUnit)
+	case execution != nil && i < len(execution.Tasks) && len(execution.Tasks[i].Steps) > 0:
+		states = stateOf(execution.Tasks[i].Steps, workflowdef.StageUnit)
 	}
 	var preview map[string]bool
 	for _, st := range b.def.StageSteps(workflowdef.StageUnit) {
@@ -304,14 +304,14 @@ func (b progressBuilder) task(task *contracts.TaskView, i int, u progressUnit) c
 				}
 			case len(list) > 0:
 				status = contracts.ProgressDone
-			case u.status == contracts.UnitDone:
+			case u.status == contracts.TaskDone:
 				status = contracts.ProgressSkipped
 			default:
 				status = contracts.ProgressPending
 			}
 		}
-		if task != nil && task.Pause != nil && task.Status == contracts.TaskWaitingHuman && task.Pause.Stage != string(workflowdef.StageFinal) &&
-			task.Pause.StepID == st.ID && v.Current {
+		if execution != nil && execution.Pause != nil && execution.Status == contracts.ExecutionWaitingHuman && execution.Pause.Stage != string(workflowdef.StageFinal) &&
+			execution.Pause.StepID == st.ID && v.Current {
 			status = contracts.ProgressWaiting
 		}
 		v.Steps = append(v.Steps, b.step(st.ID, string(st.Kind), status, list))
@@ -320,7 +320,7 @@ func (b progressBuilder) task(task *contracts.TaskView, i int, u progressUnit) c
 }
 
 // final builds the block of the final stage, nil when the flow has none.
-func (b progressBuilder) final(task *contracts.TaskView) *contracts.ProgressStageView {
+func (b progressBuilder) final(execution *contracts.ExecutionView) *contracts.ProgressStageView {
 	if b.def == nil {
 		return nil
 	}
@@ -329,17 +329,17 @@ func (b progressBuilder) final(task *contracts.TaskView) *contracts.ProgressStag
 		return nil
 	}
 	var states map[string]string
-	if task != nil && task.Flow != nil {
-		states = stateOf(task.Flow.Steps, workflowdef.StageFinal)
+	if execution != nil && execution.Flow != nil {
+		states = stateOf(execution.Flow.Steps, workflowdef.StageFinal)
 	}
-	inFinal := task != nil && task.Flow != nil && task.Flow.Stage == string(workflowdef.StageFinal)
+	inFinal := execution != nil && execution.Flow != nil && execution.Flow.Stage == string(workflowdef.StageFinal)
 	v := &contracts.ProgressStageView{Steps: []contracts.ProgressStepView{}}
 	for _, st := range steps {
 		status, ok := states[st.ID]
 		if !ok {
 			status = contracts.ProgressPending
 		}
-		if inFinal && task.Status == contracts.TaskWaitingHuman && task.Pause != nil && task.Pause.Stage == string(workflowdef.StageFinal) && task.Pause.StepID == st.ID {
+		if inFinal && execution.Status == contracts.ExecutionWaitingHuman && execution.Pause != nil && execution.Pause.Stage == string(workflowdef.StageFinal) && execution.Pause.StepID == st.ID {
 			status = contracts.ProgressWaiting
 		}
 		v.Steps = append(v.Steps, b.step(st.ID, string(st.Kind), status, attemptsOf(b.own, "", st.ID)))
@@ -392,18 +392,18 @@ func latest(list []contracts.StepAttemptView) int64 {
 
 // current is the step that runs, waits for a person or failed in the stages
 // of the task. nil when the task is at no step.
-func (b progressBuilder) current(task *contracts.TaskView, tasks []contracts.ProgressTaskView, final *contracts.ProgressStageView) *contracts.ProgressCurrent {
+func (b progressBuilder) current(execution *contracts.ExecutionView, executions []contracts.ProgressExecutionView, final *contracts.ProgressStageView) *contracts.ProgressCurrent {
 	type place struct {
-		stage, task string
-		steps       []contracts.ProgressStepView
+		stage, execution string
+		steps            []contracts.ProgressStepView
 	}
 	var places []place
-	for _, t := range tasks {
+	for _, t := range executions {
 		if t.Current {
-			places = append(places, place{contracts.ProgressStageUnit, t.ID, t.Steps})
+			places = append(places, place{contracts.ProgressStageTask, t.ID, t.Steps})
 		}
 	}
-	if final != nil && task.Flow != nil && task.Flow.Stage == string(workflowdef.StageFinal) {
+	if final != nil && execution.Flow != nil && execution.Flow.Stage == string(workflowdef.StageFinal) {
 		places = append(places, place{contracts.ProgressStageFinal, "", final.Steps})
 	}
 	for _, attention := range []struct{ status, attention string }{
@@ -414,7 +414,7 @@ func (b progressBuilder) current(task *contracts.TaskView, tasks []contracts.Pro
 		for _, p := range places {
 			for _, st := range p.steps {
 				if st.Status == attention.status {
-					return &contracts.ProgressCurrent{Stage: p.stage, TaskID: p.task, StepID: st.ID, AttemptID: latest(st.Attempts), Attention: attention.attention}
+					return &contracts.ProgressCurrent{Stage: p.stage, ExecutionID: p.execution, StepID: st.ID, AttemptID: latest(st.Attempts), Attention: attention.attention}
 				}
 			}
 		}
@@ -425,11 +425,11 @@ func (b progressBuilder) current(task *contracts.TaskView, tasks []contracts.Pro
 // operation builds the steps of an integration operation from its attempts,
 // in the order they were first made. A step is running while its latest
 // attempt is open, failed when that attempt's execution failed.
-func (b progressBuilder) operation(task *contracts.TaskView, op db.IntegrationOperation) *contracts.ProgressIntegration {
+func (b progressBuilder) operation(execution *contracts.ExecutionView, op db.IntegrationOperation) *contracts.ProgressIntegration {
 	v := &contracts.ProgressIntegration{OperationID: op.ID, Status: op.Status, Steps: []contracts.ProgressStepView{}}
 	failedItems := map[string]bool{}
-	if task != nil {
-		for _, e := range task.Executions {
+	if execution != nil {
+		for _, e := range execution.Attempts {
 			if e.Operation == op.ID && e.Status == "failed" {
 				failedItems[e.WorkItemID] = true
 			}
@@ -482,7 +482,7 @@ func integrationCurrent(in *contracts.ProgressIntegration) *contracts.ProgressCu
 // that needs facts only the execution gives (tests, changed files, the risk
 // of the unit) is not evaluable: its step stays pending, like the circuit
 // does until it can decide.
-func (b progressBuilder) preview(u progressUnit) map[string]bool {
+func (b progressBuilder) preview(u progressTask) map[string]bool {
 	skipped := map[string]bool{}
 	steps := map[string]workflowdef.StepState{}
 	st := workflowdef.State{Steps: steps, Stage: workflowdef.StageUnit, Risk: b.risk, Complexity: u.complexity, Facts: map[workflowdef.Predicate]bool{}}

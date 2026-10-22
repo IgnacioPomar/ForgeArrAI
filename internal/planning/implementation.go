@@ -21,17 +21,17 @@ import (
 // implementation of its approved plan. transitionImplementation is the only
 // way to reach these statuses.
 var implementationTransitions = map[string][]string{
-	contracts.IdeaApproved:             {contracts.IdeaImplementing},
-	contracts.IdeaImplementationFailed: {contracts.IdeaImplementing}, // retry
-	contracts.IdeaImplementing:         {contracts.IdeaDelivered, contracts.IdeaReadyToIntegrate, contracts.IdeaImplementationFailed, contracts.IdeaPaused},
+	contracts.StoryApproved:             {contracts.StoryImplementing},
+	contracts.StoryImplementationFailed: {contracts.StoryImplementing}, // retry
+	contracts.StoryImplementing:         {contracts.StoryDelivered, contracts.StoryReadyToIntegrate, contracts.StoryImplementationFailed, contracts.StoryPaused},
 	// A correction unit reopens a finalized idea.
-	contracts.IdeaReadyToIntegrate: {contracts.IdeaImplementing},
+	contracts.StoryReadyToIntegrate: {contracts.StoryImplementing},
 	// The task waits for a person, then goes on or ends.
-	contracts.IdeaPaused: {contracts.IdeaImplementing, contracts.IdeaDelivered, contracts.IdeaReadyToIntegrate, contracts.IdeaImplementationFailed},
+	contracts.StoryPaused: {contracts.StoryImplementing, contracts.StoryDelivered, contracts.StoryReadyToIntegrate, contracts.StoryImplementationFailed},
 }
 
 // transitionImplementation moves p to status to. A delivery archives the
-// idea; a finalized idea (LifecycleIdeaBranchV1) is ready to integrate and
+// idea; a finalized idea (LifecycleStoryBranchV1) is ready to integrate and
 // stays in the list until its integration archives it; a launch (or retry)
 // brings it back to the list; a failure is not archived.
 func transitionImplementation(p *db.UpdateStoryParams, to, reason string, now time.Time) error {
@@ -40,9 +40,9 @@ func transitionImplementation(p *db.UpdateStoryParams, to, reason string, now ti
 	}
 	p.Status, p.StatusReason, p.UpdatedAt = to, reason, now
 	switch to {
-	case contracts.IdeaDelivered:
+	case contracts.StoryDelivered:
 		p.ArchivedAt = &now
-	case contracts.IdeaImplementing, contracts.IdeaReadyToIntegrate:
+	case contracts.StoryImplementing, contracts.StoryReadyToIntegrate:
 		p.ArchivedAt = nil
 	}
 	return nil
@@ -52,20 +52,20 @@ func transitionImplementation(p *db.UpdateStoryParams, to, reason string, now ti
 // plan: the plan loop is closed.
 func implementationStatus(status string) bool {
 	switch status {
-	case contracts.IdeaImplementing, contracts.IdeaPaused, contracts.IdeaDelivered, contracts.IdeaImplementationFailed,
-		contracts.IdeaReadyToIntegrate, contracts.IdeaIntegrating, contracts.IdeaIntegrated:
+	case contracts.StoryImplementing, contracts.StoryPaused, contracts.StoryDelivered, contracts.StoryImplementationFailed,
+		contracts.StoryReadyToIntegrate, contracts.StoryIntegrating, contracts.StoryIntegrated:
 		return true
 	}
 	return false
 }
 
-// taskOutcome maps the status of a development task to the outcome of its
+// executionOutcome maps the status of a development task to the outcome of its
 // implementation run; "" while the task is still going.
-func taskOutcome(status string) string {
+func executionOutcome(status string) string {
 	switch {
-	case status == contracts.TaskDelivered || status == contracts.TaskTestsGreen:
+	case status == contracts.ExecutionDelivered || status == contracts.ExecutionTestsGreen:
 		return contracts.ReportDelivered
-	case strings.HasPrefix(status, "BLOCKED") || status == circuit.TaskTestsFailed:
+	case strings.HasPrefix(status, "BLOCKED") || status == circuit.ExecutionTestsFailed:
 		return contracts.ReportFailed
 	}
 	return ""
@@ -98,9 +98,9 @@ var implementSchemaBlob = blob{"implement/agent_output.schema.json", `{
 // its input for the report (e.g. a unit whose model fell back to the default),
 // with the flow pinned in the task. Its work item is the latest of the task:
 // a task continued after a redesign gets a new run.
-func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, idea db.Story, task contracts.TaskView, flow *contracts.FlowRef, spec string, warnings []string, now time.Time) (db.Run, error) {
-	if len(task.Executions) == 0 {
-		return db.Run{}, fmt.Errorf("task %s has no work item", task.ID)
+func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, story db.Story, execution contracts.ExecutionView, flow *contracts.FlowRef, spec string, warnings []string, now time.Time) (db.Run, error) {
+	if len(execution.Attempts) == 0 {
+		return db.Run{}, fmt.Errorf("task %s has no work item", execution.ID)
 	}
 	prompt := blob{"implement/spec.md", spec}
 	for _, b := range []blob{prompt, implementSchemaBlob} {
@@ -108,20 +108,20 @@ func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, id
 			return db.Run{}, err
 		}
 	}
-	n, err := q.CountImplementationRuns(ctx, idea.ID)
+	n, err := q.CountImplementationRuns(ctx, story.ID)
 	if err != nil {
 		return db.Run{}, err
 	}
 	inputDoc := map[string]any{
-		"task_id": task.ID, "branch": task.Branch, "base_ref": task.BaseRef, "repo_path": task.RepoPath,
-		"repo_url": task.RepoURL, "model": task.Model, "plan_version": idea.ApprovedPlanVersion,
-		"models": taskModels(task), "units": len(task.Units), "warnings": nonNil(warnings), "flow": flowInput(flow),
+		"task_id": execution.ID, "branch": execution.Branch, "base_ref": execution.BaseRef, "repo_path": execution.RepoPath,
+		"repo_url": execution.RepoURL, "model": execution.Model, "plan_version": story.ApprovedPlanVersion,
+		"models": executionModels(execution), "units": len(execution.Tasks), "warnings": nonNil(warnings), "flow": flowInput(flow),
 	}
-	last := task.Executions[len(task.Executions)-1]
+	last := execution.Attempts[len(execution.Attempts)-1]
 	if strings.HasPrefix(last.FeedbackFrom, "recovery:") {
 		inputDoc["resume_failed_item"] = strings.TrimPrefix(last.FeedbackFrom, "recovery:")
-		if task.Flow != nil {
-			inputDoc["flow"] = map[string]any{"flow_id": task.Flow.FlowID, "name": task.Flow.Name, "version": task.Flow.Version}
+		if execution.Flow != nil {
+			inputDoc["flow"] = map[string]any{"flow_id": execution.Flow.FlowID, "name": execution.Flow.Name, "version": execution.Flow.Version}
 		}
 	}
 	input, err := json.Marshal(inputDoc)
@@ -130,10 +130,10 @@ func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, id
 	}
 	id := newID("R")
 	if err := q.InsertRun(ctx, db.InsertRunParams{
-		ID: id, StoryID: idea.ID, Kind: contracts.KindImplementation, Round: int32(n) + 1, WorkItemID: task.Executions[len(task.Executions)-1].WorkItemID,
-		Status: contracts.RunQueued, Provider: "claude", Model: task.Model, StoryVersion: idea.CurrentVersion,
-		PlanVersion: idea.ApprovedPlanVersion, PromptSha256: prompt.ref().SHA256, SchemaSha256: implementSchemaBlob.ref().SHA256,
-		Input: input, ExecutionID: task.ID, CreatedAt: now,
+		ID: id, StoryID: story.ID, Kind: contracts.KindImplementation, Round: int32(n) + 1, WorkItemID: execution.Attempts[len(execution.Attempts)-1].WorkItemID,
+		Status: contracts.RunQueued, Provider: "claude", Model: execution.Model, StoryVersion: story.CurrentVersion,
+		PlanVersion: story.ApprovedPlanVersion, PromptSha256: prompt.ref().SHA256, SchemaSha256: implementSchemaBlob.ref().SHA256,
+		Input: input, ExecutionID: execution.ID, CreatedAt: now,
 	}); err != nil {
 		return db.Run{}, err
 	}
@@ -149,19 +149,19 @@ func flowInput(flow *contracts.FlowRef) map[string]any {
 	return map[string]any{"flow_id": flow.FlowID, "name": flow.Name, "version": flow.Version}
 }
 
-// taskOf returns the development task that owns a work item, or "".
-func (s *Service) taskOf(workItemID string) string {
-	if s.tasks == nil {
+// executionOf returns the development task that owns a work item, or "".
+func (s *Service) executionOf(workItemID string) string {
+	if s.executions == nil {
 		return ""
 	}
-	return s.tasks.TaskOfItem(workItemID)
+	return s.executions.ExecutionOfItem(workItemID)
 }
 
-// syncTask ends the implementation run of a task that reached a final
+// syncExecution ends the implementation run of a task that reached a final
 // status. The circuit applies its own transition first (the server notifies
 // it before planning).
-func (s *Service) syncTask(ctx context.Context, taskID string) error {
-	view, err := s.tasks.Get(ctx, taskID)
+func (s *Service) syncExecution(ctx context.Context, executionID string) error {
+	view, err := s.executions.Get(ctx, executionID)
 	if errors.Is(err, circuit.ErrNotFound) {
 		return nil
 	}
@@ -170,16 +170,16 @@ func (s *Service) syncTask(ctx context.Context, taskID string) error {
 	}
 	// The idea may have been archived by this step (delivered or integrated),
 	// or wait for it to stop to be cleaned.
-	defer s.kickCleanup(ctx, view.IdeaID)
+	defer s.kickCleanup(ctx, view.StoryID)
 	if err := s.followCorrection(ctx, view); err != nil {
 		return err
 	}
-	outcome := taskOutcome(view.Status)
+	outcome := executionOutcome(view.Status)
 	if outcome == "" {
 		return s.followPause(ctx, view)
 	}
 	kind := ""
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		if ex.ErrorKind != "" {
 			kind = ex.ErrorKind
 		}
@@ -190,44 +190,44 @@ func (s *Service) syncTask(ctx context.Context, taskID string) error {
 	}
 	// The task ended: a call its runner never closed (the lease expired with no
 	// attempts left, or it was cancelled and the runner is gone) ends with it.
-	s.closeTaskCalls(ctx, view)
+	s.closeExecutionCalls(ctx, view)
 	if outcome != contracts.ReportFailed {
 		kind = ""
 	}
 	return s.finishImplementation(ctx, view, outcome, kind, view.BlockedReason)
 }
 
-// TaskChanged follows a task changed outside a result: a person responded to
+// ExecutionChanged follows a task changed outside a result: a person responded to
 // its pause, so its idea goes on implementing or ends.
-func (s *Service) TaskChanged(ctx context.Context, taskID string) error {
-	if s.tasks == nil {
+func (s *Service) ExecutionChanged(ctx context.Context, executionID string) error {
+	if s.executions == nil {
 		return nil
 	}
-	return s.syncTask(ctx, taskID)
+	return s.syncExecution(ctx, executionID)
 }
 
 // followPause moves the idea of a task waiting for a person to PAUSED, with
 // the reason of the pause, and back to IMPLEMENTING when the task goes on.
 // Only the task the idea executes moves it; its run stays active meanwhile.
-func (s *Service) followPause(ctx context.Context, view contracts.TaskView) error {
-	if view.IdeaID == "" {
+func (s *Service) followPause(ctx context.Context, view contracts.ExecutionView) error {
+	if view.StoryID == "" {
 		return nil
 	}
-	waiting := view.Status == contracts.TaskWaitingHuman
+	waiting := view.Status == contracts.ExecutionWaitingHuman
 	return s.tx(ctx, func(q *db.Queries) error {
-		idea, err := lockIdea(ctx, q, view.IdeaID)
+		story, err := lockStory(ctx, q, view.StoryID)
 		if errors.Is(err, ErrNotFound) {
 			return nil
 		}
-		if err != nil || idea.ExecutionID != view.ID {
+		if err != nil || story.ExecutionID != view.ID {
 			return err
 		}
-		p := ideaParams(idea)
+		p := storyParams(story)
 		switch {
-		case waiting && idea.Status == contracts.IdeaImplementing:
-			err = transitionImplementation(&p, contracts.IdeaPaused, view.BlockedReason, s.now())
-		case !waiting && idea.Status == contracts.IdeaPaused:
-			err = transitionImplementation(&p, contracts.IdeaImplementing, "", s.now())
+		case waiting && story.Status == contracts.StoryImplementing:
+			err = transitionImplementation(&p, contracts.StoryPaused, view.BlockedReason, s.now())
+		case !waiting && story.Status == contracts.StoryPaused:
+			err = transitionImplementation(&p, contracts.StoryImplementing, "", s.now())
 		default:
 			return nil
 		}
@@ -241,8 +241,8 @@ func (s *Service) followPause(ctx context.Context, view contracts.TaskView) erro
 // finishImplementation ends the run of the task in one transaction: its
 // result, its report and the transition of the idea. A run that already
 // ended is left as it is. Only the latest run of the idea moves it.
-func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskView, outcome, errKind, message string) error {
-	if view.IdeaID == "" {
+func (s *Service) finishImplementation(ctx context.Context, view contracts.ExecutionView, outcome, errKind, message string) error {
+	if view.StoryID == "" {
 		return nil
 	}
 	return s.tx(ctx, func(q *db.Queries) error {
@@ -251,7 +251,7 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 		if err != nil && !store.IsNoRows(err) {
 			return err
 		}
-		idea, ierr := lockIdea(ctx, q, view.IdeaID)
+		story, ierr := lockStory(ctx, q, view.StoryID)
 		if errors.Is(ierr, ErrNotFound) {
 			return nil
 		}
@@ -260,7 +260,7 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 		}
 		if err != nil {
 			// A task started before runs followed implementations.
-			if r, err = s.legacyRun(ctx, q, idea, view, now); err != nil || r.ID == "" {
+			if r, err = s.legacyRun(ctx, q, story, view, now); err != nil || r.ID == "" {
 				return err
 			}
 		}
@@ -285,9 +285,9 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 		}
 		metricsView := view
 		// A recovery run accounts only for interventions from its first item.
-		for i, ex := range view.Executions {
+		for i, ex := range view.Attempts {
 			if ex.WorkItemID == r.WorkItemID {
-				metricsView.Executions = view.Executions[i:]
+				metricsView.Attempts = view.Attempts[i:]
 				break
 			}
 		}
@@ -297,7 +297,7 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 			d := now.Sub(*r.StartedAt).Milliseconds()
 			dur = &d
 		}
-		models := taskModels(view)
+		models := executionModels(view)
 		if err := q.FinishRun(ctx, db.FinishRunParams{
 			ID: r.ID, Status: status, SessionID: view.SessionID, BranchHead: view.LastCommit, CostUsd: cost, DurationMs: dur,
 			NumTurns: turns, ModelsUsed: models, Output: output, ErrorKind: errKind, Message: message, EndedAt: &now,
@@ -313,38 +313,38 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 			Warnings []string `json:"warnings"`
 		}
 		_ = json.Unmarshal(r.Input, &input)
-		content := buildReport(reportInput{Outcome: outcome, Task: view, RunID: r.ID, ErrorKind: errKind, Reason: message, LastAgentMessage: last, Warnings: input.Warnings})
+		content := buildReport(reportInput{Outcome: outcome, Execution: view, RunID: r.ID, ErrorKind: errKind, Reason: message, LastAgentMessage: last, Warnings: input.Warnings})
 		if err := q.InsertImplementationReport(ctx, db.InsertImplementationReportParams{
-			ID: newID("IR"), StoryID: idea.ID, RunID: r.ID, Outcome: outcome, ContentMd: content, CreatedAt: now,
+			ID: newID("IR"), StoryID: story.ID, RunID: r.ID, Outcome: outcome, ContentMd: content, CreatedAt: now,
 		}); err != nil {
 			return err
 		}
 
-		if idea.LastRunID != "" && idea.LastRunID != r.ID {
+		if story.LastRunID != "" && story.LastRunID != r.ID {
 			return nil // a newer run moves the idea
 		}
-		p := ideaParams(idea)
-		to, reason := contracts.IdeaDelivered, ""
-		if outcome == contracts.ReportDelivered && view.Lifecycle == contracts.LifecycleIdeaBranchV1 {
+		p := storyParams(story)
+		to, reason := contracts.StoryDelivered, ""
+		if outcome == contracts.ReportDelivered && view.Lifecycle == contracts.LifecycleStoryBranchV1 {
 			// Finished and checked on its branch: the target branch is not
 			// touched until a person integrates it.
-			to = contracts.IdeaReadyToIntegrate
+			to = contracts.StoryReadyToIntegrate
 		}
 		if outcome == contracts.ReportFailed {
-			to = contracts.IdeaImplementationFailed
+			to = contracts.StoryImplementationFailed
 			reason = fmt.Sprintf("the implementation failed (%s): %s", orDefault(errKind, view.Status), tail(message, 500))
 		}
 		if err := transitionImplementation(&p, to, reason, now); err != nil {
-			s.log.Warn("idea not moved by its implementation", "idea_id", idea.ID, "run_id", r.ID, "error", err)
+			s.log.Warn("idea not moved by its implementation", "idea_id", story.ID, "run_id", r.ID, "error", err)
 			return nil
 		}
 		p.LastRunID = r.ID
 		if err := q.UpdateStory(ctx, p); err != nil {
 			return err
 		}
-		if p.ArchivedAt != nil && idea.ArchivedAt == nil {
+		if p.ArchivedAt != nil && story.ArchivedAt == nil {
 			// Delivered and archived: its local copy is no longer needed.
-			return requestCleanup(ctx, q, idea.ID, now)
+			return requestCleanup(ctx, q, story.ID, now)
 		}
 		return nil
 	})
@@ -352,28 +352,28 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 
 // legacyRun creates the run of a task launched before implementation runs
 // existed, so that its end is recorded like any other.
-func (s *Service) legacyRun(ctx context.Context, q *db.Queries, idea db.Story, view contracts.TaskView, now time.Time) (db.Run, error) {
-	if idea.ApprovedPlanVersion == nil || idea.ExecutionID != view.ID {
+func (s *Service) legacyRun(ctx context.Context, q *db.Queries, story db.Story, view contracts.ExecutionView, now time.Time) (db.Run, error) {
+	if story.ApprovedPlanVersion == nil || story.ExecutionID != view.ID {
 		return db.Run{}, nil
 	}
-	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: idea.ID, Version: *idea.ApprovedPlanVersion})
+	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: story.ID, Version: *story.ApprovedPlanVersion})
 	if err != nil {
 		return db.Run{}, err
 	}
-	r, err := s.insertImplementationRun(ctx, q, idea, view, nil, plan.PlanMd, nil, now)
+	r, err := s.insertImplementationRun(ctx, q, story, view, nil, plan.PlanMd, nil, now)
 	if err != nil {
 		return db.Run{}, err
 	}
-	if idea.LastRunID == "" {
-		if err := q.UpdateStory(ctx, withLastRun(idea, r.ID)); err != nil {
+	if story.LastRunID == "" {
+		if err := q.UpdateStory(ctx, withLastRun(story, r.ID)); err != nil {
 			return db.Run{}, err
 		}
 	}
 	return r, nil
 }
 
-func withLastRun(idea db.Story, runID string) db.UpdateStoryParams {
-	p := ideaParams(idea)
+func withLastRun(story db.Story, runID string) db.UpdateStoryParams {
+	p := storyParams(story)
 	p.LastRunID = runID
 	return p
 }
@@ -399,11 +399,11 @@ func (s *Service) lastAgentMessage(ctx context.Context, q *db.Queries, runID str
 
 // agentMetrics adds up the cost and turns the agent reported on each
 // intervention.
-func agentMetrics(view contracts.TaskView) (*float64, *int32) {
+func agentMetrics(view contracts.ExecutionView) (*float64, *int32) {
 	var cost float64
 	var turns int32
 	seen := false
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		if ex.Kind != "agent" || len(ex.Output) == 0 {
 			continue
 		}
@@ -426,35 +426,35 @@ func agentMetrics(view contracts.TaskView) (*float64, *int32) {
 	return &cost, &turns
 }
 
-// taskModels lists the models a task runs its agents with: those of its
+// executionModels lists the models a task runs its agents with: those of its
 // units (the model of the task for a unit without one), or the model of the
 // task.
-func taskModels(view contracts.TaskView) []string {
+func executionModels(view contracts.ExecutionView) []string {
 	models := []string{}
 	add := func(m string) {
 		if m != "" && !slices.Contains(models, m) {
 			models = append(models, m)
 		}
 	}
-	for _, u := range view.Units {
+	for _, u := range view.Tasks {
 		add(orDefault(u.Model, view.Model))
 	}
-	if len(view.Units) == 0 {
+	if len(view.Tasks) == 0 {
 		add(view.Model)
 	}
 	return models
 }
 
-// unitCosts adds up the cost the agent reported on each unit, by unit id.
-func unitCosts(view contracts.TaskView) map[string]float64 {
+// taskCosts adds up the cost the agent reported on each unit, by unit id.
+func taskCosts(view contracts.ExecutionView) map[string]float64 {
 	costs := map[string]float64{}
-	for _, ex := range view.Executions {
-		if ex.Kind != "agent" || ex.Unit == "" || len(ex.Output) == 0 {
+	for _, ex := range view.Attempts {
+		if ex.Kind != "agent" || ex.Task == "" || len(ex.Output) == 0 {
 			continue
 		}
 		var out contracts.AgentOutput
 		if json.Unmarshal(ex.Output, &out) == nil && out.CostUSD != nil {
-			costs[ex.Unit] += *out.CostUSD
+			costs[ex.Task] += *out.CostUSD
 		}
 	}
 	return costs
@@ -464,24 +464,24 @@ func unitCosts(view contracts.TaskView) map[string]float64 {
 // status, or whose runner stopped sending heartbeats for longer than
 // HeartbeatGrace after its lease expired.
 func (s *Service) reconcileImplementation(ctx context.Context, r db.Run) error {
-	if s.tasks == nil {
+	if s.executions == nil {
 		return nil
 	}
-	view, err := s.tasks.Get(ctx, r.ExecutionID)
+	view, err := s.executions.Get(ctx, r.ExecutionID)
 	if errors.Is(err, circuit.ErrNotFound) {
-		lost := contracts.TaskView{ID: r.ExecutionID, IdeaID: r.StoryID, Status: "LOST"}
+		lost := contracts.ExecutionView{ID: r.ExecutionID, StoryID: r.StoryID, Status: "LOST"}
 		return s.finishImplementation(ctx, lost, contracts.ReportFailed, "task_lost", "the development task of this run no longer exists")
 	}
 	if err != nil {
 		return err
 	}
-	if taskOutcome(view.Status) != "" || view.Status == contracts.TaskWaitingHuman {
-		return s.syncTask(ctx, view.ID)
+	if executionOutcome(view.Status) != "" || view.Status == contracts.ExecutionWaitingHuman {
+		return s.syncExecution(ctx, view.ID)
 	}
-	if len(view.Executions) == 0 {
+	if len(view.Attempts) == 0 {
 		return nil
 	}
-	last := view.Executions[len(view.Executions)-1]
+	last := view.Attempts[len(view.Attempts)-1]
 	item, err := s.queue.Get(ctx, last.WorkItemID)
 	if err != nil {
 		return err
@@ -504,45 +504,45 @@ func (s *Service) reconcileImplementation(ctx context.Context, r db.Run) error {
 // cancelImplementation asks the runner to stop the step in progress of the
 // task; a step still in the queue is cancelled at once.
 func (s *Service) cancelImplementation(ctx context.Context, r db.Run) error {
-	if s.tasks == nil {
+	if s.executions == nil {
 		return conflictf("task execution is not enabled")
 	}
-	view, err := s.tasks.Get(ctx, r.ExecutionID)
+	view, err := s.executions.Get(ctx, r.ExecutionID)
 	if err != nil {
 		return err
 	}
-	if view.Status == contracts.TaskWaitingHuman {
+	if view.Status == contracts.ExecutionWaitingHuman {
 		// Nothing runs: the person stops the task instead of answering.
-		stopped, err := s.tasks.Respond(ctx, view.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionStop, Note: "the run was cancelled"})
+		stopped, err := s.executions.Respond(ctx, view.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionStop, Note: "the run was cancelled"})
 		if err != nil {
 			return err
 		}
 		return s.finishImplementation(ctx, stopped, contracts.ReportFailed, "cancelled", stopped.BlockedReason)
 	}
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		if ex.Status == strings.ToLower(string(work.ItemReady)) || ex.Status == strings.ToLower(string(work.ItemLeased)) {
 			if _, err := s.queue.Cancel(ctx, ex.WorkItemID); err != nil {
 				return err
 			}
 		}
 	}
-	return s.syncTask(ctx, r.ExecutionID)
+	return s.syncExecution(ctx, r.ExecutionID)
 }
 
-// ArchiveIdea hides the idea from the default list (archived) or brings it
+// ArchiveStory hides the idea from the default list (archived) or brings it
 // back. The status does not change. Archiving it cleans its local copy (see
 // startCleanup); archiving again an archived idea whose cleanup failed, or
 // that never had one, repeats it. Bringing it back recreates nothing, and
 // cancels a cleanup no runner took yet.
-func (s *Service) ArchiveIdea(ctx context.Context, id string, archived bool) (contracts.IdeaView, error) {
+func (s *Service) ArchiveStory(ctx context.Context, id string, archived bool) (contracts.StoryView, error) {
 	var clean, cancel bool
 	err := s.tx(ctx, func(q *db.Queries) error {
-		idea, err := lockIdea(ctx, q, id)
+		story, err := lockStory(ctx, q, id)
 		if err != nil {
 			return err
 		}
 		now := s.now()
-		if (idea.ArchivedAt != nil) == archived {
+		if (story.ArchivedAt != nil) == archived {
 			if !archived {
 				return nil
 			}
@@ -571,7 +571,7 @@ func (s *Service) ArchiveIdea(ctx context.Context, id string, archived bool) (co
 		return requestCleanup(ctx, q, id, now)
 	})
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	switch {
 	case clean:
@@ -581,18 +581,18 @@ func (s *Service) ArchiveIdea(ctx context.Context, id string, archived bool) (co
 			s.log.Warn("the cleanup of an unarchived idea could not be cancelled", "idea_id", id, "error", err)
 		}
 	}
-	return s.GetIdea(ctx, id)
+	return s.GetStory(ctx, id)
 }
 
 // ListReports returns the implementation reports of an idea, newest first.
-func (s *Service) ListReports(ctx context.Context, ideaID string) ([]contracts.ImplementationReportView, error) {
+func (s *Service) ListReports(ctx context.Context, storyID string) ([]contracts.ImplementationReportView, error) {
 	q := s.q()
-	if _, err := q.GetStory(ctx, ideaID); store.IsNoRows(err) {
+	if _, err := q.GetStory(ctx, storyID); store.IsNoRows(err) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
-	rows, err := q.ListImplementationReports(ctx, ideaID)
+	rows, err := q.ListImplementationReports(ctx, storyID)
 	if err != nil {
 		return nil, err
 	}
@@ -616,25 +616,25 @@ func (s *Service) GetReport(ctx context.Context, id string) (contracts.Implement
 }
 
 func reportView(r db.ImplementationReport) contracts.ImplementationReportView {
-	return contracts.ImplementationReportView{ID: r.ID, IdeaID: r.StoryID, RunID: r.RunID, Outcome: r.Outcome, ContentMD: r.ContentMd, CreatedAt: r.CreatedAt}
+	return contracts.ImplementationReportView{ID: r.ID, StoryID: r.StoryID, RunID: r.RunID, Outcome: r.Outcome, ContentMD: r.ContentMd, CreatedAt: r.CreatedAt}
 }
 
 // ListRuns returns the runs of every idea, newest first, optionally of one
 // kind, one idea and one task.
-func (s *Service) ListRuns(ctx context.Context, kind, ideaID, taskID string, limit int) ([]contracts.RunListItem, error) {
+func (s *Service) ListRuns(ctx context.Context, kind, storyID, executionID string, limit int) ([]contracts.RunListItem, error) {
 	if kind != "" && kind != contracts.KindPlan && kind != contracts.KindReview && kind != contracts.KindImplementation && kind != contracts.KindElaborate {
 		return nil, invalidf("unknown run type %q", kind)
 	}
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.q().ListRuns(ctx, db.ListRunsParams{Kind: kind, StoryID: ideaID, ExecutionID: taskID, MaxRows: int32(limit)})
+	rows, err := s.q().ListRuns(ctx, db.ListRunsParams{Kind: kind, StoryID: storyID, ExecutionID: executionID, MaxRows: int32(limit)})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]contracts.RunListItem, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, contracts.RunListItem{RunSummary: s.runSummary(ctx, r.Run), IdeaTitle: r.StoryTitle})
+		out = append(out, contracts.RunListItem{RunSummary: s.runSummary(ctx, r.Run), StoryTitle: r.StoryTitle})
 	}
 	return out, nil
 }
@@ -642,13 +642,13 @@ func (s *Service) ListRuns(ctx context.Context, kind, ideaID, taskID string, lim
 // implementationResult is the result of an implementation run, from the task
 // stored when it ended (or the live task while it runs).
 func (s *Service) implementationResult(ctx context.Context, q *db.Queries, r db.Run) *contracts.ImplementationResult {
-	var view contracts.TaskView
+	var view contracts.ExecutionView
 	if len(r.Output) > 0 {
 		_ = json.Unmarshal(r.Output, &view)
-	} else if s.tasks != nil {
-		view, _ = s.tasks.Get(ctx, r.ExecutionID)
+	} else if s.executions != nil {
+		view, _ = s.executions.Get(ctx, r.ExecutionID)
 	}
-	res := &contracts.ImplementationResult{Branch: view.Branch, Commit: view.LastCommit, TaskStatus: view.Status, Error: view.BlockedReason, Integration: view.Integration}
+	res := &contracts.ImplementationResult{Branch: view.Branch, Commit: view.LastCommit, ExecutionStatus: view.Status, Error: view.BlockedReason, Integration: view.Integration}
 	if res.Error == "" && r.ErrorKind != "" {
 		res.Error = r.ErrorKind + ": " + r.Message
 	}

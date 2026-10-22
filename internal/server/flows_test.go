@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/workflows"
 	"dor/internal/server"
 	"dor/internal/space"
 	"dor/internal/store/storetest"
+	"dor/internal/workflows"
 	"dor/pkg/contracts"
 )
 

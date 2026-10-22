@@ -10,12 +10,12 @@ import (
 	"dor/pkg/contracts"
 )
 
-// directTaskEfforts are the efforts a task created through the API may ask
+// directExecutionEfforts are the efforts a task created through the API may ask
 // for: xhigh and max are only reachable as an approved exception of the
 // selection policy.
-var directTaskEfforts = []string{"", "low", "medium", "high"}
+var directExecutionEfforts = []string{"", "low", "medium", "high"}
 
-// checkDirectTask applies to a task created through the API, outside an
+// checkDirectExecution applies to a task created through the API, outside an
 // approved plan, the restrictions of the units that run without the
 // selection policy (those of legacy: run_as_planned): every model it names
 // (of the task, of its units, of its conflict resolver and the ones its flow
@@ -24,7 +24,7 @@ var directTaskEfforts = []string{"", "low", "medium", "high"}
 // ask for xhigh or max. The selection snapshot of a unit is pinned by the
 // server only, from the stored selection of an approved plan: a request
 // never supplies one.
-func checkDirectTask(req contracts.CreateTaskRequest, models []string) error {
+func checkDirectExecution(req contracts.CreateExecutionRequest, models []string) error {
 	check := func(field, m string) error {
 		switch {
 		case m == "" || m == workflowdef.ModelUnit:
@@ -39,14 +39,14 @@ func checkDirectTask(req contracts.CreateTaskRequest, models []string) error {
 	if err := check("model", req.Model); err != nil {
 		return err
 	}
-	for i, u := range req.Units {
+	for i, u := range req.Tasks {
 		if u.Selection != nil {
 			return fmt.Errorf("units[%d].selection is pinned by the server from the selection policy and cannot be supplied", i)
 		}
 		if err := check(fmt.Sprintf("units[%d].model", i), u.Model); err != nil {
 			return err
 		}
-		if !slices.Contains(directTaskEfforts, u.Effort) {
+		if !slices.Contains(directExecutionEfforts, u.Effort) {
 			return fmt.Errorf("units[%d].effort: %q is only allowed as an approved exception of the selection policy (one of low, medium, high)", i, u.Effort)
 		}
 	}

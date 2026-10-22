@@ -11,7 +11,7 @@ import (
 // reportInput is what an implementation report is built from.
 type reportInput struct {
 	Outcome   string // contracts.ReportDelivered | contracts.ReportFailed
-	Task      contracts.TaskView
+	Execution contracts.ExecutionView
 	RunID     string
 	ErrorKind string
 	Reason    string
@@ -37,15 +37,15 @@ type agentHandoff struct {
 // tried and why it failed. The links section is always the platform's.
 func buildReport(in reportInput) string {
 	var h agentHandoff
-	if len(in.Task.LastHandoff) > 0 {
-		_ = json.Unmarshal(in.Task.LastHandoff, &h)
+	if len(in.Execution.LastHandoff) > 0 {
+		_ = json.Unmarshal(in.Execution.LastHandoff, &h)
 	}
 	var b strings.Builder
 	switch {
 	case in.Outcome == contracts.ReportFailed:
 		failedReport(&b, in, h)
-	case len(in.Task.Units) > 0:
-		unitsReport(&b, in)
+	case len(in.Execution.Tasks) > 0:
+		tasksReport(&b, in)
 	case strings.TrimSpace(h.ReportMD) != "":
 		b.WriteString(strings.TrimSpace(h.ReportMD))
 		b.WriteString("\n\n")
@@ -82,7 +82,7 @@ func fallbackReport(b *strings.Builder, in reportInput, h agentHandoff) {
 		b.WriteString("No constan.\n")
 	}
 	b.WriteString("\n## Verificación\n\n")
-	verification(b, in.Task)
+	verification(b, in.Execution)
 	b.WriteString("\n## Pendientes y riesgos\n\n")
 	if strings.TrimSpace(h.Notes) != "" {
 		b.WriteString(strings.TrimSpace(h.Notes))
@@ -95,28 +95,28 @@ func fallbackReport(b *strings.Builder, in reportInput, h agentHandoff) {
 
 func failedReport(b *strings.Builder, in reportInput, h agentHandoff) {
 	b.WriteString("## Resumen\n\n")
-	fmt.Fprintf(b, "La implementación falló (%s)", orDefault(in.ErrorKind, in.Task.Status))
+	fmt.Fprintf(b, "La implementación falló (%s)", orDefault(in.ErrorKind, in.Execution.Status))
 	if in.Reason != "" {
 		fmt.Fprintf(b, ": %s", tail(in.Reason, 1000))
 	}
 	b.WriteString(".\n\n")
-	if u, k := failedUnit(in.Task); u != nil {
-		fmt.Fprintf(b, "Falló la unidad %d/%d: %s.", k, len(in.Task.Units), u.Title)
+	if u, k := failedTask(in.Execution); u != nil {
+		fmt.Fprintf(b, "Falló la unidad %d/%d: %s.", k, len(in.Execution.Tasks), u.Title)
 		switch {
 		case k == 2:
-			fmt.Fprintf(b, " La unidad anterior queda como commit en la rama `%s`.", in.Task.Branch)
+			fmt.Fprintf(b, " La unidad anterior queda como commit en la rama `%s`.", in.Execution.Branch)
 		case k > 2:
-			fmt.Fprintf(b, " Las %d unidades anteriores quedan como commits en la rama `%s`.", k-1, in.Task.Branch)
+			fmt.Fprintf(b, " Las %d unidades anteriores quedan como commits en la rama `%s`.", k-1, in.Execution.Branch)
 		}
 		b.WriteString("\n\n")
 	}
 	writeWarnings(b, in.Warnings)
 	b.WriteString("## Qué se intentó\n\n")
-	if len(in.Task.Executions) == 0 {
+	if len(in.Execution.Attempts) == 0 {
 		b.WriteString("Ningún paso llegó a ejecutarse.\n")
 	}
-	for _, ex := range in.Task.Executions {
-		fmt.Fprintf(b, "- %s", unitStepLabel(in.Task, ex))
+	for _, ex := range in.Execution.Attempts {
+		fmt.Fprintf(b, "- %s", taskStepLabel(in.Execution, ex))
 		if ex.Outcome != "" {
 			fmt.Fprintf(b, ": %s", ex.Outcome)
 		} else if ex.Status != "" {
@@ -133,10 +133,10 @@ func failedReport(b *strings.Builder, in reportInput, h agentHandoff) {
 	if strings.TrimSpace(h.Summary) != "" {
 		fmt.Fprintf(b, "\nÚltima entrega del agente: %s\n", strings.TrimSpace(h.Summary))
 	}
-	if len(in.Task.Units) > 0 {
+	if len(in.Execution.Tasks) > 0 {
 		b.WriteString("\n")
-		unitSections(b, in.Task)
-		finalSection(b, in.Task)
+		taskSections(b, in.Execution)
+		finalSection(b, in.Execution)
 	}
 	b.WriteString("\n## Por qué falló\n\n")
 	if in.Reason != "" {
@@ -150,18 +150,18 @@ func failedReport(b *strings.Builder, in reportInput, h agentHandoff) {
 		b.WriteString("No consta el motivo: revisa la transcripción.\n")
 	}
 	b.WriteString("\n## Para reintentar\n\n")
-	b.WriteString(retryHint(in.ErrorKind, in.Task.Status))
+	b.WriteString(retryHint(in.ErrorKind, in.Execution.Status))
 	b.WriteString("\n\n")
 }
 
-func verification(b *strings.Builder, t contracts.TaskView) {
+func verification(b *strings.Builder, t contracts.ExecutionView) {
 	tested := false
-	for _, ex := range t.Executions {
+	for _, ex := range t.Attempts {
 		if !isTool(ex) {
 			continue
 		}
 		tested = true
-		fmt.Fprintf(b, "- %s: %s\n", unitStepLabel(t, ex), orDefault(ex.Outcome, ex.Status))
+		fmt.Fprintf(b, "- %s: %s\n", taskStepLabel(t, ex), orDefault(ex.Outcome, ex.Status))
 	}
 	if !tested {
 		b.WriteString("La tarea no tiene tests configurados: la plataforma no probó la entrega.\n")
@@ -170,35 +170,35 @@ func verification(b *strings.Builder, t contracts.TaskView) {
 
 func links(b *strings.Builder, in reportInput) {
 	b.WriteString("## Enlaces\n\n")
-	if in.Task.Branch != "" && in.Task.Lifecycle == contracts.LifecycleIdeaBranchV1 {
-		fmt.Fprintf(b, "- Rama de la idea: `%s`", in.Task.Branch)
-		if tip := orDefault(in.Task.IdeaTipSHA, in.Task.LastCommit); tip != "" {
+	if in.Execution.Branch != "" && in.Execution.Lifecycle == contracts.LifecycleStoryBranchV1 {
+		fmt.Fprintf(b, "- Rama de la idea: `%s`", in.Execution.Branch)
+		if tip := orDefault(in.Execution.StoryTipSHA, in.Execution.LastCommit); tip != "" {
 			fmt.Fprintf(b, " (punta `%s`)", tip)
 		}
 		b.WriteString("\n")
-		if ideaReady(in.Task) {
-			fmt.Fprintf(b, "- Integración: pendiente, a petición de una persona; %s no se ha tocado\n", orDefault(in.Task.BaseRef, "la rama destino"))
+		if storyReady(in.Execution) {
+			fmt.Fprintf(b, "- Integración: pendiente, a petición de una persona; %s no se ha tocado\n", orDefault(in.Execution.BaseRef, "la rama destino"))
 		}
-	} else if in.Task.Branch != "" {
-		fmt.Fprintf(b, "- Rama: `%s`", in.Task.Branch)
-		if in.Task.LastCommit != "" {
-			fmt.Fprintf(b, " (commit `%s`)", in.Task.LastCommit)
+	} else if in.Execution.Branch != "" {
+		fmt.Fprintf(b, "- Rama: `%s`", in.Execution.Branch)
+		if in.Execution.LastCommit != "" {
+			fmt.Fprintf(b, " (commit `%s`)", in.Execution.LastCommit)
 		}
 		b.WriteString("\n")
 	}
-	if line := integrationLine(in.Task); line != "" {
+	if line := integrationLine(in.Execution); line != "" {
 		fmt.Fprintf(b, "- Integración: %s\n", line)
 	}
 	fmt.Fprintf(b, "- Ejecución: [%s](/runs/%s)\n", in.RunID, in.RunID)
-	if in.Task.ID != "" {
-		fmt.Fprintf(b, "- Tarea: `%s`\n", in.Task.ID)
+	if in.Execution.ID != "" {
+		fmt.Fprintf(b, "- Tarea: `%s`\n", in.Execution.ID)
 	}
 }
 
 // stepLabel names an execution: the steps of the built-in flow by their
 // role, the others by their id in the flow. A correction is an agent step
 // resumed with the feedback of another one ("fix" before flows).
-func stepLabel(ex contracts.ExecutionView) string {
+func stepLabel(ex contracts.AttemptView) string {
 	switch {
 	case ex.StepID == "fix" || ex.Kind == "agent" && ex.FeedbackFrom != "":
 		return fmt.Sprintf("Corrección %d", ex.Round)
@@ -219,7 +219,7 @@ func stepLabel(ex contracts.ExecutionView) string {
 	return ex.StepID
 }
 
-func retryHint(kind, taskStatus string) string {
+func retryHint(kind, executionStatus string) string {
 	switch {
 	case kind == "heartbeat_timeout" || kind == "lease_expired":
 		return "El runner dejó de responder. Comprueba que hay un runner en línea con el modelo elegido y relanza."
@@ -231,9 +231,9 @@ func retryHint(kind, taskStatus string) string {
 		return "El runner no trabaja sobre el repositorio source del cuaderno: el origin de su repositorio debe ser esa URL. Lanza el runner dentro de un clon de ese repositorio y relanza."
 	case kind == "workspace":
 		return "El runner no pudo preparar el repositorio. Revisa el repositorio source del cuaderno y su rama base."
-	case taskStatus == "BLOCKED_CORRECTION_LIMIT":
+	case executionStatus == "BLOCKED_CORRECTION_LIMIT":
 		return "Los tests siguieron fallando tras las correcciones. Revisa el diagnóstico, ajusta el plan si hace falta y relanza."
-	case taskStatus == "BLOCKED_HUMAN_STEP":
+	case executionStatus == "BLOCKED_HUMAN_STEP":
 		return "Una persona detuvo la tarea en una pausa. Ajusta el plan si hace falta y relanza."
 	}
 	return "Revisa la transcripción y relanza la implementación."
@@ -251,7 +251,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // integrationLine tells how the delivery was integrated into the base branch
 // of the runner repository; "" when the task had no integrate step.
-func integrationLine(t contracts.TaskView) string {
+func integrationLine(t contracts.ExecutionView) string {
 	in := t.Integration
 	if in == nil {
 		return ""
@@ -266,37 +266,37 @@ func integrationLine(t contracts.TaskView) string {
 	return line
 }
 
-// unitsReport is the report of a task delivered in units of development:
+// tasksReport is the report of a task delivered in units of development:
 // a summary and, per unit, its commit, model, effort, cost and the report
 // its agent wrote.
-func unitsReport(b *strings.Builder, in reportInput) {
-	t := in.Task
+func tasksReport(b *strings.Builder, in reportInput) {
+	t := in.Execution
 	b.WriteString("## Resumen\n\n")
-	if t.Lifecycle == contracts.LifecycleIdeaBranchV1 {
-		fmt.Fprintf(b, "El plan se implementó en %d unidades de desarrollo; cada una se publicó en la rama de la idea `%s` como un commit (squash) con el título de la unidad.", len(t.Units), t.Branch)
-		if ideaReady(t) {
+	if t.Lifecycle == contracts.LifecycleStoryBranchV1 {
+		fmt.Fprintf(b, "El plan se implementó en %d unidades de desarrollo; cada una se publicó en la rama de la idea `%s` como un commit (squash) con el título de la unidad.", len(t.Tasks), t.Branch)
+		if storyReady(t) {
 			fmt.Fprintf(b, " La idea cumple sus pruebas de finalización y queda lista para integrar: %s no se ha tocado.", orDefault(t.BaseRef, "la rama destino"))
 		}
 	} else {
-		fmt.Fprintf(b, "El plan se implementó en %d unidades de desarrollo, un commit por unidad.", len(t.Units))
+		fmt.Fprintf(b, "El plan se implementó en %d unidades de desarrollo, un commit por unidad.", len(t.Tasks))
 	}
 	if t.Integration != nil && t.Integration.Mode == contracts.IntegrateModeBranch {
 		fmt.Fprintf(b, " La rama `%s` queda pendiente de integrar a mano: %s no se ha tocado.", t.Branch, orDefault(t.BaseRef, "la rama base"))
 	}
 	b.WriteString("\n\n")
 	writeWarnings(b, in.Warnings)
-	unitSections(b, t)
+	taskSections(b, t)
 	finalSection(b, t)
 	b.WriteString("## Verificación\n\n")
 	verification(b, t)
 	b.WriteString("\n")
 }
 
-// unitSections writes one "### Unidad k: título" section per unit.
-func unitSections(b *strings.Builder, t contracts.TaskView) {
-	costs := unitCosts(t)
+// taskSections writes one "### Unidad k: título" section per unit.
+func taskSections(b *strings.Builder, t contracts.ExecutionView) {
+	costs := taskCosts(t)
 	b.WriteString("## Unidades\n\n")
-	for i, u := range t.Units {
+	for i, u := range t.Tasks {
 		fmt.Fprintf(b, "### Unidad %d: %s\n\n", i+1, u.Title)
 		fmt.Fprintf(b, "- Estado: %s", u.Status)
 		if u.Round > 0 {
@@ -357,23 +357,23 @@ func writeWarnings(b *strings.Builder, warnings []string) {
 	b.WriteString("\n")
 }
 
-// failedUnit returns the unit that failed and its 1-based index.
-func failedUnit(t contracts.TaskView) (*contracts.TaskUnitView, int) {
-	for i := range t.Units {
-		if t.Units[i].Status == contracts.UnitFailed {
-			return &t.Units[i], i + 1
+// failedTask returns the unit that failed and its 1-based index.
+func failedTask(t contracts.ExecutionView) (*contracts.ExecutionTaskView, int) {
+	for i := range t.Tasks {
+		if t.Tasks[i].Status == contracts.TaskFailed {
+			return &t.Tasks[i], i + 1
 		}
 	}
 	return nil, 0
 }
 
-// unitStepLabel is stepLabel prefixed with the unit of the step.
-func unitStepLabel(t contracts.TaskView, ex contracts.ExecutionView) string {
-	if ex.Unit == "" {
+// taskStepLabel is stepLabel prefixed with the unit of the step.
+func taskStepLabel(t contracts.ExecutionView, ex contracts.AttemptView) string {
+	if ex.Task == "" {
 		return stepLabel(ex)
 	}
-	for i, u := range t.Units {
-		if u.ID == ex.Unit {
+	for i, u := range t.Tasks {
+		if u.ID == ex.Task {
 			return fmt.Sprintf("Unidad %d · %s", i+1, stepLabel(ex))
 		}
 	}
@@ -381,21 +381,21 @@ func unitStepLabel(t contracts.TaskView, ex contracts.ExecutionView) string {
 }
 
 // isTool reports whether an execution ran a tool ("tests" before flows).
-func isTool(ex contracts.ExecutionView) bool {
+func isTool(ex contracts.AttemptView) bool {
 	return ex.Kind == "tool" || ex.StepID == "tests"
 }
 
-// ideaReady reports whether the idea of a task with a branch per idea passed
+// storyReady reports whether the idea of a task with a branch per idea passed
 // its finalize_idea gate: it is ready to integrate.
-func ideaReady(t contracts.TaskView) bool {
+func storyReady(t contracts.ExecutionView) bool {
 	return t.Finalization != nil && t.Finalization.Phase == contracts.FinalizationDone
 }
 
 // finalSection tells what the final stage did to the idea: the repair it
 // published, if any, and the gate that left the idea ready to integrate.
-func finalSection(b *strings.Builder, t contracts.TaskView) {
-	u := t.FinalUnit
-	worked := u != nil && (u.UnitBranch != "" || u.SquashCommit != "" || u.Publication != nil)
+func finalSection(b *strings.Builder, t contracts.ExecutionView) {
+	u := t.FinalTask
+	worked := u != nil && (u.TaskBranch != "" || u.SquashCommit != "" || u.Publication != nil)
 	if !worked && t.Finalization == nil {
 		return
 	}
@@ -406,12 +406,12 @@ func finalSection(b *strings.Builder, t contracts.TaskView) {
 			fmt.Fprintf(b, "La etapa final reparó la idea: su trabajo se publicó en la rama `%s` como un commit (squash) `%.10s`.\n\n", t.Branch, u.SquashCommit)
 		case u.Publication != nil && u.Publication.Outcome == contracts.OutcomeNoChanges:
 			b.WriteString("La etapa final no cambió el código: no hay commit de reparación.\n\n")
-		case u.UnitBranch != "":
-			fmt.Fprintf(b, "El trabajo de la etapa final queda en la rama `%s`, sin publicar en la idea.\n\n", u.UnitBranch)
+		case u.TaskBranch != "":
+			fmt.Fprintf(b, "El trabajo de la etapa final queda en la rama `%s`, sin publicar en la idea.\n\n", u.TaskBranch)
 		}
 	}
 	switch f := t.Finalization; {
-	case ideaReady(t):
+	case storyReady(t):
 		fmt.Fprintf(b, "La idea superó las pruebas de su punto de control de finalización en `%.10s` y queda lista para integrar. Ninguna rama destino se ha tocado.\n\n", f.Tip)
 	case f != nil && f.Reason != "":
 		fmt.Fprintf(b, "La finalización de la idea no se completó: %s\n\n", oneLine(tail(f.Reason, 500)))

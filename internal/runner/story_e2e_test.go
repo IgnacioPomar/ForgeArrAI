@@ -26,9 +26,9 @@ import (
 // no trace in the local copy. The circuit is driven directly where the
 // planning would: the integration and the cleanup requests.
 
-// ideaRepo is a runner inside a clone of the demo repository (origin is a
+// storyRepo is a runner inside a clone of the demo repository (origin is a
 // bare repository) with the tests of its units counted in a log.
-type ideaRepo struct {
+type storyRepo struct {
 	env    env
 	clone  string
 	url    string
@@ -40,11 +40,11 @@ type ideaRepo struct {
 
 // agents are what the runner announces; a selection policy needs the CLI to
 // enforce its limits (the features), none by default.
-func startIdeaRepo(t *testing.T, agents ...contracts.AgentInfo) ideaRepo {
+func startStoryRepo(t *testing.T, agents ...contracts.AgentInfo) storyRepo {
 	t.Helper()
 	root := t.TempDir()
 	clone := filepath.Join(root, "clone")
-	r := ideaRepo{clone: clone, count: filepath.Join(root, "test-runs.log"), origin: filepath.Join(root, "origin.git")}
+	r := storyRepo{clone: clone, count: filepath.Join(root, "test-runs.log"), origin: filepath.Join(root, "origin.git")}
 	fake, err := filepath.Abs("testdata/fake-claude-idea.sh")
 	require.NoError(t, err)
 	r.env = startWith(t, startOpts{config: func(c *runner.Config) {
@@ -59,11 +59,11 @@ func startIdeaRepo(t *testing.T, agents ...contracts.AgentInfo) ideaRepo {
 }
 
 // testCommand runs the tests of the demo module and records the run.
-func (r ideaRepo) testCommand() []string {
+func (r storyRepo) testCommand() []string {
 	return []string{r.script}
 }
 
-func (r ideaRepo) testRuns(t *testing.T) int {
+func (r storyRepo) testRuns(t *testing.T) int {
 	t.Helper()
 	raw, err := os.ReadFile(r.count)
 	if os.IsNotExist(err) {
@@ -73,15 +73,15 @@ func (r ideaRepo) testRuns(t *testing.T) int {
 	return len(strings.Fields(string(raw)))
 }
 
-// startIdea runs the two units of an idea to its finalization. The idea
+// startStory runs the two units of an idea to its finalization. The idea
 // branch is forge/the_idea.
-func (r ideaRepo) startIdea(t *testing.T, mutate func(*contracts.CreateTaskRequest)) contracts.TaskView {
+func (r storyRepo) startStory(t *testing.T, mutate func(*contracts.CreateExecutionRequest)) contracts.ExecutionView {
 	t.Helper()
-	req := contracts.CreateTaskRequest{
+	req := contracts.CreateExecutionRequest{
 		RepoURL: r.url, BaseRef: "main", Spec: "# Plan\n\nSum and Unit2.", TestCommand: r.testCommand(),
 		Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(1),
-		Lifecycle: contracts.LifecycleIdeaBranchV1, IdeaBranchID: "IB-1", IdeaID: "I-1", Branch: "forge/the_idea",
-		Units: []contracts.TaskUnit{
+		Lifecycle: contracts.LifecycleStoryBranchV1, StoryBranchID: "IB-1", StoryID: "I-1", Branch: "forge/the_idea",
+		Tasks: []contracts.ExecutionTask{
 			{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."},
 			{ID: "unit2", Title: "Add Unit2", Spec: "Add Unit2."},
 		},
@@ -89,25 +89,25 @@ func (r ideaRepo) startIdea(t *testing.T, mutate func(*contracts.CreateTaskReque
 	if mutate != nil {
 		mutate(&req)
 	}
-	task := createTask(t, r.env, req)
-	view := waitFor(t, r.env, task.ID, contracts.TaskTestsGreen, contracts.TaskDelivered, contracts.TaskBlockedFailure,
-		contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError, contracts.TaskWaitingHuman)
-	require.Contains(t, []string{contracts.TaskTestsGreen, contracts.TaskDelivered}, view.Status, view.BlockedReason)
+	execution := createExecution(t, r.env, req)
+	view := waitFor(t, r.env, execution.ID, contracts.ExecutionTestsGreen, contracts.ExecutionDelivered, contracts.ExecutionBlockedFailure,
+		contracts.ExecutionBlockedCorrectionLimit, contracts.ExecutionBlockedError, contracts.ExecutionWaitingHuman)
+	require.Contains(t, []string{contracts.ExecutionTestsGreen, contracts.ExecutionDelivered}, view.Status, view.BlockedReason)
 	require.NotNil(t, view.Finalization, "the idea is finalized")
 	return view
 }
 
 // integrationStates waits until the integration operation of the task ends
 // up in one of the statuses.
-func (r ideaRepo) waitIntegration(t *testing.T, id string, statuses ...string) contracts.TaskIdeaIntegration {
+func (r storyRepo) waitIntegration(t *testing.T, id string, statuses ...string) contracts.ExecutionStoryIntegration {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
-	var view contracts.TaskView
+	var view contracts.ExecutionView
 	for time.Now().Before(deadline) {
 		var err error
-		view, err = r.env.tasks.Get(context.Background(), id)
+		view, err = r.env.executions.Get(context.Background(), id)
 		require.NoError(t, err)
-		if in := view.IdeaIntegration; in != nil {
+		if in := view.StoryIntegration; in != nil {
 			for _, s := range statuses {
 				if in.Status == s {
 					return *in
@@ -116,26 +116,26 @@ func (r ideaRepo) waitIntegration(t *testing.T, id string, statuses ...string) c
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	raw, _ := json.MarshalIndent(view.IdeaIntegration, "", "  ")
+	raw, _ := json.MarshalIndent(view.StoryIntegration, "", "  ")
 	t.Fatalf("the integration did not reach %v:\n%s", statuses, raw)
-	return contracts.TaskIdeaIntegration{}
+	return contracts.ExecutionStoryIntegration{}
 }
 
-func (r ideaRepo) prepare(t *testing.T, id, op, target string) {
+func (r storyRepo) prepare(t *testing.T, id, op, target string) {
 	t.Helper()
-	_, err := r.env.tasks.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: op, Target: target})
+	_, err := r.env.executions.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: op, Target: target})
 	require.NoError(t, err)
 }
 
-func (r ideaRepo) publish(t *testing.T, id string, in contracts.TaskIdeaIntegration) {
+func (r storyRepo) publish(t *testing.T, id string, in contracts.ExecutionStoryIntegration) {
 	t.Helper()
-	_, err := r.env.tasks.PublishIntegration(context.Background(), id, circuit.IntegrationPublishRequest{OperationID: in.OperationID, Candidate: in.Candidate})
+	_, err := r.env.executions.PublishIntegration(context.Background(), id, circuit.IntegrationPublishRequest{OperationID: in.OperationID, Candidate: in.Candidate})
 	require.NoError(t, err)
 }
 
 // moveTarget commits a file on the target in the clone, as a person would
 // while the idea was being developed.
-func (r ideaRepo) moveTarget(t *testing.T, name, body string) string {
+func (r storyRepo) moveTarget(t *testing.T, name, body string) string {
 	t.Helper()
 	require.NoError(t, os.WriteFile(filepath.Join(r.clone, name), []byte(body), 0o644))
 	gitOut(t, r.clone, "add", name)
@@ -146,33 +146,33 @@ func (r ideaRepo) moveTarget(t *testing.T, name, body string) string {
 // cleanupSpec is what the planning would ask to clean the idea, from what it
 // recorded: the branch of the idea, the branches of its units and the
 // candidates of its integrations.
-func cleanupSpec(view contracts.TaskView, ops ...string) contracts.CleanupIdeaSpec {
-	spec := contracts.CleanupIdeaSpec{OperationID: "CL-1", IdeaID: "I-1", Tasks: []string{view.ID},
+func cleanupSpec(view contracts.ExecutionView, ops ...string) contracts.CleanupStorySpec {
+	spec := contracts.CleanupStorySpec{OperationID: "CL-1", StoryID: "I-1", Executions: []string{view.ID},
 		Branches: []contracts.CleanupBranch{{Name: view.Branch, Target: "main"}}}
-	for _, u := range view.Units {
-		if u.UnitBranch != "" {
-			spec.UnitBranches = append(spec.UnitBranches, u.UnitBranch)
+	for _, u := range view.Tasks {
+		if u.TaskBranch != "" {
+			spec.TaskBranches = append(spec.TaskBranches, u.TaskBranch)
 		}
 	}
 	for _, op := range ops {
 		spec.Candidates = append(spec.Candidates, contracts.CleanupCandidate{OperationID: op, Ref: "refs/heads/forge/integrations/" + op,
-			IdeaBranch: view.Branch, Target: "main"})
+			StoryBranch: view.Branch, Target: "main"})
 	}
 	return spec
 }
 
 // cleanup queues the cleanup of the idea on the runner and waits for it.
-func (r ideaRepo) cleanup(t *testing.T, view contracts.TaskView, spec contracts.CleanupIdeaSpec) contracts.CleanupIdeaOutput {
+func (r storyRepo) cleanup(t *testing.T, view contracts.ExecutionView, spec contracts.CleanupStorySpec) contracts.CleanupStoryOutput {
 	t.Helper()
 	ctx := context.Background()
-	action := contracts.RunnerAction{IdeaID: spec.IdeaID, StepID: contracts.KindCleanupIdea,
-		Workspace: &contracts.Workspace{RepoPath: view.RepoPath, RepoURL: view.RepoURL}, CleanupIdea: &spec}
+	action := contracts.RunnerAction{StoryID: spec.StoryID, StepID: contracts.KindCleanupStory,
+		Workspace: &contracts.Workspace{RepoPath: view.RepoPath, RepoURL: view.RepoURL}, CleanupStory: &spec}
 	payload, err := json.Marshal(action)
 	require.NoError(t, err)
 	id := spec.OperationID
-	require.NoError(t, r.env.queue.Enqueue(ctx, work.WorkItem{ID: id, PhaseStepID: contracts.KindCleanupIdea, Kind: contracts.KindCleanupIdea,
+	require.NoError(t, r.env.queue.Enqueue(ctx, work.WorkItem{ID: id, PhaseStepID: contracts.KindCleanupStory, Kind: contracts.KindCleanupStory,
 		MaxAttempts: 1, OutputSchema: work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string"}},
-		AffinityRunnerID: view.OwnerRunner, Capability: work.Capabilities(contracts.CapabilityIdeaBranches), Payload: payload}))
+		AffinityRunnerID: view.OwnerRunner, Capability: work.Capabilities(contracts.CapabilityStoryBranches), Payload: payload}))
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		item, err := r.env.queue.Get(ctx, id)
@@ -180,7 +180,7 @@ func (r ideaRepo) cleanup(t *testing.T, view contracts.TaskView, spec contracts.
 		if item.Status == work.ItemDone {
 			raw, err := r.env.queue.LatestOutput(ctx, id)
 			require.NoError(t, err)
-			var out contracts.CleanupIdeaOutput
+			var out contracts.CleanupStoryOutput
 			require.NoError(t, json.Unmarshal(raw, &out))
 			return out
 		}
@@ -188,15 +188,15 @@ func (r ideaRepo) cleanup(t *testing.T, view contracts.TaskView, spec contracts.
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("the cleanup did not finish")
-	return contracts.CleanupIdeaOutput{}
+	return contracts.CleanupStoryOutput{}
 }
 
-func (r ideaRepo) branches(t *testing.T) []string {
+func (r storyRepo) branches(t *testing.T) []string {
 	t.Helper()
 	return strings.Fields(gitOut(t, r.clone, "branch", "--format=%(refname:short)"))
 }
 
-func (r ideaRepo) worktrees(t *testing.T) []string {
+func (r storyRepo) worktrees(t *testing.T) []string {
 	t.Helper()
 	var out []string
 	for _, line := range strings.Split(gitOut(t, r.clone, "worktree", "list", "--porcelain"), "\n") {
@@ -212,7 +212,7 @@ func parentsOf(t *testing.T, dir, rev string) []string {
 	return strings.Fields(gitOut(t, dir, "rev-list", "--parents", "-n", "1", rev))[1:]
 }
 
-func gateEvents(view contracts.TaskView, reason string) (n int) {
+func gateEvents(view contracts.ExecutionView, reason string) (n int) {
 	for _, ev := range view.Events {
 		if ev.Kind == contracts.EventGate && ev.Reason == reason {
 			n++
@@ -227,12 +227,12 @@ func gateEvents(view contracts.TaskView, reason string) (n int) {
 // (the target did not move), published into main by compare-and-swap, and
 // the cleanup after the integration leaves no worktree, no branch but main
 // and no hidden ref, while git log keeps the merge and the squashes.
-func TestIdeaFromUnitsToACleanLocalCopyEndToEnd(t *testing.T) {
-	r := startIdeaRepo(t)
+func TestStoryFromTasksToACleanLocalCopyEndToEnd(t *testing.T) {
+	r := startStoryRepo(t)
 	before := gitOut(t, r.clone, "rev-parse", "main")
-	view := r.startIdea(t, nil)
+	view := r.startStory(t, nil)
 	assert.Equal(t, 3, r.testRuns(t), "the tests ran for the unit cycle only (two runs for the first unit): neither the squashes nor the finalization repeat them")
-	tip := view.IdeaTipSHA
+	tip := view.StoryTipSHA
 	assert.Equal(t, tip, gitOut(t, r.clone, "rev-parse", "forge/the_idea"))
 	assert.Equal(t, before, gitOut(t, r.clone, "rev-parse", "main"), "developing the idea does not touch the target")
 	assert.NotEmpty(t, gitOut(t, r.clone, "for-each-ref", "refs/forge/ideas/I-1/units/"), "the private tips of the units are kept until the idea is archived")
@@ -257,7 +257,7 @@ func TestIdeaFromUnitsToACleanLocalCopyEndToEnd(t *testing.T) {
 	assert.Equal(t, 3, r.testRuns(t))
 
 	// The idea is archived: its local copy goes away.
-	view, err := r.env.tasks.Get(context.Background(), view.ID)
+	view, err := r.env.executions.Get(context.Background(), view.ID)
 	require.NoError(t, err)
 	out := r.cleanup(t, view, cleanupSpec(view, "IO-1"))
 	assert.Empty(t, out.Errors)
@@ -275,15 +275,15 @@ func TestIdeaFromUnitsToACleanLocalCopyEndToEnd(t *testing.T) {
 // the tests never saw, so the integration gate runs them again on the
 // candidate, which keeps both histories.
 func TestIntegrationOnATargetThatMovedRunsTheTestsAgain(t *testing.T) {
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, nil)
+	r := startStoryRepo(t)
+	view := r.startStory(t, nil)
 	require.Equal(t, 3, r.testRuns(t))
 	moved := r.moveTarget(t, "notes.txt", "a note\n")
 
 	r.prepare(t, view.ID, "IO-1", "main")
 	in := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed)
 	require.Equal(t, contracts.IntegrationOpReady, in.Status, in.Reason+" "+in.Diagnostics)
-	assert.Equal(t, []string{moved, view.IdeaTipSHA}, parentsOf(t, r.clone, in.Candidate))
+	assert.Equal(t, []string{moved, view.StoryTipSHA}, parentsOf(t, r.clone, in.Candidate))
 	assert.Equal(t, 4, r.testRuns(t), "the tree of the merge is a new one: the tests run on it")
 
 	r.publish(t, view.ID, in)
@@ -299,8 +299,8 @@ func TestIntegrationOnATargetThatMovedRunsTheTestsAgain(t *testing.T) {
 // stays where the person left it; the integration is prepared again on the
 // new tip and then published.
 func TestPublishingACandidateWhoseTargetMovedLeavesItAlone(t *testing.T) {
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, nil)
+	r := startStoryRepo(t)
+	view := r.startStory(t, nil)
 	r.prepare(t, view.ID, "IO-1", "main")
 	first := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed)
 	require.Equal(t, contracts.IntegrationOpReady, first.Status, first.Reason)
@@ -316,14 +316,14 @@ func TestPublishingACandidateWhoseTargetMovedLeavesItAlone(t *testing.T) {
 	require.Equal(t, "IO-2", second.OperationID)
 	require.Equal(t, contracts.IntegrationOpReady, second.Status, second.Reason+" "+second.Diagnostics)
 	assert.NotEqual(t, first.Candidate, second.Candidate)
-	assert.Equal(t, []string{moved, view.IdeaTipSHA}, parentsOf(t, r.clone, second.Candidate))
+	assert.Equal(t, []string{moved, view.StoryTipSHA}, parentsOf(t, r.clone, second.Candidate))
 	r.publish(t, view.ID, second)
 	done := r.waitIntegration(t, view.ID, contracts.IntegrationOpIntegrated, contracts.IntegrationOpFailed, contracts.IntegrationOpStale)
 	require.Equal(t, contracts.IntegrationOpIntegrated, done.Status, done.Reason)
 	assert.Equal(t, second.Candidate, gitOut(t, r.clone, "rev-parse", "main"))
 
 	// Both candidates go away with the cleanup, the stale one too.
-	view, err := r.env.tasks.Get(context.Background(), view.ID)
+	view, err := r.env.executions.Get(context.Background(), view.ID)
 	require.NoError(t, err)
 	out := r.cleanup(t, view, cleanupSpec(view, "IO-1", "IO-2"))
 	assert.Empty(t, out.Errors)
@@ -333,30 +333,30 @@ func TestPublishingACandidateWhoseTargetMovedLeavesItAlone(t *testing.T) {
 
 // Cancelling a prepared integration removes its candidate and its worktree
 // and keeps the branch of the idea and what is not the operation's.
-func TestCancellingTheIntegrationKeepsTheIdea(t *testing.T) {
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, nil)
+func TestCancellingTheIntegrationKeepsTheStory(t *testing.T) {
+	r := startStoryRepo(t)
+	view := r.startStory(t, nil)
 	before := gitOut(t, r.clone, "rev-parse", "main")
 	r.prepare(t, view.ID, "IO-1", "main")
 	in := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed)
 	require.Equal(t, contracts.IntegrationOpReady, in.Status, in.Reason)
 
-	_, err := r.env.tasks.CancelIntegration(context.Background(), view.ID, "IO-1")
+	_, err := r.env.executions.CancelIntegration(context.Background(), view.ID, "IO-1")
 	require.NoError(t, err)
 	in = r.waitIntegration(t, view.ID, contracts.IntegrationOpCancelled)
 	// The runner removes the candidate once it takes the cancellation.
 	require.Eventually(t, func() bool { return len(r.branches(t)) == 2 && len(r.worktrees(t)) == 0 }, 30*time.Second, 50*time.Millisecond)
 	assert.Equal(t, []string{"forge/the_idea", "main"}, r.branches(t))
 	assert.Equal(t, before, gitOut(t, r.clone, "rev-parse", "main"))
-	assert.Equal(t, view.IdeaTipSHA, gitOut(t, r.clone, "rev-parse", "forge/the_idea"))
+	assert.Equal(t, view.StoryTipSHA, gitOut(t, r.clone, "rev-parse", "forge/the_idea"))
 	assert.Equal(t, 3, r.testRuns(t))
 }
 
 // An idea archived without being integrated keeps its branch, with its
 // squashes, and nothing else: no unit branch, no worktree, no hidden ref.
-func TestAnIdeaNotIntegratedKeepsOnlyItsBranch(t *testing.T) {
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, nil)
+func TestAnStoryNotIntegratedKeepsOnlyItsBranch(t *testing.T) {
+	r := startStoryRepo(t)
+	view := r.startStory(t, nil)
 	before := gitOut(t, r.clone, "rev-parse", "main")
 
 	out := r.cleanup(t, view, cleanupSpec(view))
@@ -364,7 +364,7 @@ func TestAnIdeaNotIntegratedKeepsOnlyItsBranch(t *testing.T) {
 	assert.Equal(t, []string{"forge/the_idea", "main"}, r.branches(t))
 	assert.Empty(t, r.worktrees(t))
 	assert.Empty(t, gitOut(t, r.clone, "for-each-ref", "refs/forge"))
-	assert.Equal(t, view.IdeaTipSHA, gitOut(t, r.clone, "rev-parse", "forge/the_idea"))
+	assert.Equal(t, view.StoryTipSHA, gitOut(t, r.clone, "rev-parse", "forge/the_idea"))
 	assert.Equal(t, []string{"Add Unit2", "Fix Sum"}, strings.Split(gitOut(t, r.clone, "log", "--format=%s", before+"..forge/the_idea"), "\n"))
 	assert.Equal(t, before, gitOut(t, r.clone, "rev-parse", "main"))
 	assert.NotEmpty(t, out.Kept, "it says what it kept")
@@ -381,15 +381,15 @@ func TestAnIdeaNotIntegratedKeepsOnlyItsBranch(t *testing.T) {
 // so: the squashes carry no evidence, the events say "urgent_skip" and no
 // check is green by it. The tests of the unit cycle, the finalization and the
 // integration are not skipped.
-func TestUrgentSkipOnlyAffectsThePublicationOfTheUnits(t *testing.T) {
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, func(req *contracts.CreateTaskRequest) {
+func TestUrgentSkipOnlyAffectsThePublicationOfTheTasks(t *testing.T) {
+	r := startStoryRepo(t)
+	view := r.startStory(t, func(req *contracts.CreateExecutionRequest) {
 		req.UrgentSkipPublishChecks, req.UrgentSkipBy = true, "ana"
 	})
-	assert.Equal(t, contracts.TaskDelivered, view.Status, "without green evidence on the squashes the idea is delivered, never green")
+	assert.Equal(t, contracts.ExecutionDelivered, view.Status, "without green evidence on the squashes the idea is delivered, never green")
 	assert.True(t, view.UrgentSkipPublishChecks)
 	assert.Equal(t, "ana", view.UrgentSkipBy)
-	for _, u := range view.Units {
+	for _, u := range view.Tasks {
 		require.NotNil(t, u.Publication, u.ID)
 		assert.Equal(t, contracts.OutcomePublished, u.Publication.Outcome)
 		assert.True(t, u.Publication.UrgentSkip, "the publication of "+u.ID+" says its tests were skipped by urgency")
@@ -397,7 +397,7 @@ func TestUrgentSkipOnlyAffectsThePublicationOfTheUnits(t *testing.T) {
 	assert.Equal(t, 2, gateEvents(view, contracts.ReasonUrgentSkip), "one per published unit")
 	for _, ev := range view.Checks {
 		if ev.Scope == "publish" {
-			assert.Equal(t, contracts.CheckSkipped, ev.Status, "never green: "+ev.Unit)
+			assert.Equal(t, contracts.CheckSkipped, ev.Status, "never green: "+ev.Task)
 		}
 	}
 	assert.Equal(t, 3, r.testRuns(t), "the unit cycle ran its tests anyway")
@@ -409,9 +409,9 @@ func TestUrgentSkipOnlyAffectsThePublicationOfTheUnits(t *testing.T) {
 // target moves to that commit when it is published.
 func TestIntegrationWithAConflictIsResolvedEndToEnd(t *testing.T) {
 	t.Setenv("FAKE_RESOLVE", "theirs")
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, func(req *contracts.CreateTaskRequest) {
-		req.Flow, req.MaxCorrections = reviewedIdeaFlow(r.testCommand()), intp(3) // one for the tests, one for the review
+	r := startStoryRepo(t)
+	view := r.startStory(t, func(req *contracts.CreateExecutionRequest) {
+		req.Flow, req.MaxCorrections = reviewedStoryFlow(r.testCommand()), intp(3) // one for the tests, one for the review
 	})
 	// The target changes the same line of sum.go the first unit fixed.
 	require.NoError(t, os.WriteFile(filepath.Join(r.clone, "sum.go"), []byte("package demo\n\nfunc Sum(a, b int) int { return b + a }\n"), 0o644))
@@ -425,7 +425,7 @@ func TestIntegrationWithAConflictIsResolvedEndToEnd(t *testing.T) {
 	assert.Equal(t, contracts.RoleConflictResolver, in.Resolution.Role)
 	assert.NotEmpty(t, in.Conflicts)
 	assert.True(t, in.Resolution.Resolved)
-	assert.Equal(t, []string{moved, view.IdeaTipSHA}, parentsOf(t, r.clone, in.Candidate), "the runner commits the merge: the target, then the idea")
+	assert.Equal(t, []string{moved, view.StoryTipSHA}, parentsOf(t, r.clone, in.Candidate), "the runner commits the merge: the target, then the idea")
 	assert.Contains(t, gitOut(t, r.clone, "log", "-1", "--format=%B", in.Candidate), "Forge-Conflicts-Resolved-By: "+contracts.RoleConflictResolver)
 	assert.Equal(t, moved, gitOut(t, r.clone, "rev-parse", "main"), "the target does not move while it resolves")
 	assert.Contains(t, gitOut(t, r.clone, "show", in.Candidate+":sum.go"), "a + b", "the resolver took the version of the idea")
@@ -436,9 +436,9 @@ func TestIntegrationWithAConflictIsResolvedEndToEnd(t *testing.T) {
 	assert.Equal(t, in.Candidate, gitOut(t, r.clone, "rev-parse", "main"))
 }
 
-// reviewedIdeaFlow is a v4 flow with tests and an adversarial review in the
+// reviewedStoryFlow is a v4 flow with tests and an adversarial review in the
 // unit cycle, and the integration gate that repeats both.
-func reviewedIdeaFlow(command []string) *contracts.FlowRef {
+func reviewedStoryFlow(command []string) *contracts.FlowRef {
 	quoted, _ := json.Marshal(strings.Join(command, " "))
 	def := `{
   "schema_version": 4,
@@ -471,8 +471,8 @@ func reviewedIdeaFlow(command []string) *contracts.FlowRef {
 // of the person is untouched and publishing again after they commit or
 // discard it integrates the same candidate.
 func TestPublishingIntoADirtyTargetIsHeld(t *testing.T) {
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, nil)
+	r := startStoryRepo(t)
+	view := r.startStory(t, nil)
 	before := gitOut(t, r.clone, "rev-parse", "main")
 	r.prepare(t, view.ID, "IO-1", "main")
 	in := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed)
@@ -482,21 +482,21 @@ func TestPublishingIntoADirtyTargetIsHeld(t *testing.T) {
 	require.NoError(t, os.WriteFile(dirty, []byte("package demo\n\n// my local edit\n"), 0o644))
 	r.publish(t, view.ID, in)
 	require.Eventually(t, func() bool {
-		v, err := r.env.tasks.Get(context.Background(), view.ID)
+		v, err := r.env.executions.Get(context.Background(), view.ID)
 		require.NoError(t, err)
-		return v.IdeaIntegration.Status == contracts.IntegrationOpReady && v.IdeaIntegration.Reason != ""
+		return v.StoryIntegration.Status == contracts.IntegrationOpReady && v.StoryIntegration.Reason != ""
 	}, 30*time.Second, 50*time.Millisecond)
-	held, err := r.env.tasks.Get(context.Background(), view.ID)
+	held, err := r.env.executions.Get(context.Background(), view.ID)
 	require.NoError(t, err)
-	assert.Contains(t, held.IdeaIntegration.Reason, "cambios sin confirmar")
-	assert.Equal(t, in.Candidate, held.IdeaIntegration.Candidate, "the candidate is kept")
+	assert.Contains(t, held.StoryIntegration.Reason, "cambios sin confirmar")
+	assert.Equal(t, in.Candidate, held.StoryIntegration.Candidate, "the candidate is kept")
 	assert.Equal(t, before, gitOut(t, r.clone, "rev-parse", "main"), "the target did not move")
 	raw, err := os.ReadFile(dirty)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "my local edit", "the local change is untouched")
 
 	gitOut(t, r.clone, "checkout", "--", "sum.go")
-	r.publish(t, view.ID, *held.IdeaIntegration)
+	r.publish(t, view.ID, *held.StoryIntegration)
 	done := r.waitIntegration(t, view.ID, contracts.IntegrationOpIntegrated, contracts.IntegrationOpFailed, contracts.IntegrationOpStale)
 	require.Equal(t, contracts.IntegrationOpIntegrated, done.Status, done.Reason)
 	assert.Equal(t, in.Candidate, gitOut(t, r.clone, "rev-parse", "main"))
@@ -507,44 +507,44 @@ func TestPublishingIntoADirtyTargetIsHeld(t *testing.T) {
 // on the merge, is published as a squash on top of it, the final stage runs
 // again on the new tip and the idea is integrated from there, the target
 // holding both histories and the unit's change.
-func TestCorrectionUnitEndToEnd(t *testing.T) {
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, nil)
-	oldTip := view.IdeaTipSHA
+func TestCorrectionTaskEndToEnd(t *testing.T) {
+	r := startStoryRepo(t)
+	view := r.startStory(t, nil)
+	oldTip := view.StoryTipSHA
 	moved := r.moveTarget(t, "notes.txt", "a note\n")
 
-	_, err := r.env.tasks.AppendCorrectionUnit(context.Background(), view.ID, circuit.CorrectionRequest{SyncOperation: "SY-1", Integration: "IO-1",
-		Target: "main", Unit: contracts.TaskUnit{ID: "fix-1", Title: "Fix the merge", Spec: "Make the merge work."}})
+	_, err := r.env.executions.AppendCorrectionTask(context.Background(), view.ID, circuit.CorrectionRequest{SyncOperation: "SY-1", Integration: "IO-1",
+		Target: "main", Task: contracts.ExecutionTask{ID: "fix-1", Title: "Fix the merge", Spec: "Make the merge work."}})
 	require.NoError(t, err)
 
 	deadline := time.Now().Add(120 * time.Second)
-	var got contracts.TaskView
+	var got contracts.ExecutionView
 	for time.Now().Before(deadline) {
-		got, err = r.env.tasks.Get(context.Background(), view.ID)
+		got, err = r.env.executions.Get(context.Background(), view.ID)
 		require.NoError(t, err)
 		if s := got.Sync; s != nil && s.Status != contracts.SyncRunning && !s.Reopened {
 			t.Fatalf("the sync ended %s: %s", s.Status, s.Reason)
 		}
-		if got.Sync != nil && got.Sync.Reopened && len(got.Units) == 3 && got.Units[2].Status == contracts.UnitDone &&
+		if got.Sync != nil && got.Sync.Reopened && len(got.Tasks) == 3 && got.Tasks[2].Status == contracts.TaskDone &&
 			got.Finalization != nil && got.Finalization.Phase == contracts.FinalizationDone &&
-			(got.Status == contracts.TaskTestsGreen || got.Status == contracts.TaskDelivered) {
+			(got.Status == contracts.ExecutionTestsGreen || got.Status == contracts.ExecutionDelivered) {
 			break
 		}
-		if got.Status == contracts.TaskBlockedFailure || got.Status == contracts.TaskBlockedCorrectionLimit || got.Status == contracts.TaskBlockedExecutionError {
+		if got.Status == contracts.ExecutionBlockedFailure || got.Status == contracts.ExecutionBlockedCorrectionLimit || got.Status == contracts.ExecutionBlockedError {
 			t.Fatalf("the task blocked: %s", got.BlockedReason)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	require.NotNil(t, got.Sync)
 	require.True(t, got.Sync.Reopened, "the task did not finish again: %s %s", got.Status, got.BlockedReason)
-	require.Equal(t, contracts.UnitDone, got.Units[2].Status, got.BlockedReason)
+	require.Equal(t, contracts.TaskDone, got.Tasks[2].Status, got.BlockedReason)
 
 	syncTip := got.Sync.Tip
 	assert.Equal(t, []string{oldTip, moved}, parentsOf(t, r.clone, syncTip), "the idea first, the target second")
 	assert.Equal(t, moved, gitOut(t, r.clone, "rev-parse", "main"), "the target did not move")
-	assert.NotEqual(t, oldTip, got.IdeaTipSHA)
-	assert.Equal(t, []string{syncTip}, parentsOf(t, r.clone, got.IdeaTipSHA), "the unit is one squash on top of the merge")
-	assert.Equal(t, got.IdeaTipSHA, gitOut(t, r.clone, "rev-parse", "forge/the_idea"))
+	assert.NotEqual(t, oldTip, got.StoryTipSHA)
+	assert.Equal(t, []string{syncTip}, parentsOf(t, r.clone, got.StoryTipSHA), "the unit is one squash on top of the merge")
+	assert.Equal(t, got.StoryTipSHA, gitOut(t, r.clone, "rev-parse", "forge/the_idea"))
 	assert.Equal(t, "a note", gitOut(t, r.clone, "show", "forge/the_idea:notes.txt"))
 	assert.Contains(t, gitOut(t, r.clone, "ls-tree", "--name-only", "forge/the_idea"), "unit3.go")
 	assert.NotContains(t, strings.Join(r.worktrees(t), "\n"), "agent_", "no unit worktree is left")
@@ -554,7 +554,7 @@ func TestCorrectionUnitEndToEnd(t *testing.T) {
 	r.prepare(t, view.ID, "IO-1", "main")
 	in := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed)
 	require.Equal(t, contracts.IntegrationOpReady, in.Status, in.Reason+" "+in.Diagnostics)
-	assert.Equal(t, []string{moved, got.IdeaTipSHA}, parentsOf(t, r.clone, in.Candidate))
+	assert.Equal(t, []string{moved, got.StoryTipSHA}, parentsOf(t, r.clone, in.Candidate))
 	r.publish(t, view.ID, in)
 	in = r.waitIntegration(t, view.ID, contracts.IntegrationOpIntegrated, contracts.IntegrationOpFailed, contracts.IntegrationOpStale)
 	require.Equal(t, contracts.IntegrationOpIntegrated, in.Status, in.Reason+" "+in.Diagnostics)
@@ -572,21 +572,21 @@ func TestCorrectionUnitEndToEnd(t *testing.T) {
 func TestAcceptingAnEarlierAttemptRunsTheGateAndPublishesItEndToEnd(t *testing.T) {
 	t.Setenv("FAKE_RESOLVE", "theirs")
 	t.Setenv("FAKE_EXPLAIN", "sum.go") // the second attempt starts from the staged resolution: nothing is unmerged to explain
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, nil)
+	r := startStoryRepo(t)
+	view := r.startStory(t, nil)
 	require.NoError(t, os.WriteFile(filepath.Join(r.clone, "sum.go"), []byte("package demo\n\nfunc Sum(a, b int) int { return b + a }\n"), 0o644))
 	gitOut(t, r.clone, "commit", "-q", "-am", "target: commutes Sum")
 
 	// pausedWith waits for the resolution to wait for a person after n attempts.
-	pausedWith := func(n int) contracts.TaskIdeaIntegration {
+	pausedWith := func(n int) contracts.ExecutionStoryIntegration {
 		t.Helper()
-		var in contracts.TaskIdeaIntegration
+		var in contracts.ExecutionStoryIntegration
 		ok := assert.Eventually(t, func() bool {
-			v, err := r.env.tasks.Get(context.Background(), view.ID)
-			if err != nil || v.IdeaIntegration == nil {
+			v, err := r.env.executions.Get(context.Background(), view.ID)
+			if err != nil || v.StoryIntegration == nil {
 				return false
 			}
-			in = *v.IdeaIntegration
+			in = *v.StoryIntegration
 			return in.Status == contracts.IntegrationOpFailed || (in.Resolution != nil && in.Resolution.Pause != nil && len(in.Resolution.Attempts) == n)
 		}, 20*time.Second, 50*time.Millisecond)
 		if !ok {
@@ -604,7 +604,7 @@ func TestAcceptingAnEarlierAttemptRunsTheGateAndPublishesItEndToEnd(t *testing.T
 	require.NotEmpty(t, first)
 
 	time.Sleep(1100 * time.Millisecond) // the second merge commit gets another timestamp, so another sha
-	_, err := r.env.tasks.RespondIntegration(context.Background(), view.ID, "IO-1", contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, By: "ana"})
+	_, err := r.env.executions.RespondIntegration(context.Background(), view.ID, "IO-1", contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, By: "ana"})
 	require.NoError(t, err)
 	two := pausedWith(2)
 	second := two.Resolution.Attempts[1].Candidate
@@ -614,14 +614,14 @@ func TestAcceptingAnEarlierAttemptRunsTheGateAndPublishesItEndToEnd(t *testing.T
 	require.Equal(t, second, gitOut(t, r.clone, "rev-parse", ref), "the branch holds the latest attempt")
 
 	runs := r.testRuns(t)
-	_, err = r.env.tasks.RespondIntegration(context.Background(), view.ID, "IO-1",
+	_, err = r.env.executions.RespondIntegration(context.Background(), view.ID, "IO-1",
 		contracts.IntegrationResponse{Decision: contracts.ResolutionAcceptAttempt, Attempt: 1, By: "ana"})
 	require.NoError(t, err)
 	in := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed)
 	require.Equal(t, contracts.IntegrationOpReady, in.Status, in.Reason+" "+in.Diagnostics)
 	assert.Equal(t, first, in.Candidate)
 	assert.Equal(t, 1, in.Resolution.AcceptedAttempt)
-	after, err := r.env.tasks.Get(context.Background(), view.ID)
+	after, err := r.env.executions.Get(context.Background(), view.ID)
 	require.NoError(t, err)
 	gated := 0
 	for _, e := range after.Checks {
@@ -650,19 +650,19 @@ func TestAcceptingAnEarlierAttemptRunsTheGateAndPublishesItEndToEnd(t *testing.T
 // stay failed in the evidence and publishing it moves the target to the very
 // candidate that was checked.
 func TestACleanMergeWithTheGateRedIsIntegratedWithAnOverrideEndToEnd(t *testing.T) {
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, nil)
+	r := startStoryRepo(t)
+	view := r.startStory(t, nil)
 	moved := r.moveTarget(t, "late_test.go", "package demo\n\nimport \"testing\"\n\nfunc TestLate(t *testing.T) { t.Fatal(\"the target demands more\") }\n")
 
 	r.prepare(t, view.ID, "IO-1", "main")
 	failed := r.waitIntegration(t, view.ID, contracts.IntegrationOpFailed, contracts.IntegrationOpReady)
 	require.Equal(t, contracts.IntegrationOpFailed, failed.Status, "the gate is red: "+failed.Reason)
 	require.NotEmpty(t, failed.Candidate, "the candidate is kept")
-	assert.Equal(t, []string{moved, view.IdeaTipSHA}, parentsOf(t, r.clone, failed.Candidate), "a clean merge: the target, then the idea")
+	assert.Equal(t, []string{moved, view.StoryTipSHA}, parentsOf(t, r.clone, failed.Candidate), "a clean merge: the target, then the idea")
 	assert.Nil(t, failed.Resolution, "there was nothing to resolve")
 	assert.Equal(t, moved, gitOut(t, r.clone, "rev-parse", "main"), "a red gate does not move the target")
 
-	_, err := r.env.tasks.OverrideIntegration(context.Background(), view.ID, circuit.IntegrationOverrideRequest{
+	_, err := r.env.executions.OverrideIntegration(context.Background(), view.ID, circuit.IntegrationOverrideRequest{
 		OperationID: "IO-1", Candidate: failed.Candidate, By: "ana", Reason: "TestLate is the target's own work in progress"})
 	require.NoError(t, err)
 	ready := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady)
@@ -692,23 +692,23 @@ func TestACleanMergeWithTheGateRedIsIntegratedWithAnOverrideEndToEnd(t *testing.
 func TestAcceptingARedResolutionIsIntegratedWithAnOverrideEndToEnd(t *testing.T) {
 	t.Setenv("FAKE_RESOLVE", "ours")
 	t.Setenv("FAKE_EXPLAIN", "sum.go") // the later attempts start from the staged resolution: nothing is unmerged to explain
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, func(req *contracts.CreateTaskRequest) {
-		req.Flow, req.MaxCorrections = reviewedIdeaFlow(r.testCommand()), intp(3)
+	r := startStoryRepo(t)
+	view := r.startStory(t, func(req *contracts.CreateExecutionRequest) {
+		req.Flow, req.MaxCorrections = reviewedStoryFlow(r.testCommand()), intp(3)
 	})
 	require.NoError(t, os.WriteFile(filepath.Join(r.clone, "sum.go"), []byte("package demo\n\nfunc Sum(a, b int) int { return a * b }\n"), 0o644))
 	gitOut(t, r.clone, "commit", "-q", "-am", "target: multiplies")
 	moved := gitOut(t, r.clone, "rev-parse", "main")
 
 	r.prepare(t, view.ID, "IO-1", "main")
-	var paused contracts.TaskIdeaIntegration
+	var paused contracts.ExecutionStoryIntegration
 	require.Eventually(t, func() bool {
-		v, err := r.env.tasks.Get(context.Background(), view.ID)
+		v, err := r.env.executions.Get(context.Background(), view.ID)
 		require.NoError(t, err)
-		if v.IdeaIntegration == nil || v.IdeaIntegration.Resolution == nil || v.IdeaIntegration.Resolution.Pause == nil {
+		if v.StoryIntegration == nil || v.StoryIntegration.Resolution == nil || v.StoryIntegration.Resolution.Pause == nil {
 			return false
 		}
-		paused = *v.IdeaIntegration
+		paused = *v.StoryIntegration
 		return true
 	}, 60*time.Second, 50*time.Millisecond)
 	assert.Equal(t, contracts.ResolutionPauseBudget, paused.Resolution.Pause.Reason)
@@ -717,17 +717,17 @@ func TestAcceptingARedResolutionIsIntegratedWithAnOverrideEndToEnd(t *testing.T)
 	assert.Contains(t, paused.Resolution.Attempts[0].Reason, "unit-tests failed", "the tests of the gate rejected it")
 	assert.Equal(t, moved, gitOut(t, r.clone, "rev-parse", "main"), "the target does not move while it resolves")
 
-	_, err := r.env.tasks.RespondIntegration(context.Background(), view.ID, "IO-1",
+	_, err := r.env.executions.RespondIntegration(context.Background(), view.ID, "IO-1",
 		contracts.IntegrationResponse{Decision: contracts.ResolutionAcceptAttempt, Attempt: 1, By: "ana"})
 	require.NoError(t, err)
 	failed := r.waitIntegration(t, view.ID, contracts.IntegrationOpFailed, contracts.IntegrationOpReady)
 	require.Equal(t, contracts.IntegrationOpFailed, failed.Status, "the red gate fails the accepted resolution: "+failed.Reason)
 	assert.Equal(t, paused.Resolution.Attempts[0].Candidate, failed.Candidate, "it keeps the commit the person accepted")
 	assert.Equal(t, 1, failed.Resolution.AcceptedAttempt)
-	assert.Equal(t, []string{moved, view.IdeaTipSHA}, parentsOf(t, r.clone, failed.Candidate))
+	assert.Equal(t, []string{moved, view.StoryTipSHA}, parentsOf(t, r.clone, failed.Candidate))
 	assert.Equal(t, moved, gitOut(t, r.clone, "rev-parse", "main"))
 
-	_, err = r.env.tasks.OverrideIntegration(context.Background(), view.ID, circuit.IntegrationOverrideRequest{
+	_, err = r.env.executions.OverrideIntegration(context.Background(), view.ID, circuit.IntegrationOverrideRequest{
 		OperationID: "IO-1", Candidate: failed.Candidate, By: "ana", Reason: "I fix the tests after the merge"})
 	require.NoError(t, err)
 	ready := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady)
@@ -750,21 +750,21 @@ func TestAcceptingARedResolutionIsIntegratedWithAnOverrideEndToEnd(t *testing.T)
 // published and the target ends up exactly at the person's commit.
 func TestAManualResolutionIsAdoptedAndIntegratedEndToEnd(t *testing.T) {
 	t.Setenv("FAKE_RESOLVE", "theirs")
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, nil)
+	r := startStoryRepo(t)
+	view := r.startStory(t, nil)
 	require.NoError(t, os.WriteFile(filepath.Join(r.clone, "sum.go"), []byte("package demo\n\nfunc Sum(a, b int) int { return b + a }\n"), 0o644))
 	gitOut(t, r.clone, "commit", "-q", "-am", "target: commutes Sum")
 	moved := gitOut(t, r.clone, "rev-parse", "main")
 
 	r.prepare(t, view.ID, "IO-1", "main")
-	var paused contracts.TaskIdeaIntegration
+	var paused contracts.ExecutionStoryIntegration
 	require.Eventually(t, func() bool {
-		v, err := r.env.tasks.Get(context.Background(), view.ID)
+		v, err := r.env.executions.Get(context.Background(), view.ID)
 		require.NoError(t, err)
-		if v.IdeaIntegration == nil || v.IdeaIntegration.Resolution == nil || v.IdeaIntegration.Resolution.Pause == nil {
+		if v.StoryIntegration == nil || v.StoryIntegration.Resolution == nil || v.StoryIntegration.Resolution.Pause == nil {
 			return false
 		}
-		paused = *v.IdeaIntegration
+		paused = *v.StoryIntegration
 		return true
 	}, 30*time.Second, 50*time.Millisecond)
 	require.Equal(t, contracts.ResolutionPauseNoReview, paused.Resolution.Pause.Reason)
@@ -773,7 +773,7 @@ func TestAManualResolutionIsAdoptedAndIntegratedEndToEnd(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ana")
 	gitOut(t, filepath.Dir(dir), "clone", "-q", r.clone, dir)
 	gitOut(t, dir, "checkout", "-q", "-b", "ana/merge", paused.TargetTip)
-	_, _ = exec.Command("git", "-C", dir, "merge", "--no-ff", "--no-commit", paused.IdeaTip).CombinedOutput()
+	_, _ = exec.Command("git", "-C", dir, "merge", "--no-ff", "--no-commit", paused.StoryTip).CombinedOutput()
 	push := func(content string, amend bool) string {
 		t.Helper()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "sum.go"), []byte(content), 0o644))
@@ -788,7 +788,7 @@ func TestAManualResolutionIsAdoptedAndIntegratedEndToEnd(t *testing.T) {
 	}
 	adopt := func(commit string) {
 		t.Helper()
-		_, err := r.env.tasks.RespondIntegration(context.Background(), view.ID, "IO-1",
+		_, err := r.env.executions.RespondIntegration(context.Background(), view.ID, "IO-1",
 			contracts.IntegrationResponse{Decision: contracts.ResolutionAdoptManual, Commit: commit, Branch: "ana/merge", By: "ana"})
 		require.NoError(t, err)
 	}
@@ -796,9 +796,9 @@ func TestAManualResolutionIsAdoptedAndIntegratedEndToEnd(t *testing.T) {
 	marked := push("package demo\n\n<<<<<<< HEAD\nfunc Sum(a, b int) int { return b + a }\n=======\nfunc Sum(a, b int) int { return a + b }\n>>>>>>> forge/the_idea\n", false)
 	adopt(marked)
 	require.Eventually(t, func() bool {
-		v, err := r.env.tasks.Get(context.Background(), view.ID)
+		v, err := r.env.executions.Get(context.Background(), view.ID)
 		require.NoError(t, err)
-		in := v.IdeaIntegration
+		in := v.StoryIntegration
 		return in != nil && in.Resolution != nil && in.Resolution.Pause != nil && in.Resolution.Adopting == nil &&
 			strings.Contains(in.Resolution.Pause.Message, "marcadores")
 	}, 30*time.Second, 50*time.Millisecond, "the markers are rejected and the resolution waits for the person again")
@@ -811,12 +811,12 @@ func TestAManualResolutionIsAdoptedAndIntegratedEndToEnd(t *testing.T) {
 	in := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed)
 	require.Equal(t, contracts.IntegrationOpReady, in.Status, in.Reason+" "+in.Diagnostics)
 	assert.Equal(t, good, in.Candidate)
-	assert.Equal(t, []string{moved, view.IdeaTipSHA}, parentsOf(t, r.clone, in.Candidate))
+	assert.Equal(t, []string{moved, view.StoryTipSHA}, parentsOf(t, r.clone, in.Candidate))
 	assert.Equal(t, good, gitOut(t, r.clone, "rev-parse", "forge/integrations/IO-1"))
 	last := in.Resolution.Attempts[len(in.Resolution.Attempts)-1]
 	assert.True(t, last.Manual, "the attempt says that a person resolved it")
 	assert.Equal(t, last.N, in.Resolution.AcceptedAttempt)
-	after, err := r.env.tasks.Get(context.Background(), view.ID)
+	after, err := r.env.executions.Get(context.Background(), view.ID)
 	require.NoError(t, err)
 	adopted := 0
 	for _, ev := range after.Events {
@@ -848,9 +848,9 @@ func TestAManualResolutionIsAdoptedAndIntegratedEndToEnd(t *testing.T) {
 // the gate checks that candidate and its publication integrates it.
 func TestAStaleResolvedCandidateIsPreparedAgainAndIntegratedEndToEnd(t *testing.T) {
 	t.Setenv("FAKE_RESOLVE", "theirs")
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, func(req *contracts.CreateTaskRequest) {
-		req.Flow, req.MaxCorrections = reviewedIdeaFlow(r.testCommand()), intp(3)
+	r := startStoryRepo(t)
+	view := r.startStory(t, func(req *contracts.CreateExecutionRequest) {
+		req.Flow, req.MaxCorrections = reviewedStoryFlow(r.testCommand()), intp(3)
 	})
 	require.NoError(t, os.WriteFile(filepath.Join(r.clone, "sum.go"), []byte("package demo\n\nfunc Sum(a, b int) int { return b + a }\n"), 0o644))
 	gitOut(t, r.clone, "commit", "-q", "-am", "target: commutes Sum")
@@ -872,7 +872,7 @@ func TestAStaleResolvedCandidateIsPreparedAgainAndIntegratedEndToEnd(t *testing.
 	require.Equal(t, contracts.IntegrationOpReady, second.Status, second.Reason+" "+second.Diagnostics)
 	require.NotNil(t, second.Resolution, "the new merge conflicts again and is resolved again")
 	assert.NotEqual(t, first.Candidate, second.Candidate)
-	assert.Equal(t, []string{moved, view.IdeaTipSHA}, parentsOf(t, r.clone, second.Candidate), "merged into the new tip")
+	assert.Equal(t, []string{moved, view.StoryTipSHA}, parentsOf(t, r.clone, second.Candidate), "merged into the new tip")
 	assert.Equal(t, "late", gitOut(t, r.clone, "show", second.Candidate+":late.txt"))
 
 	r.publish(t, view.ID, second)
@@ -887,8 +887,8 @@ func TestAStaleResolvedCandidateIsPreparedAgainAndIntegratedEndToEnd(t *testing.
 // move and the file is untouched. An untracked file elsewhere does not matter.
 // After the person removes it, publishing again integrates the same candidate.
 func TestPublishingOverAnUntrackedFileIsBlockedUntilItIsCleanedEndToEnd(t *testing.T) {
-	r := startIdeaRepo(t)
-	view := r.startIdea(t, nil)
+	r := startStoryRepo(t)
+	view := r.startStory(t, nil)
 	before := gitOut(t, r.clone, "rev-parse", "main")
 	r.prepare(t, view.ID, "IO-1", "main")
 	in := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed)
@@ -899,22 +899,22 @@ func TestPublishingOverAnUntrackedFileIsBlockedUntilItIsCleanedEndToEnd(t *testi
 	require.NoError(t, os.WriteFile(filepath.Join(r.clone, "scratch.txt"), []byte("not in the way\n"), 0o644))
 	r.publish(t, view.ID, in)
 	require.Eventually(t, func() bool {
-		v, err := r.env.tasks.Get(context.Background(), view.ID)
+		v, err := r.env.executions.Get(context.Background(), view.ID)
 		require.NoError(t, err)
-		return v.IdeaIntegration.Status == contracts.IntegrationOpReady && v.IdeaIntegration.Reason != ""
+		return v.StoryIntegration.Status == contracts.IntegrationOpReady && v.StoryIntegration.Reason != ""
 	}, 30*time.Second, 50*time.Millisecond)
-	held, err := r.env.tasks.Get(context.Background(), view.ID)
+	held, err := r.env.executions.Get(context.Background(), view.ID)
 	require.NoError(t, err)
-	assert.Contains(t, held.IdeaIntegration.Reason, "unit2.go", "the reason names the file in the way")
-	assert.NotContains(t, held.IdeaIntegration.Reason, "scratch.txt", "the one that does not collide is not mentioned")
-	assert.Equal(t, in.Candidate, held.IdeaIntegration.Candidate, "the candidate is kept")
+	assert.Contains(t, held.StoryIntegration.Reason, "unit2.go", "the reason names the file in the way")
+	assert.NotContains(t, held.StoryIntegration.Reason, "scratch.txt", "the one that does not collide is not mentioned")
+	assert.Equal(t, in.Candidate, held.StoryIntegration.Candidate, "the candidate is kept")
 	assert.Equal(t, before, gitOut(t, r.clone, "rev-parse", "main"), "the target did not move")
 	raw, err := os.ReadFile(mine)
 	require.NoError(t, err)
 	assert.Equal(t, "// my draft\n", string(raw), "the file of the person is untouched")
 
 	require.NoError(t, os.Remove(mine))
-	r.publish(t, view.ID, *held.IdeaIntegration)
+	r.publish(t, view.ID, *held.StoryIntegration)
 	done := r.waitIntegration(t, view.ID, contracts.IntegrationOpIntegrated, contracts.IntegrationOpFailed, contracts.IntegrationOpStale)
 	require.Equal(t, contracts.IntegrationOpIntegrated, done.Status, done.Reason)
 	assert.Equal(t, in.Candidate, gitOut(t, r.clone, "rev-parse", "main"))
@@ -931,9 +931,9 @@ func TestPublishingOverAnUntrackedFileIsBlockedUntilItIsCleanedEndToEnd(t *testi
 // test TestCorrectionWithoutAPolicyIsLegacyWithAnEnforcedBudget, not by this
 // one, so if correctionSelection changes this copy must change with it.
 func TestACorrectionThatSpendsItsBudgetIsCutEndToEnd(t *testing.T) {
-	r := startIdeaRepo(t, contracts.AgentInfo{CLI: "claude", Models: []string{"claude-sonnet-5-5"},
+	r := startStoryRepo(t, contracts.AgentInfo{CLI: "claude", Models: []string{"claude-sonnet-5-5"},
 		Features: []string{contracts.CapabilityBudgetCap, contracts.CapabilityDisallowTools, contracts.CapabilityEffort}})
-	view := r.startIdea(t, nil)
+	view := r.startStory(t, nil)
 	r.moveTarget(t, "notes.txt", "a note\n")
 
 	// From now on the tests are red wherever unit3.go (what the correction adds) exists, and each run costs $1.2.
@@ -945,32 +945,32 @@ func TestACorrectionThatSpendsItsBudgetIsCutEndToEnd(t *testing.T) {
 	t.Setenv("FAKE_CLAUDE_COST", "1.2")
 
 	sel := &contracts.SelectionSnapshot{
-		UnitSelection: contracts.UnitSelection{Model: "claude-sonnet-5-5", Effort: "medium", Budget: contracts.UnitBudget{MaxCostUSD: 1, MaxMinutes: 60}, Status: contracts.SelectionLegacy},
+		TaskSelection: contracts.TaskSelection{Model: "claude-sonnet-5-5", Effort: "medium", Budget: contracts.TaskBudget{MaxCostUSD: 1, MaxMinutes: 60}, Status: contracts.SelectionLegacy},
 		BudgetEnforce: true, Legacy: true,
 	}
-	_, err := r.env.tasks.AppendCorrectionUnit(context.Background(), view.ID, circuit.CorrectionRequest{SyncOperation: "SY-1", Integration: "IO-1",
-		Target: "main", Unit: contracts.TaskUnit{ID: "fix-1", Title: "Fix the merge", Spec: "Make the merge work.", Model: sel.Model, Effort: sel.Effort, Selection: sel}})
+	_, err := r.env.executions.AppendCorrectionTask(context.Background(), view.ID, circuit.CorrectionRequest{SyncOperation: "SY-1", Integration: "IO-1",
+		Target: "main", Task: contracts.ExecutionTask{ID: "fix-1", Title: "Fix the merge", Spec: "Make the merge work.", Model: sel.Model, Effort: sel.Effort, Selection: sel}})
 	require.NoError(t, err)
 
 	// The task was green before the correction: wait for its pause, not for a status.
-	var paused contracts.TaskView
+	var paused contracts.ExecutionView
 	require.Eventually(t, func() bool {
 		var err error
-		paused, err = r.env.tasks.Get(context.Background(), view.ID)
+		paused, err = r.env.executions.Get(context.Background(), view.ID)
 		require.NoError(t, err)
-		return paused.Pause != nil || paused.Status == contracts.TaskBlockedFailure || paused.Status == contracts.TaskBlockedExecutionError
+		return paused.Pause != nil || paused.Status == contracts.ExecutionBlockedFailure || paused.Status == contracts.ExecutionBlockedError
 	}, 60*time.Second, 50*time.Millisecond)
-	require.Equal(t, contracts.TaskWaitingHuman, paused.Status, paused.BlockedReason)
+	require.Equal(t, contracts.ExecutionWaitingHuman, paused.Status, paused.BlockedReason)
 	require.NotNil(t, paused.Pause)
 	assert.Equal(t, contracts.PauseLimit, paused.Pause.Reason)
 	require.NotNil(t, paused.Pause.Budget, "the pause is for budget")
 	assert.Equal(t, contracts.BudgetCost, paused.Pause.Budget.Dimension)
-	assert.Equal(t, "fix-1", paused.Pause.Unit)
-	require.Len(t, paused.Units, 3)
-	require.NotNil(t, paused.Units[2].Budget)
-	assert.True(t, paused.Units[2].Budget.Enforced, "a legacy correction is enforced")
-	assert.True(t, paused.Units[2].Budget.Exhausted)
-	assert.InDelta(t, 1.0, paused.Units[2].Budget.LimitUSD, 1e-9)
+	assert.Equal(t, "fix-1", paused.Pause.Task)
+	require.Len(t, paused.Tasks, 3)
+	require.NotNil(t, paused.Tasks[2].Budget)
+	assert.True(t, paused.Tasks[2].Budget.Enforced, "a legacy correction is enforced")
+	assert.True(t, paused.Tasks[2].Budget.Exhausted)
+	assert.InDelta(t, 1.0, paused.Tasks[2].Budget.LimitUSD, 1e-9)
 
 	raw, err := os.ReadFile(argsLog)
 	require.NoError(t, err)

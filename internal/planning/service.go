@@ -101,13 +101,13 @@ func DefaultConfig() Config {
 }
 
 type Service struct {
-	pool  *pgxpool.Pool
-	queue *work.Queue
-	cfg   Config
-	clock func() time.Time
-	log   *slog.Logger
-	tasks Tasks
-	flows Flows
+	pool       *pgxpool.Pool
+	queue      *work.Queue
+	cfg        Config
+	clock      func() time.Time
+	log        *slog.Logger
+	executions Executions
+	flows      Flows
 }
 
 func New(pool *pgxpool.Pool, queue *work.Queue, cfg Config, clock func() time.Time, log *slog.Logger) *Service {
@@ -294,11 +294,11 @@ func checkMaxRounds(n int) error {
 	return nil
 }
 
-// CreateIdea stores an idea and its first version.
-func (s *Service) CreateIdea(ctx context.Context, req contracts.CreateIdeaRequest) (contracts.IdeaView, error) {
+// CreateStory stores an idea and its first version.
+func (s *Service) CreateStory(ctx context.Context, req contracts.CreateStoryRequest) (contracts.StoryView, error) {
 	body := strings.TrimSpace(req.Body)
 	if body == "" {
-		return contracts.IdeaView{}, invalidf("body_md is required")
+		return contracts.StoryView{}, invalidf("body_md is required")
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
@@ -320,11 +320,11 @@ func (s *Service) CreateIdea(ctx context.Context, req contracts.CreateIdeaReques
 		req.MaxRounds = s.cfg.DefaultMaxRounds
 	}
 	if err := errors.Join(s.checkModel(req.Model), s.checkReviewModel(req.ReviewModel), checkMode(req.RoundMode), checkMaxRounds(req.MaxRounds)); err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	req.RepoPath = strings.TrimSpace(req.RepoPath)
 	if req.RepoPath != "" && !filepath.IsAbs(req.RepoPath) {
-		return contracts.IdeaView{}, invalidf("repo_path must be an absolute path on the runner")
+		return contracts.StoryView{}, invalidf("repo_path must be an absolute path on the runner")
 	}
 	if req.SpaceID == "" {
 		req.SpaceID = space.PersonalID
@@ -337,7 +337,7 @@ func (s *Service) CreateIdea(ctx context.Context, req contracts.CreateIdeaReques
 			return err
 		}
 		if err := q.InsertStory(ctx, db.InsertStoryParams{
-			ID: id, Title: title, Status: contracts.IdeaDraft, RepoPath: req.RepoPath, Branch: strings.TrimSpace(req.Branch),
+			ID: id, Title: title, Status: contracts.StoryDraft, RepoPath: req.RepoPath, Branch: strings.TrimSpace(req.Branch),
 			Model: req.Model, ReviewModel: req.ReviewModel, RoundMode: req.RoundMode, MaxRounds: int32(req.MaxRounds), SpaceID: req.SpaceID, Now: now,
 		}); err != nil {
 			return err
@@ -345,25 +345,25 @@ func (s *Service) CreateIdea(ctx context.Context, req contracts.CreateIdeaReques
 		return q.InsertStoryVersion(ctx, db.InsertStoryVersionParams{StoryID: id, Version: 1, BodyMd: body, CreatedAt: now})
 	})
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
-	return s.GetIdea(ctx, id)
+	return s.GetStory(ctx, id)
 }
 
-// UpdateIdea changes the settings used by the next runs.
-func (s *Service) UpdateIdea(ctx context.Context, id string, req contracts.UpdateIdeaRequest) (contracts.IdeaView, error) {
+// UpdateStory changes the settings used by the next runs.
+func (s *Service) UpdateStory(ctx context.Context, id string, req contracts.UpdateStoryRequest) (contracts.StoryView, error) {
 	err := s.tx(ctx, func(q *db.Queries) error {
-		idea, err := lockIdea(ctx, q, id)
+		story, err := lockStory(ctx, q, id)
 		if err != nil {
 			return err
 		}
-		if idea.Status == contracts.IdeaCancelled {
+		if story.Status == contracts.StoryCancelled {
 			return conflictf("the idea is cancelled")
 		}
-		if (idea.Status == contracts.IdeaApproved || implementationStatus(idea.Status)) && (req.Model != nil || req.RoundMode != nil || req.MaxRounds != nil) {
+		if (story.Status == contracts.StoryApproved || implementationStatus(story.Status)) && (req.Model != nil || req.RoundMode != nil || req.MaxRounds != nil) {
 			return conflictf("the idea is approved")
 		}
-		p := ideaParams(idea)
+		p := storyParams(story)
 		if req.Title != nil {
 			if strings.TrimSpace(*req.Title) == "" {
 				return invalidf("title cannot be empty")
@@ -394,13 +394,13 @@ func (s *Service) UpdateIdea(ctx context.Context, id string, req contracts.Updat
 			}
 			p.MaxRounds = int32(*req.MaxRounds)
 			// Raising the limit unblocks an idea stopped at it.
-			if idea.Status == contracts.IdeaRoundLimit {
+			if story.Status == contracts.StoryRoundLimit {
 				if latest, err := q.LatestPlanVersion(ctx, id); err == nil && latest.Version < p.MaxRounds {
-					p.Status, p.StatusReason = contracts.IdeaAwaitingAnswers, ""
+					p.Status, p.StatusReason = contracts.StoryAwaitingAnswers, ""
 				}
 			}
 		}
-		if req.SpaceID != nil && *req.SpaceID != idea.SpaceID {
+		if req.SpaceID != nil && *req.SpaceID != story.SpaceID {
 			if err := checkSpace(ctx, q, *req.SpaceID); err != nil {
 				return err
 			}
@@ -412,93 +412,93 @@ func (s *Service) UpdateIdea(ctx context.Context, id string, req contracts.Updat
 		return q.UpdateStory(ctx, p)
 	})
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
-	return s.GetIdea(ctx, id)
+	return s.GetStory(ctx, id)
 }
 
 // AddVersion stores a new immutable version of the idea text; the next
 // round plans from it.
-func (s *Service) AddVersion(ctx context.Context, id string, req contracts.NewIdeaVersionRequest) (contracts.IdeaView, error) {
+func (s *Service) AddVersion(ctx context.Context, id string, req contracts.NewStoryVersionRequest) (contracts.StoryView, error) {
 	body := strings.TrimSpace(req.Body)
 	if body == "" {
-		return contracts.IdeaView{}, invalidf("body_md is required")
+		return contracts.StoryView{}, invalidf("body_md is required")
 	}
 	err := s.tx(ctx, func(q *db.Queries) error {
-		idea, err := lockIdea(ctx, q, id)
+		story, err := lockStory(ctx, q, id)
 		if err != nil {
 			return err
 		}
-		if err := checkOpen(idea); err != nil {
+		if err := checkOpen(story); err != nil {
 			return err
 		}
-		_, err = s.addVersion(ctx, q, idea, body)
+		_, err = s.addVersion(ctx, q, story, body)
 		return err
 	})
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
-	return s.GetIdea(ctx, id)
+	return s.GetStory(ctx, id)
 }
 
 // addVersion stores body as the next version of a locked, open idea and
 // returns the current version afterwards; a text equal to the current one
 // stores nothing.
-func (s *Service) addVersion(ctx context.Context, q *db.Queries, idea db.Story, body string) (int32, error) {
-	current, err := q.GetStoryVersion(ctx, db.GetStoryVersionParams{StoryID: idea.ID, Version: idea.CurrentVersion})
+func (s *Service) addVersion(ctx context.Context, q *db.Queries, story db.Story, body string) (int32, error) {
+	current, err := q.GetStoryVersion(ctx, db.GetStoryVersionParams{StoryID: story.ID, Version: story.CurrentVersion})
 	if err != nil {
 		return 0, err
 	}
 	if current.BodyMd == body {
-		return idea.CurrentVersion, nil // nothing changed
+		return story.CurrentVersion, nil // nothing changed
 	}
 	now := s.now()
-	p := ideaParams(idea)
+	p := storyParams(story)
 	p.CurrentVersion++
 	p.UpdatedAt = now
-	if err := q.InsertStoryVersion(ctx, db.InsertStoryVersionParams{StoryID: idea.ID, Version: p.CurrentVersion, BodyMd: body, CreatedAt: now}); err != nil {
+	if err := q.InsertStoryVersion(ctx, db.InsertStoryVersionParams{StoryID: story.ID, Version: p.CurrentVersion, BodyMd: body, CreatedAt: now}); err != nil {
 		return 0, err
 	}
 	return p.CurrentVersion, q.UpdateStory(ctx, p)
 }
 
-// CancelIdea drops an idea that is not going to be pursued. The history is
+// CancelStory drops an idea that is not going to be pursued. The history is
 // kept; the idea becomes read-only. An active run must be cancelled first.
-func (s *Service) CancelIdea(ctx context.Context, id string) (contracts.IdeaView, error) {
+func (s *Service) CancelStory(ctx context.Context, id string) (contracts.StoryView, error) {
 	err := s.tx(ctx, func(q *db.Queries) error {
-		idea, err := lockIdea(ctx, q, id)
+		story, err := lockStory(ctx, q, id)
 		if err != nil {
 			return err
 		}
-		if err := checkOpen(idea); err != nil {
+		if err := checkOpen(story); err != nil {
 			return err
 		}
 		if err := checkNoActiveRun(ctx, q, id); err != nil {
 			return err
 		}
-		p := ideaParams(idea)
-		p.Status, p.StatusReason, p.UpdatedAt = contracts.IdeaCancelled, "", s.now()
+		p := storyParams(story)
+		p.Status, p.StatusReason, p.UpdatedAt = contracts.StoryCancelled, "", s.now()
 		if err := q.UpdateStory(ctx, p); err != nil {
 			return err
 		}
 		// A task waiting for the new plan of the idea will not get one.
-		return s.stopAwaitingTask(ctx, idea)
+		return s.stopAwaitingExecution(ctx, story)
 	})
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
-	return s.GetIdea(ctx, id)
+	return s.GetStory(ctx, id)
 }
 
-// DeleteIdea removes a DRAFT or CANCELLED idea with everything it owns.
-func (s *Service) DeleteIdea(ctx context.Context, id string) error {
+// DeleteStory removes a DRAFT or CANCELLED idea with everything it owns.
+func (s *Service) DeleteStory(ctx context.Context, id string) error {
 	return s.tx(ctx, func(q *db.Queries) error {
-		idea, err := lockIdea(ctx, q, id)
+		story, err := lockStory(ctx, q, id)
 		if err != nil {
 			return err
 		}
-		if idea.Status != contracts.IdeaDraft && idea.Status != contracts.IdeaCancelled {
-			return conflictf("only DRAFT or CANCELLED ideas can be deleted (the idea is %s)", idea.Status)
+		if story.Status != contracts.StoryDraft && story.Status != contracts.StoryCancelled {
+			return conflictf("only DRAFT or CANCELLED ideas can be deleted (the idea is %s)", story.Status)
 		}
 		if err := checkNoActiveRun(ctx, q, id); err != nil {
 			return err
@@ -537,64 +537,64 @@ func (s *Service) DeleteIdea(ctx context.Context, id string) error {
 	})
 }
 
-// ListIdeas returns the ideas selected by f, most recently updated first.
-func (s *Service) ListIdeas(ctx context.Context, f contracts.IdeaFilter) ([]contracts.IdeaSummary, error) {
-	var out []contracts.IdeaSummary
+// ListStories returns the ideas selected by f, most recently updated first.
+func (s *Service) ListStories(ctx context.Context, f contracts.StoryFilter) ([]contracts.StorySummary, error) {
+	var out []contracts.StorySummary
 	err := store.Snapshot(ctx, s.pool, func(q *db.Queries) error {
-		ideas, err := q.ListStories(ctx, db.ListStoriesParams{IncludeArchived: f.IncludeArchived, Statuses: nonNil(f.Statuses)})
+		stories, err := q.ListStories(ctx, db.ListStoriesParams{IncludeArchived: f.IncludeArchived, Statuses: nonNil(f.Statuses)})
 		if err != nil {
 			return err
 		}
-		out, err = s.summaries(ctx, q, ideas)
+		out, err = s.summaries(ctx, q, stories)
 		return err
 	})
 	return out, err
 }
 
-// ListArchivedIdeas returns one page of the archived ideas of the given
+// ListArchivedStories returns one page of the archived ideas of the given
 // notebooks, most recently archived first, with the number of matches.
-func (s *Service) ListArchivedIdeas(ctx context.Context, spaceIDs []string, limit, offset int) (contracts.IdeaPage, error) {
-	page := contracts.IdeaPage{Items: []contracts.IdeaSummary{}}
+func (s *Service) ListArchivedStories(ctx context.Context, spaceIDs []string, limit, offset int) (contracts.StoryPage, error) {
+	page := contracts.StoryPage{Items: []contracts.StorySummary{}}
 	err := store.Snapshot(ctx, s.pool, func(q *db.Queries) error {
 		ids := nonNil(spaceIDs)
 		total, err := q.CountArchivedStories(ctx, ids)
 		if err != nil {
 			return err
 		}
-		ideas, err := q.ListArchivedStories(ctx, db.ListArchivedStoriesParams{SpaceIds: ids, Lim: int32(limit), Off: int32(offset)})
+		stories, err := q.ListArchivedStories(ctx, db.ListArchivedStoriesParams{SpaceIds: ids, Lim: int32(limit), Off: int32(offset)})
 		if err != nil {
 			return err
 		}
 		page.Total = int(total)
-		page.Items, err = s.summaries(ctx, q, ideas)
+		page.Items, err = s.summaries(ctx, q, stories)
 		return err
 	})
 	return page, err
 }
 
 // summaries builds the list entries of the given ideas.
-func (s *Service) summaries(ctx context.Context, q *db.Queries, ideas []db.Story) ([]contracts.IdeaSummary, error) {
-	out := make([]contracts.IdeaSummary, 0, len(ideas))
-	for _, idea := range ideas {
-		runs, err := q.ListRunsByStory(ctx, idea.ID)
+func (s *Service) summaries(ctx context.Context, q *db.Queries, stories []db.Story) ([]contracts.StorySummary, error) {
+	out := make([]contracts.StorySummary, 0, len(stories))
+	for _, story := range stories {
+		runs, err := q.ListRunsByStory(ctx, story.ID)
 		if err != nil {
 			return nil, err
 		}
 		latest := 0
-		if p, err := q.LatestPlanVersion(ctx, idea.ID); err == nil {
+		if p, err := q.LatestPlanVersion(ctx, story.ID); err == nil {
 			latest = int(p.Version)
 		}
-		out = append(out, s.summary(ctx, idea, runs, latest))
+		out = append(out, s.summary(ctx, story, runs, latest))
 	}
 	return out, nil
 }
 
-func (s *Service) summary(ctx context.Context, idea db.Story, runs []db.Run, round int) contracts.IdeaSummary {
-	sum := contracts.IdeaSummary{
-		ID: idea.ID, Title: idea.Title, Status: idea.Status, StatusReason: idea.StatusReason,
-		Round: round, MaxRounds: int(idea.MaxRounds), Model: idea.Model, RepoPath: idea.RepoPath, SpaceID: idea.SpaceID,
-		ArchivedAt: idea.ArchivedAt, Archived: idea.ArchivedAt != nil, LastRunID: idea.LastRunID,
-		CreatedAt: idea.CreatedAt, UpdatedAt: idea.UpdatedAt,
+func (s *Service) summary(ctx context.Context, story db.Story, runs []db.Run, round int) contracts.StorySummary {
+	sum := contracts.StorySummary{
+		ID: story.ID, Title: story.Title, Status: story.Status, StatusReason: story.StatusReason,
+		Round: round, MaxRounds: int(story.MaxRounds), Model: story.Model, RepoPath: story.RepoPath, SpaceID: story.SpaceID,
+		ArchivedAt: story.ArchivedAt, Archived: story.ArchivedAt != nil, LastRunID: story.LastRunID,
+		CreatedAt: story.CreatedAt, UpdatedAt: story.UpdatedAt,
 	}
 	for _, r := range runs {
 		if r.CostUsd != nil {
@@ -608,82 +608,82 @@ func (s *Service) summary(ctx context.Context, idea db.Story, runs []db.Run, rou
 	return sum
 }
 
-// GetIdea returns the idea with its versions, plans, questions, runs and
+// GetStory returns the idea with its versions, plans, questions, runs and
 // reviews.
-func (s *Service) GetIdea(ctx context.Context, id string) (view contracts.IdeaView, err error) {
+func (s *Service) GetStory(ctx context.Context, id string) (view contracts.StoryView, err error) {
 	err = store.Snapshot(ctx, s.pool, func(q *db.Queries) error {
-		view, err = s.ideaView(ctx, q, id)
+		view, err = s.storyView(ctx, q, id)
 		return err
 	})
 	return view, err
 }
 
-func (s *Service) ideaView(ctx context.Context, q *db.Queries, id string) (contracts.IdeaView, error) {
-	idea, err := q.GetStory(ctx, id)
+func (s *Service) storyView(ctx context.Context, q *db.Queries, id string) (contracts.StoryView, error) {
+	story, err := q.GetStory(ctx, id)
 	if store.IsNoRows(err) {
-		return contracts.IdeaView{}, ErrNotFound
+		return contracts.StoryView{}, ErrNotFound
 	}
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	versions, err := q.ListStoryVersions(ctx, id)
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	plans, err := q.ListPlanVersions(ctx, id)
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	questions, err := q.ListQuestions(ctx, id)
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	answers, err := q.ListAnswers(ctx, id)
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	notes, err := q.ListNotes(ctx, id)
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	runs, err := q.ListRunsByStory(ctx, id)
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	reviews, err := q.ListReviews(ctx, id)
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	findings, err := q.ListFindings(ctx, id)
 	if err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 
 	latest := 0
 	if len(plans) > 0 {
 		latest = int(plans[len(plans)-1].Version)
 	}
-	view := contracts.IdeaView{
-		IdeaSummary:     s.summary(ctx, idea, runs, latest),
-		Branch:          idea.Branch,
-		BaseCommit:      idea.BaseCommit,
-		BranchHead:      idea.BranchHead,
-		Stale:           idea.BaseCommit != "" && idea.BranchHead != "" && idea.BaseCommit != idea.BranchHead,
-		ReviewModel:     idea.ReviewModel,
-		RoundMode:       idea.RoundMode,
-		SessionID:       idea.SessionID,
-		CurrentVersion:  int(idea.CurrentVersion),
-		ApprovedAt:      idea.ApprovedAt,
-		ExecutionTaskID: idea.ExecutionID,
-		ExecutionModel:  idea.ExecutionModel,
-		Questions:       questionViews(questions, answers, latest),
+	view := contracts.StoryView{
+		StorySummary:   s.summary(ctx, story, runs, latest),
+		Branch:         story.Branch,
+		BaseCommit:     story.BaseCommit,
+		BranchHead:     story.BranchHead,
+		Stale:          story.BaseCommit != "" && story.BranchHead != "" && story.BaseCommit != story.BranchHead,
+		ReviewModel:    story.ReviewModel,
+		RoundMode:      story.RoundMode,
+		SessionID:      story.SessionID,
+		CurrentVersion: int(story.CurrentVersion),
+		ApprovedAt:     story.ApprovedAt,
+		ExecutionID:    story.ExecutionID,
+		ExecutionModel: story.ExecutionModel,
+		Questions:      questionViews(questions, answers, latest),
 	}
-	if idea.ApprovedPlanVersion != nil {
-		n := int(*idea.ApprovedPlanVersion)
+	if story.ApprovedPlanVersion != nil {
+		n := int(*story.ApprovedPlanVersion)
 		view.ApprovedPlanVersion = &n
 	}
 	for _, v := range versions {
-		view.Versions = append(view.Versions, contracts.IdeaVersionView{Version: int(v.Version), Body: v.BodyMd, CreatedAt: v.CreatedAt})
+		view.Versions = append(view.Versions, contracts.StoryVersionView{Version: int(v.Version), Body: v.BodyMd, CreatedAt: v.CreatedAt})
 	}
 	view.Notes = []contracts.NoteView{}
 	for _, n := range notes {
@@ -716,16 +716,16 @@ func (s *Service) ideaView(ctx context.Context, q *db.Queries, id string) (contr
 	}
 	view.Reviews = reviewViews(runs, reviews, findings)
 	if view.Cleanup, err = cleanupState(ctx, q, id); err != nil {
-		return contracts.IdeaView{}, err
+		return contracts.StoryView{}, err
 	}
 	return view, nil
 }
 
 func planView(p db.GetPlanVersionRow) contracts.PlanVersionView {
 	v := contracts.PlanVersionView{
-		Version: int(p.Version), RunID: p.RunID, IdeaVersion: int(p.StoryVersion), Status: p.Status,
+		Version: int(p.Version), RunID: p.RunID, StoryVersion: int(p.StoryVersion), Status: p.Status,
 		ForcedReady: p.ForcedReady, Summary: p.Summary, PlanMarkdown: p.PlanMd, ProposedTitle: p.ProposedTitle,
-		ProposedBranch: p.ProposedBranch, ProposedRisk: p.ProposedRisk, Units: planUnits(p.Tasks), SplitSuggestions: planSplits(p.SplitSuggestions), CreatedAt: p.CreatedAt,
+		ProposedBranch: p.ProposedBranch, ProposedRisk: p.ProposedRisk, Tasks: planTasks(p.Tasks), SplitSuggestions: planSplits(p.SplitSuggestions), CreatedAt: p.CreatedAt,
 	}
 	_ = json.Unmarshal(p.Assumptions, &v.Assumptions)
 	if v.Assumptions == nil {
@@ -778,8 +778,8 @@ func reviewViews(runs []db.Run, reviews []db.Review, findings []db.Finding) []co
 
 func (s *Service) runSummary(ctx context.Context, r db.Run) contracts.RunSummary {
 	v := contracts.RunSummary{
-		ID: r.ID, IdeaID: r.StoryID, Kind: r.Kind, TaskID: r.ExecutionID, Round: int(r.Round), Status: r.Status, Provider: r.Provider, Model: r.Model,
-		Mode: r.Mode, ModeUsed: r.ModeUsed, Fallback: r.Fallback, IdeaVersion: int(r.StoryVersion),
+		ID: r.ID, StoryID: r.StoryID, Kind: r.Kind, ExecutionID: r.ExecutionID, Round: int(r.Round), Status: r.Status, Provider: r.Provider, Model: r.Model,
+		Mode: r.Mode, ModeUsed: r.ModeUsed, Fallback: r.Fallback, StoryVersion: int(r.StoryVersion),
 		RunnerID: r.RunnerID, Attempt: int(r.Attempt), CostUSD: r.CostUsd, DurationMS: r.DurationMs,
 		ModelsUsed: r.ModelsUsed, ErrorKind: r.ErrorKind, Message: r.Message,
 		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, EndedAt: r.EndedAt,
@@ -871,8 +871,8 @@ func (s *Service) AppendEvents(ctx context.Context, workItemID string, attempt i
 	return s.tx(ctx, func(q *db.Queries) error {
 		r, err := q.GetRunByWorkItem(ctx, workItemID)
 		if store.IsNoRows(err) {
-			if taskID := s.taskOf(workItemID); taskID != "" {
-				r, err = s.runForTaskItem(ctx, q, taskID, workItemID)
+			if executionID := s.executionOf(workItemID); executionID != "" {
+				r, err = s.runForExecutionItem(ctx, q, executionID, workItemID)
 			}
 		}
 		if store.IsNoRows(err) {
@@ -943,15 +943,15 @@ func (s *Service) Runners(ctx context.Context) ([]contracts.RunnerView, error) {
 	return out, nil
 }
 
-func lockIdea(ctx context.Context, q *db.Queries, id string) (db.Story, error) {
-	idea, err := q.GetStoryForUpdate(ctx, id)
+func lockStory(ctx context.Context, q *db.Queries, id string) (db.Story, error) {
+	story, err := q.GetStoryForUpdate(ctx, id)
 	if store.IsNoRows(err) {
-		return idea, ErrNotFound
+		return story, ErrNotFound
 	}
-	return idea, err
+	return story, err
 }
 
-func ideaParams(i db.Story) db.UpdateStoryParams {
+func storyParams(i db.Story) db.UpdateStoryParams {
 	return db.UpdateStoryParams{
 		ID: i.ID, Title: i.Title, Status: i.Status, StatusReason: i.StatusReason, BaseCommit: i.BaseCommit,
 		BranchHead: i.BranchHead, Model: i.Model, ReviewModel: i.ReviewModel, RoundMode: i.RoundMode,
@@ -978,9 +978,9 @@ func newUUID() string {
 
 // requiredCapabilities is the union of the enforcement capabilities the
 // selections of the units require.
-func requiredCapabilities(units []contracts.TaskUnit) []string {
+func requiredCapabilities(tasks []contracts.ExecutionTask) []string {
 	var out []string
-	for _, u := range units {
+	for _, u := range tasks {
 		for _, c := range contracts.RequiredCapabilities(u.Selection) {
 			if !slices.Contains(out, c) {
 				out = append(out, c)

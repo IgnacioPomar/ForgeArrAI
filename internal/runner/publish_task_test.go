@@ -14,27 +14,27 @@ import (
 	"dor/pkg/contracts"
 )
 
-// ideaUnit is a unit of the idea task T-1 the runner prepared on r: its
+// storyTask is a unit of the idea task T-1 the runner prepared on r: its
 // recorded workspace, its worktree and the tip it was approved at.
-type ideaUnit struct {
+type storyTask struct {
 	ws        *contracts.Workspace
 	dir, base string
 	tip       string
 }
 
-// startUnit creates, as the first action of unit index would, its branch
+// startTask creates, as the first action of unit index would, its branch
 // and worktree at the published tip base of the idea (the branch of the idea
 // too, for the first unit), and commits files in it in order.
-func startUnit(t *testing.T, r runnerRepo, index int, id, base string, files ...[2]string) ideaUnit {
+func startTask(t *testing.T, r runnerRepo, index int, id, base string, files ...[2]string) storyTask {
 	t.Helper()
-	ws := r.unitWS(index, id)
+	ws := r.taskWS(index, id)
 	if index > 1 {
-		ws.IdeaBaseSHA, ws.Unit.Base = mustGit(t, r.clone, "rev-parse", "main"), base
+		ws.StoryBaseSHA, ws.Task.Base = mustGit(t, r.clone, "rev-parse", "main"), base
 	}
-	tw, err := prepareTaskWorkspace(context.Background(), r.workdir, "", "T-1", ws)
+	tw, err := prepareExecutionWorkspace(context.Background(), r.workdir, "", "T-1", ws)
 	require.NoError(t, err)
-	ws.IdeaBaseSHA, ws.Unit.Base, ws.Unit.Branch = mustGit(t, r.clone, "rev-parse", "main"), base, tw.branch
-	u := ideaUnit{ws: ws, dir: tw.dir, base: base, tip: base}
+	ws.StoryBaseSHA, ws.Task.Base, ws.Task.Branch = mustGit(t, r.clone, "rev-parse", "main"), base, tw.branch
+	u := storyTask{ws: ws, dir: tw.dir, base: base, tip: base}
 	for _, f := range files {
 		u.tip = commitFile(t, tw.dir, f[0], f[1])
 	}
@@ -42,20 +42,20 @@ func startUnit(t *testing.T, r runnerRepo, index int, id, base string, files ...
 }
 
 // spec is the publication of u titled title, in phase.
-func (u ideaUnit) spec(phase, title string) contracts.PublishUnitSpec {
-	op := "PU-" + u.ws.Unit.ID
-	return contracts.PublishUnitSpec{Phase: phase, OperationID: op, IdeaID: "I-1", UnitID: u.ws.Unit.ID, Title: title, IdeaBranch: "forge/idea",
-		ExpectedTip: u.base, UnitBranch: u.ws.Unit.Branch, SourceTip: u.tip, PrivateRef: "refs/forge/ideas/I-1/units/" + op}
+func (u storyTask) spec(phase, title string) contracts.PublishTaskSpec {
+	op := "PU-" + u.ws.Task.ID
+	return contracts.PublishTaskSpec{Phase: phase, OperationID: op, StoryID: "I-1", TaskID: u.ws.Task.ID, Title: title, StoryBranch: "forge/idea",
+		ExpectedTip: u.base, TaskBranch: u.ws.Task.Branch, SourceTip: u.tip, PrivateRef: "refs/forge/ideas/I-1/units/" + op}
 }
 
-func runPublish(t *testing.T, r runnerRepo, ws *contracts.Workspace, spec contracts.PublishUnitSpec) (contracts.PublishUnitOutput, error) {
+func runPublish(t *testing.T, r runnerRepo, ws *contracts.Workspace, spec contracts.PublishTaskSpec) (contracts.PublishTaskOutput, error) {
 	t.Helper()
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
-	return w.runPublishUnit(context.Background(), &contracts.RunnerAction{Kind: contracts.KindPublishUnit, TaskID: "T-1", StepID: "publish",
-		Workspace: ws, PublishUnit: &spec}, slog.New(slog.DiscardHandler))
+	return w.runPublishTask(context.Background(), &contracts.RunnerAction{Kind: contracts.KindPublishTask, ExecutionID: "T-1", StepID: "publish",
+		Workspace: ws, PublishTask: &spec}, slog.New(slog.DiscardHandler))
 }
 
-func publish(t *testing.T, r runnerRepo, u ideaUnit, title string) (prepared, published contracts.PublishUnitOutput) {
+func publish(t *testing.T, r runnerRepo, u storyTask, title string) (prepared, published contracts.PublishTaskOutput) {
 	t.Helper()
 	prepared, err := runPublish(t, r, u.ws, u.spec(contracts.PublishPrepare, title))
 	require.NoError(t, err)
@@ -79,22 +79,22 @@ func isAncestor(r runnerRepo, a, b string) bool {
 // nothing; advance moves the idea and removes the branch and the worktree of
 // the unit, its tip kept under the private ref. The target never moves and
 // nothing is pushed.
-func TestPublishSquashesEachUnitIntoOneCommitOnTheIdea(t *testing.T) {
+func TestPublishSquashesEachTaskIntoOneCommitOnTheStory(t *testing.T) {
 	r := newRunnerRepo(t)
 	main := mustGit(t, r.clone, "rev-parse", "main")
-	first := startUnit(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"}, [2]string{"sub.txt", "sub, fixed\n"})
+	first := startTask(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"}, [2]string{"sub.txt", "sub, fixed\n"})
 
 	prepared, err := runPublish(t, r, first.ws, first.spec(contracts.PublishPrepare, "Add Sub"))
 	require.NoError(t, err)
 	require.Equal(t, contracts.OutcomePrepared, prepared.Outcome)
-	assert.Equal(t, main, prepared.IdeaTip)
+	assert.Equal(t, main, prepared.StoryTip)
 	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "forge/idea"), "prepare moves nothing")
-	assert.Equal(t, first.tip, mustGit(t, r.clone, "rev-parse", first.ws.Unit.Branch))
+	assert.Equal(t, first.tip, mustGit(t, r.clone, "rev-parse", first.ws.Task.Branch))
 	assert.Equal(t, main+"", mustGit(t, r.clone, "rev-parse", prepared.Candidate+"^"), "one parent: the published tip")
 	assert.Equal(t, mustGit(t, r.clone, "rev-parse", first.tip+"^{tree}"), prepared.CandidateTree)
 	assert.Equal(t, prepared.CandidateTree, prepared.SourceTree)
 	assert.Equal(t, prepared.CandidateTree, mustGit(t, r.clone, "rev-parse", prepared.Candidate+"^{tree}"))
-	assert.Equal(t, "Add Sub\n\nForge-Idea: I-1\nForge-Unit: sub\nForge-Operation: PU-sub\nForge-Source-Branch: "+first.ws.Unit.Branch+
+	assert.Equal(t, "Add Sub\n\nForge-Idea: I-1\nForge-Unit: sub\nForge-Operation: PU-sub\nForge-Source-Branch: "+first.ws.Task.Branch+
 		"\nForge-Source-Tip: "+first.tip, mustGit(t, r.clone, "log", "-1", "--format=%B", prepared.Candidate))
 	assert.Equal(t, mustGit(t, r.clone, "log", "-1", "--format=%an <%ae> %ad", first.tip), mustGit(t, r.clone, "log", "-1", "--format=%an <%ae> %ad", prepared.Candidate))
 
@@ -104,18 +104,18 @@ func TestPublishSquashesEachUnitIntoOneCommitOnTheIdea(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, contracts.OutcomePublished, published.Outcome)
 	assert.Equal(t, prepared.Candidate, published.Candidate)
-	assert.Equal(t, prepared.Candidate, published.IdeaTip)
+	assert.Equal(t, prepared.Candidate, published.StoryTip)
 	assert.Equal(t, prepared.Candidate, mustGit(t, r.clone, "rev-parse", "forge/idea"))
 	assert.Equal(t, "refs/forge/ideas/I-1/units/PU-sub", published.PrivateRef)
 	assert.Equal(t, first.tip, mustGit(t, r.clone, "rev-parse", "refs/forge/ideas/I-1/units/PU-sub"), "the private tip is kept")
-	assert.False(t, hasRef(r, "refs/heads/"+first.ws.Unit.Branch), "the branch of the unit is gone")
+	assert.False(t, hasRef(r, "refs/heads/"+first.ws.Task.Branch), "the branch of the unit is gone")
 	assert.NoDirExists(t, first.dir, "and so is its worktree")
-	assert.Equal(t, []string{first.dir, "refs/heads/" + first.ws.Unit.Branch}, published.Cleaned)
+	assert.Equal(t, []string{first.dir, "refs/heads/" + first.ws.Task.Branch}, published.Cleaned)
 	assert.Empty(t, published.Warnings)
-	_, err = git(context.Background(), r.clone, "config", "--get-regexp", `^branch\.`+first.ws.Unit.Branch+`\.`)
+	_, err = git(context.Background(), r.clone, "config", "--get-regexp", `^branch\.`+first.ws.Task.Branch+`\.`)
 	assert.Error(t, err, "nor its configuration")
 
-	second := startUnit(t, r, 2, "cli", published.Candidate, [2]string{"cli.txt", "cli\n"})
+	second := startTask(t, r, 2, "cli", published.Candidate, [2]string{"cli.txt", "cli\n"})
 	_, last := publish(t, r, second, "Add the CLI")
 	assert.Equal(t, []string{"Add the CLI", "Add Sub"}, strings.Split(mustGit(t, r.clone, "log", "--format=%s", "main..forge/idea"), "\n"), "one commit per unit")
 	for _, c := range strings.Split(mustGit(t, r.clone, "rev-list", "--parents", "main..forge/idea"), "\n") {
@@ -136,7 +136,7 @@ func TestPublishSquashesEachUnitIntoOneCommitOnTheIdea(t *testing.T) {
 func TestPublishCanBeRepeatedAndRecoversAfterACrash(t *testing.T) {
 	r := newRunnerRepo(t)
 	main := mustGit(t, r.clone, "rev-parse", "main")
-	u := startUnit(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
+	u := startTask(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
 	once, err := runPublish(t, r, u.ws, u.spec(contracts.PublishPrepare, "Add Sub"))
 	require.NoError(t, err)
 	twice, err := runPublish(t, r, u.ws, u.spec(contracts.PublishPrepare, "Add Sub"))
@@ -154,7 +154,7 @@ func TestPublishCanBeRepeatedAndRecoversAfterACrash(t *testing.T) {
 		assert.Equal(t, once.Candidate, out.Candidate, phase)
 		assert.Equal(t, once.Candidate, mustGit(t, r.clone, "rev-parse", "forge/idea"))
 	}
-	assert.False(t, hasRef(r, "refs/heads/"+u.ws.Unit.Branch))
+	assert.False(t, hasRef(r, "refs/heads/"+u.ws.Task.Branch))
 	assert.NoDirExists(t, u.dir)
 	assert.Equal(t, u.tip, mustGit(t, r.clone, "rev-parse", "refs/forge/ideas/I-1/units/PU-sub"))
 	assert.Equal(t, "1", mustGit(t, r.clone, "rev-list", "--count", "main..forge/idea"), "published once")
@@ -165,15 +165,15 @@ func TestPublishCanBeRepeatedAndRecoversAfterACrash(t *testing.T) {
 func TestPublishWithoutChangesCreatesNoCommit(t *testing.T) {
 	r := newRunnerRepo(t)
 	main := mustGit(t, r.clone, "rev-parse", "main")
-	u := startUnit(t, r, 1, "sub", main, [2]string{"a.txt", "two\n"}, [2]string{"a.txt", "one\n"})
+	u := startTask(t, r, 1, "sub", main, [2]string{"a.txt", "two\n"}, [2]string{"a.txt", "one\n"})
 	out, err := runPublish(t, r, u.ws, u.spec(contracts.PublishPrepare, "Add Sub"))
 	require.NoError(t, err)
 	assert.Equal(t, contracts.OutcomeNoChanges, out.Outcome)
 	assert.Empty(t, out.Candidate)
 	assert.Contains(t, out.Reason, "no hay nada que publicar")
-	assert.Equal(t, main, out.IdeaTip)
+	assert.Equal(t, main, out.StoryTip)
 	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "forge/idea"))
-	assert.False(t, hasRef(r, "refs/heads/"+u.ws.Unit.Branch))
+	assert.False(t, hasRef(r, "refs/heads/"+u.ws.Task.Branch))
 	assert.NoDirExists(t, u.dir)
 	assert.Equal(t, u.tip, mustGit(t, r.clone, "rev-parse", "refs/forge/ideas/I-1/units/PU-sub"))
 
@@ -184,10 +184,10 @@ func TestPublishWithoutChangesCreatesNoCommit(t *testing.T) {
 
 // An idea that is not at its published tip is left as it is, and so is the
 // unit: nothing is published.
-func TestPublishLeavesAnIdeaThatMoved(t *testing.T) {
+func TestPublishLeavesAnStoryThatMoved(t *testing.T) {
 	r := newRunnerRepo(t)
 	main := mustGit(t, r.clone, "rev-parse", "main")
-	u := startUnit(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
+	u := startTask(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
 	prepared, err := runPublish(t, r, u.ws, u.spec(contracts.PublishPrepare, "Add Sub"))
 	require.NoError(t, err)
 
@@ -198,22 +198,22 @@ func TestPublishLeavesAnIdeaThatMoved(t *testing.T) {
 		spec.Candidate = prepared.Candidate
 		out, err := runPublish(t, r, u.ws, spec)
 		require.NoError(t, err, phase)
-		assert.Equal(t, contracts.OutcomeIdeaMoved, out.Outcome, phase)
-		assert.Equal(t, other, out.IdeaTip)
+		assert.Equal(t, contracts.OutcomeStoryMoved, out.Outcome, phase)
+		assert.Equal(t, other, out.StoryTip)
 		assert.Contains(t, out.Reason, "no en su punta publicada")
 	}
 	assert.Equal(t, other, mustGit(t, r.clone, "rev-parse", "forge/idea"))
-	assert.Equal(t, u.tip, mustGit(t, r.clone, "rev-parse", u.ws.Unit.Branch), "the unit is kept")
+	assert.Equal(t, u.tip, mustGit(t, r.clone, "rev-parse", u.ws.Task.Branch), "the unit is kept")
 	assert.DirExists(t, u.dir)
 	assert.False(t, hasRef(r, "refs/forge/ideas/I-1/units/PU-sub"))
 }
 
 // The idea checked out where someone works advances there by fast-forward
 // when that tree is clean, and is left as it is when it has changes.
-func TestPublishIntoACheckedOutIdea(t *testing.T) {
+func TestPublishIntoACheckedOutStory(t *testing.T) {
 	r := newRunnerRepo(t)
 	main := mustGit(t, r.clone, "rev-parse", "main")
-	u := startUnit(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
+	u := startTask(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
 	checkout := filepath.Join(t.TempDir(), "idea")
 	mustGit(t, r.clone, "worktree", "add", checkout, "forge/idea")
 	require.NoError(t, os.WriteFile(filepath.Join(checkout, "a.txt"), []byte("local edit\n"), 0o644))
@@ -239,10 +239,10 @@ func TestPublishIntoACheckedOutIdea(t *testing.T) {
 
 // What is not the approved squash of a unit that starts at the published
 // tip of the idea is refused.
-func TestPublishRefusesWhatIsNotTheApprovedUnit(t *testing.T) {
+func TestPublishRefusesWhatIsNotTheApprovedTask(t *testing.T) {
 	r := newRunnerRepo(t)
 	main := mustGit(t, r.clone, "rev-parse", "main")
-	u := startUnit(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
+	u := startTask(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
 	invalidKind := func(err error) string {
 		var dErr *deliveryError
 		require.ErrorAs(t, err, &dErr)
@@ -255,12 +255,12 @@ func TestPublishRefusesWhatIsNotTheApprovedUnit(t *testing.T) {
 	assert.Equal(t, "publish_invalid", invalidKind(err), "the branch of the unit is not at the approved tip")
 
 	unrelated := mustGit(t, r.clone, "commit-tree", "-m", "orphan", mustGit(t, r.clone, "rev-parse", main+"^{tree}"))
-	mustGit(t, r.clone, "update-ref", "refs/heads/"+u.ws.Unit.Branch, unrelated, u.tip)
+	mustGit(t, r.clone, "update-ref", "refs/heads/"+u.ws.Task.Branch, unrelated, u.tip)
 	off := u.spec(contracts.PublishPrepare, "Add Sub")
 	off.SourceTip = unrelated
 	_, err = runPublish(t, r, u.ws, off)
 	assert.Equal(t, "publish_invalid", invalidKind(err), "the unit does not start at the published tip")
-	mustGit(t, r.clone, "update-ref", "refs/heads/"+u.ws.Unit.Branch, u.tip, unrelated)
+	mustGit(t, r.clone, "update-ref", "refs/heads/"+u.ws.Task.Branch, u.tip, unrelated)
 
 	prepared, err := runPublish(t, r, u.ws, u.spec(contracts.PublishPrepare, "Add Sub"))
 	require.NoError(t, err)
@@ -271,12 +271,12 @@ func TestPublishRefusesWhatIsNotTheApprovedUnit(t *testing.T) {
 	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "forge/idea"))
 	assert.NotEmpty(t, prepared.Candidate)
 
-	for name, mutate := range map[string]func(*contracts.PublishUnitSpec){
-		"a title of two lines":    func(s *contracts.PublishUnitSpec) { s.Title = "Add\nSub" },
-		"an empty title":          func(s *contracts.PublishUnitSpec) { s.Title = "  " },
-		"an unknown phase":        func(s *contracts.PublishUnitSpec) { s.Phase = "merge" },
-		"advance, no candidate":   func(s *contracts.PublishUnitSpec) { s.Phase = contracts.PublishAdvance },
-		"a ref out of refs/forge": func(s *contracts.PublishUnitSpec) { s.PrivateRef = "refs/heads/keep" },
+	for name, mutate := range map[string]func(*contracts.PublishTaskSpec){
+		"a title of two lines":    func(s *contracts.PublishTaskSpec) { s.Title = "Add\nSub" },
+		"an empty title":          func(s *contracts.PublishTaskSpec) { s.Title = "  " },
+		"an unknown phase":        func(s *contracts.PublishTaskSpec) { s.Phase = "merge" },
+		"advance, no candidate":   func(s *contracts.PublishTaskSpec) { s.Phase = contracts.PublishAdvance },
+		"a ref out of refs/forge": func(s *contracts.PublishTaskSpec) { s.PrivateRef = "refs/heads/keep" },
 	} {
 		spec := u.spec(contracts.PublishPrepare, "Add Sub")
 		mutate(&spec)
@@ -293,14 +293,14 @@ func TestCandidateWorktreeAndCleanup(t *testing.T) {
 	r := newRunnerRepo(t)
 	ctx := context.Background()
 	main := mustGit(t, r.clone, "rev-parse", "main")
-	u := startUnit(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
+	u := startTask(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
 	prepared, err := runPublish(t, r, u.ws, u.spec(contracts.PublishPrepare, "Add Sub"))
 	require.NoError(t, err)
 
 	ws := *u.ws
-	unit := *ws.Unit
-	unit.Candidate, ws.Unit = prepared.Candidate, &unit
-	tw, err := prepareTaskWorkspace(ctx, r.workdir, "", "T-1", &ws)
+	task := *ws.Task
+	task.Candidate, ws.Task = prepared.Candidate, &task
+	tw, err := prepareExecutionWorkspace(ctx, r.workdir, "", "T-1", &ws)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(r.workdir, "tasks", "T-1", "units", "1", "publish"), tw.dir)
 	assert.Equal(t, prepared.Candidate, mustGit(t, tw.dir, "rev-parse", "HEAD"))
@@ -308,7 +308,7 @@ func TestCandidateWorktreeAndCleanup(t *testing.T) {
 	assert.Error(t, err, "detached: no branch is checked out there")
 	require.NotNil(t, tw.guard, "the checks must not touch the branches")
 	assert.Equal(t, u.tip, mustGit(t, u.dir, "rev-parse", "HEAD"), "the worktree of the unit is not touched")
-	again, err := prepareTaskWorkspace(ctx, r.workdir, "", "T-1", &ws)
+	again, err := prepareExecutionWorkspace(ctx, r.workdir, "", "T-1", &ws)
 	require.NoError(t, err)
 	assert.Equal(t, tw.dir, again.dir, "reused")
 	mustGit(t, tw.dir, "update-ref", "refs/heads/forge/idea", prepared.Candidate, main)
@@ -321,7 +321,7 @@ func TestCandidateWorktreeAndCleanup(t *testing.T) {
 	out, err := runPublish(t, r, u.ws, adv)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.OutcomePublished, out.Outcome)
-	assert.Equal(t, []string{tw.dir, u.dir, "refs/heads/" + u.ws.Unit.Branch}, out.Cleaned)
+	assert.Equal(t, []string{tw.dir, u.dir, "refs/heads/" + u.ws.Task.Branch}, out.Cleaned)
 	assert.NoDirExists(t, tw.dir)
 	assert.NoDirExists(t, u.dir)
 	require.Len(t, out.Warnings, 1)
@@ -342,15 +342,15 @@ func TestCandidateWorktreeAndCleanup(t *testing.T) {
 func TestCheckOfTheGateRunsOnTheCandidate(t *testing.T) {
 	r := newRunnerRepo(t)
 	main := mustGit(t, r.clone, "rev-parse", "main")
-	u := startUnit(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
+	u := startTask(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
 	prepared, err := runPublish(t, r, u.ws, u.spec(contracts.PublishPrepare, "Add Sub"))
 	require.NoError(t, err)
 	ws := *u.ws
-	unit := *ws.Unit
-	unit.Candidate, ws.Unit = prepared.Candidate, &unit
+	task := *ws.Task
+	task.Candidate, ws.Task = prepared.Candidate, &task
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
 	check := func(command string) contracts.ToolOutput {
-		return w.runTool(context.Background(), &contracts.RunnerAction{ID: "W-check", Attempt: 1, Kind: "tool", TaskID: "T-1", StepID: "tests", Workspace: &ws,
+		return w.runTool(context.Background(), &contracts.RunnerAction{ID: "W-check", Attempt: 1, Kind: "tool", ExecutionID: "T-1", StepID: "tests", Workspace: &ws,
 			Tool: &contracts.ToolSpec{Command: []string{"sh", "-c", command}, Evaluator: contracts.EvaluatorExitCode, TargetCommit: prepared.Candidate}},
 			&eventSink{wake: make(chan struct{}, 1)})
 	}
@@ -369,19 +369,19 @@ func TestCheckOfTheGateRunsOnTheCandidate(t *testing.T) {
 // The steps of the final stage work, like a unit, on a branch of their own
 // that starts at the published tip of the idea; what they change is
 // published into it as one more squash commit, titled for the repair.
-func TestTheRepairOfTheFinalStageIsPublishedLikeAUnit(t *testing.T) {
+func TestTheRepairOfTheFinalStageIsPublishedLikeATask(t *testing.T) {
 	r := newRunnerRepo(t)
 	main := mustGit(t, r.clone, "rev-parse", "main")
-	first := startUnit(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
+	first := startTask(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
 	_, published := publish(t, r, first, "Add Sub")
 
-	repair := startUnit(t, r, 2, contracts.FinalUnitID, published.Candidate, [2]string{"sub.txt", "sub, repaired\n"}, [2]string{"fix.txt", "fix\n"})
+	repair := startTask(t, r, 2, contracts.FinalTaskID, published.Candidate, [2]string{"sub.txt", "sub, repaired\n"}, [2]string{"fix.txt", "fix\n"})
 	_, last := publish(t, r, repair, "Reparación final de la idea")
 
 	assert.Equal(t, []string{"Reparación final de la idea", "Add Sub"}, strings.Split(mustGit(t, r.clone, "log", "--format=%s", "main..forge/idea"), "\n"))
 	assert.Equal(t, published.Candidate, mustGit(t, r.clone, "rev-parse", last.Candidate+"^"), "on the tip the first unit published")
 	assert.Contains(t, mustGit(t, r.clone, "log", "-1", "--format=%B", last.Candidate), "Forge-Unit: final\n")
 	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "main"), "the target never moves")
-	assert.False(t, hasRef(r, "refs/heads/"+repair.ws.Unit.Branch))
+	assert.False(t, hasRef(r, "refs/heads/"+repair.ws.Task.Branch))
 	assert.NoDirExists(t, repair.dir)
 }

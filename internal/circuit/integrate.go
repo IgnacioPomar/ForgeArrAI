@@ -10,7 +10,7 @@ import (
 	"dor/pkg/contracts"
 )
 
-// The integrate step is a state machine (TaskView.IntegrationState):
+// The integrate step is a state machine (ExecutionView.IntegrationState):
 // preparing → checking → advancing → done. Prepare rebases the delivery on
 // the current tip of the base without moving it. A candidate that is the
 // delivery (the base did not move) keeps its evidence and advances; any
@@ -26,10 +26,10 @@ import (
 // the final stage made current, is prepared on the base. Run again after a
 // pause, it goes on with the integration it started, on the code it left
 // (the candidate it rebased), with a new budget of moves.
-func (c *Circuit) startIntegration(ctx context.Context, t *task, step workflowdef.Step) error {
+func (c *Circuit) startIntegration(ctx context.Context, t *execution, step workflowdef.Step) error {
 	in := t.view.IntegrationState
 	if in == nil {
-		in = &contracts.TaskIntegration{Commit: t.head()}
+		in = &contracts.ExecutionIntegration{Commit: t.head()}
 		t.view.IntegrationState = in
 	}
 	in.Moves, in.Reason = 0, ""
@@ -39,7 +39,7 @@ func (c *Circuit) startIntegration(ctx context.Context, t *task, step workflowde
 
 // prepare queues the prepare phase on the head: the delivery, or the
 // candidate an earlier preparation left in the worktree.
-func (c *Circuit) prepare(ctx context.Context, t *task, step workflowdef.Step) error {
+func (c *Circuit) prepare(ctx context.Context, t *execution, step workflowdef.Step) error {
 	in := t.view.IntegrationState
 	in.Phase, in.Candidate, in.BaseTip, in.PatchID = contracts.IntegrationPreparing, "", "", ""
 	in.Preparations++
@@ -48,7 +48,7 @@ func (c *Circuit) prepare(ctx context.Context, t *task, step workflowdef.Step) e
 
 // integrateDone applies the result of a phase of the integration. Only the
 // awaited phase counts.
-func (c *Circuit) integrateDone(ctx context.Context, t *task, step workflowdef.Step, ex *execution, out contracts.IntegrateOutput) error {
+func (c *Circuit) integrateDone(ctx context.Context, t *execution, step workflowdef.Step, ex *attempt, out contracts.IntegrateOutput) error {
 	if ex.phase == "" {
 		// A one-shot integration queued before checked integration.
 		return c.integrated(ctx, t, step, out)
@@ -68,7 +68,7 @@ func (c *Circuit) integrateDone(ctx context.Context, t *task, step workflowdef.S
 }
 
 // prepared applies the candidate of a prepare phase.
-func (c *Circuit) prepared(ctx context.Context, t *task, step workflowdef.Step, ex *execution, out contracts.IntegrateOutput) error {
+func (c *Circuit) prepared(ctx context.Context, t *execution, step workflowdef.Step, ex *attempt, out contracts.IntegrateOutput) error {
 	in := t.view.IntegrationState
 	if out.Outcome != contracts.OutcomePrepared {
 		// The delivery cannot be integrated as one commit (several, a
@@ -78,7 +78,7 @@ func (c *Circuit) prepared(ctx context.Context, t *task, step workflowdef.Step, 
 	}
 	if out.Candidate == "" || out.BaseTip == "" {
 		t.flowStep(step.ID).Status = string(workflowdef.StepFailed)
-		t.view.Status = contracts.TaskBlockedExecutionError
+		t.view.Status = contracts.ExecutionBlockedError
 		t.view.BlockedReason = step.ID + ": the prepared integration has no candidate or base tip"
 		return nil
 	}
@@ -103,7 +103,7 @@ func (c *Circuit) prepared(ctx context.Context, t *task, step workflowdef.Step, 
 // checkCandidate runs the first check the candidate lacks, in the order of
 // the flow, one at a time (they share the worktree), and advances the base
 // once every one is current on it.
-func (c *Circuit) checkCandidate(ctx context.Context, t *task, integrate workflowdef.Step) error {
+func (c *Circuit) checkCandidate(ctx context.Context, t *execution, integrate workflowdef.Step) error {
 	pending := t.pendingChecks()
 	if len(pending) == 0 {
 		return c.advanceBase(ctx, t, integrate)
@@ -117,12 +117,12 @@ func (c *Circuit) checkCandidate(ctx context.Context, t *task, integrate workflo
 		t.flowStep(step.ID).SessionID = newUUID()
 		return c.enqueueAgent(ctx, t, step, nil)
 	}
-	return c.enqueueTool(ctx, t, step, execution{})
+	return c.enqueueTool(ctx, t, step, attempt{})
 }
 
 // advanceBase queues the advance of the base to the candidate, from the
 // tip it was prepared on.
-func (c *Circuit) advanceBase(ctx context.Context, t *task, step workflowdef.Step) error {
+func (c *Circuit) advanceBase(ctx context.Context, t *execution, step workflowdef.Step) error {
 	in := t.view.IntegrationState
 	in.Phase = contracts.IntegrationAdvancing
 	return c.enqueueIntegrate(ctx, t, step, contracts.IntegrateSpec{Phase: contracts.IntegrateAdvance, Commit: in.Candidate,
@@ -132,10 +132,10 @@ func (c *Circuit) advanceBase(ctx context.Context, t *task, step workflowdef.Ste
 // baseMoved prepares the candidate again on the new tip of the base: its
 // approval was for the tip that moved. Past MaxIntegrationMoves the task
 // waits for a person.
-func (c *Circuit) baseMoved(ctx context.Context, t *task, step workflowdef.Step, out contracts.IntegrateOutput) error {
+func (c *Circuit) baseMoved(ctx context.Context, t *execution, step workflowdef.Step, out contracts.IntegrateOutput) error {
 	in := t.view.IntegrationState
 	in.Moves++
-	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: c.clock(), Kind: contracts.EventIntegration, StepID: step.ID,
+	t.view.Events = append(t.view.Events, contracts.ExecutionEvent{At: c.clock(), Kind: contracts.EventIntegration, StepID: step.ID,
 		Reason: contracts.ReasonBaseMoved, OldCommit: in.BaseTip, NewCommit: out.BaseTip})
 	if in.Moves > contracts.MaxIntegrationMoves {
 		t.stopIntegration(step, fmt.Sprintf("%s moved %d times before it could advance to the candidate %s", t.view.BaseRef, in.Moves, shortSHA(in.Candidate)),
@@ -148,12 +148,12 @@ func (c *Circuit) baseMoved(ctx context.Context, t *task, step workflowdef.Step,
 
 // integrated ends the integrate step with the result of the runner: the
 // base advanced to the candidate, or the branch was left as it is.
-func (c *Circuit) integrated(ctx context.Context, t *task, step workflowdef.Step, out contracts.IntegrateOutput) error {
+func (c *Circuit) integrated(ctx context.Context, t *execution, step workflowdef.Step, out contracts.IntegrateOutput) error {
 	t.view.Integration = &out
 	if in := t.view.IntegrationState; in != nil {
 		in.Phase, in.Reason = contracts.IntegrationDone, out.Reason
 		if out.Mode == contracts.IntegrateModeCommit {
-			t.view.Events = append(t.view.Events, contracts.TaskEvent{At: c.clock(), Kind: contracts.EventIntegration, StepID: step.ID,
+			t.view.Events = append(t.view.Events, contracts.ExecutionEvent{At: c.clock(), Kind: contracts.EventIntegration, StepID: step.ID,
 				Reason: contracts.ReasonBaseAdvanced, OldCommit: in.BaseTip, NewCommit: out.Commit})
 		}
 	}
@@ -164,10 +164,10 @@ func (c *Circuit) integrated(ctx context.Context, t *task, step workflowdef.Step
 // stopIntegration pauses the task on the integrate step, which failed: the
 // base did not move. A retry prepares the candidate again and runs the
 // checks it still lacks.
-func (t *task) stopIntegration(step workflowdef.Step, message, diagnostics string) {
+func (t *execution) stopIntegration(step workflowdef.Step, message, diagnostics string) {
 	t.view.IntegrationState.Reason = message
 	t.flowStep(step.ID).Status = string(workflowdef.StepFailed)
-	t.pause(contracts.TaskPause{Reason: contracts.PauseLimit, StepID: step.ID, Message: message + "; the base did not move: human intervention required",
+	t.pause(contracts.ExecutionPause{Reason: contracts.PauseLimit, StepID: step.ID, Message: message + "; the base did not move: human intervention required",
 		Diagnostics: diagnostics})
 }
 
@@ -175,7 +175,7 @@ func (t *task) stopIntegration(step workflowdef.Step, message, diagnostics strin
 // the integration. Only the awaited run of the check on the candidate
 // counts: one that fails, or a reviewer that changes the code, stops the
 // integration without moving the base.
-func (c *Circuit) candidateChecked(ctx context.Context, t *task, step workflowdef.Step, ex *execution, output json.RawMessage) error {
+func (c *Circuit) candidateChecked(ctx context.Context, t *execution, step workflowdef.Step, ex *attempt, output json.RawMessage) error {
 	var (
 		passed, execErr  bool
 		diag, reported   string
@@ -224,7 +224,7 @@ func (c *Circuit) candidateChecked(ctx context.Context, t *task, step workflowde
 	verdict := c.recordCheck(t, step, ex, check, passed, diag, reported, tree)
 	in := t.view.IntegrationState
 	integrate, ok := t.flow.integrateStep()
-	awaited := ok && in != nil && in.Phase == contracts.IntegrationChecking && t.view.Status == contracts.TaskIntegrating && t.latest(step.ID) == ex
+	awaited := ok && in != nil && in.Phase == contracts.IntegrationChecking && t.view.Status == contracts.ExecutionIntegrating && t.latest(step.ID) == ex
 	switch {
 	case !awaited || verdict == workflowdef.VerdictDuplicate:
 		return nil
@@ -276,7 +276,7 @@ func (f *flowRun) integrateStep() (workflowdef.Step, bool) {
 // ownerStep is the step whose progress an execution belongs to: the
 // integrate step for a check run on its candidate, the publish step for a
 // check run on the candidate of a unit.
-func (t *task) ownerStep(ex *execution) string {
+func (t *execution) ownerStep(ex *attempt) string {
 	if t.flow == nil {
 		return ex.stepID
 	}
@@ -300,9 +300,9 @@ func (t *task) ownerStep(ex *execution) string {
 
 // scopeRuns counts the runs of step in scope: on integration candidates, or
 // on the candidates of the publications of units.
-func (t *task) scopeRuns(step, scope string) int {
+func (t *execution) scopeRuns(step, scope string) int {
 	n := 0
-	for _, ex := range t.executions {
+	for _, ex := range t.attempts {
 		if ex.stepID == step && ex.scope == scope {
 			n++
 		}

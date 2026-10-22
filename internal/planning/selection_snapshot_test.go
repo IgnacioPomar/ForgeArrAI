@@ -21,19 +21,19 @@ func TestCorrectedScoresAndApprovedExceptionPinTheSnapshot(t *testing.T) {
 	e.svc.RunnerSeen(e.ctx, "runner-1", append(append([]string{}, implementCaps...),
 		"implement:claude/claude-opus-5-5", "implement:claude/claude-sonnet-5-5"), nil)
 
-	u := planning.ScoredUnit("hard", 1, 1, 0, 0, "R0")
+	u := planning.ScoredTask("hard", 1, 1, 0, 0, "R0")
 	u.Assessment.ExceptionRequest = &contracts.ExceptionRequest{Model: "claude-opus-5-5", Effort: "xhigh", Problem: "p",
 		WhyHighInsufficient: "w", ExpectedResult: "r", ExtraBudgetUSD: 4}
-	idea := e.planWithUnits([]contracts.PlanUnit{u})
+	story := e.planWithTasks([]contracts.PlanTask{u})
 
 	// The planner's points (2) give haiku; the exception waits for a person.
-	pending := e.selections(idea.ID, 1)[0].Selection
+	pending := e.selections(story.ID, 1)[0].Selection
 	require.Equal(t, contracts.SelectionExceptionPending, pending.Status)
 	require.Equal(t, "claude-haiku-5-5", pending.Model)
 
 	// The correction is 4 points: sonnet at medium with $3, and the exception
 	// is still pending.
-	corrected, err := e.editScores(idea.ID, "hard", "toca tres módulos",
+	corrected, err := e.editScores(story.ID, "hard", "toca tres módulos",
 		contracts.ScoreChange{Factor: contracts.FactorUncertainty, Points: 1},
 		contracts.ScoreChange{Factor: contracts.FactorCoupling, Points: 1},
 		contracts.ScoreChange{Factor: contracts.FactorCoordination, Points: 1},
@@ -46,22 +46,22 @@ func TestCorrectedScoresAndApprovedExceptionPinTheSnapshot(t *testing.T) {
 
 	// The approval uses the requested model and effort, and adds the extra
 	// budget to the band's $3.
-	approved, err := e.svc.DecideUnitException(e.ctx, idea.ID, 1, "hard", contracts.DecideUnitExceptionRequest{Approved: true, Reason: "vale", Author: "bea"})
+	approved, err := e.svc.DecideTaskException(e.ctx, story.ID, 1, "hard", contracts.DecideTaskExceptionRequest{Approved: true, Reason: "vale", Author: "bea"})
 	require.NoError(t, err)
 	assert.Equal(t, contracts.SelectionReady, approved.Selection.Status)
 	assert.Equal(t, "claude-opus-5-5", approved.Selection.Model)
 	assert.Equal(t, "xhigh", approved.Selection.Effort)
 	assert.Equal(t, 7.0, approved.Selection.Budget.MaxCostUSD)
-	evs := e.selectionEvents(idea.ID, 1)
+	evs := e.selectionEvents(story.ID, 1)
 	require.Len(t, evs, 3, "the plan's assessment, the score edit and the decision")
 	assert.Equal(t, "exception_decided", evs[2].Kind)
 	assert.Equal(t, "bea", evs[2].Author)
 
 	// Approving the plan and executing it pins the selection in the task.
-	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
-	task := e.execute(idea.ID)
-	require.Len(t, task.Units, 1)
-	snap := task.Units[0].Selection
+	require.NoError(t, e.svc.Approve(e.ctx, story.ID, 1))
+	execution := e.execute(story.ID)
+	require.Len(t, execution.Tasks, 1)
+	snap := execution.Tasks[0].Selection
 	require.NotNil(t, snap, "the unit pins its selection")
 	assert.Equal(t, 1, snap.PolicyVersion, "the active version")
 	assert.Equal(t, 0, snap.AssessedPolicyVersion, "assessed with the active version")
@@ -76,6 +76,6 @@ func TestCorrectedScoresAndApprovedExceptionPinTheSnapshot(t *testing.T) {
 	require.NotNil(t, snap.Exception)
 	require.NotNil(t, snap.Exception.Decision)
 	assert.Equal(t, "bea", snap.Exception.Decision.Approver)
-	assert.Equal(t, "claude-opus-5-5", task.Units[0].Model)
-	assert.Equal(t, "xhigh", task.Units[0].Effort)
+	assert.Equal(t, "claude-opus-5-5", execution.Tasks[0].Model)
+	assert.Equal(t, "xhigh", execution.Tasks[0].Effort)
 }

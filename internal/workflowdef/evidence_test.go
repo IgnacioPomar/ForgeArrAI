@@ -101,7 +101,7 @@ func TestRequiredWhenUnknownIsRequired(t *testing.T) {
 	status := map[string]string{}
 	for _, e := range l.Checks {
 		status[e.CheckID] = e.Status
-		assert.Equal(t, "u1", e.Unit)
+		assert.Equal(t, "u1", e.Task)
 	}
 	assert.Equal(t, map[string]string{
 		"arch": contracts.CheckNotRequired, "mutation": contracts.CheckNotRequired, "optional": contracts.CheckNotRequired,
@@ -136,7 +136,7 @@ func TestOlderAttemptIsRejected(t *testing.T) {
 	assert.True(t, got.Attempts[0].Superseded)
 	assert.Equal(t, contracts.ReasonSupersededAttempt, got.Attempts[0].StaleReason)
 	assert.Equal(t, "ok", got.Attempts[0].Diagnostics, "a rejected result keeps its diagnostics")
-	assert.Equal(t, []contracts.TaskEvent{{At: at, Kind: contracts.EventResultRejected, Unit: "u1", StepID: "unit_tests",
+	assert.Equal(t, []contracts.ExecutionEvent{{At: at, Kind: contracts.EventResultRejected, Task: "u1", StepID: "unit_tests",
 		CheckID: c.ID, Reason: contracts.ReasonSupersededAttempt, OldCommit: "A", NewCommit: "A"}}, got.Events)
 
 	got, verdict = workflowdef.Record(got, workflowdef.Result{CheckID: c.ID, Scope: c.Scope, Unit: "u1", WorkItemID: "w1", Attempt: 2,
@@ -198,7 +198,7 @@ func TestChangedConfigMakesEvidenceStale(t *testing.T) {
 	assert.Equal(t, contracts.CheckStale, e.Status)
 	e, _ = workflowdef.FindEvidence(got.Checks, "unit-tests", workflowdef.ScopeUnit, "u1")
 	assert.Equal(t, contracts.CheckPassed, e.Status)
-	assert.Equal(t, []contracts.TaskEvent{{At: at, Kind: contracts.EventInvalidation, Unit: "u1", CheckID: "review",
+	assert.Equal(t, []contracts.ExecutionEvent{{At: at, Kind: contracts.EventInvalidation, Task: "u1", CheckID: "review",
 		Reason: contracts.ReasonConfigChanged, OldCommit: "A", NewCommit: "A"}}, got.Events)
 
 	tool := v3Def()
@@ -223,7 +223,7 @@ func TestInvalidateIsConservativeAndScoped(t *testing.T) {
 
 	status := map[string]string{}
 	for _, e := range got.Checks {
-		status[e.Scope+"/"+e.Unit+"/"+e.CheckID] = e.Status
+		status[e.Scope+"/"+e.Task+"/"+e.CheckID] = e.Status
 	}
 	assert.Equal(t, map[string]string{
 		"unit/u0/unit-tests": contracts.CheckPassed,
@@ -231,12 +231,12 @@ func TestInvalidateIsConservativeAndScoped(t *testing.T) {
 		"unit/u1/review":     contracts.CheckStale,
 		"final//system":      contracts.CheckPassed,
 	}, status)
-	assert.Equal(t, []contracts.TaskEvent{
-		{At: at, Kind: contracts.EventInvalidation, Unit: "u1", CheckID: "unit-tests", Reason: "tool", OldCommit: "A", NewCommit: "B"},
-		{At: at, Kind: contracts.EventInvalidation, Unit: "u1", CheckID: "review", Reason: "tool", OldCommit: "A", NewCommit: "B"},
+	assert.Equal(t, []contracts.ExecutionEvent{
+		{At: at, Kind: contracts.EventInvalidation, Task: "u1", CheckID: "unit-tests", Reason: "tool", OldCommit: "A", NewCommit: "B"},
+		{At: at, Kind: contracts.EventInvalidation, Task: "u1", CheckID: "review", Reason: "tool", OldCommit: "A", NewCommit: "B"},
 	}, got.Events)
 	for _, a := range got.Attempts {
-		if a.Unit == "u1" {
+		if a.Task == "u1" {
 			assert.True(t, a.Superseded, a.CheckID)
 			assert.Equal(t, "tool", a.StaleReason)
 			assert.Equal(t, contracts.CheckPassed, a.Status, "the attempt keeps its result")

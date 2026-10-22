@@ -44,39 +44,39 @@ func stepRole(flow *contracts.FlowRef, kind, stepID string) string {
 	return roleExecutor
 }
 
-// recordTaskResult writes the llm_calls or command_runs row of the execution
+// recordExecutionResult writes the llm_calls or command_runs row of the execution
 // of a task whose result was accepted. Like closing the attempt, the record
 // is supplementary: a failure is logged and never undoes the result.
-func (s *Service) recordTaskResult(ctx context.Context, taskID, workItemID string, output json.RawMessage) {
-	s.recordTaskExecution(ctx, taskID, workItemID, output, nil)
+func (s *Service) recordExecutionResult(ctx context.Context, executionID, workItemID string, output json.RawMessage) {
+	s.recordExecutionExecution(ctx, executionID, workItemID, output, nil)
 }
 
-// recordTaskFailure does the same for the failure of an execution. A failed
+// recordExecutionFailure does the same for the failure of an execution. A failed
 // agent writes its call even without metrics (cost NULL), and a failed tool
 // its command with the error kind as outcome.
-func (s *Service) recordTaskFailure(ctx context.Context, taskID string, sub work.FailureSubmission) {
-	s.recordTaskExecution(ctx, taskID, sub.WorkItemID, nil, &sub)
+func (s *Service) recordExecutionFailure(ctx context.Context, executionID string, sub work.FailureSubmission) {
+	s.recordExecutionExecution(ctx, executionID, sub.WorkItemID, nil, &sub)
 }
 
-func (s *Service) recordTaskExecution(ctx context.Context, taskID, workItemID string, output json.RawMessage, fail *work.FailureSubmission) {
-	if s.tasks == nil || s.queue == nil {
+func (s *Service) recordExecutionExecution(ctx context.Context, executionID, workItemID string, output json.RawMessage, fail *work.FailureSubmission) {
+	if s.executions == nil || s.queue == nil {
 		return
 	}
-	if err := s.writeTaskExecution(ctx, taskID, workItemID, output, fail); err != nil {
-		s.log.Warn("task call not recorded", "task_id", taskID, "work_item_id", workItemID, "error", err)
+	if err := s.writeExecutionExecution(ctx, executionID, workItemID, output, fail); err != nil {
+		s.log.Warn("task call not recorded", "task_id", executionID, "work_item_id", workItemID, "error", err)
 	}
 }
 
-func (s *Service) writeTaskExecution(ctx context.Context, taskID, workItemID string, output json.RawMessage, fail *work.FailureSubmission) error {
-	view, err := s.tasks.Get(ctx, taskID)
+func (s *Service) writeExecutionExecution(ctx context.Context, executionID, workItemID string, output json.RawMessage, fail *work.FailureSubmission) error {
+	view, err := s.executions.Get(ctx, executionID)
 	if err != nil {
 		return err
 	}
-	idx := slices.IndexFunc(view.Executions, func(e contracts.ExecutionView) bool { return e.WorkItemID == workItemID })
+	idx := slices.IndexFunc(view.Attempts, func(e contracts.AttemptView) bool { return e.WorkItemID == workItemID })
 	if idx < 0 {
 		return nil
 	}
-	ex := view.Executions[idx]
+	ex := view.Attempts[idx]
 	if ex.Kind != "agent" && ex.Kind != "tool" && ex.Kind != contracts.KindResolveConflicts {
 		return nil
 	}
@@ -92,7 +92,7 @@ func (s *Service) writeTaskExecution(ctx context.Context, taskID, workItemID str
 	}
 	var action contracts.RunnerAction
 	_ = json.Unmarshal(item.Payload, &action)
-	flow, err := s.tasks.PinnedFlow(taskID)
+	flow, err := s.executions.PinnedFlow(executionID)
 	if err != nil {
 		flow = nil
 	}
@@ -119,10 +119,10 @@ func (s *Service) writeTaskExecution(ctx context.Context, taskID, workItemID str
 
 // recordCommandRun writes the command_runs row of a tool execution from its
 // ToolOutput (or, if it failed without one, from the spec it was given).
-func recordCommandRun(ctx context.Context, q *db.Queries, view contracts.TaskView, ex contracts.ExecutionView, a db.StepAttempt, spec *contracts.ToolSpec, output json.RawMessage, fail *work.FailureSubmission, now time.Time) error {
+func recordCommandRun(ctx context.Context, q *db.Queries, view contracts.ExecutionView, ex contracts.AttemptView, a db.StepAttempt, spec *contracts.ToolSpec, output json.RawMessage, fail *work.FailureSubmission, now time.Time) error {
 	p := db.InsertCommandRunParams{
-		StoryID: view.IdeaID, ExecutionID: view.ID, RunID: a.RunID, StepAttemptID: a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
-		StepID: ex.StepID, TaskID: ex.Unit, OperationID: ex.Operation, StartedAt: a.StartedAt, EndedAt: &now,
+		StoryID: view.StoryID, ExecutionID: view.ID, RunID: a.RunID, StepAttemptID: a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
+		StepID: ex.StepID, TaskID: ex.Task, OperationID: ex.Operation, StartedAt: a.StartedAt, EndedAt: &now,
 	}
 	if spec != nil {
 		p.Command, p.Dir, p.TargetCommit = strings.Join(spec.Command, " "), spec.Dir, spec.TargetCommit
@@ -154,12 +154,12 @@ func recordCommandRun(ctx context.Context, q *db.Queries, view contracts.TaskVie
 	return q.InsertCommandRun(ctx, p)
 }
 
-// taskCallFacts is what the lease of a task step says about its call, known
+// executionCallFacts is what the lease of a task step says about its call, known
 // before the call runs: its role and phase, who it asks, the prompt and
 // session it carries and whether it asks to resume that session. The
 // runner resumes on a correction, on the answer of a person and on any
 // attempt after the first lease.
-type taskCallFacts struct {
+type executionCallFacts struct {
 	role, phase, provider, model string
 	promptRef, promptSha         string
 	sessionID                    string
@@ -168,8 +168,8 @@ type taskCallFacts struct {
 	humanReply                   bool // the session goes on after a person answered
 }
 
-func taskFacts(flow *contracts.FlowRef, ex contracts.ExecutionView, a db.StepAttempt, run db.Run, action contracts.RunnerAction) taskCallFacts {
-	f := taskCallFacts{
+func executionFacts(flow *contracts.FlowRef, ex contracts.AttemptView, a db.StepAttempt, run db.Run, action contracts.RunnerAction) executionCallFacts {
+	f := executionCallFacts{
 		role: stepRole(flow, ex.Kind, ex.StepID), phase: "implementation", provider: run.Provider,
 		promptRef: ex.PromptRef, promptSha: ex.PromptSha256, wantResume: a.LeaseAttempt > 1, leaseAttempt: a.LeaseAttempt,
 	}
@@ -197,17 +197,17 @@ func taskFacts(flow *contracts.FlowRef, ex contracts.ExecutionView, a db.StepAtt
 
 // skillRef is the skill an adversary was sent: the prompt of its step. Other
 // roles carry none.
-func (f taskCallFacts) skillRef() string {
+func (f executionCallFacts) skillRef() string {
 	if f.role == roleAdversary {
 		return f.promptRef
 	}
 	return ""
 }
 
-// sourceOfTask is what a step of a task read: the plan it implements (the
+// sourceOfExecution is what a step of a task read: the plan it implements (the
 // story, for a task of a plan that predates versions). Sent tells whether its
 // text went in the prompt: a resumed session already had it.
-func sourceOfTask(run db.Run, sent bool) json.RawMessage {
+func sourceOfExecution(run db.Run, sent bool) json.RawMessage {
 	src := callSource{Kind: "plan", Version: deref32(run.PlanVersion), Sent: sent}
 	if run.PlanVersion == nil {
 		src = callSource{Kind: "idea", Version: run.StoryVersion, Sent: sent}
@@ -216,11 +216,11 @@ func sourceOfTask(run db.Run, sent bool) json.RawMessage {
 	return raw
 }
 
-// taskCallLinks finds the calls the call of an execution is tied to: the one
+// executionCallLinks finds the calls the call of an execution is tied to: the one
 // it continues (the latest that spoke in the session it asks to resume) and
 // the one it answers (the execution whose failure or findings it corrects, or
 // the one that stopped to ask a person). Either may not exist.
-func taskCallLinks(ctx context.Context, q *db.Queries, view contracts.TaskView, ex contracts.ExecutionView, idx int, f taskCallFacts, before time.Time) (previous, responds *int64, err error) {
+func executionCallLinks(ctx context.Context, q *db.Queries, view contracts.ExecutionView, ex contracts.AttemptView, idx int, f executionCallFacts, before time.Time) (previous, responds *int64, err error) {
 	// A later attempt of the same work item resumes the session of the one before
 	// (the one whose lease was lost): that is the call it continues.
 	if f.wantResume && f.sessionID != "" && f.leaseAttempt > 1 {
@@ -231,9 +231,9 @@ func taskCallLinks(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 			return nil, nil, err
 		}
 	}
-	if previous == nil && f.wantResume && f.sessionID != "" && view.IdeaID != "" {
-		ideaID := view.IdeaID
-		id, err := q.LatestLLMCallBySession(ctx, db.LatestLLMCallBySessionParams{StoryID: &ideaID, SessionID: f.sessionID, WorkItemID: ex.WorkItemID, Before: before})
+	if previous == nil && f.wantResume && f.sessionID != "" && view.StoryID != "" {
+		storyID := view.StoryID
+		id, err := q.LatestLLMCallBySession(ctx, db.LatestLLMCallBySessionParams{StoryID: &storyID, SessionID: f.sessionID, WorkItemID: ex.WorkItemID, Before: before})
 		if err == nil {
 			previous = &id
 		} else if !store.IsNoRows(err) {
@@ -245,8 +245,8 @@ func taskCallLinks(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 		answered = ex.StepID
 	}
 	for i := idx - 1; i >= 0 && answered != ""; i-- {
-		p := view.Executions[i]
-		if p.Unit != ex.Unit || p.Operation != ex.Operation || p.StepID != answered {
+		p := view.Attempts[i]
+		if p.Task != ex.Task || p.Operation != ex.Operation || p.StepID != answered {
 			continue
 		}
 		id, err := q.LatestLLMCallByWorkItem(ctx, p.WorkItemID)
@@ -260,29 +260,29 @@ func taskCallLinks(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 	return previous, responds, nil
 }
 
-// startTaskCall registers the call of an agent or resolver step as running
+// startExecutionCall registers the call of an agent or resolver step as running
 // when its work item is leased, and closes the calls that earlier attempts of
 // the work item left running (the lease expired). It is idempotent by lease.
 // Tool steps are commands, not calls, and register nothing.
-func (s *Service) startTaskCall(ctx context.Context, taskID string, lease *work.Lease) error {
-	if s.tasks == nil || lease.Attempt <= 0 {
+func (s *Service) startExecutionCall(ctx context.Context, executionID string, lease *work.Lease) error {
+	if s.executions == nil || lease.Attempt <= 0 {
 		return nil
 	}
-	view, err := s.tasks.Get(ctx, taskID)
+	view, err := s.executions.Get(ctx, executionID)
 	if err != nil {
 		return err
 	}
-	idx := slices.IndexFunc(view.Executions, func(e contracts.ExecutionView) bool { return e.WorkItemID == lease.WorkItemID })
+	idx := slices.IndexFunc(view.Attempts, func(e contracts.AttemptView) bool { return e.WorkItemID == lease.WorkItemID })
 	if idx < 0 {
 		return nil
 	}
-	ex := view.Executions[idx]
+	ex := view.Attempts[idx]
 	if ex.Kind != "agent" && ex.Kind != contracts.KindResolveConflicts {
 		return nil
 	}
 	var action contracts.RunnerAction
 	_ = json.Unmarshal(lease.Payload, &action)
-	flow, err := s.tasks.PinnedFlow(taskID)
+	flow, err := s.executions.PinnedFlow(executionID)
 	if err != nil {
 		flow = nil
 	}
@@ -298,21 +298,21 @@ func (s *Service) startTaskCall(ctx context.Context, taskID string, lease *work.
 		if err != nil {
 			return err
 		}
-		f := taskFacts(flow, ex, *a, run, action)
-		previous, responds, err := taskCallLinks(ctx, q, view, ex, idx, f, a.StartedAt)
+		f := executionFacts(flow, ex, *a, run, action)
+		previous, responds, err := executionCallLinks(ctx, q, view, ex, idx, f, a.StartedAt)
 		if err != nil {
 			return err
 		}
 		round := int32(ex.Round)
 		p := db.InsertRunningLLMCallParams{
 			ExecutionID: view.ID, RunID: &a.RunID, StepAttemptID: &a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
-			Phase: f.phase, Role: f.role, StepID: ex.StepID, TaskID: ex.Unit, OperationID: ex.Operation, Round: &round,
+			Phase: f.phase, Role: f.role, StepID: ex.StepID, TaskID: ex.Task, OperationID: ex.Operation, Round: &round,
 			Provider: f.provider, Model: f.model, StartedAt: a.StartedAt, CreatedAt: s.now(),
 			AgentSessionID: f.sessionID, PreviousCallID: previous, PromptRef: f.promptRef, SkillRef: f.skillRef(),
-			SourceRef: sourceOfTask(run, !f.wantResume), RespondsToCallID: responds,
+			SourceRef: sourceOfExecution(run, !f.wantResume), RespondsToCallID: responds,
 		}
-		if view.IdeaID != "" {
-			p.StoryID = &view.IdeaID
+		if view.StoryID != "" {
+			p.StoryID = &view.StoryID
 		}
 		_, err = q.InsertRunningLLMCall(ctx, p)
 		return err
@@ -335,15 +335,15 @@ func orphanedCallEnd(item work.WorkItem, now time.Time) (status, errorKind strin
 	return contracts.RunFailed, errLeaseLost, true
 }
 
-// closeTaskCalls closes the calls of an ended task that are still running
+// closeExecutionCalls closes the calls of an ended task that are still running
 // and that no runner holds any more: their work item was cancelled or failed
 // without a report, or its lease expired. A call whose lease is alive (an
 // integration step of the same task) is left alone.
-func (s *Service) closeTaskCalls(ctx context.Context, view contracts.TaskView) {
+func (s *Service) closeExecutionCalls(ctx context.Context, view contracts.ExecutionView) {
 	if s.queue == nil {
 		return
 	}
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		if ex.Kind != "agent" && ex.Kind != contracts.KindResolveConflicts {
 			continue
 		}
@@ -363,12 +363,12 @@ func (s *Service) closeTaskCalls(ctx context.Context, view contracts.TaskView) {
 
 // recordLLMCall writes the llm_calls row of an agent or resolve_conflicts
 // execution, with the role the pinned flow gives its step: it closes the row
-// that startTaskCall registered as running, or writes it whole when there is
+// that startExecutionCall registered as running, or writes it whole when there is
 // none. The references hold what the call received: the prompt template (ref
 // and hash), the session, the versions of idea and plan, and the execution it
 // corrects.
-func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, flow *contracts.FlowRef, ex contracts.ExecutionView, idx int, a db.StepAttempt, run db.Run, action contracts.RunnerAction, output json.RawMessage, fail *work.FailureSubmission, now time.Time) error {
-	f := taskFacts(flow, ex, a, run, action)
+func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.ExecutionView, flow *contracts.FlowRef, ex contracts.AttemptView, idx int, a db.StepAttempt, run db.Run, action contracts.RunnerAction, output json.RawMessage, fail *work.FailureSubmission, now time.Time) error {
+	f := executionFacts(flow, ex, a, run, action)
 	role, promptRef, sha := f.role, f.promptRef, f.promptSha
 	refs := map[string]any{"idea_version": run.StoryVersion, "task_round": ex.Round, "attempt_number": a.Number}
 	if run.PlanVersion != nil {
@@ -385,7 +385,7 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 		// The execution whose failure or findings this one corrects: the
 		// latest earlier run of that step in the same unit.
 		for i := idx - 1; i >= 0; i-- {
-			if p := view.Executions[i]; p.StepID == ex.FeedbackFrom && p.Unit == ex.Unit && p.Operation == ex.Operation {
+			if p := view.Attempts[i]; p.StepID == ex.FeedbackFrom && p.Task == ex.Task && p.Operation == ex.Operation {
 				refs["feedback_work_item_id"] = p.WorkItemID
 				break
 			}
@@ -393,11 +393,11 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 	}
 	c := db.InsertLLMCallParams{
 		ExecutionID: view.ID, RunID: &a.RunID, StepAttemptID: &a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
-		Phase: f.phase, Role: role, StepID: ex.StepID, TaskID: ex.Unit, OperationID: ex.Operation, Provider: f.provider, Model: f.model,
+		Phase: f.phase, Role: role, StepID: ex.StepID, TaskID: ex.Task, OperationID: ex.Operation, Provider: f.provider, Model: f.model,
 		StartedAt: a.StartedAt, EndedAt: &now, CreatedAt: now,
 	}
-	if view.IdeaID != "" {
-		c.StoryID = &view.IdeaID
+	if view.StoryID != "" {
+		c.StoryID = &view.StoryID
 	}
 	round := int32(ex.Round)
 	c.Round = &round
@@ -417,7 +417,7 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 			if out.Model != "" {
 				c.Model, m.ModelsUsed = out.Model, []string{out.Model}
 			}
-			info = taskCallInfo(out.Invocation, out.SessionID, info)
+			info = executionCallInfo(out.Invocation, out.SessionID, info)
 		}
 	} else {
 		if spec := action.Agent; spec != nil {
@@ -425,8 +425,8 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 			if spec.TestedCommit != "" {
 				refs["tested_commit"] = spec.TestedCommit
 			}
-			if spec.UnitBase != "" {
-				refs["unit_base"] = spec.UnitBase
+			if spec.TaskBase != "" {
+				refs["unit_base"] = spec.TaskBase
 			}
 			if spec.HumanReply != "" {
 				refs["human_reply"] = true
@@ -444,7 +444,7 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 			if out.SessionID != "" {
 				refs["session_id"] = out.SessionID
 			}
-			info = taskCallInfo(out.Invocation, out.SessionID, info)
+			info = executionCallInfo(out.Invocation, out.SessionID, info)
 		}
 	}
 	c.Status = contracts.RunSucceeded
@@ -471,11 +471,11 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 	}
 	c.AgentSessionID, c.Resumed, c.Fallback, c.PromptSent = info.SessionID, info.Resumed, info.Fallback, info.PromptSent
 	c.PromptRef, c.SkillRef = promptRef, f.skillRef()
-	c.SourceRef = sourceOfTask(run, info.PromptSent == contracts.PromptSentFull)
+	c.SourceRef = sourceOfExecution(run, info.PromptSent == contracts.PromptSentFull)
 	linkFacts := f
 	linkFacts.sessionID = info.SessionID
 	var err error
-	if c.PreviousCallID, c.RespondsToCallID, err = taskCallLinks(ctx, q, view, ex, idx, linkFacts, a.StartedAt); err != nil {
+	if c.PreviousCallID, c.RespondsToCallID, err = executionCallLinks(ctx, q, view, ex, idx, linkFacts, a.StartedAt); err != nil {
 		return err
 	}
 	// A call that fell back to a new session continues nothing: the link the
@@ -501,9 +501,9 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 	return q.InsertLLMCall(ctx, c)
 }
 
-// taskCallInfo reads how an agent or resolver result reached the provider:
+// executionCallInfo reads how an agent or resolver result reached the provider:
 // from its Invocation, or (a runner that sends none) from what it was asked.
-func taskCallInfo(inv *contracts.Invocation, sessionID string, asked callInfo) callInfo {
+func executionCallInfo(inv *contracts.Invocation, sessionID string, asked callInfo) callInfo {
 	if inv == nil {
 		if sessionID != "" {
 			asked.SessionID = sessionID

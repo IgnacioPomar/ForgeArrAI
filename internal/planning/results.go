@@ -22,14 +22,14 @@ func isActive(status string) bool {
 
 // Leased marks the run of a leased work item as running.
 func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
-	if taskID := s.taskOf(lease.WorkItemID); taskID != "" {
+	if executionID := s.executionOf(lease.WorkItemID); executionID != "" {
 		if _, _, err := s.RegisterStepAttempt(ctx, lease.WorkItemID, lease.Attempt); err != nil {
 			s.log.Warn("step attempt not registered", "work_item_id", lease.WorkItemID, "attempt", lease.Attempt, "error", err)
 		}
-		if err := s.startTaskCall(ctx, taskID, lease); err != nil {
+		if err := s.startExecutionCall(ctx, executionID, lease); err != nil {
 			s.log.Warn("task call not registered as running", "work_item_id", lease.WorkItemID, "attempt", lease.Attempt, "error", err)
 		}
-		err := s.q().MarkExecutionRunLeased(ctx, db.MarkExecutionRunLeasedParams{ExecutionID: taskID, RunnerID: lease.RunnerID, Attempt: int32(lease.Attempt), StartedAt: ptrTime(s.now())})
+		err := s.q().MarkExecutionRunLeased(ctx, db.MarkExecutionRunLeasedParams{ExecutionID: executionID, RunnerID: lease.RunnerID, Attempt: int32(lease.Attempt), StartedAt: ptrTime(s.now())})
 		if err != nil {
 			s.log.Warn("implementation run not marked as running", "work_item_id", lease.WorkItemID, "error", err)
 		}
@@ -50,10 +50,10 @@ func (s *Service) Leased(ctx context.Context, lease *work.Lease) {
 // changes nothing. Work items of other services are ignored, except the
 // steps of a development task, which may end its implementation run.
 func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output json.RawMessage) error {
-	if taskID := s.taskOf(workItemID); taskID != "" {
+	if executionID := s.executionOf(workItemID); executionID != "" {
 		s.endStepAttempts(ctx, workItemID)
-		s.recordTaskResult(ctx, taskID, workItemID, output)
-		return s.syncTask(ctx, taskID)
+		s.recordExecutionResult(ctx, executionID, workItemID, output)
+		return s.syncExecution(ctx, executionID)
 	}
 	if handled, err := s.cleanupResult(ctx, workItemID, output); handled {
 		return err
@@ -71,17 +71,17 @@ func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output 
 			s.log.Info("result for an ended run ignored", "run_id", r.ID, "status", r.Status)
 			return nil
 		}
-		idea, err := lockIdea(ctx, q, r.StoryID)
+		story, err := lockStory(ctx, q, r.StoryID)
 		if err != nil {
 			return err
 		}
 		switch r.Kind {
 		case contracts.KindPlan:
-			invalidErr = s.applyPlan(ctx, q, idea, r, output)
+			invalidErr = s.applyPlan(ctx, q, story, r, output)
 		case contracts.KindElaborate:
-			invalidErr = s.applyElaborate(ctx, q, idea, r, output)
+			invalidErr = s.applyElaborate(ctx, q, story, r, output)
 		default:
-			invalidErr = s.applyReview(ctx, q, idea, r, output)
+			invalidErr = s.applyReview(ctx, q, story, r, output)
 		}
 		if invalidErr != nil {
 			return invalidErr
@@ -96,7 +96,7 @@ func (s *Service) ResultAccepted(ctx context.Context, workItemID string, output 
 	return err
 }
 
-func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Story, r db.Run, raw json.RawMessage) error {
+func (s *Service) applyPlan(ctx context.Context, q *db.Queries, story db.Story, r db.Run, raw json.RawMessage) error {
 	var out contracts.PlanOutput
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return fmt.Errorf("%w: %v", contracts.ErrInvalidPlanResult, err)
@@ -106,9 +106,9 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Story, r
 	}
 	now := s.now()
 	assumptions, _ := json.Marshal(nonNil(out.Result.Assumptions))
-	units, splits, warnings := normalizeUnits(out.Result.Units, out.Result.SplitSuggestions)
+	tasks, splits, warnings := normalizeTasks(out.Result.Tasks, out.Result.SplitSuggestions)
 	for _, w := range warnings {
-		s.log.Warn("plan units corrected", "idea_id", idea.ID, "round", r.Round, "warning", w)
+		s.log.Warn("plan units corrected", "idea_id", story.ID, "round", r.Round, "warning", w)
 	}
 	// The server assigns model, effort and budget with the active policy;
 	// the plan keeps the selection the policy computed when it arrived.
@@ -116,36 +116,36 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Story, r
 	if err != nil {
 		return err
 	}
-	sels := selectUnits(units, pol, polVersion, polOK)
+	sels := selectTasks(tasks, pol, polVersion, polOK)
 	for i := range sels {
-		units[i] = sels[i].unit
+		tasks[i] = sels[i].task
 	}
-	unitsJSON, _ := json.Marshal(units)
+	tasksJSON, _ := json.Marshal(tasks)
 	splitsJSON, _ := json.Marshal(splits)
 	// NOTE: the title/branch proposal piggybacks on the planner round for now.
 	// If ideas are restructured (e.g. an idea tree), move this proposal to
 	// wherever ideas are created or reorganized.
 	if err := q.InsertPlanVersion(ctx, db.InsertPlanVersionParams{
-		StoryID: idea.ID, Version: r.Round, RunID: r.ID, Status: out.Result.Status, Summary: out.Result.Summary,
+		StoryID: story.ID, Version: r.Round, RunID: r.ID, Status: out.Result.Status, Summary: out.Result.Summary,
 		PlanMd: out.Result.PlanMarkdown, Assumptions: assumptions,
 		ProposedTitle: strings.TrimSpace(out.Result.ProposedTitle), ProposedBranch: gitname.Slug(out.Result.ProposedBranch),
 		ProposedRisk: out.Result.ProposedRisk,
-		Tasks:        unitsJSON, SplitSuggestions: splitsJSON, CreatedAt: now,
+		Tasks:        tasksJSON, SplitSuggestions: splitsJSON, CreatedAt: now,
 	}); err != nil {
 		return err
 	}
 	// The plan version is assessed under the policy, whatever its units:
 	// it no longer follows the legacy rules of the plans that predate it.
-	if err := q.SetPlanSelectionPolicyVersion(ctx, db.SetPlanSelectionPolicyVersionParams{StoryID: idea.ID, Version: r.Round, SelectionPolicyVersion: ptr32(polVersion)}); err != nil {
+	if err := q.SetPlanSelectionPolicyVersion(ctx, db.SetPlanSelectionPolicyVersionParams{StoryID: story.ID, Version: r.Round, SelectionPolicyVersion: ptr32(polVersion)}); err != nil {
 		return err
 	}
-	if err := s.storeSelections(ctx, q, idea, r, out.Result.Status, sels, now); err != nil {
+	if err := s.storeSelections(ctx, q, story, r, out.Result.Status, sels, now); err != nil {
 		return err
 	}
 	for i, qq := range out.Result.Questions {
 		opts, _ := json.Marshal(qq.Options)
 		if err := q.InsertQuestion(ctx, db.InsertQuestionParams{
-			StoryID: idea.ID, Round: r.Round, Key: qq.ID, Text: qq.Text, Why: qq.Why, Options: opts,
+			StoryID: story.ID, Round: r.Round, Key: qq.ID, Text: qq.Text, Why: qq.Why, Options: opts,
 			Recommended: qq.Recommended, AllowFreeText: qq.AllowFreeText, MultiSelect: qq.MultiSelect, Blocking: qq.Blocking,
 			Position: int32(i),
 		}); err != nil {
@@ -160,7 +160,7 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Story, r
 		return err
 	}
 
-	p := ideaParams(idea)
+	p := storyParams(story)
 	if out.SessionID != "" {
 		p.SessionID = out.SessionID
 	}
@@ -172,16 +172,16 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, idea db.Story, r
 	if out.BranchHead != "" {
 		p.BranchHead = out.BranchHead
 	}
-	p.Status = statusAfterPlan(out.Result.Status, false, int(r.Round), int(idea.MaxRounds))
+	p.Status = statusAfterPlan(out.Result.Status, false, int(r.Round), int(story.MaxRounds))
 	p.StatusReason = ""
-	if p.Status == contracts.IdeaRoundLimit {
-		p.StatusReason = roundLimitReason(int(idea.MaxRounds))
+	if p.Status == contracts.StoryRoundLimit {
+		p.StatusReason = roundLimitReason(int(story.MaxRounds))
 	}
 	p.UpdatedAt = now
 	return q.UpdateStory(ctx, p)
 }
 
-func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Story, r db.Run, raw json.RawMessage) error {
+func (s *Service) applyReview(ctx context.Context, q *db.Queries, story db.Story, r db.Run, raw json.RawMessage) error {
 	var out contracts.ReviewOutput
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return fmt.Errorf("%w: %v", contracts.ErrInvalidPlanResult, err)
@@ -191,7 +191,7 @@ func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Story,
 	}
 	now := s.now()
 	reviewID := newID("V")
-	if err := q.InsertReview(ctx, db.InsertReviewParams{ID: reviewID, StoryID: idea.ID, PlanVersion: deref32(r.PlanVersion), RunID: r.ID, Summary: out.Result.Summary, CreatedAt: now}); err != nil {
+	if err := q.InsertReview(ctx, db.InsertReviewParams{ID: reviewID, StoryID: story.ID, PlanVersion: deref32(r.PlanVersion), RunID: r.ID, Summary: out.Result.Summary, CreatedAt: now}); err != nil {
 		return err
 	}
 	for i, f := range out.Result.Findings {
@@ -200,7 +200,7 @@ func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Story,
 			key = fmt.Sprintf("F%d", i+1)
 		}
 		if err := q.InsertFinding(ctx, db.InsertFindingParams{
-			ID: newID("F"), ReviewID: reviewID, StoryID: idea.ID, Key: key, Severity: f.Severity,
+			ID: newID("F"), ReviewID: reviewID, StoryID: story.ID, Key: key, Severity: f.Severity,
 			PlanSection: f.PlanSection, Title: f.Title, Detail: f.Detail, Suggestion: f.Suggestion, Position: int32(i),
 		}); err != nil {
 			return err
@@ -216,7 +216,7 @@ func (s *Service) applyReview(ctx context.Context, q *db.Queries, idea db.Story,
 	if err := s.recordRunCall(ctx, q, r, contracts.RunSucceeded, "", metricsOfRun(out.Metrics), &findings, infoOfInvocation(out.Invocation, out.ThreadID, "", ""), now); err != nil {
 		return err
 	}
-	p := ideaParams(idea)
+	p := storyParams(story)
 	p.UpdatedAt = now
 	return q.UpdateStory(ctx, p)
 }
@@ -234,10 +234,10 @@ func finishParams(r db.Run, status, sessionID, modeUsed, fallback, baseCommit, b
 // FailureRecorded applies a typed failure recorded by the queue. A
 // retryable failure puts the run back in the queue; a final one ends it.
 func (s *Service) FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error {
-	if taskID := s.taskOf(sub.WorkItemID); taskID != "" {
+	if executionID := s.executionOf(sub.WorkItemID); executionID != "" {
 		s.endStepAttempts(ctx, sub.WorkItemID)
-		s.recordTaskFailure(ctx, taskID, sub)
-		return s.syncTask(ctx, taskID)
+		s.recordExecutionFailure(ctx, executionID, sub)
+		return s.syncExecution(ctx, executionID)
 	}
 	if handled, err := s.cleanupFailed(ctx, sub.WorkItemID, sub.ErrorKind, message); handled {
 		return err
@@ -301,7 +301,7 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 		if !isActive(r.Status) || r.Kind == contracts.KindImplementation {
 			return nil
 		}
-		idea, err := lockIdea(ctx, q, r.StoryID)
+		story, err := lockStory(ctx, q, r.StoryID)
 		if err != nil {
 			return err
 		}
@@ -333,17 +333,17 @@ func (s *Service) runFailed(ctx context.Context, workItemID, kind, message strin
 		if r.Kind != contracts.KindPlan {
 			return nil
 		}
-		p := ideaParams(idea)
+		p := storyParams(story)
 		p.UpdatedAt = now
 		if cancelled {
-			p.Status, p.StatusReason = contracts.IdeaDraft, ""
-			if prev, err := latestPlan(ctx, q, idea.ID); err != nil {
+			p.Status, p.StatusReason = contracts.StoryDraft, ""
+			if prev, err := latestPlan(ctx, q, story.ID); err != nil {
 				return err
 			} else if prev != nil {
-				p.Status = statusAfterPlan(prev.Status, prev.ForcedReady, int(prev.Version), int(idea.MaxRounds))
+				p.Status = statusAfterPlan(prev.Status, prev.ForcedReady, int(prev.Version), int(story.MaxRounds))
 			}
 		} else {
-			p.Status = contracts.IdeaFailed
+			p.Status = contracts.StoryFailed
 			p.StatusReason = fmt.Sprintf("round %d failed (%s): %s", r.Round, kind, tail(message, 500))
 		}
 		return q.UpdateStory(ctx, p)
@@ -424,16 +424,16 @@ func tail(s string, n int) string {
 	return "…" + s[len(s)-n:]
 }
 
-// normalizeUnits cleans the units of development and split suggestions of
+// normalizeTasks cleans the units of development and split suggestions of
 // a planner result. There is no limit on their number. A unit without a
 // title is dropped; ids become unique slugs. A model or effort proposed by
-// the planner is only reported here: selectUnits ignores it. Nothing here
+// the planner is only reported here: selectTasks ignores it. Nothing here
 // fails the round: each correction is a warning.
-func normalizeUnits(units []contracts.PlanUnit, splits []contracts.SplitSuggestion) ([]contracts.PlanUnit, []contracts.SplitSuggestion, []string) {
+func normalizeTasks(tasks []contracts.PlanTask, splits []contracts.SplitSuggestion) ([]contracts.PlanTask, []contracts.SplitSuggestion, []string) {
 	var warnings []string
-	outUnits := []contracts.PlanUnit{}
+	outTasks := []contracts.PlanTask{}
 	seen := map[string]bool{}
-	for i, u := range units {
+	for i, u := range tasks {
 		u.Title = strings.TrimSpace(u.Title)
 		if u.Title == "" {
 			warnings = append(warnings, fmt.Sprintf("unit %d dropped: no title", i+1))
@@ -444,7 +444,7 @@ func normalizeUnits(units []contracts.PlanUnit, splits []contracts.SplitSuggesti
 			id = gitname.Slug(u.Title)
 		}
 		if id == "" {
-			id = fmt.Sprintf("unit_%d", len(outUnits)+1)
+			id = fmt.Sprintf("unit_%d", len(outTasks)+1)
 		}
 		base := id
 		for n := 2; seen[id]; n++ {
@@ -460,7 +460,7 @@ func normalizeUnits(units []contracts.PlanUnit, splits []contracts.SplitSuggesti
 		if u.Model != "" || u.Effort != "" {
 			warnings = append(warnings, fmt.Sprintf("unit %q: the proposed model %q and effort %q are ignored; the selection policy assigns them", id, u.Model, u.Effort))
 		}
-		outUnits = append(outUnits, u)
+		outTasks = append(outTasks, u)
 	}
 	outSplits := []contracts.SplitSuggestion{}
 	for i, s := range splits {
@@ -471,17 +471,17 @@ func normalizeUnits(units []contracts.PlanUnit, splits []contracts.SplitSuggesti
 		}
 		outSplits = append(outSplits, s)
 	}
-	return outUnits, outSplits, warnings
+	return outTasks, outSplits, warnings
 }
 
-// planUnits decodes the units stored with a plan version.
-func planUnits(raw json.RawMessage) []contracts.PlanUnit {
-	units := []contracts.PlanUnit{}
-	_ = json.Unmarshal(raw, &units)
-	if units == nil {
-		units = []contracts.PlanUnit{}
+// planTasks decodes the units stored with a plan version.
+func planTasks(raw json.RawMessage) []contracts.PlanTask {
+	tasks := []contracts.PlanTask{}
+	_ = json.Unmarshal(raw, &tasks)
+	if tasks == nil {
+		tasks = []contracts.PlanTask{}
 	}
-	return units
+	return tasks
 }
 
 // planSplits decodes the split suggestions stored with a plan version.

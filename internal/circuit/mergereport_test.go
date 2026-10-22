@@ -39,10 +39,10 @@ func TestPublicationReportsReusedChecks(t *testing.T) {
 	c, q := setup(t)
 	pubs := &fakePublications{}
 	c.SetPublications(pubs)
-	task, err := c.Create(context.Background(), publishTask())
+	execution, err := c.Create(context.Background(), publishExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
-	op := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se")).PublishUnit.OperationID
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
+	op := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se")).PublishTask.OperationID
 
 	mid := pubs.last(t)
 	assert.False(t, mid.Final)
@@ -59,24 +59,24 @@ func TestPublicationReportsReusedChecks(t *testing.T) {
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t1"))
 	r := pubs.last(t)
 	assert.True(t, r.Final)
-	assert.Equal(t, "IB-1", r.IdeaBranchID)
-	assert.Equal(t, "I-1", r.IdeaID)
-	assert.Equal(t, task.ID, r.TaskID)
+	assert.Equal(t, "IB-1", r.StoryBranchID)
+	assert.Equal(t, "I-1", r.StoryID)
+	assert.Equal(t, execution.ID, r.ExecutionID)
 	assert.Equal(t, op, r.OperationID)
 	got := r.Content
-	assert.Equal(t, contracts.MergeOpPublishUnit, got.Operation)
+	assert.Equal(t, contracts.MergeOpPublishTask, got.Operation)
 	assert.Equal(t, op, got.OperationID)
 	assert.Equal(t, contracts.MergeOutcomePublished, got.Outcome)
 	assert.Empty(t, got.Phase, "a final report no longer stands in a phase")
 	assert.False(t, got.TargetModified, "publishing a unit never touches the target")
 	assert.True(t, got.LocalOnly)
-	assert.Equal(t, "forge/the_idea", got.IdeaBranch)
-	assert.Equal(t, &contracts.MergeReportUnit{ID: "sub", Title: "Add Sub", Branch: "agent_1"}, got.Unit)
-	assert.Equal(t, contracts.MergeReportSHAs{IdeaBase: "b4se", IdeaTipBefore: "b4se", IdeaTipAfter: "s1", SourceTip: "c1",
+	assert.Equal(t, "forge/the_idea", got.StoryBranch)
+	assert.Equal(t, &contracts.MergeReportTask{ID: "sub", Title: "Add Sub", Branch: "agent_1"}, got.Task)
+	assert.Equal(t, contracts.MergeReportSHAs{StoryBase: "b4se", StoryTipBefore: "b4se", StoryTipAfter: "s1", SourceTip: "c1",
 		PrivateRef: "refs/forge/ideas/I-1/units/" + op, Candidate: "s1", CandidateTree: "t1", Commit: "s1"}, got.SHAs)
 	assert.Equal(t, k, checkOf(t, got, circuit.StepTests))
 	assert.Nil(t, got.Urgency)
-	assert.Equal(t, "MR-"+op, get(t, c, task.ID).Units[0].MergeReportID)
+	assert.Equal(t, "MR-"+op, get(t, c, execution.ID).Tasks[0].MergeReportID)
 }
 
 // A candidate of another tree runs its checks, and the report says they ran;
@@ -86,10 +86,10 @@ func TestPublicationReportsExecutedAndFailedChecks(t *testing.T) {
 	c, q := setup(t)
 	pubs := &fakePublications{}
 	c.SetPublications(pubs)
-	task, err := c.Create(context.Background(), singleUnitTask())
+	execution, err := c.Create(context.Background(), singleTaskExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
-	op := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t9", "b4se")).PublishUnit.OperationID
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
+	op := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t9", "b4se")).PublishTask.OperationID
 	failed := tested(contracts.OutcomeTestsFailed, "s1")
 	failed.TargetTree = "t9"
 	step(t, c, q, circuit.StepTests, func(contracts.RunnerAction) any { return failed })
@@ -103,9 +103,9 @@ func TestPublicationReportsExecutedAndFailedChecks(t *testing.T) {
 	assert.Equal(t, contracts.CheckFailed, k.Status)
 	assert.Equal(t, contracts.CheckModeExecuted, k.Mode)
 	assert.Equal(t, "t9", k.Tree)
-	assert.Equal(t, "MR-"+op, get(t, c, task.ID).Units[0].MergeReportID)
+	assert.Equal(t, "MR-"+op, get(t, c, execution.ID).Tasks[0].MergeReportID)
 
-	_, err = c.Respond(context.Background(), task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err = c.Respond(context.Background(), execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
 	assert.Equal(t, contracts.MergeOutcomeInProgress, pubs.last(t).Content.Outcome)
 	assert.Equal(t, 2, pubs.last(t).Content.Attempts)
@@ -126,11 +126,11 @@ func TestPublicationReportsChecksSkippedByUrgency(t *testing.T) {
 	c, q := setup(t)
 	pubs := &fakePublications{}
 	c.SetPublications(pubs)
-	req := singleUnitTask()
+	req := singleTaskExecution()
 	req.UrgentSkipPublishChecks, req.UrgentSkipBy = true, "api"
 	_, err := c.Create(context.Background(), req)
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t9", "b4se"))
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t9"))
 
@@ -151,17 +151,17 @@ func TestPublicationReportsNoChanges(t *testing.T) {
 	c, q := setup(t)
 	pubs := &fakePublications{}
 	c.SetPublications(pubs)
-	_, err := c.Create(context.Background(), publishTask())
+	_, err := c.Create(context.Background(), publishExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t0")
-	publishPhase(t, c, q, contracts.PublishPrepare, contracts.PublishUnitOutput{Outcome: contracts.OutcomeNoChanges, SourceTree: "t0", IdeaTip: "b4se",
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t0")
+	publishPhase(t, c, q, contracts.PublishPrepare, contracts.PublishTaskOutput{Outcome: contracts.OutcomeNoChanges, SourceTree: "t0", StoryTip: "b4se",
 		Reason: "the unit leaves the tree as it was"})
 
 	r := pubs.last(t)
 	assert.True(t, r.Final)
 	assert.Equal(t, contracts.MergeOutcomeNoChanges, r.Content.Outcome)
 	assert.Equal(t, "the unit leaves the tree as it was", r.Content.Reason)
-	assert.Equal(t, "b4se", r.Content.SHAs.IdeaTipAfter)
+	assert.Equal(t, "b4se", r.Content.SHAs.StoryTipAfter)
 	assert.Empty(t, r.Content.SHAs.Commit)
 	assert.Empty(t, r.Content.Checks)
 }
@@ -174,23 +174,23 @@ func TestPublicationWaitsForItsFinalReport(t *testing.T) {
 	pubs := &fakePublications{}
 	c.SetPublications(pubs)
 	ctx := context.Background()
-	task, err := c.Create(ctx, singleUnitTask())
+	execution, err := c.Create(ctx, singleTaskExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se"))
 	pubs.failReport = errors.New("database unavailable")
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t1"))
 
-	view := get(t, c, task.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status)
+	view := get(t, c, execution.ID)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status)
 	assert.Contains(t, view.Pause.Message, "could not record its merge report")
 	assert.Contains(t, view.Pause.Diagnostics, "database unavailable")
 	assert.False(t, pubs.last(t).Final)
 
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
 	publishPhase(t, c, q, contracts.PublishPrepare, publishedAt("s1", "t1"))
 	assert.True(t, pubs.last(t).Final)
 	assert.Equal(t, contracts.MergeOutcomePublished, pubs.last(t).Content.Outcome)
-	assert.Equal(t, contracts.TaskTestsGreen, get(t, c, task.ID).Status)
+	assert.Equal(t, contracts.ExecutionTestsGreen, get(t, c, execution.ID).Status)
 }

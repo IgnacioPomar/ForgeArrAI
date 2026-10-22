@@ -7,7 +7,7 @@ import (
 
 // Where a resolved flow comes from.
 const (
-	FlowSourceIdea   = "idea"
+	FlowSourceStory  = "idea"
 	FlowSourceSpace  = "space"
 	FlowSourceGlobal = "global"
 )

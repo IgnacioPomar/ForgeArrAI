@@ -15,11 +15,11 @@ import (
 func statusAfterPlan(planStatus string, forced bool, round, maxRounds int) string {
 	switch {
 	case planStatus == contracts.PlanReady || forced:
-		return contracts.IdeaPlanReady
+		return contracts.StoryPlanReady
 	case round >= maxRounds:
-		return contracts.IdeaRoundLimit
+		return contracts.StoryRoundLimit
 	default:
-		return contracts.IdeaAwaitingAnswers
+		return contracts.StoryAwaitingAnswers
 	}
 }
 

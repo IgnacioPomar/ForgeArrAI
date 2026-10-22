@@ -23,12 +23,12 @@ const (
 	errorTimeLimit       = "time_limit"
 )
 
-// unitBudget is what the agent invocations of a unit spent against its
+// taskBudget is what the agent invocations of a unit spent against its
 // budget. sel is nil for a unit outside the policy (no snapshot or legacy),
 // which only records its consumption, unless the legacy snapshot enforces a
 // limit (a correction when there is no policy). Limits include the extensions
 // granted by people; zero is no limit.
-type unitBudget struct {
+type taskBudget struct {
 	sel          *contracts.SelectionSnapshot
 	spentUSD     float64
 	elapsed      time.Duration
@@ -40,29 +40,29 @@ type unitBudget struct {
 }
 
 // budgetOf is the budget of unit i.
-func (t *task) budgetOf(i int) unitBudget {
-	var b unitBudget
-	if i < 0 || i >= len(t.view.Units) {
+func (t *execution) budgetOf(i int) taskBudget {
+	var b taskBudget
+	if i < 0 || i >= len(t.view.Tasks) {
 		return b
 	}
-	id := t.view.Units[i].ID
-	b.spentUSD, b.elapsed = t.unitSpent(id)
+	id := t.view.Tasks[i].ID
+	b.spentUSD, b.elapsed = t.taskSpent(id)
 	for _, e := range t.view.BudgetEvents {
-		if e.Unit == id && e.Kind == contracts.BudgetExtended {
+		if e.Task == id && e.Kind == contracts.BudgetExtended {
 			b.extraUSD += e.ExtraUSD
 			b.extraMinutes += e.ExtraMinutes
 		}
-		if e.Unit == id && e.Kind == contracts.BudgetViolation {
+		if e.Task == id && e.Kind == contracts.BudgetViolation {
 			b.violations++
 		}
 	}
-	if i >= len(t.req.Units) || t.req.Units[i].Selection == nil {
+	if i >= len(t.req.Tasks) || t.req.Tasks[i].Selection == nil {
 		return b
 	}
-	if sel := t.req.Units[i].Selection; sel.Legacy && !sel.BoundLegacy() {
+	if sel := t.req.Tasks[i].Selection; sel.Legacy && !sel.BoundLegacy() {
 		return b
 	}
-	b.sel = t.req.Units[i].Selection
+	b.sel = t.req.Tasks[i].Selection
 	if b.sel.Budget.MaxCostUSD > 0 {
 		b.limitUSD = b.sel.Budget.MaxCostUSD + b.extraUSD
 	}
@@ -76,17 +76,17 @@ func (t *task) budgetOf(i int) unitBudget {
 // out: a selection of the policy with budget.enforce, or a legacy one that
 // asks for it with a limit (a correction when there is no policy). Any other
 // legacy unit is never cut.
-func (b unitBudget) enforced() bool { return b.sel != nil && b.sel.BudgetEnforce }
+func (b taskBudget) enforced() bool { return b.sel != nil && b.sel.BudgetEnforce }
 
-func (b unitBudget) remainingUSD() float64 { return b.limitUSD - b.spentUSD }
+func (b taskBudget) remainingUSD() float64 { return b.limitUSD - b.spentUSD }
 
-func (b unitBudget) remaining() time.Duration {
+func (b taskBudget) remaining() time.Duration {
 	return time.Duration(b.limitMinutes)*time.Minute - b.elapsed
 }
 
 // exhausted is the limit of the budget that ran out (cost first), "" while
 // both have a balance.
-func (b unitBudget) exhausted() string {
+func (b taskBudget) exhausted() string {
 	switch {
 	case b.limitUSD > 0 && b.remainingUSD() < minBalanceUSD:
 		return contracts.BudgetCost
@@ -96,7 +96,7 @@ func (b unitBudget) exhausted() string {
 	return ""
 }
 
-func (b unitBudget) thresholds() []float64 {
+func (b taskBudget) thresholds() []float64 {
 	if b.sel != nil && len(b.sel.Thresholds) > 0 {
 		return b.sel.Thresholds
 	}
@@ -104,7 +104,7 @@ func (b unitBudget) thresholds() []float64 {
 }
 
 // fraction is the part of the limit of dim the unit spent; 0 without limit.
-func (b unitBudget) fraction(dim string) float64 {
+func (b taskBudget) fraction(dim string) float64 {
 	switch {
 	case dim == contracts.BudgetCost && b.limitUSD > 0:
 		return b.spentUSD / b.limitUSD
@@ -115,14 +115,14 @@ func (b unitBudget) fraction(dim string) float64 {
 }
 
 // event is a budget event of the unit with what it spent and its limits.
-func (b unitBudget) event(unit, kind string) contracts.UnitBudgetEvent {
-	return contracts.UnitBudgetEvent{Unit: unit, Kind: kind, SpentUSD: b.spentUSD, LimitUSD: b.limitUSD,
+func (b taskBudget) event(task, kind string) contracts.TaskBudgetEvent {
+	return contracts.TaskBudgetEvent{Task: task, Kind: kind, SpentUSD: b.spentUSD, LimitUSD: b.limitUSD,
 		ElapsedMS: b.elapsed.Milliseconds(), LimitMinutes: b.limitMinutes}
 }
 
 // view is the budget of the unit as the task view shows it.
-func (b unitBudget) view() *contracts.UnitBudgetView {
-	v := &contracts.UnitBudgetView{SpentUSD: b.spentUSD, ElapsedMS: b.elapsed.Milliseconds(), LimitUSD: b.limitUSD, LimitMinutes: b.limitMinutes,
+func (b taskBudget) view() *contracts.TaskBudgetView {
+	v := &contracts.TaskBudgetView{SpentUSD: b.spentUSD, ElapsedMS: b.elapsed.Milliseconds(), LimitUSD: b.limitUSD, LimitMinutes: b.limitMinutes,
 		ExtraUSD: b.extraUSD, ExtraMinutes: b.extraMinutes, Enforced: b.enforced(), Violations: b.violations}
 	if b.sel != nil {
 		v.Thresholds = slices.Clone(b.thresholds())
@@ -132,29 +132,29 @@ func (b unitBudget) view() *contracts.UnitBudgetView {
 }
 
 // governedBudget is the budget of unit i when step runs under its selection:
-// not for a step whose model the flow fixes (see unitEnforcement) nor for a
+// not for a step whose model the flow fixes (see taskEnforcement) nor for a
 // unit outside the policy.
-func (t *task) governedBudget(step workflowdef.Step, i int) (unitBudget, bool) {
-	if i < 0 || i >= len(t.req.Units) {
-		return unitBudget{}, false
+func (t *execution) governedBudget(step workflowdef.Step, i int) (taskBudget, bool) {
+	if i < 0 || i >= len(t.req.Tasks) {
+		return taskBudget{}, false
 	}
-	if _, fixed := step.FixedModel(t.req.Units[i].Complexity); fixed {
-		return unitBudget{}, false
+	if _, fixed := step.FixedModel(t.req.Tasks[i].Complexity); fixed {
+		return taskBudget{}, false
 	}
 	b := t.budgetOf(i)
 	return b, b.sel != nil
 }
 
-func (t *task) unitIndexOf(id string) (int, bool) {
+func (t *execution) taskIndexOf(id string) (int, bool) {
 	if id == "" {
 		return 0, false
 	}
-	i := slices.IndexFunc(t.view.Units, func(u contracts.TaskUnitView) bool { return u.ID == id })
+	i := slices.IndexFunc(t.view.Tasks, func(u contracts.ExecutionTaskView) bool { return u.ID == id })
 	return i, i >= 0
 }
 
 // addBudgetEvent appends e to the budget events of the task.
-func (t *task) addBudgetEvent(e contracts.UnitBudgetEvent, at time.Time) {
+func (t *execution) addBudgetEvent(e contracts.TaskBudgetEvent, at time.Time) {
 	e.Seq, e.At = len(t.view.BudgetEvents)+1, at
 	t.view.BudgetEvents = append(t.view.BudgetEvents, e)
 }
@@ -164,8 +164,8 @@ func (t *task) addBudgetEvent(e contracts.UnitBudgetEvent, at time.Time) {
 // the thresholds of the budget the unit reached since the last extension and
 // the models it used that the selection does not allow. A unit outside the
 // policy only records its consumption, which its view shows.
-func (t *task) budgetSpent(step workflowdef.Step, ex *execution, at time.Time) {
-	i, ok := t.unitIndexOf(ex.unit)
+func (t *execution) budgetSpent(step workflowdef.Step, ex *attempt, at time.Time) {
+	i, ok := t.taskIndexOf(ex.task)
 	if !ok {
 		return
 	}
@@ -173,16 +173,16 @@ func (t *task) budgetSpent(step workflowdef.Step, ex *execution, at time.Time) {
 	if !governed {
 		return
 	}
-	id := t.view.Units[i].ID
+	id := t.view.Tasks[i].ID
 	since := 0
 	for k, e := range t.view.BudgetEvents {
-		if e.Unit == id && e.Kind == contracts.BudgetExtended {
+		if e.Task == id && e.Kind == contracts.BudgetExtended {
 			since = k + 1
 		}
 	}
 	reached := func(dim string, th float64) bool {
-		return slices.ContainsFunc(t.view.BudgetEvents[since:], func(e contracts.UnitBudgetEvent) bool {
-			return e.Unit == id && e.Kind == contracts.BudgetThreshold && e.Dimension == dim && e.Threshold == th
+		return slices.ContainsFunc(t.view.BudgetEvents[since:], func(e contracts.TaskBudgetEvent) bool {
+			return e.Task == id && e.Kind == contracts.BudgetThreshold && e.Dimension == dim && e.Threshold == th
 		})
 	}
 	for _, dim := range []string{contracts.BudgetCost, contracts.BudgetTime} {
@@ -201,11 +201,11 @@ func (t *task) budgetSpent(step workflowdef.Step, ex *execution, at time.Time) {
 		e := b.event(id, contracts.BudgetViolation)
 		e.StepID, e.WorkItemID, e.Models, e.Allowed, e.Reason = ex.stepID, ex.itemID, v.models, v.allowed, v.reason
 		t.addBudgetEvent(e, at)
-		t.view.Events = append(t.view.Events, contracts.TaskEvent{At: at, Kind: contracts.EventSelectionViolation, Unit: id, StepID: ex.stepID, Reason: v.reason})
+		t.view.Events = append(t.view.Events, contracts.ExecutionEvent{At: at, Kind: contracts.EventSelectionViolation, Task: id, StepID: ex.stepID, Reason: v.reason})
 		detail := v.reason + ". " + v.allowedText() + ". Detected after the run from the usage the CLI reported; nothing prevented it."
-		t.view.Findings = append(t.view.Findings, contracts.TaskFinding{
+		t.view.Findings = append(t.view.Findings, contracts.ExecutionFinding{
 			Finding: contracts.Finding{Severity: "should", Title: fmt.Sprintf("%s broke the selection of unit %s", ex.stepID, id), Detail: detail},
-			Source:  contracts.FindingSelectionPolicy, Unit: id, StepID: ex.stepID, WorkItemID: ex.itemID, At: at,
+			Source:  contracts.FindingSelectionPolicy, Task: id, StepID: ex.stepID, WorkItemID: ex.itemID, At: at,
 		})
 	}
 }
@@ -233,7 +233,7 @@ type violation struct {
 // also allowed, as the main agent's. A delegation the selection bans is a
 // violation by itself. The CLI cannot restrict the models beforehand; this
 // only detects them.
-func (t *task) selectionViolation(i int, sel *contracts.SelectionSnapshot, output json.RawMessage) *violation {
+func (t *execution) selectionViolation(i int, sel *contracts.SelectionSnapshot, output json.RawMessage) *violation {
 	var out struct {
 		ModelsUsed     []string `json:"models_used"`
 		Delegations    int      `json:"delegations"`
@@ -242,7 +242,7 @@ func (t *task) selectionViolation(i int, sel *contracts.SelectionSnapshot, outpu
 	if sel.Legacy || json.Unmarshal(output, &out) != nil || out.Delegations == 0 {
 		return nil // a legacy unit has no delegation rules to break
 	}
-	m, _ := t.unitChoice(i)
+	m, _ := t.taskChoice(i)
 	if m == "" {
 		m = t.req.Model
 	}
@@ -319,11 +319,11 @@ func sameModel(used, id string) bool {
 // current unit whose budget ran out (budget.enforce, not legacy, a step under
 // the selection): no invocation is launched without balance. fb is the
 // invocation held back, sent when a person extends the budget.
-func (t *task) holdForBudget(step workflowdef.Step, fb *feedback) bool {
-	if t.unit() == nil {
+func (t *execution) holdForBudget(step workflowdef.Step, fb *feedback) bool {
+	if t.task() == nil {
 		return false
 	}
-	b, governed := t.governedBudget(step, t.view.CurrentUnit)
+	b, governed := t.governedBudget(step, t.view.CurrentTask)
 	if !governed || !b.enforced() {
 		return false
 	}
@@ -344,14 +344,14 @@ func (t *task) holdForBudget(step workflowdef.Step, fb *feedback) bool {
 // out in dim, until a person extends it (or stops the task). why opens the
 // message; commit is where the worktree was left; bp carries what the
 // extension resumes (Resume or Failure).
-func (t *task) budgetPause(step workflowdef.Step, b unitBudget, dim, why, commit string, bp *contracts.BudgetPause, item string) {
-	u := t.unit()
+func (t *execution) budgetPause(step workflowdef.Step, b taskBudget, dim, why, commit string, bp *contracts.BudgetPause, item string) {
+	u := t.task()
 	spent := fmt.Sprintf("$%.2f of $%.2f", b.spentUSD, b.limitUSD)
 	if dim == contracts.BudgetTime {
 		spent = fmt.Sprintf("%.0f of %d minutes", b.elapsed.Minutes(), b.limitMinutes)
 	}
 	bp.Dimension, bp.SpentUSD, bp.LimitUSD, bp.ElapsedMS, bp.LimitMinutes = dim, b.spentUSD, b.limitUSD, b.elapsed.Milliseconds(), b.limitMinutes
-	t.pause(contracts.TaskPause{
+	t.pause(contracts.ExecutionPause{
 		Reason: contracts.PauseLimit, StepID: step.ID, Commit: commit, Budget: bp,
 		Message: fmt.Sprintf("%s (%s spent, an estimate of the provider); extend the %s budget to resume", why, spent, dim),
 	})
@@ -368,16 +368,16 @@ func (t *task) budgetPause(step workflowdef.Step, b unitBudget, dim, why, commit
 // error kind and message in the pause, and the extension recovers the failed
 // run as ResumeFailure does. False when the unit keeps a balance after a
 // failure that is not a budget stop, and for a unit that is not cut.
-func (t *task) stoppedByBudget(ex *execution, errorKind, message string, metrics json.RawMessage) bool {
-	u := t.unit()
-	if ex.kind != "agent" || u == nil || ex.unit != u.ID || t.flow == nil {
+func (t *execution) stoppedByBudget(ex *attempt, errorKind, message string, metrics json.RawMessage) bool {
+	u := t.task()
+	if ex.kind != "agent" || u == nil || ex.task != u.ID || t.flow == nil {
 		return false
 	}
 	step, ok := t.flow.step(ex.stepID)
 	if !ok {
 		return false
 	}
-	b, governed := t.governedBudget(step, t.view.CurrentUnit)
+	b, governed := t.governedBudget(step, t.view.CurrentTask)
 	if !governed || !b.enforced() {
 		return false
 	}
@@ -395,7 +395,7 @@ func (t *task) stoppedByBudget(ex *execution, errorKind, message string, metrics
 	var m contracts.FailureMetrics
 	_ = json.Unmarshal(metrics, &m)
 	if u.BaseCommit == "" {
-		u.BaseCommit = m.UnitBase
+		u.BaseCommit = m.TaskBase
 	}
 	if errorKind != errorBudgetExhausted && errorKind != errorTimeLimit {
 		// The run failed for another reason: say so, and recover it.
@@ -434,7 +434,7 @@ func oneLine(s string, n int) string {
 // checkBudgetResponse validates the extension of a response: only a retry of
 // a pause for budget takes one, it must extend the limit that ran out and
 // leave a balance in every limit.
-func (t *task) checkBudgetResponse(p contracts.TaskPause, resp contracts.TaskHumanResponse) error {
+func (t *execution) checkBudgetResponse(p contracts.ExecutionPause, resp contracts.ExecutionHumanResponse) error {
 	ext := resp.Budget
 	if p.Budget == nil || resp.Decision != contracts.DecisionRetry {
 		if ext != nil {
@@ -454,9 +454,9 @@ func (t *task) checkBudgetResponse(p contracts.TaskPause, resp contracts.TaskHum
 	case p.Budget.Dimension == contracts.BudgetTime && ext.ExtraMinutes == 0:
 		return fmt.Errorf("%w: the time budget of the unit ran out: the extension must add to it (budget.extra_minutes)", ErrInvalid)
 	}
-	i, ok := t.unitIndexOf(p.Unit)
+	i, ok := t.taskIndexOf(p.Task)
 	if !ok {
-		return fmt.Errorf("%w: the unit %q of the pause is not in the task", ErrConflict, p.Unit)
+		return fmt.Errorf("%w: the unit %q of the pause is not in the task", ErrConflict, p.Task)
 	}
 	b := t.budgetOf(i)
 	if b.limitUSD > 0 {
@@ -474,21 +474,21 @@ func (t *task) checkBudgetResponse(p contracts.TaskPause, resp contracts.TaskHum
 
 // budgetRecovery is the failed run behind a pause for budget whose extension
 // recovers it, checked as ResumeFailure checks it.
-func (c *Circuit) budgetRecovery(ctx context.Context, t *task, p contracts.TaskPause) (*execution, recovery, error) {
+func (c *Circuit) budgetRecovery(ctx context.Context, t *execution, p contracts.ExecutionPause) (*attempt, recovery, error) {
 	f := p.Budget.Failure
-	i := slices.IndexFunc(t.executions, func(ex *execution) bool { return ex.itemID == f.WorkItemID })
-	if i < 0 || i != len(t.executions)-1 {
+	i := slices.IndexFunc(t.attempts, func(ex *attempt) bool { return ex.itemID == f.WorkItemID })
+	if i < 0 || i != len(t.attempts)-1 {
 		return nil, recovery{}, fmt.Errorf("%w: the failed run %s is no longer the latest execution of the task", ErrConflict, f.WorkItemID)
 	}
-	rec, err := c.recoverable(ctx, t, t.executions[i])
-	return t.executions[i], rec, err
+	rec, err := c.recoverable(ctx, t, t.attempts[i])
+	return t.attempts[i], rec, err
 }
 
 // extendBudget records the extension of a person on the unit of the pause.
-func (t *task) extendBudget(p contracts.TaskPause, resp contracts.TaskHumanResponse, at time.Time) {
-	i, _ := t.unitIndexOf(p.Unit)
+func (t *execution) extendBudget(p contracts.ExecutionPause, resp contracts.ExecutionHumanResponse, at time.Time) {
+	i, _ := t.taskIndexOf(p.Task)
 	b := t.budgetOf(i)
-	e := b.event(p.Unit, contracts.BudgetExtended)
+	e := b.event(p.Task, contracts.BudgetExtended)
 	e.Dimension, e.StepID, e.ExtraUSD, e.ExtraMinutes = p.Budget.Dimension, p.StepID, resp.Budget.ExtraUSD, resp.Budget.ExtraMinutes
 	e.Author, e.Reason = resp.Budget.Author, resp.Note
 	if b.limitUSD > 0 {
@@ -504,7 +504,7 @@ func (t *task) extendBudget(p contracts.TaskPause, resp contracts.TaskHumanRespo
 // invocation that was not launched, the session of the agent the runner
 // stopped (on the commit it left), or the recovery of a run that failed for
 // another reason.
-func (c *Circuit) resumeBudget(ctx context.Context, t *task, step workflowdef.Step, p contracts.TaskPause, resp contracts.TaskHumanResponse) error {
+func (c *Circuit) resumeBudget(ctx context.Context, t *execution, step workflowdef.Step, p contracts.ExecutionPause, resp contracts.ExecutionHumanResponse) error {
 	if p.Budget.Failure != nil {
 		ex, rec, err := c.budgetRecovery(ctx, t, p)
 		if err != nil {
@@ -516,17 +516,17 @@ func (c *Circuit) resumeBudget(ctx context.Context, t *task, step workflowdef.St
 	t.extendBudget(p, resp, t.view.UpdatedAt)
 	st := t.flowStep(step.ID)
 	st.Status = string(workflowdef.StepRunning)
-	status, unitStatus := contracts.TaskImplementing, contracts.UnitImplementing
+	status, taskStatus := contracts.ExecutionImplementing, contracts.TaskImplementing
 	var fb *feedback
 	if r := p.Budget.Resume; r != nil {
 		fb = &feedback{from: r.From, max: r.Max, testedCommit: r.TestedCommit, diagnostics: r.Diagnostics, findings: r.Findings, answers: r.Reply}
 		if r.From != feedbackFromHuman {
-			status, unitStatus = contracts.TaskCorrecting, contracts.UnitCorrecting
+			status, taskStatus = contracts.ExecutionCorrecting, contracts.TaskCorrecting
 		}
 	}
 	t.view.Status = status
-	if u := t.unit(); u != nil {
-		u.Status = unitStatus
+	if u := t.task(); u != nil {
+		u.Status = taskStatus
 	}
 	return c.enqueueAgent(ctx, t, step, fb)
 }

@@ -5,62 +5,62 @@ import (
 	"time"
 )
 
-// Statuses of the branch of an idea (IdeaBranch.Status). A new generation
+// Statuses of the branch of an idea (StoryBranch.Status). A new generation
 // is opened when a redesign restarts the plan; the earlier one is
 // superseded.
 const (
-	IdeaBranchActive     = "active"
-	IdeaBranchReady      = "ready"      // finished and checked; waits to be integrated
-	IdeaBranchIntegrated = "integrated" // merged into its target branch
-	IdeaBranchSuperseded = "superseded" // replaced by a later generation
-	IdeaBranchAbandoned  = "abandoned"
-	IdeaBranchCleaned    = "cleaned" // the branch was removed from the repository
+	StoryBranchActive     = "active"
+	StoryBranchReady      = "ready"      // finished and checked; waits to be integrated
+	StoryBranchIntegrated = "integrated" // merged into its target branch
+	StoryBranchSuperseded = "superseded" // replaced by a later generation
+	StoryBranchAbandoned  = "abandoned"
+	StoryBranchCleaned    = "cleaned" // the branch was removed from the repository
 )
 
-// IdeaBranch is forge/<slug> of an idea: created from the exact tip of
+// StoryBranch is forge/<slug> of an idea: created from the exact tip of
 // Target when the plan is executed, it receives one squash commit per unit.
 // Name is the effective name (disambiguated, never renamed afterwards);
 // BaseSHA the tip of Target it started from and TipSHA the tip it has now.
-type IdeaBranch struct {
-	ID         string    `json:"id"`
-	IdeaID     string    `json:"idea_id"`
-	TaskID     string    `json:"task_id,omitempty"`
-	Generation int       `json:"generation"`
-	Name       string    `json:"name"`
-	Target     string    `json:"target"`
-	BaseSHA    string    `json:"base_sha"`
-	TipSHA     string    `json:"tip_sha"`
-	Status     string    `json:"status"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+type StoryBranch struct {
+	ID          string    `json:"id"`
+	StoryID     string    `json:"idea_id"`
+	ExecutionID string    `json:"task_id,omitempty"`
+	Generation  int       `json:"generation"`
+	Name        string    `json:"name"`
+	Target      string    `json:"target"`
+	BaseSHA     string    `json:"base_sha"`
+	TipSHA      string    `json:"tip_sha"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-// Statuses of the branch of a unit (UnitBranch.Status).
+// Statuses of the branch of a unit (TaskBranch.Status).
 const (
-	UnitBranchActive    = "active"
-	UnitBranchPublished = "published" // squashed into the branch of the idea
-	UnitBranchNoChanges = "no_changes"
-	UnitBranchDiscarded = "discarded"
-	UnitBranchCleaned   = "cleaned"
+	TaskBranchActive    = "active"
+	TaskBranchPublished = "published" // squashed into the branch of the idea
+	TaskBranchNoChanges = "no_changes"
+	TaskBranchDiscarded = "discarded"
+	TaskBranchCleaned   = "cleaned"
 )
 
-// UnitBranch is the agent_<yyyymmddThhmmss> branch a unit works on, created
+// TaskBranch is the agent_<yyyymmddThhmmss> branch a unit works on, created
 // from the published tip of the idea. Once the unit is approved it is
 // published as one commit (SquashCommit) and the branch disappears; its
 // private tip is kept in PrivateRef until the idea is archived.
-type UnitBranch struct {
-	ID           string    `json:"id"`
-	IdeaBranchID string    `json:"idea_branch_id"`
-	TaskID       string    `json:"task_id"`
-	UnitID       string    `json:"unit_id"`
-	Name         string    `json:"name"`
-	BaseSHA      string    `json:"base_sha"`
-	TipSHA       string    `json:"tip_sha,omitempty"`
-	SquashCommit string    `json:"squash_commit,omitempty"`
-	PrivateRef   string    `json:"private_ref,omitempty"`
-	Status       string    `json:"status"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+type TaskBranch struct {
+	ID            string    `json:"id"`
+	StoryBranchID string    `json:"idea_branch_id"`
+	ExecutionID   string    `json:"task_id"`
+	TaskID        string    `json:"unit_id"`
+	Name          string    `json:"name"`
+	BaseSHA       string    `json:"base_sha"`
+	TipSHA        string    `json:"tip_sha,omitempty"`
+	SquashCommit  string    `json:"squash_commit,omitempty"`
+	PrivateRef    string    `json:"private_ref,omitempty"`
+	Status        string    `json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // Integration strategies. Only a merge with a merge commit exists: the
@@ -91,16 +91,16 @@ const (
 
 // IntegrationOperation is one attempt to integrate an idea into its target
 // branch: Prepare creates the candidate forge/integrations/<ID> with the
-// merge --no-ff of IdeaTip on TargetTip, and publish advances the target to
+// merge --no-ff of StoryTip on TargetTip, and publish advances the target to
 // exactly that candidate. Revision grows with every change, so a publish
 // states the one it saw.
 type IntegrationOperation struct {
 	ID             string `json:"id"`
-	IdeaID         string `json:"idea_id"`
-	IdeaBranchID   string `json:"idea_branch_id"`
+	StoryID        string `json:"idea_id"`
+	StoryBranchID  string `json:"idea_branch_id"`
 	Strategy       string `json:"strategy"`
 	Target         string `json:"target"`
-	IdeaTip        string `json:"idea_tip"`
+	StoryTip       string `json:"idea_tip"`
 	TargetTip      string `json:"target_tip"`
 	CandidateRef   string `json:"candidate_ref,omitempty"`
 	CandidateSHA   string `json:"candidate_sha,omitempty"`
@@ -130,7 +130,7 @@ type PublishIntegrationRequest struct {
 
 // Operations a merge report describes (MergeReport.Operation).
 const (
-	MergeOpPublishUnit = "publish_unit"
+	MergeOpPublishTask = "publish_unit"
 	MergeOpRepair      = "repair"
 	MergeOpIntegration = "integration"
 	MergeOpCleanup     = "cleanup"
@@ -153,8 +153,8 @@ const (
 // implementation report of the run.
 type MergeReport struct {
 	ID          string          `json:"id"`
-	IdeaID      string          `json:"idea_id"`
-	TaskID      string          `json:"task_id,omitempty"`
+	StoryID     string          `json:"idea_id"`
+	ExecutionID string          `json:"task_id,omitempty"`
 	Operation   string          `json:"operation"`
 	OperationID string          `json:"operation_id"`
 	Status      string          `json:"status"`
@@ -213,13 +213,13 @@ type MergeReportContent struct {
 	Phase          string              `json:"phase,omitempty"`
 	Reason         string              `json:"reason,omitempty"`
 	Attempts       int                 `json:"attempts,omitempty"`
-	IdeaID         string              `json:"idea_id,omitempty"`
-	TaskID         string              `json:"task_id,omitempty"`
-	IdeaBranch     string              `json:"idea_branch,omitempty"`
+	StoryID        string              `json:"idea_id,omitempty"`
+	ExecutionID    string              `json:"task_id,omitempty"`
+	StoryBranch    string              `json:"idea_branch,omitempty"`
 	Target         string              `json:"target,omitempty"`
 	TargetModified bool                `json:"target_modified"`
 	LocalOnly      bool                `json:"local_only"`
-	Unit           *MergeReportUnit    `json:"unit,omitempty"`
+	Task           *MergeReportTask    `json:"unit,omitempty"`
 	SHAs           MergeReportSHAs     `json:"shas"`
 	Checks         []MergeReportCheck  `json:"checks,omitempty"`
 	Urgency        *MergeReportUrgency `json:"urgency,omitempty"`
@@ -295,8 +295,8 @@ type AddIntegrationCommentRequest struct {
 	Body   string `json:"body"`
 }
 
-// MergeReportUnit is the unit a publication or repair is about.
-type MergeReportUnit struct {
+// MergeReportTask is the unit a publication or repair is about.
+type MergeReportTask struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
 	Branch string `json:"branch,omitempty"` // agent_<timestamp>, removed once published
@@ -304,17 +304,17 @@ type MergeReportUnit struct {
 
 // MergeReportSHAs are the commits of the operation, including the private
 // tips that stay under hidden refs until the idea is archived and are not
-// ancestors of any branch. IdeaTipBefore is the tip of the branch of the
-// idea the operation started from and IdeaTipAfter the one it left (the same
+// ancestors of any branch. StoryTipBefore is the tip of the branch of the
+// idea the operation started from and StoryTipAfter the one it left (the same
 // when it changed nothing). Candidate is the squash (or the merge) prepared
 // and Commit the one that reached the branch. An integration also has the
 // tip of the target its candidate was merged on (TargetTipBefore), the one
 // it left once published (TargetTipAfter) and the merge base of the idea
 // and the target.
 type MergeReportSHAs struct {
-	IdeaBase        string `json:"idea_base,omitempty"`
-	IdeaTipBefore   string `json:"idea_tip_before,omitempty"`
-	IdeaTipAfter    string `json:"idea_tip_after,omitempty"`
+	StoryBase       string `json:"idea_base,omitempty"`
+	StoryTipBefore  string `json:"idea_tip_before,omitempty"`
+	StoryTipAfter   string `json:"idea_tip_after,omitempty"`
 	SourceTip       string `json:"source_tip,omitempty"` // private tip of the unit
 	PrivateRef      string `json:"private_ref,omitempty"`
 	TargetTipBefore string `json:"target_tip_before,omitempty"`
@@ -366,7 +366,7 @@ const (
 // while it is pending without one, Error says what it waits for.
 // MergeReportID is the report of that cleanup.
 type CleanupState struct {
-	IdeaID        string    `json:"idea_id"`
+	StoryID       string    `json:"idea_id"`
 	State         string    `json:"state"`
 	Error         string    `json:"error,omitempty"`
 	OperationID   string    `json:"operation_id,omitempty"`

@@ -8,15 +8,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/registry"
 	"dor/internal/work"
+	"dor/internal/workflows"
 	"dor/pkg/contracts"
 )
 
 // resolverCaps can run the conflict resolver with its default model.
-var resolverCaps = append([]string{contracts.CapabilityIdeaBranches, "implement:claude/" + registry.ConflictResolver.DefaultModel}, implementCaps...)
+var resolverCaps = append([]string{contracts.CapabilityStoryBranches, "implement:claude/" + registry.ConflictResolver.DefaultModel}, implementCaps...)
 
 // claimResolver leases the next attempt of the conflict resolver.
 func (e *implEnv) claimResolver() (*work.Lease, contracts.ResolveConflictsSpec) {
@@ -36,19 +36,19 @@ func (e *implEnv) claimResolver() (*work.Lease, contracts.ResolveConflictsSpec) 
 // resolving, the idea integrating, and the merge report says why it waits.
 func TestTheConflictResolverOfAnIntegration(t *testing.T) {
 	e := setupImpl(t)
-	idea, _ := e.readyIdea()
-	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "")
+	story, _ := e.readyStory()
+	op, err := e.svc.PrepareIntegration(e.ctx, story.ID, "")
 	require.NoError(t, err)
 	lease, spec := e.claimPrepare()
-	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, IdeaTip: "abc123def456",
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, StoryTip: "abc123def456",
 		TargetTip: "m0ved0000000", Reason: "2 conflictos", Conflicts: []contracts.IntegrationConflict{{Path: "a.go", Kind: contracts.ConflictContent, Code: "UU"},
 			{Path: "logo.png", Kind: contracts.ConflictBinary, Code: "UU"}}})
 
-	got, err := e.svc.IntegrationOperation(e.ctx, idea.ID, op.ID)
+	got, err := e.svc.IntegrationOperation(e.ctx, story.ID, op.ID)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.IntegrationOpResolving, got.Status)
 	assert.Contains(t, got.Reason, "binary conflicts (logo.png)")
-	assert.Equal(t, contracts.IdeaIntegrating, e.get(idea.ID).Status)
+	assert.Equal(t, contracts.StoryIntegrating, e.get(story.ID).Status)
 	report, err := e.svc.MergeReport(e.ctx, "MR-"+op.ID)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.MergeOutcomePaused, report.Outcome)
@@ -58,13 +58,13 @@ func TestTheConflictResolverOfAnIntegration(t *testing.T) {
 	_, err = e.queue.ClaimFor(e.ctx, "runner-1", resolverCaps)
 	require.ErrorIs(t, err, work.ErrNoWork, "no agent decides a binary conflict on its own")
 
-	_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry})
+	_, err = e.svc.RespondIntegration(e.ctx, story.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry})
 	assert.ErrorIs(t, err, planning.ErrInvalid, "it says which version wins")
-	_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionAcceptAttempt, By: "ana"})
+	_, err = e.svc.RespondIntegration(e.ctx, story.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionAcceptAttempt, By: "ana"})
 	assert.ErrorIs(t, err, planning.ErrInvalid, "no attempt committed a resolution to accept")
 	_, err = e.svc.RespondIntegration(e.ctx, "I-other", op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "x"})
 	assert.ErrorIs(t, err, planning.ErrNotFound)
-	got, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry,
+	got, err = e.svc.RespondIntegration(e.ctx, story.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry,
 		Note: "keep the logo of master", By: "ana"})
 	require.NoError(t, err)
 	assert.Equal(t, contracts.IntegrationOpResolving, got.Status)
@@ -82,11 +82,11 @@ func TestTheConflictResolverOfAnIntegration(t *testing.T) {
 	assert.Contains(t, report.ContentMD, "  - Which timeout?")
 	assert.Contains(t, report.ContentMD, "**Decisión de una persona** (retry, ana,")
 
-	_, err = e.svc.CancelIntegration(e.ctx, idea.ID, op.ID)
+	_, err = e.svc.CancelIntegration(e.ctx, story.ID, op.ID)
 	require.NoError(t, err)
-	_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "x"})
+	_, err = e.svc.RespondIntegration(e.ctx, story.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "x"})
 	assert.ErrorIs(t, err, planning.ErrConflict, "a cancelled operation waits for nobody")
-	assert.Equal(t, contracts.IdeaReadyToIntegrate, e.get(idea.ID).Status)
+	assert.Equal(t, contracts.StoryReadyToIntegrate, e.get(story.ID).Status)
 }
 
 // With flows, the resolver of a task with a branch per idea runs the latest
@@ -121,11 +121,11 @@ func TestTheConflictResolverPromptIsPinned(t *testing.T) {
 // otherwise the runner that holds the branches is asked to verify the merge.
 func TestAPersonAdoptsAManualResolutionThroughPlanning(t *testing.T) {
 	e := setupImpl(t)
-	idea, _ := e.readyIdea()
-	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "")
+	story, _ := e.readyStory()
+	op, err := e.svc.PrepareIntegration(e.ctx, story.ID, "")
 	require.NoError(t, err)
 	lease, spec := e.claimPrepare()
-	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, IdeaTip: "abc123def456",
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, StoryTip: "abc123def456",
 		TargetTip: "m0ved0000000", Reason: "conflictos", Conflicts: []contracts.IntegrationConflict{{Path: "logo.png", Kind: contracts.ConflictBinary, Code: "UU"}}})
 
 	for _, resp := range []contracts.IntegrationResponse{
@@ -133,13 +133,13 @@ func TestAPersonAdoptsAManualResolutionThroughPlanning(t *testing.T) {
 		{Decision: contracts.ResolutionAdoptManual, By: "ana", Commit: "abc1234"},
 		{Decision: contracts.ResolutionAdoptManual, By: "ana", Commit: " ", Branch: "ana/merge"},
 	} {
-		_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, resp)
+		_, err = e.svc.RespondIntegration(e.ctx, story.ID, op.ID, resp)
 		assert.ErrorIs(t, err, planning.ErrInvalid, "%+v", resp)
 	}
 	_, err = e.queue.ClaimFor(e.ctx, "runner-1", resolverCaps)
 	require.ErrorIs(t, err, work.ErrNoWork, "an invalid decision starts nothing")
 
-	got, err := e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionAdoptManual,
+	got, err := e.svc.RespondIntegration(e.ctx, story.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionAdoptManual,
 		By: "ana", Commit: "abc1234", Branch: "ana/merge"})
 	require.NoError(t, err)
 	assert.Equal(t, contracts.IntegrationOpResolving, got.Status)
@@ -154,6 +154,6 @@ func TestAPersonAdoptsAManualResolutionThroughPlanning(t *testing.T) {
 	assert.Equal(t, "ana/merge", action.IntegrationAdopt.Branch)
 	assert.Equal(t, "ana", action.IntegrationAdopt.By)
 	assert.Equal(t, "m0ved0000000", action.IntegrationAdopt.TargetTip)
-	assert.Equal(t, "abc123def456", action.IntegrationAdopt.IdeaTip)
+	assert.Equal(t, "abc123def456", action.IntegrationAdopt.StoryTip)
 	assert.Equal(t, "logo.png", action.IntegrationAdopt.Conflicts[0].Path)
 }

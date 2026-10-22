@@ -25,7 +25,7 @@ import (
 // (same tree), and its branch and worktree disappear, its tip kept under a
 // hidden ref. The second unit starts where the first was published; neither
 // the target moves nor anything is pushed.
-func TestUnitsOfAnIdeaEndToEnd(t *testing.T) {
+func TestTasksOfAnStoryEndToEnd(t *testing.T) {
 	argsLog := filepath.Join(t.TempDir(), "args.log")
 	promptLog := filepath.Join(t.TempDir(), "prompts.log")
 	t.Setenv("FAKE_CLAUDE_ARGS_LOG", argsLog)
@@ -39,57 +39,57 @@ func TestUnitsOfAnIdeaEndToEnd(t *testing.T) {
 	gitOut(t, root, "clone", "-q", origin, clone)
 	before := gitOut(t, clone, "rev-parse", "main")
 
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoURL: "file://" + origin, BaseRef: "main", Spec: "# Plan\n\nSum and Unit2.", TestCommand: goTest(),
 		Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(1),
-		Lifecycle: contracts.LifecycleIdeaBranchV1, IdeaBranchID: "IB-1", Branch: "forge/the_idea",
-		Units: []contracts.TaskUnit{
+		Lifecycle: contracts.LifecycleStoryBranchV1, StoryBranchID: "IB-1", Branch: "forge/the_idea",
+		Tasks: []contracts.ExecutionTask{
 			{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."},
 			{ID: "unit2", Title: "Add Unit2", Spec: "Add Unit2."},
 		},
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskDelivered, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError, contracts.TaskWaitingHuman)
-	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionTestsGreen, contracts.ExecutionDelivered, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedCorrectionLimit, contracts.ExecutionBlockedError, contracts.ExecutionWaitingHuman)
+	require.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
 	assert.Nil(t, view.Integration)
 	assert.Equal(t, "forge/the_idea", view.Branch)
-	assert.Equal(t, before, view.IdeaBaseSHA)
+	assert.Equal(t, before, view.StoryBaseSHA)
 
-	require.Len(t, view.Units, 2)
+	require.Len(t, view.Tasks, 2)
 	agent := regexp.MustCompile(`^agent_\d{8}T\d{6}(_\d+)?$`)
-	first, second := view.Units[0], view.Units[1]
+	first, second := view.Tasks[0], view.Tasks[1]
 	assert.Equal(t, 1, first.Round, "the first unit was corrected once")
 	assert.Equal(t, 0, second.Round, "the second starts where Sum was already fixed")
 	assert.Equal(t, before, first.BaseCommit)
 	assert.Equal(t, first.SquashCommit, second.BaseCommit, "the next unit starts where the previous one was published")
-	for i, u := range view.Units {
-		assert.Equal(t, contracts.UnitDone, u.Status, u.ID)
-		assert.Regexp(t, agent, u.UnitBranch)
+	for i, u := range view.Tasks {
+		assert.Equal(t, contracts.TaskDone, u.Status, u.ID)
+		assert.Regexp(t, agent, u.TaskBranch)
 		require.NotNil(t, u.Publication, u.ID)
 		assert.Equal(t, contracts.OutcomePublished, u.Publication.Outcome)
 		assert.Equal(t, u.Commit, u.Publication.SourceTip)
 		assert.Equal(t, u.SquashCommit, u.Publication.Candidate)
-		_, err := exec.Command("git", "-C", clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+u.UnitBranch).Output()
+		_, err := exec.Command("git", "-C", clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+u.TaskBranch).Output()
 		assert.Error(t, err, "the branch of unit %s is gone", u.ID)
-		assert.NoDirExists(t, filepath.Join(workdir, "tasks", task.ID, "units", strconv.Itoa(i+1), "worktree"), "and so is its worktree")
+		assert.NoDirExists(t, filepath.Join(workdir, "tasks", execution.ID, "units", strconv.Itoa(i+1), "worktree"), "and so is its worktree")
 		assert.Equal(t, u.Commit, gitOut(t, clone, "rev-parse", u.Publication.PrivateRef), "its tip is kept")
 		assert.True(t, strings.HasPrefix(u.Publication.PrivateRef, "refs/forge/ideas/IB-1/units/"), u.Publication.PrivateRef)
 		assert.Equal(t, gitOut(t, clone, "rev-parse", u.Commit+"^{tree}"), gitOut(t, clone, "rev-parse", u.SquashCommit+"^{tree}"), "the squash is the tree of the unit")
 		assert.Error(t, exec.Command("git", "-C", clone, "merge-base", "--is-ancestor", u.Commit, "forge/the_idea").Run(),
 			"the commits of a unit are private to it")
 	}
-	assert.NotEqual(t, first.UnitBranch, second.UnitBranch)
+	assert.NotEqual(t, first.TaskBranch, second.TaskBranch)
 	assert.Empty(t, gitOut(t, clone, "branch", "--list", "agent_*"))
-	assert.NotContains(t, gitOut(t, clone, "worktree", "list"), filepath.Join(task.ID, "units"))
+	assert.NotContains(t, gitOut(t, clone, "worktree", "list"), filepath.Join(execution.ID, "units"))
 
 	assert.Equal(t, []string{"Add Unit2", "Fix Sum"}, strings.Split(gitOut(t, clone, "log", "--format=%s", "main..forge/the_idea"), "\n"), "one commit per unit, titled with it")
 	assert.Equal(t, []string{first.SquashCommit, before}, strings.Fields(gitOut(t, clone, "rev-list", "--parents", "-n", "1", first.SquashCommit)), "one parent: the published tip")
 	assert.Equal(t, []string{second.SquashCommit, first.SquashCommit}, strings.Fields(gitOut(t, clone, "rev-list", "--parents", "-n", "1", second.SquashCommit)))
 	assert.Equal(t, second.SquashCommit, gitOut(t, clone, "rev-parse", "forge/the_idea"))
-	assert.Equal(t, second.SquashCommit, view.IdeaTipSHA)
+	assert.Equal(t, second.SquashCommit, view.StoryTipSHA)
 	assert.Equal(t, second.SquashCommit, view.GreenCommit, "the idea is green on its tip")
 	msg := gitOut(t, clone, "log", "-1", "--format=%B", first.SquashCommit)
 	assert.Contains(t, msg, "Forge-Unit: sum\n")
-	assert.Contains(t, msg, "Forge-Source-Branch: "+first.UnitBranch+"\n")
+	assert.Contains(t, msg, "Forge-Source-Branch: "+first.TaskBranch+"\n")
 	assert.Contains(t, msg, "Forge-Source-Tip: "+first.Commit)
 	assert.Equal(t, []string{"fixed Sum after failing tests", "first implementation of Sum"},
 		strings.Split(gitOut(t, clone, "log", "--format=%s", "main.."+first.Publication.PrivateRef), "\n"), "the correction is not squashed in the unit")
@@ -99,7 +99,7 @@ func TestUnitsOfAnIdeaEndToEnd(t *testing.T) {
 	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "origin/main"), "nothing is pushed")
 
 	var steps []string
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		steps = append(steps, ex.StepID+":"+ex.Outcome)
 	}
 	assert.Equal(t, []string{
@@ -107,10 +107,10 @@ func TestUnitsOfAnIdeaEndToEnd(t *testing.T) {
 		"implement:delivered", "tests:tests_passed", "publish:prepared", "publish:published",
 	}, steps, "the tests do not run again on a squash of the same tree")
 	for _, scope := range []string{"unit", "publish"} {
-		for _, u := range view.Units {
+		for _, u := range view.Tasks {
 			found := false
 			for _, ev := range view.Checks {
-				if ev.CheckID == "tests" && ev.Scope == scope && ev.Unit == u.ID {
+				if ev.CheckID == "tests" && ev.Scope == scope && ev.Task == u.ID {
 					found = true
 					assert.Equal(t, contracts.CheckPassed, ev.Status, scope+"/"+u.ID)
 				}
@@ -126,34 +126,34 @@ func TestUnitsOfAnIdeaEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	prompts := strings.Split(strings.TrimSpace(string(raw)), "\n=====\n")
 	require.Len(t, prompts, 3)
-	assert.Contains(t, prompts[0], "on branch "+first.UnitBranch+".")
+	assert.Contains(t, prompts[0], "on branch "+first.TaskBranch+".")
 	assert.Contains(t, prompts[0], "publishes the unit as one commit on the branch of the idea")
 	assert.Contains(t, prompts[0], "## Branches")
 	assert.Contains(t, prompts[1], "## Branches", "the correction is told too")
-	assert.Contains(t, prompts[2], "on branch "+second.UnitBranch+".")
+	assert.Contains(t, prompts[2], "on branch "+second.TaskBranch+".")
 	assert.Contains(t, prompts[2], "already published on the branch of the idea")
 }
 
 // An agent that moves the branch of the idea makes an invalid delivery: the
 // branch is put back where it was and the moved tip is kept aside.
-func TestUnitOfAnIdeaThatMovesTheIdeaBranchIsRejected(t *testing.T) {
+func TestTaskOfAnStoryThatMovesTheStoryBranchIsRejected(t *testing.T) {
 	t.Setenv("FAKE_CLAUDE_MOVE_REF", "refs/heads/forge/the_idea")
 	e, clone, url := startInClone(t)
 	before := gitOut(t, clone, "rev-parse", "main")
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoURL: url, BaseRef: "main", Spec: "Implement Sum.", Branch: "forge/the_idea",
-		Lifecycle: contracts.LifecycleIdeaBranchV1, IdeaBranchID: "IB-1",
-		Units: []contracts.TaskUnit{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
+		Lifecycle: contracts.LifecycleStoryBranchV1, StoryBranchID: "IB-1",
+		Tasks: []contracts.ExecutionTask{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskBlockedFailure, contracts.TaskDelivered, contracts.TaskTestsGreen)
-	require.Equal(t, contracts.TaskBlockedFailure, view.Status)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionBlockedFailure, contracts.ExecutionDelivered, contracts.ExecutionTestsGreen)
+	require.Equal(t, contracts.ExecutionBlockedFailure, view.Status)
 	assert.Contains(t, view.BlockedReason, "agent_delivery_invalid")
-	require.NotEmpty(t, view.Executions)
-	assert.Contains(t, view.Executions[0].Message, "refs/heads/forge/the_idea moved")
+	require.NotEmpty(t, view.Attempts)
+	assert.Contains(t, view.Attempts[0].Message, "refs/heads/forge/the_idea moved")
 
 	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "forge/the_idea"), "restored")
 	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "main"))
-	kept := gitOut(t, clone, "for-each-ref", "--format=%(refname)", "refs/forge/abandoned/"+task.ID+"/")
+	kept := gitOut(t, clone, "for-each-ref", "--format=%(refname)", "refs/forge/abandoned/"+execution.ID+"/")
 	assert.NotEmpty(t, kept, "the tip the agent moved it to is kept")
 }
 
@@ -161,7 +161,7 @@ func TestUnitOfAnIdeaThatMovesTheIdeaBranchIsRejected(t *testing.T) {
 // branch per idea. Each unit runs with its model and effort on the branch of
 // the task, the first one is corrected and squashed, and the branch ends
 // with one commit per unit, left for a manual integration.
-func TestLegacyUnitsEndToEnd(t *testing.T) {
+func TestLegacyTasksEndToEnd(t *testing.T) {
 	argsLog := filepath.Join(t.TempDir(), "args.log")
 	t.Setenv("FAKE_CLAUDE_ARGS_LOG", argsLog)
 	root := t.TempDir()
@@ -173,21 +173,21 @@ func TestLegacyUnitsEndToEnd(t *testing.T) {
 	gitOut(t, root, "clone", "-q", origin, clone)
 	before := gitOut(t, clone, "rev-parse", "main")
 
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoURL: "file://" + origin, BaseRef: "main", Spec: "# Plan\n\nSum and Unit2.", TestCommand: goTest(),
 		Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(1), Integrate: true, Model: "m-big",
-		Units: []contracts.TaskUnit{
+		Tasks: []contracts.ExecutionTask{
 			{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add.", Model: "m-small", Effort: "low"},
 			{ID: "unit2", Title: "Add Unit2", Spec: "Add Unit2.", Effort: "high"},
 		},
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError, contracts.TaskWaitingHuman)
-	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
-	require.Len(t, view.Units, 2)
-	for _, u := range view.Units {
-		assert.Equal(t, contracts.UnitDone, u.Status, u.ID)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedCorrectionLimit, contracts.ExecutionBlockedError, contracts.ExecutionWaitingHuman)
+	require.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
+	require.Len(t, view.Tasks, 2)
+	for _, u := range view.Tasks {
+		assert.Equal(t, contracts.TaskDone, u.Status, u.ID)
 	}
-	assert.Equal(t, 1, view.Units[0].Round)
+	assert.Equal(t, 1, view.Tasks[0].Round)
 	require.NotNil(t, view.Integration)
 	assert.Equal(t, contracts.IntegrateModeBranch, view.Integration.Mode)
 	assert.Equal(t, 2, view.Integration.Commits, "one commit per unit")
@@ -195,8 +195,8 @@ func TestLegacyUnitsEndToEnd(t *testing.T) {
 
 	branch := "refs/heads/" + view.Branch
 	assert.Equal(t, view.GreenCommit, gitOut(t, clone, "rev-parse", branch))
-	assert.Equal(t, view.Units[1].Commit, gitOut(t, clone, "rev-parse", branch))
-	assert.Equal(t, view.Units[0].Commit, gitOut(t, clone, "rev-parse", branch+"~1"))
+	assert.Equal(t, view.Tasks[1].Commit, gitOut(t, clone, "rev-parse", branch))
+	assert.Equal(t, view.Tasks[0].Commit, gitOut(t, clone, "rev-parse", branch+"~1"))
 	assert.Equal(t, before, gitOut(t, clone, "rev-parse", branch+"~2"))
 	assert.Equal(t, "first implementation of Sum", gitOut(t, clone, "log", "-1", "--format=%s", branch+"~1"), "the correction is squashed into the unit")
 	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "main"), "main is not touched")
@@ -241,9 +241,9 @@ func TestFlowWithFormatterAndAdversaryEndToEnd(t *testing.T) {
     "unit-tests": {"command": "go test -json -count=1 ./...", "evaluator": "go-test-json"}
   }
 }`
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoPath: e.repo, Spec: "# Plan\n\nSum.",
-		Units: []contracts.TaskUnit{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
+		Tasks: []contracts.ExecutionTask{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
 		Flow: &contracts.FlowRef{
 			FlowID: "F-1", Name: "fmt + adversary", Version: 1, Definition: json.RawMessage(def),
 			Prompts: []contracts.PinnedPrompt{
@@ -253,11 +253,11 @@ func TestFlowWithFormatterAndAdversaryEndToEnd(t *testing.T) {
 			},
 		},
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError, contracts.TaskBlockedHumanStep, contracts.TaskWaitingHuman)
-	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedCorrectionLimit, contracts.ExecutionBlockedError, contracts.ExecutionBlockedHumanStep, contracts.ExecutionWaitingHuman)
+	require.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
 
 	var steps []string
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		steps = append(steps, ex.StepID+":"+ex.Outcome)
 	}
 	assert.Equal(t, []string{
@@ -270,15 +270,15 @@ func TestFlowWithFormatterAndAdversaryEndToEnd(t *testing.T) {
 
 	// The formatter committed on top of the delivery of the agent.
 	var fmtOut contracts.ToolOutput
-	require.NoError(t, json.Unmarshal(view.Executions[1].Output, &fmtOut))
+	require.NoError(t, json.Unmarshal(view.Attempts[1].Output, &fmtOut))
 	assert.NotEmpty(t, fmtOut.Commit)
 	assert.NotEqual(t, fmtOut.TargetCommit, fmtOut.Commit)
 
 	// The adversary found a blocker and a nit without committing; the second
 	// review found nothing.
 	var review, clean contracts.AgentOutput
-	require.NoError(t, json.Unmarshal(view.Executions[6].Output, &review))
-	require.NoError(t, json.Unmarshal(view.Executions[10].Output, &clean))
+	require.NoError(t, json.Unmarshal(view.Attempts[6].Output, &review))
+	require.NoError(t, json.Unmarshal(view.Attempts[10].Output, &clean))
 	require.Len(t, review.Findings, 2)
 	assert.Equal(t, "blocker", review.Findings[0].Severity)
 	assert.Equal(t, "sum.go", review.Findings[0].File)
@@ -288,7 +288,7 @@ func TestFlowWithFormatterAndAdversaryEndToEnd(t *testing.T) {
 	// cost of the CLI and the own estimate of its tokens (the formatter and
 	// the tests are commands, not calls).
 	agents := 0
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		if ex.Kind != "agent" {
 			continue
 		}
@@ -306,7 +306,7 @@ func TestFlowWithFormatterAndAdversaryEndToEnd(t *testing.T) {
 	// Corrections resume the session of implement; the adversary has its own.
 	session := func(i int) string {
 		var out contracts.AgentOutput
-		require.NoError(t, json.Unmarshal(view.Executions[i].Output, &out))
+		require.NoError(t, json.Unmarshal(view.Attempts[i].Output, &out))
 		return out.SessionID
 	}
 	assert.Equal(t, session(0), session(3), "the failing tests go back to the same session")

@@ -15,8 +15,8 @@ import (
 	"dor/pkg/contracts"
 )
 
-// runPublishUnit publishes the approved branch of a unit into the branch of
-// the idea, without AI and without pushing (see PublishUnitSpec). Prepare
+// runPublishTask publishes the approved branch of a unit into the branch of
+// the idea, without AI and without pushing (see PublishTaskSpec). Prepare
 // creates the candidate, one commit on the expected tip of the idea with
 // the tree of the unit, and moves nothing; advance moves the idea to it with
 // compare-and-swap. Both can be repeated: the candidate is the same commit
@@ -26,22 +26,22 @@ import (
 // moved or cannot move is an outcome; only real problems (an unreadable
 // repository, a unit that does not start at the published tip, a candidate
 // that is not its squash) are failures.
-func (w *Worker) runPublishUnit(ctx context.Context, action *contracts.RunnerAction, log *slog.Logger) (contracts.PublishUnitOutput, error) {
-	spec, ws := action.PublishUnit, action.Workspace
+func (w *Worker) runPublishTask(ctx context.Context, action *contracts.RunnerAction, log *slog.Logger) (contracts.PublishTaskOutput, error) {
+	spec, ws := action.PublishTask, action.Workspace
 	if err := checkPublishSpec(spec, ws); err != nil {
-		return contracts.PublishUnitOutput{}, err
+		return contracts.PublishTaskOutput{}, err
 	}
-	repo, err := taskRepo(ctx, w.cfg.RepoRoot, ws)
+	repo, err := executionRepo(ctx, w.cfg.RepoRoot, ws)
 	if err != nil {
-		return contracts.PublishUnitOutput{}, workspaceError(err)
+		return contracts.PublishTaskOutput{}, workspaceError(err)
 	}
 	if repo, err = mainWorktree(ctx, repo); err != nil {
-		return contracts.PublishUnitOutput{}, workspaceError(err)
+		return contracts.PublishTaskOutput{}, workspaceError(err)
 	}
-	units := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, "units", strconv.Itoa(ws.Unit.Index))
-	p := publication{repo: repo, spec: spec, taskID: action.TaskID,
-		unitDir: filepath.Join(units, "worktree"), candidateDir: filepath.Join(units, "publish")}
-	var out contracts.PublishUnitOutput
+	tasks := filepath.Join(w.cfg.Workdir, "tasks", action.ExecutionID, "units", strconv.Itoa(ws.Task.Index))
+	p := publication{repo: repo, spec: spec, executionID: action.ExecutionID,
+		taskDir: filepath.Join(tasks, "worktree"), candidateDir: filepath.Join(tasks, "publish")}
+	var out contracts.PublishTaskOutput
 	if spec.Phase == contracts.PublishAdvance {
 		out, err = p.advance(ctx)
 	} else {
@@ -51,7 +51,7 @@ func (w *Worker) runPublishUnit(ctx context.Context, action *contracts.RunnerAct
 		return out, workspaceError(err)
 	}
 	for _, warning := range out.Warnings {
-		log.Warn("publication of the unit left something behind", "unit", spec.UnitID, "warning", warning)
+		log.Warn("publication of the unit left something behind", "unit", spec.TaskID, "warning", warning)
 	}
 	w.hub.Line(PanelTools, publicationLine(spec, out))
 	return out, nil
@@ -59,23 +59,23 @@ func (w *Worker) runPublishUnit(ctx context.Context, action *contracts.RunnerAct
 
 // checkPublishSpec rejects a publish_unit action that lacks what it needs.
 // The title is the first and only line of the commit.
-func checkPublishSpec(spec *contracts.PublishUnitSpec, ws *contracts.Workspace) error {
+func checkPublishSpec(spec *contracts.PublishTaskSpec, ws *contracts.Workspace) error {
 	unsupported := func(format string, args ...any) error {
 		return &deliveryError{"unsupported_action", fmt.Sprintf(format, args...)}
 	}
 	switch {
 	case spec == nil:
 		return unsupported("publish_unit without its spec")
-	case ws == nil || ws.Unit == nil:
+	case ws == nil || ws.Task == nil:
 		return unsupported("publish_unit without the workspace of its unit")
 	case spec.Phase != contracts.PublishPrepare && spec.Phase != contracts.PublishAdvance:
 		return unsupported("unknown publish_unit phase %q", spec.Phase)
 	case spec.Phase == contracts.PublishAdvance && spec.Candidate == "":
 		return unsupported("advance without candidate")
-	case spec.OperationID == "" || spec.UnitID == "" || spec.ExpectedTip == "" || spec.SourceTip == "":
+	case spec.OperationID == "" || spec.TaskID == "" || spec.ExpectedTip == "" || spec.SourceTip == "":
 		return unsupported("publish_unit without operation, unit, expected tip or source tip")
-	case !gitname.Valid(spec.IdeaBranch) || !gitname.Valid(spec.UnitBranch):
-		return unsupported("publish_unit with an invalid idea branch %q or unit branch %q", spec.IdeaBranch, spec.UnitBranch)
+	case !gitname.Valid(spec.StoryBranch) || !gitname.Valid(spec.TaskBranch):
+		return unsupported("publish_unit with an invalid idea branch %q or unit branch %q", spec.StoryBranch, spec.TaskBranch)
 	case !strings.HasPrefix(spec.PrivateRef, gitname.HiddenPrefix):
 		return unsupported("the private ref %q is not under %s", spec.PrivateRef, gitname.HiddenPrefix)
 	case strings.TrimSpace(spec.Title) == "" || strings.ContainsAny(spec.Title, "\r\n"):
@@ -87,9 +87,9 @@ func checkPublishSpec(spec *contracts.PublishUnitSpec, ws *contracts.Workspace) 
 // publication is one publish_unit action on repo: the worktree of the unit
 // and the one of its candidate, where the checks of the gate ran.
 type publication struct {
-	repo, taskID          string
-	spec                  *contracts.PublishUnitSpec
-	unitDir, candidateDir string
+	repo, executionID     string
+	spec                  *contracts.PublishTaskSpec
+	taskDir, candidateDir string
 }
 
 // sources are the commits of a publication, resolved to full shas, with
@@ -114,14 +114,14 @@ func (p publication) resolve(ctx context.Context) (sources, error) {
 	if s.source, err = git(ctx, p.repo, "rev-parse", "--verify", p.spec.SourceTip+"^{commit}"); err != nil {
 		return s, invalidPublication("the tip of the unit %s is not in %s", p.spec.SourceTip, p.repo)
 	}
-	if tip, err := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.spec.UnitBranch); err == nil && tip != s.source {
-		return s, invalidPublication("the branch of the unit %s is at %s, not at its approved tip %s", p.spec.UnitBranch, short(tip), short(s.source))
+	if tip, err := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.spec.TaskBranch); err == nil && tip != s.source {
+		return s, invalidPublication("the branch of the unit %s is at %s, not at its approved tip %s", p.spec.TaskBranch, short(tip), short(s.source))
 	}
 	if s.expected, err = git(ctx, p.repo, "rev-parse", "--verify", p.spec.ExpectedTip+"^{commit}"); err != nil {
 		return s, invalidPublication("the published tip of the idea %s is not in %s", p.spec.ExpectedTip, p.repo)
 	}
 	if _, err := git(ctx, p.repo, "merge-base", "--is-ancestor", s.expected, s.source); err != nil {
-		return s, invalidPublication("the unit %s at %s does not start at the published tip of the idea %s", p.spec.UnitBranch, short(s.source), short(s.expected))
+		return s, invalidPublication("the unit %s at %s does not start at the published tip of the idea %s", p.spec.TaskBranch, short(s.source), short(s.expected))
 	}
 	if s.sourceTree, err = treeOf(ctx, p.repo, s.source); err != nil {
 		return s, err
@@ -130,11 +130,11 @@ func (p publication) resolve(ctx context.Context) (sources, error) {
 	return s, err
 }
 
-// ideaTip is the current tip of the branch of the idea.
-func (p publication) ideaTip(ctx context.Context) (string, error) {
-	tip, err := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.spec.IdeaBranch)
+// storyTip is the current tip of the branch of the idea.
+func (p publication) storyTip(ctx context.Context) (string, error) {
+	tip, err := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.spec.StoryBranch)
 	if err != nil {
-		return "", invalidPublication("the branch of the idea %s is not in %s", p.spec.IdeaBranch, p.repo)
+		return "", invalidPublication("the branch of the idea %s is not in %s", p.spec.StoryBranch, p.repo)
 	}
 	return tip, nil
 }
@@ -143,13 +143,13 @@ func (p publication) ideaTip(ctx context.Context) (string, error) {
 // that leaves the tree of the idea as it was has nothing to publish: no
 // commit is created and it ends at once. An idea already at the candidate
 // was published by an earlier attempt whose result was lost.
-func (p publication) prepare(ctx context.Context) (contracts.PublishUnitOutput, error) {
+func (p publication) prepare(ctx context.Context) (contracts.PublishTaskOutput, error) {
 	s, err := p.resolve(ctx)
 	if err != nil {
-		return contracts.PublishUnitOutput{}, err
+		return contracts.PublishTaskOutput{}, err
 	}
-	out := contracts.PublishUnitOutput{SourceTree: s.sourceTree}
-	tip, err := p.ideaTip(ctx)
+	out := contracts.PublishTaskOutput{SourceTree: s.sourceTree}
+	tip, err := p.storyTip(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -157,7 +157,7 @@ func (p publication) prepare(ctx context.Context) (contracts.PublishUnitOutput, 
 		if tip != s.expected {
 			return p.moved(out, s, tip), nil
 		}
-		out.Outcome, out.IdeaTip = contracts.OutcomeNoChanges, tip
+		out.Outcome, out.StoryTip = contracts.OutcomeNoChanges, tip
 		out.Reason = fmt.Sprintf("la unidad deja el árbol de la idea como estaba en %s (%s): no hay nada que publicar", short(s.expected), short(s.expectedTree))
 		return p.finish(ctx, out, s)
 	}
@@ -167,10 +167,10 @@ func (p publication) prepare(ctx context.Context) (contracts.PublishUnitOutput, 
 	out.CandidateTree = s.sourceTree
 	switch tip {
 	case out.Candidate:
-		out.Outcome, out.IdeaTip = contracts.OutcomePublished, tip
+		out.Outcome, out.StoryTip = contracts.OutcomePublished, tip
 		return p.finish(ctx, out, s)
 	case s.expected:
-		out.Outcome, out.IdeaTip = contracts.OutcomePrepared, tip
+		out.Outcome, out.StoryTip = contracts.OutcomePrepared, tip
 		return out, nil
 	}
 	return p.moved(out, s, tip), nil
@@ -178,12 +178,12 @@ func (p publication) prepare(ctx context.Context) (contracts.PublishUnitOutput, 
 
 // advance moves the idea from the expected tip to the candidate, which must
 // be exactly the squash prepare creates for the unit.
-func (p publication) advance(ctx context.Context) (contracts.PublishUnitOutput, error) {
+func (p publication) advance(ctx context.Context) (contracts.PublishTaskOutput, error) {
 	s, err := p.resolve(ctx)
 	if err != nil {
-		return contracts.PublishUnitOutput{}, err
+		return contracts.PublishTaskOutput{}, err
 	}
-	out := contracts.PublishUnitOutput{SourceTree: s.sourceTree, CandidateTree: s.sourceTree}
+	out := contracts.PublishTaskOutput{SourceTree: s.sourceTree, CandidateTree: s.sourceTree}
 	if s.sourceTree == s.expectedTree {
 		return out, invalidPublication("the unit %s changes nothing on %s: there is no squash to advance to", short(s.source), short(s.expected))
 	}
@@ -193,7 +193,7 @@ func (p publication) advance(ctx context.Context) (contracts.PublishUnitOutput, 
 	if !sameCommit(out.Candidate, p.spec.Candidate) {
 		return out, invalidPublication("the candidate %s is not the squash %s of %s on %s", short(p.spec.Candidate), short(out.Candidate), short(s.source), short(s.expected))
 	}
-	tip, err := p.ideaTip(ctx)
+	tip, err := p.storyTip(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -201,32 +201,32 @@ func (p publication) advance(ctx context.Context) (contracts.PublishUnitOutput, 
 	case out.Candidate:
 		// Advanced by an earlier attempt whose result was lost.
 	case s.expected:
-		moved, why, err := advanceBranch(ctx, p.repo, p.spec.IdeaBranch, s.expected, out.Candidate)
+		moved, why, err := advanceBranch(ctx, p.repo, p.spec.StoryBranch, s.expected, out.Candidate)
 		switch {
 		case err != nil:
 			return out, err
 		case moved:
-			now, err := p.ideaTip(ctx)
+			now, err := p.storyTip(ctx)
 			if err != nil {
 				return out, err
 			}
 			return p.moved(out, s, now), nil
 		case why != "":
-			out.Outcome, out.IdeaTip, out.Reason = contracts.OutcomeBlocked, s.expected, why
+			out.Outcome, out.StoryTip, out.Reason = contracts.OutcomeBlocked, s.expected, why
 			return out, nil
 		}
 	default:
 		return p.moved(out, s, tip), nil
 	}
-	out.Outcome, out.IdeaTip = contracts.OutcomePublished, out.Candidate
+	out.Outcome, out.StoryTip = contracts.OutcomePublished, out.Candidate
 	return p.finish(ctx, out, s)
 }
 
 // moved reports an idea that is neither at the expected tip nor at the
 // candidate: nothing is touched.
-func (p publication) moved(out contracts.PublishUnitOutput, s sources, tip string) contracts.PublishUnitOutput {
-	out.Outcome, out.IdeaTip = contracts.OutcomeIdeaMoved, tip
-	out.Reason = fmt.Sprintf("la rama de la idea %s está en %s, no en su punta publicada %s: no se toca", p.spec.IdeaBranch, short(tip), short(s.expected))
+func (p publication) moved(out contracts.PublishTaskOutput, s sources, tip string) contracts.PublishTaskOutput {
+	out.Outcome, out.StoryTip = contracts.OutcomeStoryMoved, tip
+	out.Reason = fmt.Sprintf("la rama de la idea %s está en %s, no en su punta publicada %s: no se toca", p.spec.StoryBranch, short(tip), short(s.expected))
 	return out
 }
 
@@ -252,12 +252,12 @@ func (p publication) squash(ctx context.Context, s sources) (string, error) {
 // publishMessage is the message of the squash of a unit: its title as it
 // is, one line without prefixes, and the trailers that tie it to the idea,
 // the unit, the publication and the private tip it comes from.
-func publishMessage(spec *contracts.PublishUnitSpec, source string) string {
+func publishMessage(spec *contracts.PublishTaskSpec, source string) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(spec.Title) + "\n\n")
 	for _, t := range [][2]string{
-		{"Forge-Idea", spec.IdeaID}, {"Forge-Unit", spec.UnitID}, {"Forge-Operation", spec.OperationID},
-		{"Forge-Source-Branch", spec.UnitBranch}, {"Forge-Source-Tip", source},
+		{"Forge-Idea", spec.StoryID}, {"Forge-Unit", spec.TaskID}, {"Forge-Operation", spec.OperationID},
+		{"Forge-Source-Branch", spec.TaskBranch}, {"Forge-Source-Tip", source},
 	} {
 		if t[1] != "" {
 			fmt.Fprintf(&b, "%s: %s\n", t[0], t[1])
@@ -271,7 +271,7 @@ func publishMessage(spec *contracts.PublishUnitSpec, source string) string {
 // worktrees of the unit and its branch are removed. A worktree with changes
 // is removed after saving them under refs/forge/abandoned/<task>/; what is
 // not the unit's to remove is left, with a warning.
-func (p publication) finish(ctx context.Context, out contracts.PublishUnitOutput, s sources) (contracts.PublishUnitOutput, error) {
+func (p publication) finish(ctx context.Context, out contracts.PublishTaskOutput, s sources) (contracts.PublishTaskOutput, error) {
 	ref := p.spec.PrivateRef
 	switch cur, _ := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", ref); cur {
 	case s.source:
@@ -283,7 +283,7 @@ func (p publication) finish(ctx context.Context, out contracts.PublishUnitOutput
 		return out, invalidPublication("the private ref %s holds %s, not the tip of the unit %s", ref, short(cur), short(s.source))
 	}
 	out.PrivateRef = ref
-	for _, dir := range []string{p.candidateDir, p.unitDir} {
+	for _, dir := range []string{p.candidateDir, p.taskDir} {
 		removed, warning := p.removeWorktree(ctx, dir)
 		if removed {
 			out.Cleaned = append(out.Cleaned, dir)
@@ -292,8 +292,8 @@ func (p publication) finish(ctx context.Context, out contracts.PublishUnitOutput
 			out.Warnings = append(out.Warnings, warning)
 		}
 	}
-	_ = os.Remove(filepath.Dir(p.unitDir)) // only once it is empty
-	branch := p.spec.UnitBranch
+	_ = os.Remove(filepath.Dir(p.taskDir)) // only once it is empty
+	branch := p.spec.TaskBranch
 	if _, err := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 		// Only while it is still at the tip that was published.
 		if _, err := git(ctx, p.repo, "update-ref", "-d", "refs/heads/"+branch, s.source); err != nil {
@@ -318,10 +318,10 @@ func (p publication) removeWorktree(ctx context.Context, dir string) (removed bo
 		return false, fmt.Sprintf("%s no pertenece a %s: se deja como está", dir, p.repo)
 	}
 	if dirty, err := dirtyFiles(ctx, dir); err == nil && dirty != "" {
-		warning = fmt.Sprintf("%s tenía cambios sin confirmar, guardados en refs/forge/abandoned/%s/:\n%s", dir, p.taskID, dirty)
+		warning = fmt.Sprintf("%s tenía cambios sin confirmar, guardados en refs/forge/abandoned/%s/:\n%s", dir, p.executionID, dirty)
 		if head, err := headCommit(ctx, dir); err == nil {
 			if saved, err := saveAltered(ctx, dir, head); err == nil {
-				_, _ = git(ctx, dir, "update-ref", "refs/forge/abandoned/"+p.taskID+"/"+saved, saved)
+				_, _ = git(ctx, dir, "update-ref", "refs/forge/abandoned/"+p.executionID+"/"+saved, saved)
 			}
 		}
 	}
@@ -332,16 +332,16 @@ func (p publication) removeWorktree(ctx context.Context, dir string) (removed bo
 }
 
 // publicationLine is the panel line of a publish_unit action.
-func publicationLine(spec *contracts.PublishUnitSpec, out contracts.PublishUnitOutput) string {
+func publicationLine(spec *contracts.PublishTaskSpec, out contracts.PublishTaskOutput) string {
 	switch out.Outcome {
 	case contracts.OutcomePrepared:
-		return fmt.Sprintf("✔ unidad %s aplastada en %s sobre %s, pendiente de comprobar", spec.UnitID, short(out.Candidate), short(spec.ExpectedTip))
+		return fmt.Sprintf("✔ unidad %s aplastada en %s sobre %s, pendiente de comprobar", spec.TaskID, short(out.Candidate), short(spec.ExpectedTip))
 	case contracts.OutcomePublished:
-		return fmt.Sprintf("✔ unidad %s publicada en %s como %s (sin push); rama %s eliminada", spec.UnitID, spec.IdeaBranch, short(out.Candidate), spec.UnitBranch)
+		return fmt.Sprintf("✔ unidad %s publicada en %s como %s (sin push); rama %s eliminada", spec.TaskID, spec.StoryBranch, short(out.Candidate), spec.TaskBranch)
 	case contracts.OutcomeNoChanges:
-		return fmt.Sprintf("✔ unidad %s sin cambios: %s", spec.UnitID, out.Reason)
+		return fmt.Sprintf("✔ unidad %s sin cambios: %s", spec.TaskID, out.Reason)
 	}
-	return fmt.Sprintf("✖ unidad %s no publicada: %s", spec.UnitID, out.Reason)
+	return fmt.Sprintf("✖ unidad %s no publicada: %s", spec.TaskID, out.Reason)
 }
 
 // gitInput runs a git command in dir with extra environment and stdin and

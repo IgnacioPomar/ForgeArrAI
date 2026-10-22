@@ -18,18 +18,18 @@ import (
 
 const haiku = "claude-haiku-5-5"
 
-// budgetTask is a task of one unit whose pinned selection gives it $3 and 40
+// budgetExecution is a task of one unit whose pinned selection gives it $3 and 40
 // minutes, cut at 100 % when enforce is on.
-func budgetTask(sel *contracts.SelectionSnapshot) contracts.CreateTaskRequest {
-	req := devTask(9)
+func budgetExecution(sel *contracts.SelectionSnapshot) contracts.CreateExecutionRequest {
+	req := devExecution(9)
 	req.Model = haiku
-	req.Units = []contracts.TaskUnit{{ID: "a", Title: "A", Spec: "a", Model: haiku, Effort: "low", Selection: sel}}
+	req.Tasks = []contracts.ExecutionTask{{ID: "a", Title: "A", Spec: "a", Model: haiku, Effort: "low", Selection: sel}}
 	return req
 }
 
 func budgetSnapshot(enforce bool) *contracts.SelectionSnapshot {
 	return &contracts.SelectionSnapshot{
-		UnitSelection: contracts.UnitSelection{Model: haiku, Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}, Status: contracts.SelectionReady},
+		TaskSelection: contracts.TaskSelection{Model: haiku, Effort: "low", Budget: contracts.TaskBudget{MaxCostUSD: 3, MaxMinutes: 40}, Status: contracts.SelectionReady},
 		BudgetEnforce: enforce, Thresholds: []float64{0.5, 0.8, 1.0},
 	}
 }
@@ -46,8 +46,8 @@ func spending(commit, session string, usd float64, models ...string) contracts.A
 	return out
 }
 
-func budgetEventsOf(v contracts.TaskView, kind string) []contracts.UnitBudgetEvent {
-	var out []contracts.UnitBudgetEvent
+func budgetEventsOf(v contracts.ExecutionView, kind string) []contracts.TaskBudgetEvent {
+	var out []contracts.TaskBudgetEvent
 	for _, e := range v.BudgetEvents {
 		if e.Kind == kind {
 			out = append(out, e)
@@ -56,7 +56,7 @@ func budgetEventsOf(v contracts.TaskView, kind string) []contracts.UnitBudgetEve
 	return out
 }
 
-func thresholdsOf(v contracts.TaskView) []float64 {
+func thresholdsOf(v contracts.ExecutionView) []float64 {
 	var out []float64
 	for _, e := range budgetEventsOf(v, contracts.BudgetThreshold) {
 		if e.Dimension == contracts.BudgetCost {
@@ -73,7 +73,7 @@ func thresholdsOf(v contracts.TaskView) []float64 {
 func TestBudgetThresholdsPauseAndExtension(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, budgetTask(budgetSnapshot(true)))
+	execution, err := c.Create(ctx, budgetExecution(budgetSnapshot(true)))
 	require.NoError(t, err)
 
 	all := budgetCaps()
@@ -86,17 +86,17 @@ func TestBudgetThresholdsPauseAndExtension(t *testing.T) {
 		return action
 	}
 	round("c1", 1.6)
-	got := get(t, c, task.ID)
+	got := get(t, c, execution.ID)
 	assert.Equal(t, []float64{0.5}, thresholdsOf(got))
 	second := round("c2", 1.0)
 	assert.InDelta(t, 1.4, second.Agent.Enforcement.MaxBudgetUSD, 1e-9, "the correction gets the balance")
-	got = get(t, c, task.ID)
+	got = get(t, c, execution.ID)
 	assert.Equal(t, []float64{0.5, 0.8}, thresholdsOf(got))
 	round("c3", 0.5)
 
-	got = get(t, c, task.ID)
+	got = get(t, c, execution.ID)
 	assert.Equal(t, []float64{0.5, 0.8, 1.0}, thresholdsOf(got))
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	require.NotNil(t, got.Pause)
 	assert.Equal(t, contracts.PauseLimit, got.Pause.Reason)
 	assert.Equal(t, "implement", got.Pause.StepID)
@@ -108,32 +108,32 @@ func TestBudgetThresholdsPauseAndExtension(t *testing.T) {
 	assert.Equal(t, "c3", got.Pause.Budget.Resume.TestedCommit)
 	assert.Contains(t, got.BlockedReason, "budget of the unit ran out")
 	require.Len(t, budgetEventsOf(got, contracts.BudgetPaused), 1)
-	require.NotNil(t, got.Units[0].Budget)
-	assert.True(t, got.Units[0].Budget.Enforced)
-	assert.True(t, got.Units[0].Budget.Exhausted)
+	require.NotNil(t, got.Tasks[0].Budget)
+	assert.True(t, got.Tasks[0].Budget.Enforced)
+	assert.True(t, got.Tasks[0].Budget.Exhausted)
 	_, err = q.ClaimFor(ctx, "r1", all)
 	assert.ErrorIs(t, err, work.ErrNoWork, "no invocation without balance")
 
 	// A retry needs an extension that leaves a balance.
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	assert.ErrorIs(t, err, circuit.ErrInvalid)
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 0.05}})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 0.05}})
 	assert.ErrorIs(t, err, circuit.ErrInvalid, "$3.05 does not cover $3.10")
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: -1, ExtraMinutes: 5}})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: -1, ExtraMinutes: 5}})
 	assert.ErrorIs(t, err, circuit.ErrInvalid)
 
-	got, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Note: "worth it",
+	got, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Note: "worth it",
 		Budget: &contracts.BudgetExtension{ExtraUSD: 2, Author: "ana"}})
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskCorrecting, got.Status)
+	assert.Equal(t, contracts.ExecutionCorrecting, got.Status)
 	ext := budgetEventsOf(got, contracts.BudgetExtended)
 	require.Len(t, ext, 1)
 	assert.Equal(t, "ana", ext[0].Author)
 	assert.Equal(t, "worth it", ext[0].Reason)
 	assert.Equal(t, 2.0, ext[0].ExtraUSD)
 	assert.Equal(t, 5.0, ext[0].LimitUSD)
-	assert.Equal(t, 5.0, got.Units[0].Budget.LimitUSD)
-	assert.False(t, got.Units[0].Budget.Exhausted)
+	assert.Equal(t, 5.0, got.Tasks[0].Budget.LimitUSD)
+	assert.False(t, got.Tasks[0].Budget.Exhausted)
 
 	lease, action := claimFor(t, q, "r1", all)
 	require.NotNil(t, action.Agent)
@@ -144,12 +144,12 @@ func TestBudgetThresholdsPauseAndExtension(t *testing.T) {
 
 	// The thresholds count again against the extended limit.
 	complete(t, c, q, lease, spending("c4", action.Agent.SessionID, 0.1, haiku))
-	got = get(t, c, task.ID)
+	got = get(t, c, execution.ID)
 	assert.Equal(t, []float64{0.5, 0.8, 1.0, 0.5}, thresholdsOf(got))
 	lease, _ = claimFor(t, q, "r1", all)
 	complete(t, c, q, lease, tested(contracts.OutcomeTestsPassed, "c4"))
-	got = get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status)
+	got = get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status)
 	assert.Empty(t, budgetEventsOf(got, contracts.BudgetViolation))
 }
 
@@ -161,17 +161,17 @@ func TestBudgetStoppedInvocationResumesOnTheWIPCommit(t *testing.T) {
 		name, kind, dim string
 		metrics         contracts.FailureMetrics
 	}{
-		{"cost cap", "budget_exhausted", contracts.BudgetCost, contracts.FailureMetrics{CostUSD: ptr(3.0), DurationMS: 60000, WIPCommit: "wip1", UnitBase: "base0"}},
+		{"cost cap", "budget_exhausted", contracts.BudgetCost, contracts.FailureMetrics{CostUSD: ptr(3.0), DurationMS: 60000, WIPCommit: "wip1", TaskBase: "base0"}},
 		// The CLI estimate stopped it a little before the balance of the circuit.
-		{"cost cap with a cent left", "budget_exhausted", contracts.BudgetCost, contracts.FailureMetrics{CostUSD: ptr(2.9), DurationMS: 60000, WIPCommit: "wip1", UnitBase: "base0"}},
-		{"time limit", "time_limit", contracts.BudgetTime, contracts.FailureMetrics{CostCapUSD: 0, DurationMS: 2400000, WIPCommit: "wip1", UnitBase: "base0"}},
+		{"cost cap with a cent left", "budget_exhausted", contracts.BudgetCost, contracts.FailureMetrics{CostUSD: ptr(2.9), DurationMS: 60000, WIPCommit: "wip1", TaskBase: "base0"}},
+		{"time limit", "time_limit", contracts.BudgetTime, contracts.FailureMetrics{CostCapUSD: 0, DurationMS: 2400000, WIPCommit: "wip1", TaskBase: "base0"}},
 		// The CLI reported a duration below the limit it was killed at.
-		{"time limit with seconds left", "time_limit", contracts.BudgetTime, contracts.FailureMetrics{CostUSD: ptr(0.1), DurationMS: 2370000, WIPCommit: "wip1", UnitBase: "base0"}},
+		{"time limit with seconds left", "time_limit", contracts.BudgetTime, contracts.FailureMetrics{CostUSD: ptr(0.1), DurationMS: 2370000, WIPCommit: "wip1", TaskBase: "base0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, q := setup(t)
 			ctx := context.Background()
-			task, err := c.Create(ctx, budgetTask(budgetSnapshot(true)))
+			execution, err := c.Create(ctx, budgetExecution(budgetSnapshot(true)))
 			require.NoError(t, err)
 			all := budgetCaps()
 			lease, first := claimFor(t, q, "r1", all)
@@ -181,14 +181,14 @@ func TestBudgetStoppedInvocationResumesOnTheWIPCommit(t *testing.T) {
 			require.NoError(t, q.Fail(ctx, sub))
 			require.NoError(t, c.FailureRecorded(ctx, sub, "stopped"))
 
-			got := get(t, c, task.ID)
-			assert.Equal(t, contracts.TaskWaitingHuman, got.Status, "not a failure: the budget ran out")
+			got := get(t, c, execution.ID)
+			assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status, "not a failure: the budget ran out")
 			require.NotNil(t, got.Pause)
 			require.NotNil(t, got.Pause.Budget)
 			assert.Equal(t, tc.dim, got.Pause.Budget.Dimension)
 			assert.Equal(t, "wip1", got.Pause.Commit)
-			assert.Equal(t, "base0", got.Units[0].BaseCommit)
-			assert.Equal(t, contracts.UnitWaiting, got.Units[0].Status)
+			assert.Equal(t, "base0", got.Tasks[0].BaseCommit)
+			assert.Equal(t, contracts.TaskWaiting, got.Tasks[0].Status)
 			assert.Equal(t, "RUNNING", flowStatus(t, got)["implement"])
 			paused := budgetEventsOf(got, contracts.BudgetPaused)
 			require.Len(t, paused, 1)
@@ -200,12 +200,12 @@ func TestBudgetStoppedInvocationResumesOnTheWIPCommit(t *testing.T) {
 			if tc.dim == contracts.BudgetTime {
 				wrong, ext = ext, wrong
 			}
-			_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Budget: wrong})
+			_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Budget: wrong})
 			assert.ErrorIs(t, err, circuit.ErrInvalid, "the extension must add to the %s budget", tc.dim)
-			assert.Equal(t, contracts.TaskWaitingHuman, get(t, c, task.ID).Status)
-			got, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Budget: ext})
+			assert.Equal(t, contracts.ExecutionWaitingHuman, get(t, c, execution.ID).Status)
+			got, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Budget: ext})
 			require.NoError(t, err)
-			assert.Equal(t, contracts.TaskImplementing, got.Status)
+			assert.Equal(t, contracts.ExecutionImplementing, got.Status)
 
 			lease, action := claimFor(t, q, "r1", all)
 			require.NotNil(t, action.Agent)
@@ -213,11 +213,11 @@ func TestBudgetStoppedInvocationResumesOnTheWIPCommit(t *testing.T) {
 			assert.Equal(t, first.Agent.SessionID, action.Agent.SessionID, "the session of the agent that was stopped")
 			assert.Equal(t, "wip1", action.Agent.TestedCommit)
 			assert.Equal(t, "wip1", lease.InputGitCommit)
-			assert.Equal(t, "base0", action.Agent.UnitBase)
+			assert.Equal(t, "base0", action.Agent.TaskBase)
 			assert.Contains(t, action.Agent.HumanReply, "extended")
 			assert.Contains(t, action.Agent.HumanReply, "wip1")
 			complete(t, c, q, lease, spending("c1", action.Agent.SessionID, 0.2, haiku))
-			assert.Equal(t, contracts.TaskTesting, get(t, c, task.ID).Status)
+			assert.Equal(t, contracts.ExecutionTesting, get(t, c, execution.ID).Status)
 		})
 	}
 }
@@ -225,21 +225,21 @@ func TestBudgetStoppedInvocationResumesOnTheWIPCommit(t *testing.T) {
 // A legacy unit is never cut and emits no thresholds: it only records what
 // it spent. With budget.enforce off the thresholds are emitted but nothing
 // is cut.
-func TestBudgetIsNotCutForLegacyOrUnenforcedUnits(t *testing.T) {
+func TestBudgetIsNotCutForLegacyOrUnenforcedTasks(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		sel        *contracts.SelectionSnapshot
 		thresholds []float64
 	}{
 		{"no snapshot", nil, nil},
-		{"run as planned", &contracts.SelectionSnapshot{UnitSelection: contracts.UnitSelection{Model: haiku, Status: contracts.SelectionLegacy}, Legacy: true, BudgetEnforce: true}, nil},
-		{"legacy with limits it does not enforce", &contracts.SelectionSnapshot{UnitSelection: contracts.UnitSelection{Model: haiku, Budget: contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}, Status: contracts.SelectionLegacy}, Legacy: true}, nil},
+		{"run as planned", &contracts.SelectionSnapshot{TaskSelection: contracts.TaskSelection{Model: haiku, Status: contracts.SelectionLegacy}, Legacy: true, BudgetEnforce: true}, nil},
+		{"legacy with limits it does not enforce", &contracts.SelectionSnapshot{TaskSelection: contracts.TaskSelection{Model: haiku, Budget: contracts.TaskBudget{MaxCostUSD: 3, MaxMinutes: 40}, Status: contracts.SelectionLegacy}, Legacy: true}, nil},
 		{"enforce off", budgetSnapshot(false), []float64{0.5, 0.8, 1.0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, q := setup(t)
 			ctx := context.Background()
-			task, err := c.Create(ctx, budgetTask(tc.sel))
+			execution, err := c.Create(ctx, budgetExecution(tc.sel))
 			require.NoError(t, err)
 			all := budgetCaps()
 			for i, commit := range []string{"c1", "c2"} {
@@ -249,14 +249,14 @@ func TestBudgetIsNotCutForLegacyOrUnenforcedUnits(t *testing.T) {
 				lease, _ = claimFor(t, q, "r1", all)
 				complete(t, c, q, lease, tested(contracts.OutcomeTestsFailed, commit))
 			}
-			got := get(t, c, task.ID)
-			assert.Equal(t, contracts.TaskCorrecting, got.Status)
+			got := get(t, c, execution.ID)
+			assert.Equal(t, contracts.ExecutionCorrecting, got.Status)
 			assert.Equal(t, tc.thresholds, thresholdsOf(got))
 			assert.Empty(t, budgetEventsOf(got, contracts.BudgetPaused))
-			require.NotNil(t, got.Units[0].Budget)
-			assert.Equal(t, 10.0, got.Units[0].Budget.SpentUSD, "the consumption is recorded")
-			assert.False(t, got.Units[0].Budget.Enforced)
-			assert.Equal(t, tc.thresholds != nil, got.Units[0].Budget.Exhausted, "spent, but not cut")
+			require.NotNil(t, got.Tasks[0].Budget)
+			assert.Equal(t, 10.0, got.Tasks[0].Budget.SpentUSD, "the consumption is recorded")
+			assert.False(t, got.Tasks[0].Budget.Enforced)
+			assert.Equal(t, tc.thresholds != nil, got.Tasks[0].Budget.Exhausted, "spent, but not cut")
 			if tc.sel == nil || tc.sel.Legacy {
 				assert.Empty(t, got.BudgetEvents)
 			}
@@ -273,7 +273,7 @@ func TestBudgetDetectsDisallowedSubagentModels(t *testing.T) {
 	const sonnet, opus = "claude-sonnet-5-5", "claude-opus-5-5"
 	for _, tc := range []struct {
 		name        string
-		unitModel   string // "" is haiku
+		taskModel   string // "" is haiku
 		subagents   bool
 		allowed     []string
 		delegations int
@@ -307,17 +307,17 @@ func TestBudgetDetectsDisallowedSubagentModels(t *testing.T) {
 			ctx := context.Background()
 			sel := budgetSnapshot(true)
 			sel.Delegation = contracts.PolicyDelegation{AllowSubagents: tc.subagents, AllowedSubagentModels: tc.allowed}
-			req := budgetTask(sel)
-			if tc.unitModel != "" {
-				req.Units[0].Model, sel.Model, req.Model = tc.unitModel, tc.unitModel, tc.unitModel
+			req := budgetExecution(sel)
+			if tc.taskModel != "" {
+				req.Tasks[0].Model, sel.Model, req.Model = tc.taskModel, tc.taskModel, tc.taskModel
 			}
-			task, err := c.Create(ctx, req)
+			execution, err := c.Create(ctx, req)
 			require.NoError(t, err)
 			lease, action := claimFor(t, q, "r1", append(budgetCaps(), contracts.ModelCapability(contracts.CapabilityImplement, sonnet)))
 			out := spending("c1", action.Agent.SessionID, 0.1, tc.used...)
 			out.Delegations, out.SubagentModels = tc.delegations, tc.streamed
 			complete(t, c, q, lease, out)
-			got := get(t, c, task.ID)
+			got := get(t, c, execution.ID)
 			v := budgetEventsOf(got, contracts.BudgetViolation)
 			if tc.violations == nil {
 				assert.Empty(t, v)
@@ -334,24 +334,24 @@ func TestBudgetDetectsDisallowedSubagentModels(t *testing.T) {
 			assert.Equal(t, lease.WorkItemID, v[0].WorkItemID)
 			// What the run was compared with: the subagent models of the
 			// selection; with the fallback, also the model of the main agent.
-			unitModel := req.Units[0].Model
+			taskModel := req.Tasks[0].Model
 			want := tc.allowed
 			if !tc.subagents {
 				want = nil
 			} else if len(want) == 0 {
-				want = []string{unitModel}
+				want = []string{taskModel}
 			}
-			if tc.streamed == nil && !slices.Contains(want, unitModel) {
-				want = append([]string{unitModel}, want...)
+			if tc.streamed == nil && !slices.Contains(want, taskModel) {
+				want = append([]string{taskModel}, want...)
 			}
 			assert.ElementsMatch(t, want, v[0].Allowed)
-			assert.Equal(t, 1, got.Units[0].Budget.Violations)
+			assert.Equal(t, 1, got.Tasks[0].Budget.Violations)
 
 			require.Len(t, got.Findings, 1, "a finding on the task")
 			f := got.Findings[0]
 			assert.Equal(t, contracts.FindingSelectionPolicy, f.Source)
 			assert.Equal(t, "should", f.Severity)
-			assert.Equal(t, "a", f.Unit)
+			assert.Equal(t, "a", f.Task)
 			assert.Equal(t, "implement", f.StepID)
 			assert.Equal(t, lease.WorkItemID, f.WorkItemID)
 			assert.Contains(t, f.Title, "implement")
@@ -363,13 +363,13 @@ func TestBudgetDetectsDisallowedSubagentModels(t *testing.T) {
 			}
 			ev := eventsOf(got, contracts.EventSelectionViolation)
 			require.Len(t, ev, 1)
-			assert.Equal(t, "a", ev[0].Unit)
+			assert.Equal(t, "a", ev[0].Task)
 			assert.Equal(t, "implement", ev[0].StepID)
 			assert.Equal(t, v[0].Reason, ev[0].Reason)
 			if !tc.subagents {
 				assert.Contains(t, f.Detail, "does not allow them", "a banned delegation")
 			}
-			assert.Equal(t, contracts.TaskTesting, got.Status, "a violation does not stop the task")
+			assert.Equal(t, contracts.ExecutionTesting, got.Status, "a violation does not stop the task")
 		})
 	}
 }
@@ -380,18 +380,18 @@ func TestBudgetDetectsDisallowedSubagentModels(t *testing.T) {
 func TestBudgetFailureThatSpendsTheBalanceKeepsItsError(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, budgetTask(budgetSnapshot(true)))
+	execution, err := c.Create(ctx, budgetExecution(budgetSnapshot(true)))
 	require.NoError(t, err)
 	all := budgetCaps()
 	lease, first := claimFor(t, q, "r1", all)
-	metrics, err := json.Marshal(contracts.FailureMetrics{CostUSD: ptr(3.0), DurationMS: 60000, UnitBase: "base0"})
+	metrics, err := json.Marshal(contracts.FailureMetrics{CostUSD: ptr(3.0), DurationMS: 60000, TaskBase: "base0"})
 	require.NoError(t, err)
 	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: "r1", Attempt: lease.Attempt, ErrorKind: "agent_delivery_invalid", Metrics: metrics}
 	require.NoError(t, q.Fail(ctx, sub))
 	require.NoError(t, c.FailureRecorded(ctx, sub, "the agent did not create a new commit"))
 
-	got := get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got := get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	require.NotNil(t, got.Pause)
 	require.NotNil(t, got.Pause.Budget)
 	assert.Equal(t, contracts.BudgetCost, got.Pause.Budget.Dimension)
@@ -400,14 +400,14 @@ func TestBudgetFailureThatSpendsTheBalanceKeepsItsError(t *testing.T) {
 	assert.Equal(t, contracts.BudgetFailure{WorkItemID: lease.WorkItemID, ErrorKind: "agent_delivery_invalid", Message: "the agent did not create a new commit"}, *got.Pause.Budget.Failure)
 	assert.Contains(t, got.Pause.Message, "agent_delivery_invalid: the agent did not create a new commit")
 	assert.NotContains(t, got.Pause.Message, "runner stopped")
-	assert.Equal(t, "base0", got.Units[0].BaseCommit)
+	assert.Equal(t, "base0", got.Tasks[0].BaseCommit)
 	assert.Equal(t, "FAILED", flowStatus(t, got)["implement"])
 	_, err = q.ClaimFor(ctx, "r1", all)
 	assert.ErrorIs(t, err, work.ErrNoWork)
 
-	got, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 1}})
+	got, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 1}})
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskImplementing, got.Status)
+	assert.Equal(t, contracts.ExecutionImplementing, got.Status)
 	_, action := claimFor(t, q, "r1", all)
 	require.NotNil(t, action.Agent)
 	assert.True(t, action.Agent.Recovery, "the failed run is recovered")
@@ -420,7 +420,7 @@ func TestBudgetFailureThatSpendsTheBalanceKeepsItsError(t *testing.T) {
 // recordingStore keeps the budget events handed to every save.
 type recordingStore struct {
 	*circuit.MemStore
-	events []contracts.UnitBudgetEvent
+	events []contracts.TaskBudgetEvent
 }
 
 func (s *recordingStore) Save(ctx context.Context, rec circuit.Record) error {
@@ -435,7 +435,7 @@ func TestBudgetEventsReachTheStoreOnce(t *testing.T) {
 	ctx := context.Background()
 	store := &recordingStore{MemStore: circuit.NewMemStore()}
 	require.NoError(t, c.Restore(ctx, store))
-	task, err := c.Create(ctx, budgetTask(budgetSnapshot(true)))
+	execution, err := c.Create(ctx, budgetExecution(budgetSnapshot(true)))
 	require.NoError(t, err)
 	lease, action := claimFor(t, q, "r1", budgetCaps())
 	complete(t, c, q, lease, spending("c1", action.Agent.SessionID, 3, haiku))
@@ -445,7 +445,7 @@ func TestBudgetEventsReachTheStoreOnce(t *testing.T) {
 	require.NoError(t, restored.Restore(ctx, store))
 	lease, _ = claimFor(t, q, "r1", budgetCaps())
 	complete(t, restored, q, lease, tested(contracts.OutcomeTestsFailed, "c1"))
-	got := get(t, restored, task.ID)
+	got := get(t, restored, execution.ID)
 	require.NotNil(t, got.Pause)
 	require.NotNil(t, got.Pause.Budget, "the restored task knows what the unit spent")
 	require.Len(t, store.events, 4, "the pause, and nothing saved twice")
@@ -459,13 +459,13 @@ func TestBudgetEventsReachTheStoreOnce(t *testing.T) {
 func TestBudgetExtensionOnlyAnswersABudgetPause(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, budgetTask(budgetSnapshot(true)))
+	execution, err := c.Create(ctx, budgetExecution(budgetSnapshot(true)))
 	require.NoError(t, err)
 	lease, action := claimFor(t, q, "r1", budgetCaps())
 	complete(t, c, q, lease, asks("c0", action.Agent.SessionID, "Which port?"))
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Answers: []string{"8080"}, Budget: &contracts.BudgetExtension{ExtraUSD: 1}})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Answers: []string{"8080"}, Budget: &contracts.BudgetExtension{ExtraUSD: 1}})
 	assert.ErrorIs(t, err, circuit.ErrInvalid)
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Answers: []string{"8080"}})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Answers: []string{"8080"}})
 	require.NoError(t, err)
 }
 
@@ -478,7 +478,7 @@ func failurePause(t *testing.T, metrics contracts.FailureMetrics) (*circuit.Circ
 	q := work.New(store, func() time.Time { return t0 }, time.Minute)
 	c := circuit.New(q, func() time.Time { return t0 })
 	ctx := context.Background()
-	task, err := c.Create(ctx, budgetTask(budgetSnapshot(true)))
+	execution, err := c.Create(ctx, budgetExecution(budgetSnapshot(true)))
 	require.NoError(t, err)
 	lease, _ := claimFor(t, q, "r1", budgetCaps())
 	raw, err := json.Marshal(metrics)
@@ -486,11 +486,11 @@ func failurePause(t *testing.T, metrics contracts.FailureMetrics) (*circuit.Circ
 	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: "r1", Attempt: lease.Attempt, ErrorKind: "agent_failed", Metrics: raw}
 	require.NoError(t, q.Fail(ctx, sub))
 	require.NoError(t, c.FailureRecorded(ctx, sub, "claude exited with code 1"))
-	got := get(t, c, task.ID)
+	got := get(t, c, execution.ID)
 	require.NotNil(t, got.Pause)
 	require.NotNil(t, got.Pause.Budget)
 	require.NotNil(t, got.Pause.Budget.Failure)
-	return c, q, store, task.ID, lease.WorkItemID
+	return c, q, store, execution.ID, lease.WorkItemID
 }
 
 // A non-budget failure that uses up the minutes of the unit pauses for its
@@ -503,14 +503,14 @@ func TestBudgetFailureThatSpendsTheMinutesNeedsExtraMinutes(t *testing.T) {
 	assert.Equal(t, "agent_failed", got.Pause.Budget.Failure.ErrorKind)
 	assert.Contains(t, got.Pause.Message, "claude exited with code 1")
 
-	_, err := c.Respond(ctx, id, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 5}})
+	_, err := c.Respond(ctx, id, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 5}})
 	assert.ErrorIs(t, err, circuit.ErrInvalid, "money does not extend the time")
-	assert.Equal(t, contracts.TaskWaitingHuman, get(t, c, id).Status)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, get(t, c, id).Status)
 
-	_, err = c.Respond(ctx, id, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraMinutes: 10}})
+	_, err = c.Respond(ctx, id, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraMinutes: 10}})
 	require.NoError(t, err)
 	lease, action := claimFor(t, q, "r1", budgetCaps())
-	assert.Equal(t, "recovery:"+item, get(t, c, id).Executions[1].FeedbackFrom)
+	assert.Equal(t, "recovery:"+item, get(t, c, id).Attempts[1].FeedbackFrom)
 	assert.NotEqual(t, item, lease.WorkItemID)
 	require.True(t, action.Agent.Recovery)
 	assert.Equal(t, 600, action.Agent.Enforcement.TimeoutSeconds, "the ten extra minutes")
@@ -533,14 +533,14 @@ func TestBudgetFailurePauseKeepsItselfWhenTheRunCannotBeRecovered(t *testing.T) 
 			before := get(t, c, id)
 			require.NoError(t, store.Update(ctx, item, func(it *work.WorkItem) error { tc.spoil(it); return nil }))
 
-			_, err := c.Respond(ctx, id, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 1}})
+			_, err := c.Respond(ctx, id, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry, Budget: &contracts.BudgetExtension{ExtraUSD: 1}})
 			assert.ErrorIs(t, err, circuit.ErrConflict)
 			got := get(t, c, id)
-			assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+			assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 			assert.Equal(t, before.Pause, got.Pause, "the same pause")
 			assert.Equal(t, before.PauseHistory, got.PauseHistory)
 			assert.Empty(t, budgetEventsOf(got, contracts.BudgetExtended))
-			assert.Len(t, got.Executions, 1, "nothing queued")
+			assert.Len(t, got.Attempts, 1, "nothing queued")
 		})
 	}
 }

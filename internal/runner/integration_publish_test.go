@@ -15,36 +15,36 @@ import (
 )
 
 // publishSpec publishes the candidate prep of the operation op.
-func (i readyIdea) publishSpec(op string, prep contracts.IntegrationPrepareOutput) contracts.IntegrationPublishSpec {
-	return contracts.IntegrationPublishSpec{OperationID: op, IdeaID: "I-1", IdeaBranch: "forge/idea", IdeaTip: prep.IdeaTip, Target: i.target,
+func (i readyStory) publishSpec(op string, prep contracts.IntegrationPrepareOutput) contracts.IntegrationPublishSpec {
+	return contracts.IntegrationPublishSpec{OperationID: op, StoryID: "I-1", StoryBranch: "forge/idea", StoryTip: prep.StoryTip, Target: i.target,
 		TargetTip: prep.TargetTip, CandidateRef: prep.CandidateRef, Candidate: prep.Candidate}
 }
 
 func runIntegrationPublishAction(t *testing.T, r runnerRepo, ws *contracts.Workspace, spec contracts.IntegrationPublishSpec) (contracts.IntegrationPublishOutput, error) {
 	t.Helper()
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
-	return w.runIntegrationPublish(context.Background(), &contracts.RunnerAction{Kind: contracts.KindIntegrationPublish, TaskID: "T-1",
+	return w.runIntegrationPublish(context.Background(), &contracts.RunnerAction{Kind: contracts.KindIntegrationPublish, ExecutionID: "T-1",
 		StepID: "integration_publish", Workspace: ws, IntegrationPublish: &spec}, slog.New(slog.DiscardHandler))
 }
 
-func publishIdea(t *testing.T, i readyIdea, spec contracts.IntegrationPublishSpec) contracts.IntegrationPublishOutput {
+func publishStory(t *testing.T, i readyStory, spec contracts.IntegrationPublishSpec) contracts.IntegrationPublishOutput {
 	t.Helper()
 	out, err := runIntegrationPublishAction(t, i.r, i.ws(), spec)
 	require.NoError(t, err)
 	return out
 }
 
-func runCancel(t *testing.T, i readyIdea, spec contracts.IntegrationCancelSpec) contracts.IntegrationCancelOutput {
+func runCancel(t *testing.T, i readyStory, spec contracts.IntegrationCancelSpec) contracts.IntegrationCancelOutput {
 	t.Helper()
 	w := &Worker{cfg: Config{Workdir: i.r.workdir, RepoRoot: i.r.clone}, hub: NewHub()}
-	out, err := w.runIntegrationCancel(context.Background(), &contracts.RunnerAction{Kind: contracts.KindIntegrationCancel, TaskID: "T-1",
+	out, err := w.runIntegrationCancel(context.Background(), &contracts.RunnerAction{Kind: contracts.KindIntegrationCancel, ExecutionID: "T-1",
 		StepID: "integration_cancel", Workspace: i.ws(), IntegrationCancel: &spec}, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	return out
 }
 
-func (i readyIdea) cancelSpec(op, candidate string) contracts.IntegrationCancelSpec {
-	return contracts.IntegrationCancelSpec{OperationID: op, IdeaID: "I-1", IdeaBranch: "forge/idea", Target: i.target,
+func (i readyStory) cancelSpec(op, candidate string) contracts.IntegrationCancelSpec {
+	return contracts.IntegrationCancelSpec{OperationID: op, StoryID: "I-1", StoryBranch: "forge/idea", Target: i.target,
 		CandidateRef: "refs/heads/forge/integrations/" + op, Candidate: candidate}
 }
 
@@ -52,10 +52,10 @@ func (r runnerRepo) integrationDir(op string) string {
 	return filepath.Join(r.workdir, "tasks", "T-1", "integrations", op)
 }
 
-// preparedIdea prepares the integration of i as IO-1 and requires a candidate.
-func preparedIdea(t *testing.T, i readyIdea) contracts.IntegrationPrepareOutput {
+// preparedStory prepares the integration of i as IO-1 and requires a candidate.
+func preparedStory(t *testing.T, i readyStory) contracts.IntegrationPrepareOutput {
 	t.Helper()
-	prep := prepareIdea(t, i, "IO-1")
+	prep := prepareStory(t, i, "IO-1")
 	require.Equal(t, contracts.OutcomePrepared, prep.Outcome, prep.Reason+"\n"+prep.Diagnostics)
 	return prep
 }
@@ -70,11 +70,11 @@ func TestPublishAdvancesTheTargetToTheCandidate(t *testing.T) {
 	for _, target := range []string{"main", "master", "production"} {
 		t.Run(target, func(t *testing.T) {
 			r := newRunnerRepo(t)
-			i := newReadyIdea(t, r, target, [2]string{"sub.txt", "sub\n"}, [2]string{"cli.txt", "cli\n"})
+			i := newReadyStory(t, r, target, [2]string{"sub.txt", "sub\n"}, [2]string{"cli.txt", "cli\n"})
 			origin := mustGit(t, r.origin, "rev-parse", "main")
-			prep := preparedIdea(t, i)
+			prep := preparedStory(t, i)
 
-			out := publishIdea(t, i, i.publishSpec("IO-1", prep))
+			out := publishStory(t, i, i.publishSpec("IO-1", prep))
 			require.Equal(t, contracts.OutcomeIntegrated, out.Outcome, out.Reason)
 			assert.False(t, out.AlreadyIntegrated)
 			assert.Equal(t, prep.Candidate, out.Candidate)
@@ -83,7 +83,7 @@ func TestPublishAdvancesTheTargetToTheCandidate(t *testing.T) {
 			assert.Equal(t, prep.Candidate+" "+i.base+" "+i.tip, mustGit(t, r.clone, "rev-list", "--parents", "-n", "1", target), "a merge of two parents")
 			assert.Equal(t, prep.Candidate+"\n"+i.base, mustGit(t, r.clone, "rev-list", "--first-parent", "-n", "2", target))
 			assert.Equal(t, i.tip, mustGit(t, r.clone, "rev-parse", "forge/idea"), "the idea does not move")
-			assert.Equal(t, i.tip, out.IdeaTip)
+			assert.Equal(t, i.tip, out.StoryTip)
 			assert.Equal(t, origin, mustGit(t, r.origin, "rev-parse", "main"), "nothing is pushed")
 			if target == "main" {
 				assert.FileExists(t, filepath.Join(r.clone, "sub.txt"), "the worktree of the target follows it")
@@ -96,7 +96,7 @@ func TestPublishAdvancesTheTargetToTheCandidate(t *testing.T) {
 			assert.NoDirExists(t, r.integrationDir("IO-1"))
 			assert.Empty(t, out.Warnings)
 
-			again := publishIdea(t, i, i.publishSpec("IO-1", prep))
+			again := publishStory(t, i, i.publishSpec("IO-1", prep))
 			assert.Equal(t, contracts.OutcomeIntegrated, again.Outcome, again.Reason)
 			assert.True(t, again.AlreadyIntegrated, "published again, nothing is published twice")
 			assert.Equal(t, prep.Candidate, mustGit(t, r.clone, "rev-parse", target))
@@ -110,11 +110,11 @@ func TestPublishAdvancesTheTargetToTheCandidate(t *testing.T) {
 // is clean.
 func TestPublishIsBlockedByATargetWithLocalChanges(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-	prep := preparedIdea(t, i)
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	prep := preparedStory(t, i)
 	require.NoError(t, os.WriteFile(filepath.Join(r.clone, "a.txt"), []byte("local change\n"), 0o644))
 
-	out := publishIdea(t, i, i.publishSpec("IO-1", prep))
+	out := publishStory(t, i, i.publishSpec("IO-1", prep))
 	assert.Equal(t, contracts.OutcomeBlocked, out.Outcome)
 	assert.Contains(t, out.Reason, "cambios sin confirmar")
 	assert.Equal(t, i.base, mustGit(t, r.clone, "rev-parse", "main"), "the target did not move")
@@ -123,7 +123,7 @@ func TestPublishIsBlockedByATargetWithLocalChanges(t *testing.T) {
 	assert.Empty(t, out.Cleaned)
 
 	mustGit(t, r.clone, "checkout", "--", "a.txt")
-	out = publishIdea(t, i, i.publishSpec("IO-1", prep))
+	out = publishStory(t, i, i.publishSpec("IO-1", prep))
 	assert.Equal(t, contracts.OutcomeIntegrated, out.Outcome, out.Reason)
 	assert.Equal(t, prep.Candidate, mustGit(t, r.clone, "rev-parse", "main"))
 }
@@ -135,11 +135,11 @@ func TestPublishIsBlockedByATargetWithLocalChanges(t *testing.T) {
 func TestPublishOfACandidateThatNoLongerHolds(t *testing.T) {
 	t.Run("target moved", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-		prep := preparedIdea(t, i)
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedStory(t, i)
 		moved := i.moveTarget(t, [2]string{"other.txt", "other\n"})
 
-		out := publishIdea(t, i, i.publishSpec("IO-1", prep))
+		out := publishStory(t, i, i.publishSpec("IO-1", prep))
 		assert.Equal(t, contracts.OutcomeStale, out.Outcome)
 		assert.Contains(t, out.Reason, "el destino main se movió")
 		assert.Equal(t, moved, out.TargetTip)
@@ -148,14 +148,14 @@ func TestPublishOfACandidateThatNoLongerHolds(t *testing.T) {
 	})
 	t.Run("idea moved", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-		prep := preparedIdea(t, i)
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedStory(t, i)
 		dir := filepath.Join(t.TempDir(), "idea")
 		mustGit(t, r.clone, "worktree", "add", "-q", dir, "forge/idea")
 		later := commitFile(t, dir, "late.txt", "late\n")
 		mustGit(t, r.clone, "worktree", "remove", dir)
 
-		out := publishIdea(t, i, i.publishSpec("IO-1", prep))
+		out := publishStory(t, i, i.publishSpec("IO-1", prep))
 		assert.Equal(t, contracts.OutcomeStale, out.Outcome)
 		assert.Contains(t, out.Reason, "la rama de la idea forge/idea está en "+short(later))
 		assert.Equal(t, i.base, mustGit(t, r.clone, "rev-parse", "main"))
@@ -163,22 +163,22 @@ func TestPublishOfACandidateThatNoLongerHolds(t *testing.T) {
 	})
 	t.Run("candidate branch moved", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-		prep := preparedIdea(t, i)
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedStory(t, i)
 		mustGit(t, r.clone, "update-ref", "refs/heads/forge/integrations/IO-1", i.base)
 
-		out := publishIdea(t, i, i.publishSpec("IO-1", prep))
+		out := publishStory(t, i, i.publishSpec("IO-1", prep))
 		assert.Equal(t, contracts.OutcomeStale, out.Outcome)
 		assert.Contains(t, out.Reason, "la rama candidata forge/integrations/IO-1 está en")
 		assert.Equal(t, i.base, mustGit(t, r.clone, "rev-parse", "main"))
 	})
 	t.Run("target already contains the idea", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-		prep := preparedIdea(t, i)
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedStory(t, i)
 		mustGit(t, r.clone, "merge", "-q", "--ff-only", "forge/idea") // someone merged it by hand
 
-		out := publishIdea(t, i, i.publishSpec("IO-1", prep))
+		out := publishStory(t, i, i.publishSpec("IO-1", prep))
 		assert.Equal(t, contracts.OutcomeNoChanges, out.Outcome, out.Reason)
 		assert.Contains(t, out.Reason, "ya contiene la idea")
 		assert.Equal(t, i.tip, mustGit(t, r.clone, "rev-parse", "main"), "the target is untouched")
@@ -191,12 +191,12 @@ func TestPublishOfACandidateThatNoLongerHolds(t *testing.T) {
 // even once others committed on top of it, and nothing is published twice.
 func TestPublishCompletesWhatACrashLeft(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "master", [2]string{"sub.txt", "sub\n"})
-	prep := preparedIdea(t, i)
+	i := newReadyStory(t, r, "master", [2]string{"sub.txt", "sub\n"})
+	prep := preparedStory(t, i)
 	mustGit(t, r.clone, "update-ref", "refs/heads/master", prep.Candidate, i.base) // the attempt that crashed
 	later := i.moveTarget(t, [2]string{"after.txt", "after\n"})
 
-	out := publishIdea(t, i, i.publishSpec("IO-1", prep))
+	out := publishStory(t, i, i.publishSpec("IO-1", prep))
 	assert.Equal(t, contracts.OutcomeIntegrated, out.Outcome, out.Reason)
 	assert.True(t, out.AlreadyIntegrated)
 	assert.Equal(t, later, out.TargetTip)
@@ -208,8 +208,8 @@ func TestPublishCompletesWhatACrashLeft(t *testing.T) {
 // without what it needs is refused.
 func TestPublishRefusesWhatWasNotChecked(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-	prep := preparedIdea(t, i)
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	prep := preparedStory(t, i)
 	spec := i.publishSpec("IO-1", prep)
 	spec.TargetTip = i.tip
 	_, err := runIntegrationPublishAction(t, r, i.ws(), spec)
@@ -238,8 +238,8 @@ func TestPublishRefusesWhatWasNotChecked(t *testing.T) {
 // nothing to remove.
 func TestCancelRemovesTheCandidate(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-	prep := preparedIdea(t, i)
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	prep := preparedStory(t, i)
 
 	out := runCancel(t, i, i.cancelSpec("IO-1", prep.Candidate))
 	assert.Equal(t, contracts.OutcomeCancelled, out.Outcome)
@@ -262,9 +262,9 @@ func TestCancelRemovesTheCandidate(t *testing.T) {
 func TestCancelKeepsWhatIsNotTheOperations(t *testing.T) {
 	t.Run("merge in conflict", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"a.txt", "idea\n"})
+		i := newReadyStory(t, r, "main", [2]string{"a.txt", "idea\n"})
 		i.moveTarget(t, [2]string{"a.txt", "target\n"})
-		prep := prepareIdea(t, i, "IO-1")
+		prep := prepareStory(t, i, "IO-1")
 		require.Equal(t, contracts.OutcomeConflicts, prep.Outcome, prep.Reason)
 		require.NoError(t, os.WriteFile(filepath.Join(prep.Worktree, "a.txt"), []byte("half resolved\n"), 0o644))
 
@@ -282,8 +282,8 @@ func TestCancelKeepsWhatIsNotTheOperations(t *testing.T) {
 	})
 	t.Run("commits of others on the candidate branch", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-		prep := preparedIdea(t, i)
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedStory(t, i)
 		dir := filepath.Join(t.TempDir(), "other")
 		mustGit(t, r.clone, "worktree", "add", "-q", dir, "forge/integrations/IO-1")
 		theirs := commitFile(t, dir, "theirs.txt", "theirs\n")
@@ -297,8 +297,8 @@ func TestCancelKeepsWhatIsNotTheOperations(t *testing.T) {
 	})
 	t.Run("candidate unknown to the platform", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-		prep := preparedIdea(t, i)
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedStory(t, i)
 		// Cancelled before the result of the preparation arrived: the merge
 		// commit is recognized by its trailer.
 		out := runCancel(t, i, i.cancelSpec("IO-1", ""))
@@ -324,51 +324,51 @@ func readFile(t *testing.T, path string) string {
 // publishes it; without the flag, or from anywhere else, nothing moves.
 func TestPublishOfAnAcceptedResolutionRepointsTheCandidateBranch(t *testing.T) {
 	const ref = "refs/heads/forge/integrations/IO-1"
-	accepted := func(i readyIdea, prep contracts.IntegrationPrepareOutput) contracts.IntegrationPublishSpec {
+	accepted := func(i readyStory, prep contracts.IntegrationPrepareOutput) contracts.IntegrationPublishSpec {
 		spec := i.publishSpec("IO-1", prep)
 		spec.RepointCandidateRef = true
 		return spec
 	}
 	t.Run("the branch stands at the target tip", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-		prep := preparedIdea(t, i)
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedStory(t, i)
 		mustGit(t, r.clone, "update-ref", ref, prep.TargetTip) // a later attempt started from the target tip
 
-		out := publishIdea(t, i, accepted(i, prep))
+		out := publishStory(t, i, accepted(i, prep))
 		assert.Equal(t, contracts.OutcomeIntegrated, out.Outcome, out.Reason)
 		assert.Equal(t, prep.Candidate, mustGit(t, r.clone, "rev-parse", "main"))
 		assert.NotEmpty(t, out.Warnings)
 	})
 	t.Run("the branch holds another resolution of the same tips", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-		prep := preparedIdea(t, i)
-		other := mustGit(t, r.clone, "commit-tree", prep.CandidateTree, "-p", prep.TargetTip, "-p", prep.IdeaTip, "-m", "another attempt")
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedStory(t, i)
+		other := mustGit(t, r.clone, "commit-tree", prep.CandidateTree, "-p", prep.TargetTip, "-p", prep.StoryTip, "-m", "another attempt")
 		require.NotEqual(t, prep.Candidate, other)
 		mustGit(t, r.clone, "update-ref", ref, other)
 
-		out := publishIdea(t, i, accepted(i, prep))
+		out := publishStory(t, i, accepted(i, prep))
 		assert.Equal(t, contracts.OutcomeIntegrated, out.Outcome, out.Reason)
 		assert.Equal(t, prep.Candidate, mustGit(t, r.clone, "rev-parse", "main"))
 	})
 	t.Run("without the flag the branch must hold the candidate", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-		prep := preparedIdea(t, i)
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedStory(t, i)
 		mustGit(t, r.clone, "update-ref", ref, prep.TargetTip)
 
-		out := publishIdea(t, i, i.publishSpec("IO-1", prep))
+		out := publishStory(t, i, i.publishSpec("IO-1", prep))
 		assert.Equal(t, contracts.OutcomeStale, out.Outcome)
 		assert.Equal(t, prep.TargetTip, mustGit(t, r.clone, "rev-parse", "main"))
 	})
 	t.Run("a branch moved to anything else is still stale", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
-		prep := preparedIdea(t, i)
-		mustGit(t, r.clone, "update-ref", ref, prep.IdeaTip) // not a state of the operation
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		prep := preparedStory(t, i)
+		mustGit(t, r.clone, "update-ref", ref, prep.StoryTip) // not a state of the operation
 
-		out := publishIdea(t, i, accepted(i, prep))
+		out := publishStory(t, i, accepted(i, prep))
 		assert.Equal(t, contracts.OutcomeStale, out.Outcome)
 		assert.Contains(t, out.Reason, "la rama candidata forge/integrations/IO-1 está en")
 		assert.Equal(t, prep.TargetTip, mustGit(t, r.clone, "rev-parse", "main"))

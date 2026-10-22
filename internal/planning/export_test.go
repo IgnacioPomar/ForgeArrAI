@@ -37,7 +37,7 @@ var StepRole = stepRole
 var RecordCommandRun = recordCommandRun
 
 // PickPauseCall exposes the choice of the call a task paused at: its id.
-func PickPauseCall(calls []db.LlmCall, p *contracts.TaskPause) int64 {
+func PickPauseCall(calls []db.LlmCall, p *contracts.ExecutionPause) int64 {
 	if c := pickPauseCall(calls, p); c != nil {
 		return c.ID
 	}

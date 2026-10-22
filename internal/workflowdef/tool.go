@@ -114,7 +114,7 @@ const ModelUnit = "unit"
 
 var modelRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$`)
 
-// ModelFor resolves the model of an agent step. unitModel is the model of
+// ModelFor resolves the model of an agent step. taskModel is the model of
 // the unit in the plan and complexity its complexity. An empty result means
 // "the default of the CLI".
 func (s Step) ModelFor(unitModel, complexity string) string {
@@ -140,10 +140,10 @@ func (s Step) FixedModel(complexity string) (string, bool) {
 	return choice, true
 }
 
-// UnitModelOverrides are the agent steps of the unit stage that fix their
+// TaskModelOverrides are the agent steps of the unit stage that fix their
 // own model for a unit of this complexity, in declaration order: in them
 // the model of the unit selection does not apply.
-func (d Definition) UnitModelOverrides(complexity string) []contracts.StepModelOverride {
+func (d Definition) TaskModelOverrides(complexity string) []contracts.StepModelOverride {
 	var out []contracts.StepModelOverride
 	for _, s := range d.Unit {
 		if s.Kind != KindAgent {

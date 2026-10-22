@@ -63,7 +63,7 @@ var resolveSchema = work.Schema{Required: []string{"outcome"}, Properties: map[s
 	"reason": "string", "diagnostics": "string", "cleaned": "array", "warnings": "array", "logs_ref": "string"}}
 
 // SetConflictResolver sets the conflict resolver of the tasks that were
-// created without one (contracts.CreateTaskRequest.ConflictResolver): the
+// created without one (contracts.CreateExecutionRequest.ConflictResolver): the
 // default of the registry of roles.
 func (c *Circuit) SetConflictResolver(r contracts.AgentRole) {
 	c.mu.Lock()
@@ -73,7 +73,7 @@ func (c *Circuit) SetConflictResolver(r contracts.AgentRole) {
 
 // resolverFor is the conflict resolver of t: the one fixed in the task, else
 // the default of the circuit (with the built-in prompt of the runner).
-func (c *Circuit) resolverFor(t *task) contracts.AgentRole {
+func (c *Circuit) resolverFor(t *execution) contracts.AgentRole {
 	switch {
 	case t.req.ConflictResolver != nil:
 		return *t.req.ConflictResolver
@@ -86,8 +86,8 @@ func (c *Circuit) resolverFor(t *task) contracts.AgentRole {
 // startResolution starts resolving the conflicts the merge stopped on: binary
 // conflicts wait for a person to say which version wins; otherwise the first
 // attempt of the resolver runs.
-func (c *Circuit) startResolution(ctx context.Context, t *task) {
-	in := t.view.IdeaIntegration
+func (c *Circuit) startResolution(ctx context.Context, t *execution) {
+	in := t.view.StoryIntegration
 	if in.Resolution == nil {
 		role := c.resolverFor(t)
 		r := &contracts.IntegrationResolution{Role: role.Role, Model: role.Model, MaxAttempts: defaultResolveAttempts,
@@ -131,8 +131,8 @@ func budgetUsed(r *contracts.IntegrationResolution) (attempts int, spent time.Du
 // resolveNext runs the next attempt of the resolver, diag saying why the
 // previous one was not accepted, or pauses the resolution for a person when
 // its budget is exhausted.
-func (c *Circuit) resolveNext(ctx context.Context, t *task, diag string) {
-	in := t.view.IdeaIntegration
+func (c *Circuit) resolveNext(ctx context.Context, t *execution, diag string) {
+	in := t.view.StoryIntegration
 	r := in.Resolution
 	in.Status, in.Checkpoint = contracts.IntegrationOpResolving, ""
 	attempts, spent := budgetUsed(r)
@@ -154,11 +154,11 @@ func (c *Circuit) resolveNext(ctx context.Context, t *task, diag string) {
 	spec := c.resolveSpec(t, attempts+1, diag)
 	if err := c.enqueue(ctx, t, stepResolveConflicts, contracts.KindResolveConflicts, in.TargetTip, t.view.OwnerRunner, resolveSchema,
 		contracts.RunnerAction{ResolveConflicts: &spec},
-		execution{operation: in.OperationID, promptRef: spec.PromptRef, promptSha256: spec.PromptSha256}); err != nil {
+		attempt{operation: in.OperationID, promptRef: spec.PromptRef, promptSha256: spec.PromptSha256}); err != nil {
 		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, "the conflict resolver could not be queued", err.Error())
 		return
 	}
-	ex := t.executions[len(t.executions)-1]
+	ex := t.attempts[len(t.attempts)-1]
 	r.Attempts = append(r.Attempts, contracts.ResolutionAttempt{N: len(r.Attempts) + 1, WorkItemID: ex.itemID, Model: spec.Model,
 		PromptRef: spec.PromptRef, PromptSha256: spec.PromptSha256, SessionID: spec.SessionID, StartedAt: c.clock()})
 	if d := strings.TrimSpace(diag); d != "" {
@@ -173,11 +173,11 @@ func (c *Circuit) resolveNext(ctx context.Context, t *task, diag string) {
 // resolveSpec is the action of attempt n (of the current budget) of the
 // resolver: the merge to resolve, the plan and the decisions of people,
 // with the prompt pinned in the task rendered for it.
-func (c *Circuit) resolveSpec(t *task, n int, diag string) contracts.ResolveConflictsSpec {
-	in := t.view.IdeaIntegration
+func (c *Circuit) resolveSpec(t *execution, n int, diag string) contracts.ResolveConflictsSpec {
+	in := t.view.StoryIntegration
 	r := in.Resolution
-	spec := contracts.ResolveConflictsSpec{OperationID: in.OperationID, IdeaID: t.req.IdeaID, Strategy: contracts.IntegrationStrategyMergeNoFF,
-		IdeaBranch: t.view.Branch, IdeaTip: in.IdeaTip, Target: in.Target, TargetTip: in.TargetTip, MergeBase: in.MergeBase,
+	spec := contracts.ResolveConflictsSpec{OperationID: in.OperationID, StoryID: t.req.StoryID, Strategy: contracts.IntegrationStrategyMergeNoFF,
+		StoryBranch: t.view.Branch, StoryTip: in.StoryTip, Target: in.Target, TargetTip: in.TargetTip, MergeBase: in.MergeBase,
 		CandidateRef: in.CandidateRef, Title: in.Title, Conflicts: slices.Clone(in.Conflicts), PreviousCandidate: previousResolution(r),
 		Attempt: n, MaxAttempts: r.MaxAttempts, TimeoutSeconds: r.TimeoutSeconds, Role: r.Role, Model: r.Model, SessionID: newUUID(),
 		Spec: t.req.Spec, HumanDecisions: decisionLines(r), Diagnostics: strings.TrimSpace(diag)}
@@ -220,12 +220,12 @@ func decisionLines(r *contracts.IntegrationResolution) []string {
 
 // resolverVars are the values of the variables of the prompt of the
 // resolver. {{merge_context}} and {{handoff_path}} stay for the runner.
-func (t *task) resolverVars(spec contracts.ResolveConflictsSpec) map[string]string {
+func (t *execution) resolverVars(spec contracts.ResolveConflictsSpec) map[string]string {
 	vars := map[string]string{
-		"branch":          spec.IdeaBranch,
+		"branch":          spec.StoryBranch,
 		"target":          spec.Target,
 		"target_tip":      spec.TargetTip,
-		"idea_tip":        spec.IdeaTip,
+		"idea_tip":        spec.StoryTip,
 		"merge_base":      spec.MergeBase,
 		"strategy":        spec.Strategy,
 		"conflicts":       conflictList(spec.Conflicts),
@@ -234,7 +234,7 @@ func (t *task) resolverVars(spec contracts.ResolveConflictsSpec) map[string]stri
 		"attempt":         strconv.Itoa(spec.Attempt),
 		"max_attempts":    strconv.Itoa(spec.MaxAttempts),
 		"spec":            t.req.Spec,
-		"previous_units":  previousUnitsSection(previousUnits(t, len(t.view.Units))),
+		"previous_units":  previousTasksSection(previousTasks(t, len(t.view.Tasks))),
 		"context_repos":   contextRepos(t.req.ContextRepos),
 		"human_decisions": "",
 		"diagnostics":     "",
@@ -303,8 +303,8 @@ func attemptOf(r *contracts.IntegrationResolution, id string) *contracts.Resolut
 // resolutionResult applies the outcome of an attempt of the resolver: a
 // resolution committed is checked by the gate; a question pauses for a
 // person; anything else goes back to the resolver while its budget lasts.
-func (c *Circuit) resolutionResult(ctx context.Context, t *task, ex *execution, out contracts.ResolveConflictsOutput) error {
-	in := t.view.IdeaIntegration
+func (c *Circuit) resolutionResult(ctx context.Context, t *execution, ex *attempt, out contracts.ResolveConflictsOutput) error {
+	in := t.view.StoryIntegration
 	r := in.Resolution
 	now := c.clock()
 	a := attemptOf(r, ex.itemID)
@@ -358,13 +358,13 @@ func (c *Circuit) resolutionResult(ctx context.Context, t *task, ex *execution, 
 
 // badResolution says why a resolution the runner reports committed cannot
 // be the candidate: it lacks its commit or tree, or it merged other tips.
-func badResolution(in *contracts.TaskIdeaIntegration, out contracts.ResolveConflictsOutput) string {
+func badResolution(in *contracts.ExecutionStoryIntegration, out contracts.ResolveConflictsOutput) string {
 	switch {
 	case out.Candidate == "" || out.CandidateTree == "":
 		return "the runner reported a resolution without its commit or tree"
-	case out.TargetTip != "" && out.TargetTip != in.TargetTip, out.IdeaTip != "" && out.IdeaTip != in.IdeaTip:
-		return fmt.Sprintf("the resolution merged %s and %s, not %s and %s", shortSHA(out.TargetTip), shortSHA(out.IdeaTip),
-			shortSHA(in.TargetTip), shortSHA(in.IdeaTip))
+	case out.TargetTip != "" && out.TargetTip != in.TargetTip, out.StoryTip != "" && out.StoryTip != in.StoryTip:
+		return fmt.Sprintf("the resolution merged %s and %s, not %s and %s", shortSHA(out.TargetTip), shortSHA(out.StoryTip),
+			shortSHA(in.TargetTip), shortSHA(in.StoryTip))
 	}
 	return ""
 }
@@ -372,14 +372,14 @@ func badResolution(in *contracts.TaskIdeaIntegration, out contracts.ResolveConfl
 // checkResolution hands a committed resolution to the integration gate,
 // with an adversarial review; a flow without a review to run waits for a
 // person to accept the resolution without it.
-func (c *Circuit) checkResolution(ctx context.Context, t *task) error {
-	r := t.view.IdeaIntegration.Resolution
+func (c *Circuit) checkResolution(ctx context.Context, t *execution) error {
+	r := t.view.StoryIntegration.Resolution
 	if _, ok := workflowdef.WithReviews(t.flow.def, workflowdef.GateDemand{Gate: workflowdef.GateIntegration}); !ok && !r.ReviewApproved {
 		c.pauseResolution(ctx, t, contracts.ResolutionPauseNoReview,
 			"the flow has no review to check the resolution of the conflicts: a person approves it, retries it or cancels the integration", nil)
 		return nil
 	}
-	in := t.view.IdeaIntegration
+	in := t.view.StoryIntegration
 	in.Status, in.Checkpoint = contracts.IntegrationOpPreparing, contracts.CheckpointCandidateCreated
 	l, _ := workflowdef.ApplyGate(t.ledger(), t.integrationDemand(), t.integrationCandidate(), t.flow.hashes, c.clock())
 	t.setLedger(l)
@@ -388,8 +388,8 @@ func (c *Circuit) checkResolution(ctx context.Context, t *task) error {
 
 // resolutionRejected sends a resolved candidate the gate rejected back to
 // the resolver, with why: the next attempt corrects that resolution.
-func (c *Circuit) resolutionRejected(ctx context.Context, t *task, reason, diagnostics string) {
-	in := t.view.IdeaIntegration
+func (c *Circuit) resolutionRejected(ctx context.Context, t *execution, reason, diagnostics string) {
+	in := t.view.StoryIntegration
 	r := in.Resolution
 	for i := len(r.Attempts) - 1; i >= 0; i-- {
 		if a := &r.Attempts[i]; a.Candidate == in.Candidate {
@@ -406,16 +406,16 @@ func (c *Circuit) resolutionRejected(ctx context.Context, t *task, reason, diagn
 
 // resolvedCandidate reports whether the candidate of the integration is a
 // resolution of the resolver.
-func (t *task) resolvedCandidate() bool {
-	in := t.view.IdeaIntegration
+func (t *execution) resolvedCandidate() bool {
+	in := t.view.StoryIntegration
 	return in != nil && in.Resolution != nil && in.Resolution.Resolved && in.Candidate != ""
 }
 
 // resolutionFailed applies an attempt of the resolver that could not run
 // (the runner failed it, or its lease expired with no attempts left): it
 // counts against the budget, and the next one runs.
-func (c *Circuit) resolutionFailed(ctx context.Context, t *task, ex *execution, reason, message string) {
-	in := t.view.IdeaIntegration
+func (c *Circuit) resolutionFailed(ctx context.Context, t *execution, ex *attempt, reason, message string) {
+	in := t.view.StoryIntegration
 	why := strings.TrimSpace(reason + ": " + message)
 	if a := attemptOf(in.Resolution, ex.itemID); a != nil {
 		now := c.clock()
@@ -428,8 +428,8 @@ func (c *Circuit) resolutionFailed(ctx context.Context, t *task, ex *execution, 
 // checksAlreadyPassedNote tells the reviewer of the candidate which checks
 // already passed on this exact commit, so that it reads the diff instead of
 // running the whole test suite again. Empty when none did.
-func (t *task) checksAlreadyPassedNote() string {
-	in := t.view.IdeaIntegration
+func (t *execution) checksAlreadyPassedNote() string {
+	in := t.view.StoryIntegration
 	var ids []string
 	for _, e := range t.view.Checks {
 		if e.Scope == workflowdef.ScopeIntegration && e.Status == contracts.CheckPassed && e.Commit == in.Candidate && e.Type != workflowdef.CheckReview {
@@ -445,7 +445,7 @@ func (t *task) checksAlreadyPassedNote() string {
 
 // resolutionReviewNote tells the reviewer of a resolved candidate what it
 // reviews: the merge of the idea, whose conflicts an agent resolved.
-func resolutionReviewNote(in *contracts.TaskIdeaIntegration) string {
+func resolutionReviewNote(in *contracts.ExecutionStoryIntegration) string {
 	r := in.Resolution
 	var b strings.Builder
 	who := fmt.Sprintf("an agent (%s)", r.Role)
@@ -461,7 +461,7 @@ func resolutionReviewNote(in *contracts.TaskIdeaIntegration) string {
 	fmt.Fprintf(&b, "\n\n## Conflict resolution under review\n\nHEAD is the merge commit %s of the idea (%s, second parent) into %s (%s, first parent). "+
 		"Its conflicts were resolved by %s: review that resolution above all, against both parents (git diff HEAD^1 HEAD, git diff HEAD^2 HEAD). "+
 		"A side whose change was lost, a behaviour combined wrongly or a change outside the conflicts that is not needed is a blocker.\n\nConflicted paths:\n\n",
-		in.Candidate, shortSHA(in.IdeaTip), in.Target, shortSHA(in.TargetTip), who)
+		in.Candidate, shortSHA(in.StoryTip), in.Target, shortSHA(in.TargetTip), who)
 	b.WriteString(conflictList(in.Conflicts))
 	if len(r.OutsidePaths) > 0 {
 		b.WriteString("\nPaths changed outside the conflicts:\n\n- " + strings.Join(r.OutsidePaths, "\n- ") + "\n")
@@ -475,8 +475,8 @@ func resolutionReviewNote(in *contracts.TaskIdeaIntegration) string {
 // pauseRecord stops a resolution that holds (the runner verified it, or its
 // gate passed) because the platform could not record it: the candidate is
 // kept, and a person accepts it to record it again, or asks for another.
-func (c *Circuit) pauseRecord(ctx context.Context, t *task, what string, cause error) {
-	in := t.view.IdeaIntegration
+func (c *Circuit) pauseRecord(ctx context.Context, t *execution, what string, cause error) {
+	in := t.view.StoryIntegration
 	in.Checkpoint = contracts.CheckpointCandidateCreated
 	in.Diagnostics = cause.Error()
 	c.pauseResolution(ctx, t, contracts.ResolutionPauseRecord,
@@ -518,15 +518,15 @@ func acceptableAttempt(r *contracts.IntegrationResolution, n int) (*contracts.Re
 // the person can still integrate it with a reason. Accepting the resolution
 // that waits for its review or for a record (the candidate already is a)
 // is also the approval of its review.
-func (c *Circuit) acceptAttempt(ctx context.Context, t *task, a *contracts.ResolutionAttempt, pause string) error {
+func (c *Circuit) acceptAttempt(ctx context.Context, t *execution, a *contracts.ResolutionAttempt, pause string) error {
 	return c.takeAttempt(ctx, t, a, pause, contracts.ReasonResolutionAccepted)
 }
 
 // takeAttempt is acceptAttempt with the event that records it: the resolution
 // of an attempt, or the one a person made by hand and the runner adopted
 // (adoptionResult).
-func (c *Circuit) takeAttempt(ctx context.Context, t *task, a *contracts.ResolutionAttempt, pause, event string) error {
-	in := t.view.IdeaIntegration
+func (c *Circuit) takeAttempt(ctx context.Context, t *execution, a *contracts.ResolutionAttempt, pause, event string) error {
+	in := t.view.StoryIntegration
 	r := in.Resolution
 	same := r.Resolved && in.Candidate == a.Candidate
 	if latest := latestCommitted(r); latest != nil && latest.N != a.N {

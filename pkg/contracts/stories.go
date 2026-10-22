@@ -6,29 +6,29 @@ import (
 )
 
 // Idea statuses. The status describes the plan loop; an active run (plan or
-// review) is reported separately in IdeaView.ActiveRun.
+// review) is reported separately in StoryView.ActiveRun.
 const (
-	IdeaDraft           = "DRAFT"
-	IdeaPlanning        = "PLANNING"
-	IdeaAwaitingAnswers = "AWAITING_ANSWERS"
-	IdeaPlanReady       = "PLAN_READY"
-	IdeaRoundLimit      = "ROUND_LIMIT" // needs_answers at the round limit
-	IdeaFailed          = "FAILED"      // the last planner round failed
-	IdeaApproved        = "APPROVED"
-	IdeaCancelled       = "CANCELLED" // dropped by the user; terminal
+	StoryDraft           = "DRAFT"
+	StoryPlanning        = "PLANNING"
+	StoryAwaitingAnswers = "AWAITING_ANSWERS"
+	StoryPlanReady       = "PLAN_READY"
+	StoryRoundLimit      = "ROUND_LIMIT" // needs_answers at the round limit
+	StoryFailed          = "FAILED"      // the last planner round failed
+	StoryApproved        = "APPROVED"
+	StoryCancelled       = "CANCELLED" // dropped by the user; terminal
 
 	// Implementation of the approved plan (see the state machine in planning).
-	IdeaImplementing         = "IMPLEMENTING"
-	IdeaPaused               = "PAUSED"    // its task waits for a person (TaskView.Pause)
-	IdeaDelivered            = "DELIVERED" // delivered on a branch; archived automatically
-	IdeaImplementationFailed = "IMPLEMENTATION_FAILED"
+	StoryImplementing         = "IMPLEMENTING"
+	StoryPaused               = "PAUSED"    // its task waits for a person (TaskView.Pause)
+	StoryDelivered            = "DELIVERED" // delivered on a branch; archived automatically
+	StoryImplementationFailed = "IMPLEMENTATION_FAILED"
 
-	// States of the lifecycle with a branch per idea (LifecycleIdeaBranchV1).
+	// States of the lifecycle with a branch per idea (LifecycleStoryBranchV1).
 	// The development state and the integration state are kept apart: a
 	// failed integration attempt leaves the idea READY_TO_INTEGRATE.
-	IdeaReadyToIntegrate = "READY_TO_INTEGRATE" // finished and checked on forge/<idea>; not yet in its target branch
-	IdeaIntegrating      = "INTEGRATING"        // an integration operation is running
-	IdeaIntegrated       = "INTEGRATED"         // merged into its target branch; archived automatically
+	StoryReadyToIntegrate = "READY_TO_INTEGRATE" // finished and checked on forge/<idea>; not yet in its target branch
+	StoryIntegrating      = "INTEGRATING"        // an integration operation is running
+	StoryIntegrated       = "INTEGRATED"         // merged into its target branch; archived automatically
 )
 
 // Outcomes of an implementation report.
@@ -62,7 +62,7 @@ const (
 	TriageSentToPlanner = "sent_to_planner"
 )
 
-type CreateIdeaRequest struct {
+type CreateStoryRequest struct {
 	Title       string `json:"title"`
 	Body        string `json:"body_md"`
 	SpaceID     string `json:"space_id,omitempty"` // notebook of the idea; empty: Personal
@@ -74,8 +74,8 @@ type CreateIdeaRequest struct {
 	MaxRounds   int    `json:"max_rounds,omitempty"`
 }
 
-// UpdateIdeaRequest changes the settings used by the next runs.
-type UpdateIdeaRequest struct {
+// UpdateStoryRequest changes the settings used by the next runs.
+type UpdateStoryRequest struct {
 	Title       *string `json:"title,omitempty"`
 	SpaceID     *string `json:"space_id,omitempty"` // moves the idea to another notebook
 	Model       *string `json:"model,omitempty"`
@@ -84,7 +84,7 @@ type UpdateIdeaRequest struct {
 	MaxRounds   *int    `json:"max_rounds,omitempty"`
 }
 
-type NewIdeaVersionRequest struct {
+type NewStoryVersionRequest struct {
 	Body string `json:"body_md"`
 }
 
@@ -125,7 +125,7 @@ type ExecuteRequest struct {
 	ResumeFailedItem string `json:"resume_failed_item,omitempty"`
 	Model            string `json:"model"`
 	// UrgentSkipPublishChecks starts the task with the checks of the
-	// publish_unit gate switched off (only in LifecycleIdeaBranchV1).
+	// publish_unit gate switched off (only in LifecycleStoryBranchV1).
 	UrgentSkipPublishChecks bool `json:"urgent_skip_publish_checks,omitempty"`
 	// AcceptBaseChange starts from the current tip of the base even if it is
 	// not the commit the plan was written against.
@@ -137,7 +137,7 @@ type TriageRequest struct {
 	Note     string `json:"note,omitempty"`
 }
 
-type IdeaSummary struct {
+type StorySummary struct {
 	ID           string      `json:"id"`
 	Title        string      `json:"title"`
 	Status       string      `json:"status"`
@@ -159,8 +159,8 @@ type IdeaSummary struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-type IdeaView struct {
-	IdeaSummary
+type StoryView struct {
+	StorySummary
 	Branch              string     `json:"branch,omitempty"`
 	BaseCommit          string     `json:"base_commit,omitempty"`
 	BranchHead          string     `json:"branch_head,omitempty"`
@@ -171,22 +171,22 @@ type IdeaView struct {
 	CurrentVersion      int        `json:"current_version"`
 	ApprovedPlanVersion *int       `json:"approved_plan_version,omitempty"`
 	ApprovedAt          *time.Time `json:"approved_at,omitempty"`
-	// ExecutionTaskID is the development task implementing the approved plan.
-	ExecutionTaskID string `json:"execution_task_id,omitempty"`
-	ExecutionModel  string `json:"execution_model,omitempty"`
+	// ExecutionID is the development task implementing the approved plan.
+	ExecutionID    string `json:"execution_task_id,omitempty"`
+	ExecutionModel string `json:"execution_model,omitempty"`
 	// Cleanup is how the cleanup of the local copy of the idea stands,
 	// once it was archived.
 	Cleanup *CleanupState `json:"cleanup,omitempty"`
 
-	Versions  []IdeaVersionView `json:"versions"`
-	Plans     []PlanVersionView `json:"plans"`
-	Questions []QuestionView    `json:"questions"`
-	Notes     []NoteView        `json:"notes"`
-	Runs      []RunSummary      `json:"runs"`
-	Reviews   []ReviewView      `json:"reviews"`
+	Versions  []StoryVersionView `json:"versions"`
+	Plans     []PlanVersionView  `json:"plans"`
+	Questions []QuestionView     `json:"questions"`
+	Notes     []NoteView         `json:"notes"`
+	Runs      []RunSummary       `json:"runs"`
+	Reviews   []ReviewView       `json:"reviews"`
 }
 
-type IdeaVersionView struct {
+type StoryVersionView struct {
 	Version   int       `json:"version"`
 	Body      string    `json:"body_md"`
 	CreatedAt time.Time `json:"created_at"`
@@ -195,7 +195,7 @@ type IdeaVersionView struct {
 type PlanVersionView struct {
 	Version        int      `json:"version"`
 	RunID          string   `json:"run_id"`
-	IdeaVersion    int      `json:"idea_version"`
+	StoryVersion   int      `json:"idea_version"`
 	Status         string   `json:"status"`
 	ForcedReady    bool     `json:"forced_ready"`
 	Summary        string   `json:"summary"`
@@ -205,7 +205,7 @@ type PlanVersionView struct {
 	ProposedBranch string   `json:"proposed_branch"` // slug, without the forge/ prefix
 	ProposedRisk   string   `json:"proposed_risk,omitempty"`
 	// Units of development of the plan and parts proposed as separate ideas.
-	Units            []PlanUnit        `json:"units"`
+	Tasks            []PlanTask        `json:"units"`
 	SplitSuggestions []SplitSuggestion `json:"split_suggestions"`
 	CreatedAt        time.Time         `json:"created_at"`
 	// BaseCommit is the commit of the code the plan was written against.
@@ -240,9 +240,9 @@ type AnswerView struct {
 
 type RunSummary struct {
 	ID              string     `json:"id"`
-	IdeaID          string     `json:"idea_id"`
+	StoryID         string     `json:"idea_id"`
 	Kind            string     `json:"kind"`
-	TaskID          string     `json:"task_id,omitempty"` // implementation runs
+	ExecutionID     string     `json:"task_id,omitempty"` // implementation runs
 	Round           int        `json:"round"`
 	Status          string     `json:"status"`
 	Provider        string     `json:"provider"`
@@ -250,7 +250,7 @@ type RunSummary struct {
 	Mode            string     `json:"mode,omitempty"`
 	ModeUsed        string     `json:"mode_used,omitempty"`
 	Fallback        string     `json:"fallback,omitempty"`
-	IdeaVersion     int        `json:"idea_version"`
+	StoryVersion    int        `json:"idea_version"`
 	PlanVersion     *int       `json:"plan_version,omitempty"`
 	RunnerID        string     `json:"runner_id,omitempty"`
 	Attempt         int        `json:"attempt"`
@@ -372,11 +372,11 @@ type RunnerView struct {
 // ImplementationResult is what an implementation run produced: the branch
 // and commit delivered, the error if it failed, and its report.
 type ImplementationResult struct {
-	Branch     string `json:"branch,omitempty"`
-	Commit     string `json:"commit,omitempty"`
-	TaskStatus string `json:"task_status,omitempty"`
-	Error      string `json:"error,omitempty"`
-	ReportID   string `json:"report_id,omitempty"`
+	Branch          string `json:"branch,omitempty"`
+	Commit          string `json:"commit,omitempty"`
+	ExecutionStatus string `json:"task_status,omitempty"`
+	Error           string `json:"error,omitempty"`
+	ReportID        string `json:"report_id,omitempty"`
 	// Integration is how the result was integrated into the base branch of
 	// the runner repository, when the task had that step.
 	Integration *IntegrateOutput `json:"integration,omitempty"`
@@ -385,30 +385,30 @@ type ImplementationResult struct {
 // RunListItem is a run in the list of every run.
 type RunListItem struct {
 	RunSummary
-	IdeaTitle string `json:"idea_title"`
+	StoryTitle string `json:"idea_title"`
 }
 
 // ImplementationReportView is the report of one implementation run.
 type ImplementationReportView struct {
 	ID        string    `json:"id"`
-	IdeaID    string    `json:"idea_id"`
+	StoryID   string    `json:"idea_id"`
 	RunID     string    `json:"run_id"`
 	Outcome   string    `json:"outcome"` // delivered | failed
 	ContentMD string    `json:"content_md"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// IdeaFilter selects the ideas of a list. Archived ideas are left out unless
+// StoryFilter selects the ideas of a list. Archived ideas are left out unless
 // IncludeArchived; empty Statuses keeps every status.
-type IdeaFilter struct {
+type StoryFilter struct {
 	IncludeArchived bool
 	Statuses        []string
 }
 
-// IdeaPage is one page of a list of ideas; Total counts every match.
-type IdeaPage struct {
-	Items []IdeaSummary `json:"items"`
-	Total int           `json:"total"`
+// StoryPage is one page of a list of ideas; Total counts every match.
+type StoryPage struct {
+	Items []StorySummary `json:"items"`
+	Total int            `json:"total"`
 }
 
 // NoteView is a note the user added on their own after plan round Round.
@@ -425,11 +425,11 @@ type NoteView struct {
 // work item. Its transcript is read by id, never by the text of the id of the
 // work item.
 type StepAttemptView struct {
-	ID     int64  `json:"id"`
-	RunID  string `json:"run_id"`
-	TaskID string `json:"task_id"`
-	// UnitID is empty for the final stage and for steps outside any unit.
-	UnitID string `json:"unit_id,omitempty"`
+	ID          int64  `json:"id"`
+	RunID       string `json:"run_id"`
+	ExecutionID string `json:"task_id"`
+	// TaskID is empty for the final stage and for steps outside any unit.
+	TaskID string `json:"unit_id,omitempty"`
 	StepID string `json:"step_id"`
 	// OperationID is the integration operation the step belongs to, if any.
 	OperationID string `json:"operation_id,omitempty"`
@@ -461,28 +461,28 @@ const (
 
 // Where the current point of an idea is (ProgressCurrent.Stage).
 const (
-	ProgressStageUnit        = "unit"
+	ProgressStageTask        = "unit"
 	ProgressStageFinal       = "final"
 	ProgressStageIntegration = "integration"
 )
 
-// IdeaProgressView is how far the development of an idea is: the tasks in
+// StoryProgressView is how far the development of an idea is: the tasks in
 // order with every step of the flow, the attempts of each step, the final
 // stage, the integration and the point that is current. It is built from the
 // structured records of the task, never from the text of work item ids.
-type IdeaProgressView struct {
-	IdeaID string `json:"idea_id"`
-	// TaskID is the execution task (the execution of the idea); empty before
+type StoryProgressView struct {
+	StoryID string `json:"idea_id"`
+	// ExecutionID is the execution task (the execution of the idea); empty before
 	// the idea is executed.
-	TaskID string `json:"task_id,omitempty"`
-	// HasTasks is false when the plan has no units.
-	HasTasks    bool                 `json:"has_tasks"`
-	Flow        ProgressFlow         `json:"flow"`
-	Tasks       []ProgressTaskView   `json:"tasks"`
-	Final       *ProgressStageView   `json:"final,omitempty"`
-	Summary     ProgressSummary      `json:"summary"`
-	Current     *ProgressCurrent     `json:"current,omitempty"`
-	Integration *ProgressIntegration `json:"integration,omitempty"`
+	ExecutionID string `json:"task_id,omitempty"`
+	// HasExecutions is false when the plan has no units.
+	HasExecutions bool                    `json:"has_tasks"`
+	Flow          ProgressFlow            `json:"flow"`
+	Executions    []ProgressExecutionView `json:"tasks"`
+	Final         *ProgressStageView      `json:"final,omitempty"`
+	Summary       ProgressSummary         `json:"summary"`
+	Current       *ProgressCurrent        `json:"current,omitempty"`
+	Integration   *ProgressIntegration    `json:"integration,omitempty"`
 }
 
 // ProgressFlow is the flow of the idea: the one pinned in the execution task
@@ -501,9 +501,9 @@ type ProgressSummary struct {
 	Total int `json:"total"`
 }
 
-// ProgressTaskView is a task (a unit of the plan) with all its steps. Status
+// ProgressExecutionView is a task (a unit of the plan) with all its steps. Status
 // is the status of the unit of the execution task, or pending before it runs.
-type ProgressTaskView struct {
+type ProgressExecutionView struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
 	Model   string `json:"model,omitempty"`
@@ -517,7 +517,7 @@ type ProgressTaskView struct {
 	// task; absent before it runs.
 	Selection *SelectionSnapshot `json:"selection,omitempty"`
 	Legacy    bool               `json:"legacy,omitempty"`
-	Budget    *UnitBudgetView    `json:"budget,omitempty"`
+	Budget    *TaskBudgetView    `json:"budget,omitempty"`
 	Steps     []ProgressStepView `json:"steps"`
 }
 
@@ -540,13 +540,13 @@ type ProgressStepView struct {
 
 // ProgressCurrent is the point the development is at: the step (and its
 // latest attempt, 0 when it has none) that runs, waits for a person or
-// failed. TaskID is empty outside the unit stage.
+// failed. ExecutionID is empty outside the unit stage.
 type ProgressCurrent struct {
-	Stage     string `json:"stage"`
-	TaskID    string `json:"task_id,omitempty"`
-	StepID    string `json:"step_id"`
-	AttemptID int64  `json:"attempt_id,omitempty"`
-	Attention string `json:"attention"`
+	Stage       string `json:"stage"`
+	ExecutionID string `json:"task_id,omitempty"`
+	StepID      string `json:"step_id"`
+	AttemptID   int64  `json:"attempt_id,omitempty"`
+	Attention   string `json:"attention"`
 }
 
 // ProgressIntegration is the integration operation shown: the one in flight

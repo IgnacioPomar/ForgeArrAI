@@ -218,7 +218,7 @@ func KeepGateReviews(l Ledger, d GateDemand, c Candidate, reviewed string, same 
 		if !reviewHeld(l.Checks, r.ID, r.Scope, hash) {
 			continue
 		}
-		e := contracts.CheckEvidence{CheckID: r.ID, Type: r.Type, Scope: r.Scope, Unit: unit, Required: true, Status: contracts.CheckPassed,
+		e := contracts.CheckEvidence{CheckID: r.ID, Type: r.Type, Scope: r.Scope, Task: unit, Required: true, Status: contracts.CheckPassed,
 			Commit: c.Commit, TreeSHA: c.Tree, ConfigHash: hash, UpdatedAt: at,
 			Diagnostics: "kept: the candidate has the tree of the reviewed idea " + reviewed + " and no conflict was resolved on it"}
 		for j := range l.Attempts {
@@ -227,7 +227,7 @@ func KeepGateReviews(l Ledger, d GateDemand, c Candidate, reviewed string, same 
 			}
 		}
 		l.Attempts = append(l.Attempts, contracts.CheckAttempt{CheckEvidence: e})
-		l.Events = append(l.Events, contracts.TaskEvent{At: at, Kind: contracts.EventGate, Unit: unit, StepID: r.StepID, CheckID: r.ID,
+		l.Events = append(l.Events, contracts.ExecutionEvent{At: at, Kind: contracts.EventGate, Task: unit, StepID: r.StepID, CheckID: r.ID,
 			Reason: contracts.ReasonTreeIdentical, OldCommit: reviewed, NewCommit: c.Commit})
 		if i >= 0 {
 			l.Checks[i] = e

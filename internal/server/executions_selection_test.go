@@ -20,11 +20,11 @@ import (
 // plan): a task request that supplies one is refused and nothing is created,
 // whatever it claims (a ready selection with Fable, or a legacy one to skip
 // the enforcement). Units without a snapshot are still accepted.
-func TestCreateTaskRefusesASelectionSnapshot(t *testing.T) {
+func TestCreateExecutionRefusesASelectionSnapshot(t *testing.T) {
 	ctx := context.Background()
 	q := work.New(work.NewMemStore(), time.Now, time.Minute)
-	tasks := circuit.New(q, time.Now)
-	h := server.NewHandler(server.Deps{Tasks: tasks, NewRequestID: func() string { return "req-1" }})
+	executions := circuit.New(q, time.Now)
+	h := server.NewHandler(server.Deps{Executions: executions, NewRequestID: func() string { return "req-1" }})
 
 	for _, sel := range []string{
 		`{"policy_version": 1, "status": "ready", "model": "claude-fable-5-1", "effort": "max", "budget_enforce": false}`,
@@ -37,26 +37,26 @@ func TestCreateTaskRefusesASelectionSnapshot(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 		assert.Contains(t, rec.Body.String(), "units[1].selection is pinned by the server")
 	}
-	assert.Empty(t, tasks.List(ctx), "no task was created")
+	assert.Empty(t, executions.List(ctx), "no task was created")
 
 	rec := do(t, h, http.MethodPost, "/api/v1/tasks", `{"repo_path": "/repo", "spec": "the plan", "units": [{"id": "a", "title": "A", "spec": "a", "model": "claude-haiku-5-5"}]}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	var view contracts.TaskView
+	var view contracts.ExecutionView
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
-	require.Len(t, view.Units, 1)
-	assert.Nil(t, view.Units[0].Selection)
-	assert.True(t, view.Units[0].Legacy, "a unit without a snapshot runs outside the policy")
+	require.Len(t, view.Tasks, 1)
+	assert.Nil(t, view.Tasks[0].Selection)
+	assert.True(t, view.Tasks[0].Legacy, "a unit without a snapshot runs outside the policy")
 }
 
 // A task created through the API runs outside the selection policy with the
 // restrictions of its legacy units: leaving the snapshot out does not let a
 // request choose Fable, an effort beyond high or a model the server does not
 // allow, wherever it names it. Nothing is created.
-func TestCreateTaskRestrictsUnitsWithoutSelection(t *testing.T) {
+func TestCreateExecutionRestrictsTasksWithoutSelection(t *testing.T) {
 	ctx := context.Background()
 	q := work.New(work.NewMemStore(), time.Now, time.Minute)
-	tasks := circuit.New(q, time.Now)
-	h := server.NewHandler(server.Deps{Tasks: tasks, TaskModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}, NewRequestID: func() string { return "req-1" }})
+	executions := circuit.New(q, time.Now)
+	h := server.NewHandler(server.Deps{Executions: executions, ExecutionModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}, NewRequestID: func() string { return "req-1" }})
 	fableFlow := `{"flow_id": "F-1", "version": 1, "definition": {"schema_version": 3, "policy": "untested", "checks": {},
 		"unit": [{"id": "implement", "kind": "agent", "prompt": "p@1", "model_by_complexity": {"high": "claude-fable-5-1"}}], "tools": {}}}`
 
@@ -76,7 +76,7 @@ func TestCreateTaskRestrictsUnitsWithoutSelection(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 		assert.Contains(t, body.Message, tc.want, name)
 	}
-	assert.Empty(t, tasks.List(ctx), "no task was created")
+	assert.Empty(t, executions.List(ctx), "no task was created")
 
 	rec := do(t, h, http.MethodPost, "/api/v1/tasks", `{"repo_path": "/repo", "spec": "the plan", "model": "claude-opus-5-5",
 		"units": [{"id": "a", "title": "A", "spec": "a", "model": "claude-haiku-5-5", "effort": "high"}]}`, nil)

@@ -70,9 +70,9 @@ const testFlowV2 = `{
 }`
 
 // untestedFlow is a deliberately untested flow with unit steps.
-func untestedFlow(unit string, tools string) string {
+func untestedFlow(task string, tools string) string {
 	return `{"schema_version": 3, "policy": "untested", "checks": {},
-	  "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1"}, ` + unit + `],
+	  "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1"}, ` + task + `],
 	  "tools": {` + tools + `}}`
 }
 
@@ -88,10 +88,10 @@ func flowRef(def string) *contracts.FlowRef {
 	}
 }
 
-func flowTask(def string) contracts.CreateTaskRequest {
-	return contracts.CreateTaskRequest{
+func flowExecution(def string) contracts.CreateExecutionRequest {
+	return contracts.CreateExecutionRequest{
 		RepoPath: "/repo", Spec: "the plan", Model: "opus", Integrate: true, Flow: flowRef(def),
-		Units: []contracts.TaskUnit{
+		Tasks: []contracts.ExecutionTask{
 			{ID: "sub", Title: "Add Sub", Spec: "scope sub"},
 			{ID: "cli", Title: "Add the CLI", Spec: "scope cli", Complexity: "high"},
 		},
@@ -116,7 +116,7 @@ func step(t *testing.T, c *circuit.Circuit, q *work.Queue, want string, output f
 
 func passed(commit string) contracts.ToolOutput { return tested(contracts.OutcomeTestsPassed, commit) }
 
-func flowStatus(t *testing.T, view contracts.TaskView) map[string]string {
+func flowStatus(t *testing.T, view contracts.ExecutionView) map[string]string {
 	t.Helper()
 	require.NotNil(t, view.Flow)
 	out := map[string]string{}
@@ -133,16 +133,16 @@ func flowStatus(t *testing.T, view contracts.TaskView) map[string]string {
 func TestFlowRunsThePinnedSteps(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, flowTask(testFlow))
+	execution, err := c.Create(ctx, flowExecution(testFlow))
 	require.NoError(t, err)
-	require.NotNil(t, task.Flow)
-	assert.Equal(t, "F-1", task.Flow.FlowID)
-	assert.Equal(t, 4, task.Flow.Version)
-	assert.True(t, task.Flow.HasTests)
-	assert.Equal(t, "development_system", task.Flow.Policy)
-	assert.Equal(t, "development_system", task.Policy)
-	assert.Equal(t, contracts.ChecksVersion, task.ChecksVersion)
-	assert.Equal(t, 3, task.MaxCorrections, "the sum of the feedback limits of the unit stage")
+	require.NotNil(t, execution.Flow)
+	assert.Equal(t, "F-1", execution.Flow.FlowID)
+	assert.Equal(t, 4, execution.Flow.Version)
+	assert.True(t, execution.Flow.HasTests)
+	assert.Equal(t, "development_system", execution.Flow.Policy)
+	assert.Equal(t, "development_system", execution.Policy)
+	assert.Equal(t, contracts.ChecksVersion, execution.ChecksVersion)
+	assert.Equal(t, 3, execution.MaxCorrections, "the sum of the feedback limits of the unit stage")
 
 	// Unit 1: implement with the rendered prompt.
 	var session string
@@ -152,7 +152,7 @@ func TestFlowRunsThePinnedSteps(t *testing.T) {
 	})
 	assert.Equal(t, "implementer@1", action.Agent.PromptRef)
 	assert.Equal(t, "sha-impl", action.Agent.PromptSha256)
-	assert.Equal(t, "Branch forge/"+task.ID+". Unit 1/2 Add Sub: scope sub\nHandoff to {{handoff_path}}. Tests: go test -json ./...", action.Agent.Prompt)
+	assert.Equal(t, "Branch forge/"+execution.ID+". Unit 1/2 Add Sub: scope sub\nHandoff to {{handoff_path}}. Tests: go test -json ./...", action.Agent.Prompt)
 	assert.Equal(t, []string{"go", "test", "-json", "./..."}, action.Agent.TestCommand)
 
 	// The formatter commits; the tests run on its commit.
@@ -169,14 +169,14 @@ func TestFlowRunsThePinnedSteps(t *testing.T) {
 	assert.Equal(t, contracts.EvaluatorGoTestJSON, action.Tool.Evaluator)
 	assert.Equal(t, 600, action.Tool.TimeoutSeconds)
 
-	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskCorrecting, got.Status)
+	got, _ := c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionCorrecting, got.Status)
 	assert.Equal(t, 1, got.Round)
 	assert.Equal(t, map[string]string{"implement": "RUNNING", "fmt": "PENDING", "unit_tests": "PENDING", "style": "PENDING", "adversary": "PENDING", "integration": "PENDING", "integrate": "PENDING"}, flowStatus(t, got))
 
 	// The correction resumes the same session on the tested commit.
 	lease, action := claimFor(t, q, "r1", caps("opus", "haiku"))
-	assert.Equal(t, task.ID+"-u1-implement-r1", lease.WorkItemID)
+	assert.Equal(t, execution.ID+"-u1-implement-r1", lease.WorkItemID)
 	assert.True(t, action.Agent.Resume)
 	assert.Equal(t, session, action.Agent.SessionID)
 	assert.Equal(t, "c1f", action.Agent.TestedCommit)
@@ -195,12 +195,12 @@ func TestFlowRunsThePinnedSteps(t *testing.T) {
 	})
 	assert.Equal(t, "Review Add Sub", action.Agent.Prompt)
 	assert.NotEqual(t, session, action.Agent.SessionID, "the adversary has a session of its own")
-	got, _ = c.Get(ctx, task.ID)
-	for _, ex := range got.Executions {
+	got, _ = c.Get(ctx, execution.ID)
+	for _, ex := range got.Attempts {
 		assert.NotEqual(t, "style", ex.StepID, "no Go file changed in unit 1")
 	}
-	assert.Equal(t, contracts.UnitDone, got.Units[0].Status, "a nit does not block")
-	assert.Equal(t, "c2", got.Units[0].Commit)
+	assert.Equal(t, contracts.TaskDone, got.Tasks[0].Status, "a nit does not block")
+	assert.Equal(t, "c2", got.Tasks[0].Commit)
 
 	// Unit 2: Go files change, style runs with its model and a new session
 	// and changes the code, so the tests run again on its commit; a blocker
@@ -228,10 +228,10 @@ func TestFlowRunsThePinnedSteps(t *testing.T) {
 		out.Findings = []contracts.Finding{{Severity: "blocker", Title: "panics on empty input", File: "cmd/cli.go"}}
 		return out
 	})
-	got, _ = c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskCorrecting, got.Status)
+	got, _ = c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionCorrecting, got.Status)
 	assert.Equal(t, "c4", got.LastCommit, "a review without commit keeps the delivery")
-	review := got.Executions[len(got.Executions)-2]
+	review := got.Attempts[len(got.Attempts)-2]
 	require.Equal(t, "adversary", review.StepID)
 	assert.Equal(t, "c4", review.TargetCommit, "a review is tied to the commit it reviewed")
 	lease, action = claimFor(t, q, "r1", caps("opus", "haiku"))
@@ -241,8 +241,8 @@ func TestFlowRunsThePinnedSteps(t *testing.T) {
 	assert.Equal(t, "c4", action.Agent.TestedCommit)
 	assert.Contains(t, action.Agent.Prompt, "Findings:- [blocker] panics on empty input (cmd/cli.go)")
 	complete(t, c, q, lease, deliveredFiles("c5", session2, "cmd/cli.go"))
-	got, _ = c.Get(ctx, task.ID)
-	fix := got.Executions[len(got.Executions)-2]
+	got, _ = c.Get(ctx, execution.ID)
+	fix := got.Attempts[len(got.Attempts)-2]
 	require.Equal(t, lease.WorkItemID, fix.WorkItemID)
 	assert.Equal(t, "adversary", fix.FeedbackFrom)
 	assert.Equal(t, "implementer-fix@1", fix.PromptRef)
@@ -256,18 +256,18 @@ func TestFlowRunsThePinnedSteps(t *testing.T) {
 	// Final stage: integration tests then integrate, without a unit.
 	lease, action = claimFor(t, q, "r1", caps("opus", "haiku"))
 	assert.Equal(t, "integration", action.StepID)
-	assert.Equal(t, task.ID+"-integration-r1", lease.WorkItemID, "no unit; the round of the last one")
+	assert.Equal(t, execution.ID+"-integration-r1", lease.WorkItemID, "no unit; the round of the last one")
 	assert.Equal(t, "c6", action.Tool.TargetCommit)
 	complete(t, c, q, lease, passed("c6"))
 	action = step(t, c, q, "integrate", func(contracts.RunnerAction) any { return integrated(contracts.IntegrateModeCommit, "c9") })
 	assert.Equal(t, "c6", action.Integrate.Commit, "the commit the integration tests passed on")
 
-	got, _ = c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status)
+	got, _ = c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status)
 	assert.Equal(t, "c6", got.GreenCommit)
 	assert.Equal(t, "final", got.Flow.Stage)
-	for _, u := range got.Units {
-		assert.Equal(t, contracts.UnitDone, u.Status)
+	for _, u := range got.Tasks {
+		assert.Equal(t, contracts.TaskDone, u.Status)
 	}
 	_, err = q.Claim(ctx, "r1")
 	assert.ErrorIs(t, err, work.ErrNoWork)
@@ -278,7 +278,7 @@ func TestFlowRunsThePinnedSteps(t *testing.T) {
 func TestFlowFeedbackLimitBlocks(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, flowTask(testFlow))
+	execution, err := c.Create(ctx, flowExecution(testFlow))
 	require.NoError(t, err)
 	for i, commit := range []string{"c1", "c2", "c3"} {
 		lease, action := claimFor(t, q, "r1", caps("opus", "haiku"))
@@ -288,12 +288,12 @@ func TestFlowFeedbackLimitBlocks(t *testing.T) {
 		step(t, c, q, "fmt", func(contracts.RunnerAction) any { return passed(commit) })
 		step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return tested(contracts.OutcomeTestsFailed, commit) })
 	}
-	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got, _ := c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	assert.Equal(t, "unit 1/2 (Add Sub): unit_tests still failing after 2 corrections; human intervention required", got.BlockedReason)
-	assert.Equal(t, contracts.UnitWaiting, got.Units[0].Status)
+	assert.Equal(t, contracts.TaskWaiting, got.Tasks[0].Status)
 	require.NotNil(t, got.Pause)
-	assert.Equal(t, contracts.TaskPause{Reason: contracts.PauseLimit, Stage: "unit", StepID: "unit_tests", Unit: "sub", Message: "unit_tests still failing after 2 corrections; human intervention required",
+	assert.Equal(t, contracts.ExecutionPause{Reason: contracts.PauseLimit, Stage: "unit", StepID: "unit_tests", Task: "sub", Message: "unit_tests still failing after 2 corrections; human intervention required",
 		FeedbackTo: "implement", TestedCommit: "c3", Diagnostics: got.Pause.Diagnostics, CreatedAt: got.Pause.CreatedAt}, *got.Pause)
 	assert.Contains(t, got.Pause.Diagnostics, "Exit code: 1")
 	assert.Equal(t, 2, got.Flow.Steps[2].Feedbacks)
@@ -302,7 +302,7 @@ func TestFlowFeedbackLimitBlocks(t *testing.T) {
 
 	// A retry keeps the pinned correction prompt and diagnostics, and adds
 	// the person's instruction even if the template has no note variable.
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{
 		Decision: contracts.DecisionRetry, Note: "No legacy systems; omit that case and continue.",
 	})
 	require.NoError(t, err)
@@ -324,24 +324,24 @@ func TestFlowRetriesAndOptionalSteps(t *testing.T) {
 		`"lint": {"command": "golangci-lint run"}`)
 	c, q := setup(t)
 	ctx := context.Background()
-	req := flowTask(def)
-	req.Units = nil
-	task, err := c.Create(ctx, req)
+	req := flowExecution(def)
+	req.Tasks = nil
+	execution, err := c.Create(ctx, req)
 	require.NoError(t, err)
-	assert.False(t, task.Flow.HasTests)
-	assert.Equal(t, "untested", task.Flow.Policy)
+	assert.False(t, execution.Flow.HasTests)
+	assert.Equal(t, "untested", execution.Flow.Policy)
 	action := step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c1", a.Agent.SessionID) })
 	assert.Contains(t, action.Agent.Prompt, "Unit 1/1 : \n", "a task without units is one unit")
 	step(t, c, q, "lint", func(contracts.RunnerAction) any { return tested(contracts.OutcomeTestsFailed, "c1") })
 	lease, _ := claimFor(t, q, "r1", nil)
-	assert.Equal(t, task.ID+"-flaky-r0", lease.WorkItemID)
+	assert.Equal(t, execution.ID+"-flaky-r0", lease.WorkItemID)
 	complete(t, c, q, lease, tested(contracts.OutcomeTestsFailed, "c1"))
 	lease, _ = claimFor(t, q, "r1", nil)
-	assert.Equal(t, task.ID+"-flaky-r0-2", lease.WorkItemID)
+	assert.Equal(t, execution.ID+"-flaky-r0-2", lease.WorkItemID)
 	complete(t, c, q, lease, tested(contracts.OutcomeTestsFailed, "c1"))
 
-	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got, _ := c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	assert.Equal(t, "flaky failed after 2 attempts; human intervention required", got.BlockedReason)
 	assert.Equal(t, "FAILED", flowStatus(t, got)["lint"])
 }
@@ -350,22 +350,22 @@ func TestFlowRetriesAndOptionalSteps(t *testing.T) {
 // unknown) blocks the task unless it is optional; a human step pauses it.
 func TestFlowUnevaluableConditionAndHumanStep(t *testing.T) {
 	for _, tc := range []struct {
-		name, unit, status string
+		name, task, status string
 	}{
-		{"optional is skipped", `{"id": "mut", "kind": "tool", "tool": "t", "after": ["implement"], "when": "risk:high", "optional": true}`, contracts.TaskDelivered},
-		{"required blocks", `{"id": "mut", "kind": "tool", "tool": "t", "after": ["implement"], "when": "risk:high"}`, contracts.TaskBlockedExecutionError},
-		{"human gate", `{"id": "mut", "kind": "human", "after": ["implement"]}`, contracts.TaskWaitingHuman},
+		{"optional is skipped", `{"id": "mut", "kind": "tool", "tool": "t", "after": ["implement"], "when": "risk:high", "optional": true}`, contracts.ExecutionDelivered},
+		{"required blocks", `{"id": "mut", "kind": "tool", "tool": "t", "after": ["implement"], "when": "risk:high"}`, contracts.ExecutionBlockedError},
+		{"human gate", `{"id": "mut", "kind": "human", "after": ["implement"]}`, contracts.ExecutionWaitingHuman},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			def := untestedFlow(tc.unit, `"t": {"command": "true"}`)
+			def := untestedFlow(tc.task, `"t": {"command": "true"}`)
 			c, q := setup(t)
 			ctx := context.Background()
-			req := flowTask(def)
-			req.Units, req.Integrate = nil, false
-			task, err := c.Create(ctx, req)
+			req := flowExecution(def)
+			req.Tasks, req.Integrate = nil, false
+			execution, err := c.Create(ctx, req)
 			require.NoError(t, err)
 			step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c1", a.Agent.SessionID) })
-			got, _ := c.Get(ctx, task.ID)
+			got, _ := c.Get(ctx, execution.ID)
 			assert.Equal(t, tc.status, got.Status, got.BlockedReason)
 		})
 	}
@@ -373,44 +373,44 @@ func TestFlowUnevaluableConditionAndHumanStep(t *testing.T) {
 	// With the risk known, the condition decides.
 	def := untestedFlow(`{"id": "mut", "kind": "tool", "tool": "t", "after": ["implement"], "when": "risk:high"}`, `"t": {"command": "true"}`)
 	c, q := setup(t)
-	req := flowTask(def)
-	req.Units, req.Integrate, req.Risk = nil, false, "high"
-	task, err := c.Create(context.Background(), req)
+	req := flowExecution(def)
+	req.Tasks, req.Integrate, req.Risk = nil, false, "high"
+	execution, err := c.Create(context.Background(), req)
 	require.NoError(t, err)
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c1", a.Agent.SessionID) })
 	step(t, c, q, "mut", func(contracts.RunnerAction) any { return passed("c1") })
-	got, _ := c.Get(context.Background(), task.ID)
-	assert.Equal(t, contracts.TaskDelivered, got.Status)
+	got, _ := c.Get(context.Background(), execution.ID)
+	assert.Equal(t, contracts.ExecutionDelivered, got.Status)
 }
 
-func TestFlowIsValidatedWhenTheTaskIsCreated(t *testing.T) {
+func TestFlowIsValidatedWhenTheExecutionIsCreated(t *testing.T) {
 	c, _ := setup(t)
-	for name, mutate := range map[string]func(*contracts.CreateTaskRequest){
-		"unknown field": func(r *contracts.CreateTaskRequest) {
+	for name, mutate := range map[string]func(*contracts.CreateExecutionRequest){
+		"unknown field": func(r *contracts.CreateExecutionRequest) {
 			r.Flow.Definition = json.RawMessage(`{"schema_version": 3, "policy": "untested", "checks": {}, "unit": [], "shell": "rm"}`)
 		},
-		"invalid": func(r *contracts.CreateTaskRequest) {
+		"invalid": func(r *contracts.CreateExecutionRequest) {
 			r.Flow.Definition = json.RawMessage(`{"schema_version": 3, "policy": "untested", "checks": {}, "unit": []}`)
 		},
-		"schema version 1": func(r *contracts.CreateTaskRequest) {
+		"schema version 1": func(r *contracts.CreateExecutionRequest) {
 			r.Flow.Definition = json.RawMessage(`{"schema_version": 1, "phase_type": "development", "steps": [{"id": "a", "kind": "human"}]}`)
 		},
-		"schema version 2": func(r *contracts.CreateTaskRequest) { r.Flow.Definition = json.RawMessage(testFlowV2) },
-		"schema version 4, until the circuit runs the idea branch lifecycle": func(r *contracts.CreateTaskRequest) {
+		"schema version 2": func(r *contracts.CreateExecutionRequest) { r.Flow.Definition = json.RawMessage(testFlowV2) },
+		"schema version 4, until the circuit runs the idea branch lifecycle": func(r *contracts.CreateExecutionRequest) {
 			r.Flow.Definition = json.RawMessage(`{"schema_version": 4, "policy": "untested", "checks": {},
 			  "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1"}], "final": [{"id": "finalize", "kind": "finalize_idea"}]}`)
 		},
-		"legacy policy, only derived": func(r *contracts.CreateTaskRequest) {
+		"legacy policy, only derived": func(r *contracts.CreateExecutionRequest) {
 			r.Flow.Definition = json.RawMessage(`{"schema_version": 3, "policy": "legacy", "checks": {},
 			  "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1"}]}`)
 		},
-		"a required check that may be skipped": func(r *contracts.CreateTaskRequest) {
+		"a required check that may be skipped": func(r *contracts.CreateExecutionRequest) {
 			r.Flow.Definition = json.RawMessage(strings.Replace(testFlow, `"check": "unit-tests",`, `"check": "unit-tests", "optional": true,`, 1))
 		},
-		"prompt not pinned": func(r *contracts.CreateTaskRequest) { r.Flow.Prompts = r.Flow.Prompts[1:] },
-		"flow without spec": func(r *contracts.CreateTaskRequest) { r.Spec = ""; r.Units = nil },
+		"prompt not pinned": func(r *contracts.CreateExecutionRequest) { r.Flow.Prompts = r.Flow.Prompts[1:] },
+		"flow without spec": func(r *contracts.CreateExecutionRequest) { r.Spec = ""; r.Tasks = nil },
 	} {
-		req := flowTask(testFlow)
+		req := flowExecution(testFlow)
 		mutate(&req)
 		_, err := c.Create(context.Background(), req)
 		assert.ErrorIs(t, err, circuit.ErrInvalid, name)
@@ -423,7 +423,7 @@ func TestFlowSurvivesRestart(t *testing.T) {
 	c, q := setup(t)
 	store := circuit.NewMemStore()
 	require.NoError(t, c.Restore(ctx, store))
-	task, err := c.Create(ctx, flowTask(testFlow))
+	execution, err := c.Create(ctx, flowExecution(testFlow))
 	require.NoError(t, err)
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c1", a.Agent.SessionID) })
 
@@ -433,20 +433,20 @@ func TestFlowSurvivesRestart(t *testing.T) {
 	step(t, restarted, q, "unit_tests", func(contracts.RunnerAction) any { return tested(contracts.OutcomeTestsFailed, "c1") })
 	_, action := claimFor(t, q, "r1", caps("opus", "haiku"))
 	assert.Equal(t, "implementer-fix@1", action.Agent.PromptRef, "the pinned prompts are restored")
-	got, _ := restarted.Get(ctx, task.ID)
+	got, _ := restarted.Get(ctx, execution.ID)
 	assert.Equal(t, 1, got.Round)
 }
 
 // A task persisted before flows (with a "fix" step) goes on after a restart
 // with the built-in flow; its evidence is rebuilt as pending and its tests
 // make it green.
-func TestLegacyTaskIsRestoredOnTheBuiltinFlow(t *testing.T) {
+func TestLegacyExecutionIsRestoredOnTheBuiltinFlow(t *testing.T) {
 	ctx := context.Background()
 	q := work.New(work.NewMemStore(), func() time.Time { return t0 }, time.Minute)
 	require.NoError(t, q.Enqueue(ctx, work.WorkItem{ID: "T-old-fix-r1", PhaseStepID: "fix", Kind: "agent", InputGitCommit: "c1", MaxAttempts: 2, Payload: json.RawMessage(`{}`)}))
 	store := circuit.NewMemStore()
-	req, _ := json.Marshal(devTask(3))
-	view, _ := json.Marshal(contracts.TaskView{ID: "T-old", Status: contracts.TaskCorrecting, Round: 1, MaxCorrections: 3, SessionID: "s1", LastCommit: "c1", BaseRef: "HEAD", Branch: "forge/T-old"})
+	req, _ := json.Marshal(devExecution(3))
+	view, _ := json.Marshal(contracts.ExecutionView{ID: "T-old", Status: contracts.ExecutionCorrecting, Round: 1, MaxCorrections: 3, SessionID: "s1", LastCommit: "c1", BaseRef: "HEAD", Branch: "forge/T-old"})
 	execs, _ := json.Marshal([]map[string]any{
 		{"item_id": "T-old-implement-r0", "step_id": "implement", "kind": "agent", "ended_at": t0},
 		{"item_id": "T-old-tests-r0", "step_id": "tests", "kind": "tool", "ended_at": t0},
@@ -464,7 +464,7 @@ func TestLegacyTaskIsRestoredOnTheBuiltinFlow(t *testing.T) {
 	assert.Equal(t, "c2", action.Tool.TargetCommit)
 	complete(t, c, q, lease, passed("c2"))
 	got, _ := c.Get(ctx, "T-old")
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status)
 	assert.Equal(t, "c2", got.GreenCommit)
 	assert.Equal(t, "legacy", got.Policy)
 	assert.Equal(t, contracts.ChecksVersion, got.ChecksVersion)
@@ -477,11 +477,11 @@ func TestLegacyTaskIsRestoredOnTheBuiltinFlow(t *testing.T) {
 func TestFlowGlobalCorrectionLimit(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	req := flowTask(testFlow)
+	req := flowExecution(testFlow)
 	req.MaxCorrections = intp(1)
-	task, err := c.Create(ctx, req)
+	execution, err := c.Create(ctx, req)
 	require.NoError(t, err)
-	assert.Equal(t, 1, task.MaxCorrections)
+	assert.Equal(t, 1, execution.MaxCorrections)
 	for i, commit := range []string{"c1", "c2"} {
 		lease, action := claimFor(t, q, "r1", caps("opus", "haiku"))
 		require.Equal(t, "implement", action.StepID)
@@ -490,8 +490,8 @@ func TestFlowGlobalCorrectionLimit(t *testing.T) {
 		step(t, c, q, "fmt", func(contracts.RunnerAction) any { return passed(commit) })
 		step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return tested(contracts.OutcomeTestsFailed, commit) })
 	}
-	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got, _ := c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	assert.Equal(t, 1, got.Round)
 }
 
@@ -505,22 +505,22 @@ func TestFlowActionsCarryWhatTheRunnerNeeds(t *testing.T) {
 		`"format": {"command": "gofmt -w .", "commit": true}, "lint": {"command": "true"}`)
 	c, q := setup(t)
 	ctx := context.Background()
-	req := flowTask(def)
+	req := flowExecution(def)
 	req.Integrate = false
-	task, err := c.Create(ctx, req)
+	execution, err := c.Create(ctx, req)
 	require.NoError(t, err)
 
 	action := step(t, c, q, "implement", func(a contracts.RunnerAction) any {
 		assert.Empty(t, a.Agent.Output)
 		out := deliveredFiles("c1", a.Agent.SessionID, "a.go")
-		out.UnitBase = "base0"
+		out.TaskBase = "base0"
 		return out
 	})
 	assert.Equal(t, "", action.Agent.Output)
 	action = step(t, c, q, "fmt", func(contracts.RunnerAction) any { return passed("c1") })
-	assert.Equal(t, "base0", action.Tool.UnitBase)
+	assert.Equal(t, "base0", action.Tool.TaskBase)
 	action = step(t, c, q, "lint", func(contracts.RunnerAction) any { return passed("c1") })
-	assert.Empty(t, action.Tool.UnitBase, "only a tool that commits needs the base")
+	assert.Empty(t, action.Tool.TaskBase, "only a tool that commits needs the base")
 
 	action = step(t, c, q, "adversary", func(a contracts.RunnerAction) any {
 		return contracts.AgentOutput{
@@ -530,8 +530,8 @@ func TestFlowActionsCarryWhatTheRunnerNeeds(t *testing.T) {
 		}
 	})
 	assert.Equal(t, "findings", action.Agent.Output)
-	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got, _ := c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	assert.Contains(t, got.BlockedReason, "adversary asks 1 question(s)")
 	assert.Equal(t, "RUNNING", flowStatus(t, got)["adversary"], "the session waits for the answer")
 }
@@ -539,25 +539,25 @@ func TestFlowActionsCarryWhatTheRunnerNeeds(t *testing.T) {
 // A unit keeps the state of its steps, a skipped one included, once it is
 // closed; the unit that runs has none yet, since the flow holds its live
 // state, and a task keeps working on units without it.
-func TestClosedUnitKeepsTheStateOfItsSteps(t *testing.T) {
+func TestClosedTaskKeepsTheStateOfItsSteps(t *testing.T) {
 	def := untestedFlow(`{"id": "mut", "kind": "tool", "tool": "t", "after": ["implement"], "when": "risk:high", "optional": true}`, `"t": {"command": "true"}`)
 	c, q := setup(t)
 	ctx := context.Background()
-	req := flowTask(def)
+	req := flowExecution(def)
 	req.Integrate = false
-	task, err := c.Create(ctx, req)
+	execution, err := c.Create(ctx, req)
 	require.NoError(t, err)
-	assert.Empty(t, task.Units[0].Steps)
+	assert.Empty(t, execution.Tasks[0].Steps)
 
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("c1", a.Agent.SessionID) })
-	got, _ := c.Get(ctx, task.ID)
-	require.Len(t, got.Units, 2)
-	assert.Equal(t, 1, got.CurrentUnit)
+	got, _ := c.Get(ctx, execution.ID)
+	require.Len(t, got.Tasks, 2)
+	assert.Equal(t, 1, got.CurrentTask)
 	byID := map[string]string{}
-	for _, s := range got.Units[0].Steps {
+	for _, s := range got.Tasks[0].Steps {
 		byID[s.ID] = s.Status
 	}
 	assert.Equal(t, map[string]string{"implement": "DONE", "mut": "SKIPPED"}, byID)
-	assert.Empty(t, got.Units[1].Steps, "the running unit has no copy")
+	assert.Empty(t, got.Tasks[1].Steps, "the running unit has no copy")
 	assert.Equal(t, "PENDING", flowStatus(t, got)["mut"], "the flow was reset for the next unit")
 }

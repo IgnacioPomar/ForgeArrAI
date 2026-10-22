@@ -25,8 +25,8 @@ const maxIdempotencyKey = 200
 // integrated when its candidate reached the target or the target already
 // held it.
 var integrationTransitions = map[string][]string{
-	contracts.IdeaReadyToIntegrate: {contracts.IdeaIntegrating},
-	contracts.IdeaIntegrating:      {contracts.IdeaReadyToIntegrate, contracts.IdeaIntegrated},
+	contracts.StoryReadyToIntegrate: {contracts.StoryIntegrating},
+	contracts.StoryIntegrating:      {contracts.StoryReadyToIntegrate, contracts.StoryIntegrated},
 }
 
 // transitionIntegration moves p to status to; an integrated idea is
@@ -36,7 +36,7 @@ func transitionIntegration(p *db.UpdateStoryParams, to, reason string, now time.
 		return conflictf("invalid status transition %s → %s", p.Status, to)
 	}
 	p.Status, p.StatusReason, p.UpdatedAt, p.ArchivedAt = to, reason, now, nil
-	if to == contracts.IdeaIntegrated {
+	if to == contracts.StoryIntegrated {
 		p.ArchivedAt = &now
 	}
 	return nil
@@ -60,8 +60,8 @@ func integrationInFlight(status string) bool {
 // does not move. The idea is integrating while the operation is in flight.
 // A repeated request with the same idempotency key returns the same
 // operation; another one while an operation is in flight is a conflict.
-func (s *Service) PrepareIntegration(ctx context.Context, ideaID, idempotencyKey string) (contracts.IntegrationOperation, error) {
-	if s.tasks == nil {
+func (s *Service) PrepareIntegration(ctx context.Context, storyID, idempotencyKey string) (contracts.IntegrationOperation, error) {
+	if s.executions == nil {
 		return contracts.IntegrationOperation{}, conflictf("task execution is not enabled")
 	}
 	if len(idempotencyKey) > maxIdempotencyKey {
@@ -69,12 +69,12 @@ func (s *Service) PrepareIntegration(ctx context.Context, ideaID, idempotencyKey
 	}
 	var op db.IntegrationOperation
 	err := s.tx(ctx, func(q *db.Queries) error {
-		idea, err := lockIdea(ctx, q, ideaID)
+		story, err := lockStory(ctx, q, storyID)
 		if err != nil {
 			return err
 		}
 		if idempotencyKey != "" {
-			prev, err := q.GetIntegrationOperationByKey(ctx, db.GetIntegrationOperationByKeyParams{StoryID: ideaID, IdempotencyKey: idempotencyKey})
+			prev, err := q.GetIntegrationOperationByKey(ctx, db.GetIntegrationOperationByKeyParams{StoryID: storyID, IdempotencyKey: idempotencyKey})
 			switch {
 			case err == nil:
 				op = prev
@@ -83,26 +83,26 @@ func (s *Service) PrepareIntegration(ctx context.Context, ideaID, idempotencyKey
 				return err
 			}
 		}
-		switch idea.Status {
-		case contracts.IdeaReadyToIntegrate:
-		case contracts.IdeaIntegrating:
+		switch story.Status {
+		case contracts.StoryReadyToIntegrate:
+		case contracts.StoryIntegrating:
 			return conflictf("an integration of the idea is in flight")
-		case contracts.IdeaIntegrated:
+		case contracts.StoryIntegrated:
 			return conflictf("the idea is already integrated")
 		default:
-			return conflictf("only an idea ready to integrate can be integrated (it is %s)", idea.Status)
+			return conflictf("only an idea ready to integrate can be integrated (it is %s)", story.Status)
 		}
-		branch, err := q.GetCurrentStoryBranch(ctx, ideaID)
+		branch, err := q.GetCurrentStoryBranch(ctx, storyID)
 		if store.IsNoRows(err) {
 			return conflictf("the idea has no branch to integrate")
 		}
 		if err != nil {
 			return err
 		}
-		if branch.Status != contracts.IdeaBranchReady || branch.ExecutionID == "" || branch.TipSha == "" {
+		if branch.Status != contracts.StoryBranchReady || branch.ExecutionID == "" || branch.TipSha == "" {
 			return conflictf("the branch %s of the idea is not ready to integrate (%s)", branch.Name, branch.Status)
 		}
-		if prev, err := q.GetInFlightIntegrationOperation(ctx, ideaID); err == nil {
+		if prev, err := q.GetInFlightIntegrationOperation(ctx, storyID); err == nil {
 			return conflictf("the integration %s of the idea is %s", prev.ID, prev.Status)
 		} else if !store.IsNoRows(err) {
 			return err
@@ -110,21 +110,21 @@ func (s *Service) PrepareIntegration(ctx context.Context, ideaID, idempotencyKey
 		now := s.now()
 		id := newID("IO")
 		if err := q.InsertIntegrationOperation(ctx, db.InsertIntegrationOperationParams{
-			ID: id, StoryID: ideaID, StoryBranchID: branch.ID, Strategy: contracts.IntegrationStrategyMergeNoFF, Target: branch.Target,
+			ID: id, StoryID: storyID, StoryBranchID: branch.ID, Strategy: contracts.IntegrationStrategyMergeNoFF, Target: branch.Target,
 			StoryTip: branch.TipSha, Status: contracts.IntegrationOpPreparing, IdempotencyKey: idempotencyKey, CreatedAt: now,
 		}); err != nil {
 			return err
 		}
-		p := ideaParams(idea)
-		if err := transitionIntegration(&p, contracts.IdeaIntegrating, "", now); err != nil {
+		p := storyParams(story)
+		if err := transitionIntegration(&p, contracts.StoryIntegrating, "", now); err != nil {
 			return err
 		}
 		if err := q.UpdateStory(ctx, p); err != nil {
 			return err
 		}
-		_, err = s.tasks.PrepareIntegration(ctx, branch.ExecutionID, circuit.IntegrationRequest{OperationID: id, Target: branch.Target, IdeaTip: branch.TipSha})
+		_, err = s.executions.PrepareIntegration(ctx, branch.ExecutionID, circuit.IntegrationRequest{OperationID: id, Target: branch.Target, StoryTip: branch.TipSha})
 		if err != nil {
-			return integrationTaskError(err, branch.ExecutionID)
+			return integrationExecutionError(err, branch.ExecutionID)
 		}
 		op, err = q.GetIntegrationOperation(ctx, id)
 		return err
@@ -156,8 +156,8 @@ func (s *Service) RecordIntegration(ctx context.Context, r circuit.IntegrationRe
 		if err != nil {
 			return err
 		}
-		if op.StoryID != r.IdeaID || op.StoryBranchID != r.IdeaBranchID {
-			return fmt.Errorf("the integration operation %s is of the branch %s of the idea %s, not of %s of %s", op.ID, op.StoryBranchID, op.StoryID, r.IdeaBranchID, r.IdeaID)
+		if op.StoryID != r.StoryID || op.StoryBranchID != r.StoryBranchID {
+			return fmt.Errorf("the integration operation %s is of the branch %s of the idea %s, not of %s of %s", op.ID, op.StoryBranchID, op.StoryID, r.StoryBranchID, r.StoryID)
 		}
 		if !integrationInFlight(op.Status) && op.Status != in.Status {
 			if op.Status == contracts.IntegrationOpIntegrated && in.Status == contracts.IntegrationOpPublishing && in.Checkpoint == contracts.CheckpointRefAdvanced {
@@ -173,7 +173,7 @@ func (s *Service) RecordIntegration(ctx context.Context, r circuit.IntegrationRe
 		if !integrationInFlight(in.Status) && completed == nil {
 			completed = &now
 		}
-		p := db.UpdateIntegrationOperationParams{ID: op.ID, ExpectedRevision: op.Revision, StoryTip: in.IdeaTip, TargetTip: in.TargetTip,
+		p := db.UpdateIntegrationOperationParams{ID: op.ID, ExpectedRevision: op.Revision, StoryTip: in.StoryTip, TargetTip: in.TargetTip,
 			CandidateRef: ref, CandidateSha: in.Candidate, ResultSha: orDefault(in.Result, op.ResultSha), Status: in.Status, Checkpoint: in.Checkpoint,
 			Reason: integrationReason(in), MergeReportID: orDefault(in.MergeReportID, op.MergeReportID), UpdatedAt: now, CompletedAt: completed}
 		if p.StoryTip == op.StoryTip && p.TargetTip == op.TargetTip && p.CandidateRef == op.CandidateRef && p.CandidateSha == op.CandidateSha &&
@@ -200,11 +200,11 @@ func (s *Service) RecordIntegration(ctx context.Context, r circuit.IntegrationRe
 // idea, with its branch recorded as integrated and its cleanup pending;
 // ready to integrate again otherwise.
 func (s *Service) integrationEnded(ctx context.Context, q *db.Queries, op db.IntegrationOperation, status, result, why string, now time.Time) error {
-	idea, err := lockIdea(ctx, q, op.StoryID)
+	story, err := lockStory(ctx, q, op.StoryID)
 	if err != nil {
 		return err
 	}
-	if idea.Status != contracts.IdeaIntegrating {
+	if story.Status != contracts.StoryIntegrating {
 		return nil
 	}
 	if _, err := q.GetInFlightIntegrationOperation(ctx, op.StoryID); err == nil {
@@ -212,17 +212,17 @@ func (s *Service) integrationEnded(ctx context.Context, q *db.Queries, op db.Int
 	} else if !store.IsNoRows(err) {
 		return err
 	}
-	p := ideaParams(idea)
+	p := storyParams(story)
 	switch status {
 	case contracts.IntegrationOpIntegrated, contracts.IntegrationOpNoChanges:
 		reason := fmt.Sprintf("integrated into %s at %s by the integration %s", op.Target, result, op.ID)
 		if status == contracts.IntegrationOpNoChanges {
 			reason = fmt.Sprintf("%s already holds the idea, as the integration %s found: %s", op.Target, op.ID, tail(why, 300))
 		}
-		if err := transitionIntegration(&p, contracts.IdeaIntegrated, reason, now); err != nil {
+		if err := transitionIntegration(&p, contracts.StoryIntegrated, reason, now); err != nil {
 			return err
 		}
-		if err := q.SetStoryBranchStatus(ctx, db.SetStoryBranchStatusParams{ID: op.StoryBranchID, Status: contracts.IdeaBranchIntegrated, UpdatedAt: now}); err != nil {
+		if err := q.SetStoryBranchStatus(ctx, db.SetStoryBranchStatusParams{ID: op.StoryBranchID, Status: contracts.StoryBranchIntegrated, UpdatedAt: now}); err != nil {
 			return err
 		}
 		// Integrated and archived: its local copy is no longer needed.
@@ -230,7 +230,7 @@ func (s *Service) integrationEnded(ctx context.Context, q *db.Queries, op db.Int
 			return err
 		}
 	default:
-		if err := transitionIntegration(&p, contracts.IdeaReadyToIntegrate, fmt.Sprintf("integration %s ended %s: %s", op.ID, status, tail(why, 300)), now); err != nil {
+		if err := transitionIntegration(&p, contracts.StoryReadyToIntegrate, fmt.Sprintf("integration %s ended %s: %s", op.ID, status, tail(why, 300)), now); err != nil {
 			return err
 		}
 	}
@@ -247,9 +247,9 @@ func (s *Service) integrationEnded(ctx context.Context, q *db.Queries, op db.Int
 // idempotency key returns the operation as it stands; one whose candidate,
 // revision or status no longer holds is a conflict. When the task cannot
 // start it, the candidate is ready again.
-func (s *Service) PublishIntegration(ctx context.Context, ideaID, id string, req contracts.PublishIntegrationRequest, idempotencyKey string) (contracts.IntegrationOperation, error) {
+func (s *Service) PublishIntegration(ctx context.Context, storyID, id string, req contracts.PublishIntegrationRequest, idempotencyKey string) (contracts.IntegrationOperation, error) {
 	switch {
-	case s.tasks == nil:
+	case s.executions == nil:
 		return contracts.IntegrationOperation{}, conflictf("task execution is not enabled")
 	case len(idempotencyKey) > maxIdempotencyKey:
 		return contracts.IntegrationOperation{}, invalidf("the idempotency key is longer than %d characters", maxIdempotencyKey)
@@ -259,12 +259,12 @@ func (s *Service) PublishIntegration(ctx context.Context, ideaID, id string, req
 		return contracts.IntegrationOperation{}, invalidf("expected_revision is required")
 	}
 	var (
-		taskID string
-		replay bool
+		executionID string
+		replay      bool
 	)
 	err := s.tx(ctx, func(q *db.Queries) error {
 		op, err := q.GetIntegrationOperationForUpdate(ctx, id)
-		if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
+		if store.IsNoRows(err) || (err == nil && op.StoryID != storyID) {
 			return ErrNotFound
 		}
 		if err != nil {
@@ -289,7 +289,7 @@ func (s *Service) PublishIntegration(ctx context.Context, ideaID, id string, req
 		if err != nil {
 			return err
 		}
-		taskID = branch.ExecutionID
+		executionID = branch.ExecutionID
 		rows, err := q.StartIntegrationPublish(ctx, db.StartIntegrationPublishParams{ID: op.ID, PublishKey: idempotencyKey, UpdatedAt: s.now(),
 			ExpectedRevision: op.Revision, CandidateSha: op.CandidateSha})
 		if err != nil {
@@ -306,13 +306,13 @@ func (s *Service) PublishIntegration(ctx context.Context, ideaID, id string, req
 	if !replay {
 		// Outside the transaction: the circuit records the steps of the
 		// operation itself.
-		_, err := s.tasks.PublishIntegration(ctx, taskID, circuit.IntegrationPublishRequest{OperationID: id, Candidate: req.CandidateSHA})
+		_, err := s.executions.PublishIntegration(ctx, executionID, circuit.IntegrationPublishRequest{OperationID: id, Candidate: req.CandidateSHA})
 		if err != nil {
 			s.abortPublish(ctx, id, idempotencyKey, fmt.Sprintf("the publication could not start: %v", err))
-			return contracts.IntegrationOperation{}, integrationTaskError(err, taskID)
+			return contracts.IntegrationOperation{}, integrationExecutionError(err, executionID)
 		}
 	}
-	return s.IntegrationOperation(ctx, ideaID, id)
+	return s.IntegrationOperation(ctx, storyID, id)
 }
 
 // abortPublish leaves the candidate ready again, with its key free, when its
@@ -332,12 +332,12 @@ func (s *Service) abortPublish(ctx context.Context, id, key, reason string) {
 // operation that publishes or ended otherwise is a conflict. An operation
 // its task does not hold (one the platform lost) is cancelled here, as
 // nothing runs for it.
-func (s *Service) CancelIntegration(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error) {
-	if s.tasks == nil {
+func (s *Service) CancelIntegration(ctx context.Context, storyID, id string) (contracts.IntegrationOperation, error) {
+	if s.executions == nil {
 		return contracts.IntegrationOperation{}, conflictf("task execution is not enabled")
 	}
 	op, err := s.q().GetIntegrationOperation(ctx, id)
-	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != storyID) {
 		return contracts.IntegrationOperation{}, ErrNotFound
 	}
 	if err != nil {
@@ -356,14 +356,14 @@ func (s *Service) CancelIntegration(ctx context.Context, ideaID, id string) (con
 	if err != nil {
 		return contracts.IntegrationOperation{}, err
 	}
-	if s.taskHolds(ctx, branch.ExecutionID, op.ID) {
-		if _, err := s.tasks.CancelIntegration(ctx, branch.ExecutionID, op.ID); err != nil {
-			return contracts.IntegrationOperation{}, integrationTaskError(err, branch.ExecutionID)
+	if s.executionHolds(ctx, branch.ExecutionID, op.ID) {
+		if _, err := s.executions.CancelIntegration(ctx, branch.ExecutionID, op.ID); err != nil {
+			return contracts.IntegrationOperation{}, integrationExecutionError(err, branch.ExecutionID)
 		}
 	} else if err := s.endLostIntegration(ctx, op.ID, contracts.IntegrationOpCancelled, "cancelled by a person; its task did not hold it"); err != nil {
 		return contracts.IntegrationOperation{}, err
 	}
-	return s.IntegrationOperation(ctx, ideaID, id)
+	return s.IntegrationOperation(ctx, storyID, id)
 }
 
 // RespondIntegration applies the decision of a person to the resolution of
@@ -375,12 +375,12 @@ func (s *Service) CancelIntegration(ctx context.Context, ideaID, id string) (con
 // resolved and pushed (commit and branch). To give up, the operation is
 // cancelled. An operation that is not resolving, or whose resolution does
 // not wait for a person, is a conflict.
-func (s *Service) RespondIntegration(ctx context.Context, ideaID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error) {
-	if s.tasks == nil {
+func (s *Service) RespondIntegration(ctx context.Context, storyID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error) {
+	if s.executions == nil {
 		return contracts.IntegrationOperation{}, conflictf("task execution is not enabled")
 	}
 	op, err := s.q().GetIntegrationOperation(ctx, id)
-	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != storyID) {
 		return contracts.IntegrationOperation{}, ErrNotFound
 	}
 	if err != nil {
@@ -393,17 +393,17 @@ func (s *Service) RespondIntegration(ctx context.Context, ideaID, id string, res
 	if err != nil {
 		return contracts.IntegrationOperation{}, err
 	}
-	if _, err := s.tasks.RespondIntegration(ctx, branch.ExecutionID, op.ID, resp); err != nil {
-		return contracts.IntegrationOperation{}, integrationTaskError(err, branch.ExecutionID)
+	if _, err := s.executions.RespondIntegration(ctx, branch.ExecutionID, op.ID, resp); err != nil {
+		return contracts.IntegrationOperation{}, integrationExecutionError(err, branch.ExecutionID)
 	}
-	return s.IntegrationOperation(ctx, ideaID, id)
+	return s.IntegrationOperation(ctx, storyID, id)
 }
 
-// taskHolds reports whether the task taskID holds the integration operation
+// executionHolds reports whether the task executionID holds the integration operation
 // op (it is its current one).
-func (s *Service) taskHolds(ctx context.Context, taskID, op string) bool {
-	view, err := s.tasks.Get(ctx, taskID)
-	return err == nil && view.IdeaIntegration != nil && view.IdeaIntegration.OperationID == op
+func (s *Service) executionHolds(ctx context.Context, executionID, op string) bool {
+	view, err := s.executions.Get(ctx, executionID)
+	return err == nil && view.StoryIntegration != nil && view.StoryIntegration.OperationID == op
 }
 
 // endLostIntegration ends in status, with reason, an operation in flight
@@ -443,10 +443,10 @@ const integrationGrace = time.Minute
 // completes the operations whose target already reached the candidate;
 // then each operation in flight is compared with its task.
 func (s *Service) reconcileIntegrations(ctx context.Context) error {
-	if s.tasks == nil {
+	if s.executions == nil {
 		return nil
 	}
-	errs := []error{s.tasks.ReconcileIntegrations(ctx)}
+	errs := []error{s.executions.ReconcileIntegrations(ctx)}
 	ops, err := s.q().ListIntegrationOperationsInFlight(ctx)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
@@ -468,11 +468,11 @@ func (s *Service) reconcileIntegration(ctx context.Context, op db.IntegrationOpe
 	if err != nil {
 		return err
 	}
-	view, err := s.tasks.Get(ctx, branch.ExecutionID)
+	view, err := s.executions.Get(ctx, branch.ExecutionID)
 	if err != nil && !errors.Is(err, circuit.ErrNotFound) {
 		return err
 	}
-	in := view.IdeaIntegration
+	in := view.StoryIntegration
 	switch {
 	case err != nil || in == nil || in.OperationID != op.ID:
 		if !settled {
@@ -481,7 +481,7 @@ func (s *Service) reconcileIntegration(ctx context.Context, op db.IntegrationOpe
 		return s.endLostIntegration(ctx, op.ID, contracts.IntegrationOpFailed,
 			fmt.Sprintf("the task %s of the branch of the idea does not hold the operation: the platform lost it", branch.ExecutionID))
 	case !integrationInFlight(in.Status):
-		return s.RecordIntegration(ctx, circuit.IntegrationRecord{IdeaID: op.StoryID, IdeaBranchID: op.StoryBranchID, TaskID: view.ID, Integration: *in})
+		return s.RecordIntegration(ctx, circuit.IntegrationRecord{StoryID: op.StoryID, StoryBranchID: op.StoryBranchID, ExecutionID: view.ID, Integration: *in})
 	case op.Status == contracts.IntegrationOpPublishing && in.Status == contracts.IntegrationOpReady && settled:
 		reason := in.Reason
 		if reason == "" {
@@ -493,12 +493,12 @@ func (s *Service) reconcileIntegration(ctx context.Context, op db.IntegrationOpe
 	return nil
 }
 
-// integrationTaskError maps an error of the circuit about the integration
-// of the idea of the task taskID.
-func integrationTaskError(err error, taskID string) error {
+// integrationExecutionError maps an error of the circuit about the integration
+// of the idea of the task executionID.
+func integrationExecutionError(err error, executionID string) error {
 	switch {
 	case errors.Is(err, circuit.ErrNotFound):
-		return conflictf("the task %s of the branch of the idea is gone", taskID)
+		return conflictf("the task %s of the branch of the idea is gone", executionID)
 	case errors.Is(err, circuit.ErrConflict):
 		return conflictf("%v", err)
 	case errors.Is(err, circuit.ErrInvalid):
@@ -509,7 +509,7 @@ func integrationTaskError(err error, taskID string) error {
 
 // integrationReason is the reason recorded for an operation: why it
 // stopped, with what git or the check said.
-func integrationReason(in contracts.TaskIdeaIntegration) string {
+func integrationReason(in contracts.ExecutionStoryIntegration) string {
 	reason := strings.TrimSpace(in.Reason)
 	if d := strings.TrimSpace(in.Diagnostics); d != "" {
 		reason = strings.TrimSpace(reason + "\n\n" + tail(d, 4000))
@@ -519,8 +519,8 @@ func integrationReason(in contracts.TaskIdeaIntegration) string {
 
 // IntegrationOperations lists the integration operations of an idea, newest
 // first.
-func (s *Service) IntegrationOperations(ctx context.Context, ideaID string) ([]contracts.IntegrationOperation, error) {
-	rows, err := s.q().ListIntegrationOperations(ctx, ideaID)
+func (s *Service) IntegrationOperations(ctx context.Context, storyID string) ([]contracts.IntegrationOperation, error) {
+	rows, err := s.q().ListIntegrationOperations(ctx, storyID)
 	if err != nil {
 		return nil, err
 	}
@@ -532,9 +532,9 @@ func (s *Service) IntegrationOperations(ctx context.Context, ideaID string) ([]c
 }
 
 // IntegrationOperation returns the integration operation id of an idea.
-func (s *Service) IntegrationOperation(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error) {
+func (s *Service) IntegrationOperation(ctx context.Context, storyID, id string) (contracts.IntegrationOperation, error) {
 	op, err := s.q().GetIntegrationOperation(ctx, id)
-	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != storyID) {
 		return contracts.IntegrationOperation{}, ErrNotFound
 	}
 	if err != nil {
@@ -545,7 +545,7 @@ func (s *Service) IntegrationOperation(ctx context.Context, ideaID, id string) (
 
 func integrationOperationView(op db.IntegrationOperation) contracts.IntegrationOperation {
 	v := contracts.IntegrationOperation{
-		ID: op.ID, IdeaID: op.StoryID, IdeaBranchID: op.StoryBranchID, Strategy: op.Strategy, Target: op.Target, IdeaTip: op.StoryTip,
+		ID: op.ID, StoryID: op.StoryID, StoryBranchID: op.StoryBranchID, Strategy: op.Strategy, Target: op.Target, StoryTip: op.StoryTip,
 		TargetTip: op.TargetTip, CandidateRef: op.CandidateRef, CandidateSHA: op.CandidateSha, ResultSHA: op.ResultSha, Status: op.Status,
 		Checkpoint: op.Checkpoint, Revision: int(op.Revision), IdempotencyKey: op.IdempotencyKey, Reason: op.Reason,
 		PublishKey: op.PublishKey, MergeReportID: op.MergeReportID, CreatedAt: op.CreatedAt, UpdatedAt: op.UpdatedAt, CompletedAt: op.CompletedAt,
@@ -556,34 +556,34 @@ func integrationOperationView(op db.IntegrationOperation) contracts.IntegrationO
 	return v
 }
 
-// UpdateTask switches the urgent skip of the publish_unit checks of a task
+// UpdateExecution switches the urgent skip of the publish_unit checks of a task
 // on or off for the units it publishes from then on. The switch is recorded
 // with who and why; it never affects the checks of the unit cycle,
 // finalize_idea or the integration.
-func (s *Service) UpdateTask(ctx context.Context, taskID string, req contracts.UpdateTaskRequest) (contracts.TaskView, error) {
-	if s.tasks == nil {
-		return contracts.TaskView{}, conflictf("task execution is not enabled")
+func (s *Service) UpdateExecution(ctx context.Context, executionID string, req contracts.UpdateExecutionRequest) (contracts.ExecutionView, error) {
+	if s.executions == nil {
+		return contracts.ExecutionView{}, conflictf("task execution is not enabled")
 	}
 	if req.UrgentSkipPublishChecks == nil {
-		return contracts.TaskView{}, invalidf("urgent_skip_publish_checks is required")
+		return contracts.ExecutionView{}, invalidf("urgent_skip_publish_checks is required")
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
 		reason = "by request"
 	}
-	view, err := s.tasks.SetUrgentSkip(ctx, taskID, *req.UrgentSkipPublishChecks, urgentSkipActor)
+	view, err := s.executions.SetUrgentSkip(ctx, executionID, *req.UrgentSkipPublishChecks, urgentSkipActor)
 	if err != nil {
 		switch {
 		case errors.Is(err, circuit.ErrNotFound):
-			return contracts.TaskView{}, ErrNotFound
+			return contracts.ExecutionView{}, ErrNotFound
 		case errors.Is(err, circuit.ErrInvalid):
-			return contracts.TaskView{}, invalidf("%v", err)
+			return contracts.ExecutionView{}, invalidf("%v", err)
 		}
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
-	if err := s.q().InsertExecutionUrgentSkip(ctx, db.InsertExecutionUrgentSkipParams{ExecutionID: taskID, Enabled: *req.UrgentSkipPublishChecks,
+	if err := s.q().InsertExecutionUrgentSkip(ctx, db.InsertExecutionUrgentSkipParams{ExecutionID: executionID, Enabled: *req.UrgentSkipPublishChecks,
 		Actor: urgentSkipActor, Reason: reason, CreatedAt: s.now()}); err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	return view, nil
 }
@@ -594,13 +594,13 @@ func (s *Service) UpdateTask(ctx context.Context, taskID string, req contracts.U
 // publication or the cancellation), in order. They are stored in the run of
 // the task (or the one that owned the step), so a failed or ended operation keeps them. The page is done
 // when the operation ended and nothing is left after the cursor.
-func (s *Service) IntegrationTranscript(ctx context.Context, ideaID, id string, after int64, limit int) (contracts.RunEventsPage, error) {
-	if s.tasks == nil {
+func (s *Service) IntegrationTranscript(ctx context.Context, storyID, id string, after int64, limit int) (contracts.RunEventsPage, error) {
+	if s.executions == nil {
 		return contracts.RunEventsPage{}, conflictf("task execution is not enabled")
 	}
 	q := s.q()
 	op, err := q.GetIntegrationOperation(ctx, id)
-	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != storyID) {
 		return contracts.RunEventsPage{}, ErrNotFound
 	}
 	if err != nil {
@@ -615,12 +615,12 @@ func (s *Service) IntegrationTranscript(ctx context.Context, ideaID, id string, 
 		empty.Done = !integrationInFlight(op.Status)
 		return empty, nil
 	}
-	view, err := s.tasks.Get(ctx, branch.ExecutionID)
+	view, err := s.executions.Get(ctx, branch.ExecutionID)
 	if err != nil {
 		return contracts.RunEventsPage{}, err
 	}
 	var items []string
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		if ex.Operation == id {
 			items = append(items, ex.WorkItemID)
 		}
@@ -666,8 +666,8 @@ func (s *Service) integrationComments(ctx context.Context, q *db.Queries, op str
 
 // IntegrationComments lists what people said about the integration
 // operation id of an idea, oldest first.
-func (s *Service) IntegrationComments(ctx context.Context, ideaID, id string) ([]contracts.IntegrationComment, error) {
-	if _, err := s.IntegrationOperation(ctx, ideaID, id); err != nil {
+func (s *Service) IntegrationComments(ctx context.Context, storyID, id string) ([]contracts.IntegrationComment, error) {
+	if _, err := s.IntegrationOperation(ctx, storyID, id); err != nil {
 		return nil, err
 	}
 	out, err := s.integrationComments(ctx, s.q(), id)
@@ -681,7 +681,7 @@ func (s *Service) IntegrationComments(ctx context.Context, ideaID, id string) ([
 // any status. Credentials in it are masked. The final merge report of the
 // operation copies the comments made until then; the API keeps listing
 // them live afterwards.
-func (s *Service) AddIntegrationComment(ctx context.Context, ideaID, id string, req contracts.AddIntegrationCommentRequest) (contracts.IntegrationComment, error) {
+func (s *Service) AddIntegrationComment(ctx context.Context, storyID, id string, req contracts.AddIntegrationCommentRequest) (contracts.IntegrationComment, error) {
 	body := strings.TrimSpace(redactSecrets(req.Body))
 	if body == "" {
 		return contracts.IntegrationComment{}, invalidf("the comment is empty")
@@ -689,7 +689,7 @@ func (s *Service) AddIntegrationComment(ctx context.Context, ideaID, id string, 
 	if len(body) > maxIntegrationComment {
 		return contracts.IntegrationComment{}, invalidf("the comment is longer than %d characters", maxIntegrationComment)
 	}
-	if _, err := s.IntegrationOperation(ctx, ideaID, id); err != nil {
+	if _, err := s.IntegrationOperation(ctx, storyID, id); err != nil {
 		return contracts.IntegrationComment{}, err
 	}
 	row, err := s.q().InsertIntegrationComment(ctx, db.InsertIntegrationCommentParams{
@@ -713,10 +713,10 @@ func (s *Service) AddIntegrationComment(ctx context.Context, ideaID, id string, 
 // candidate or revision are not the ones the caller saw, or the idea is not
 // ready to integrate (another operation is in flight). When the publication
 // cannot start, the candidate stays ready, ready to be published by hand.
-func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, req contracts.OverrideIntegrationRequest, publish bool, idempotencyKey string) (contracts.IntegrationOperation, error) {
+func (s *Service) OverrideIntegration(ctx context.Context, storyID, id string, req contracts.OverrideIntegrationRequest, publish bool, idempotencyKey string) (contracts.IntegrationOperation, error) {
 	reason := strings.TrimSpace(redactSecrets(req.Reason))
 	switch {
-	case s.tasks == nil:
+	case s.executions == nil:
 		return contracts.IntegrationOperation{}, conflictf("task execution is not enabled")
 	case reason == "":
 		return contracts.IntegrationOperation{}, invalidf("a reason to integrate despite failed checks is required")
@@ -728,7 +728,7 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 		return contracts.IntegrationOperation{}, invalidf("expected_revision is required")
 	}
 	if !req.AcknowledgeFailingTests {
-		if failing, err := s.failingTests(ctx, ideaID, id, req.CandidateSHA); err != nil {
+		if failing, err := s.failingTests(ctx, storyID, id, req.CandidateSHA); err != nil {
 			return contracts.IntegrationOperation{}, err
 		} else if len(failing) > 0 {
 			return contracts.IntegrationOperation{}, conflictf("the tests %s failed on the candidate: integrating it leaves %s with failing tests; create a correction unit instead, or acknowledge_failing_tests to integrate anyway",
@@ -737,13 +737,13 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 	}
 	author := strings.TrimSpace(req.Author)
 	var (
-		prev    db.IntegrationOperation
-		taskID  string
-		applied bool
+		prev        db.IntegrationOperation
+		executionID string
+		applied     bool
 	)
 	err := s.tx(ctx, func(q *db.Queries) error {
 		op, err := q.GetIntegrationOperationForUpdate(ctx, id)
-		if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
+		if store.IsNoRows(err) || (err == nil && op.StoryID != storyID) {
 			return ErrNotFound
 		}
 		if err != nil {
@@ -755,7 +755,7 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 			// Asked again: the platform recorded it already. The circuit
 			// applies it if a crash left it half done, or answers as it is.
 			branch, err := q.GetStoryBranch(ctx, op.StoryBranchID)
-			taskID = branch.ExecutionID
+			executionID = branch.ExecutionID
 			return err
 		}
 		switch {
@@ -766,14 +766,14 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 		case int(op.Revision) != req.ExpectedRevision:
 			return conflictf("the integration %s changed: it is at revision %d, not %d", op.ID, op.Revision, req.ExpectedRevision)
 		}
-		idea, err := lockIdea(ctx, q, ideaID)
+		story, err := lockStory(ctx, q, storyID)
 		if err != nil {
 			return err
 		}
-		if idea.Status != contracts.IdeaReadyToIntegrate {
-			return conflictf("the idea is %s: only an idea ready to integrate can integrate a candidate despite its checks", idea.Status)
+		if story.Status != contracts.StoryReadyToIntegrate {
+			return conflictf("the idea is %s: only an idea ready to integrate can integrate a candidate despite its checks", story.Status)
 		}
-		if other, err := q.GetInFlightIntegrationOperation(ctx, ideaID); err == nil {
+		if other, err := q.GetInFlightIntegrationOperation(ctx, storyID); err == nil {
 			return conflictf("the integration %s of the idea is %s", other.ID, other.Status)
 		} else if !store.IsNoRows(err) {
 			return err
@@ -782,10 +782,10 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 		if err != nil {
 			return err
 		}
-		if branch.Status != contracts.IdeaBranchReady {
+		if branch.Status != contracts.StoryBranchReady {
 			return conflictf("the branch %s of the idea is not ready to integrate (%s)", branch.Name, branch.Status)
 		}
-		taskID = branch.ExecutionID
+		executionID = branch.ExecutionID
 		now := s.now()
 		by := author
 		if by == "" {
@@ -799,8 +799,8 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 		if rows == 0 {
 			return conflictf("the integration %s changed meanwhile", op.ID)
 		}
-		p := ideaParams(idea)
-		if err := transitionIntegration(&p, contracts.IdeaIntegrating, "", now); err != nil {
+		p := storyParams(story)
+		if err := transitionIntegration(&p, contracts.StoryIntegrating, "", now); err != nil {
 			return err
 		}
 		if err := q.UpdateStory(ctx, p); err != nil {
@@ -818,17 +818,17 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 		return contracts.IntegrationOperation{}, err
 	}
 	// Outside the transaction: the circuit records the steps itself.
-	if _, err := s.tasks.OverrideIntegration(ctx, taskID, circuit.IntegrationOverrideRequest{OperationID: id, Candidate: req.CandidateSHA, By: orDefault(author, "una persona"), Reason: reason}); err != nil {
+	if _, err := s.executions.OverrideIntegration(ctx, executionID, circuit.IntegrationOverrideRequest{OperationID: id, Candidate: req.CandidateSHA, By: orDefault(author, "una persona"), Reason: reason}); err != nil {
 		if applied {
 			s.undoOverride(ctx, prev)
 		}
-		return contracts.IntegrationOperation{}, integrationTaskError(err, taskID)
+		return contracts.IntegrationOperation{}, integrationExecutionError(err, executionID)
 	}
-	op, err := s.IntegrationOperation(ctx, ideaID, id)
+	op, err := s.IntegrationOperation(ctx, storyID, id)
 	if err != nil || !publish || op.Status != contracts.IntegrationOpReady {
 		return op, err
 	}
-	return s.PublishIntegration(ctx, ideaID, id, contracts.PublishIntegrationRequest{CandidateSHA: op.CandidateSHA, ExpectedRevision: op.Revision}, idempotencyKey)
+	return s.PublishIntegration(ctx, storyID, id, contracts.PublishIntegrationRequest{CandidateSHA: op.CandidateSHA, ExpectedRevision: op.Revision}, idempotencyKey)
 }
 
 // undoOverride leaves the operation failed again when the circuit could not
@@ -839,12 +839,12 @@ func (s *Service) undoOverride(ctx context.Context, prev db.IntegrationOperation
 		if _, err := q.UndoIntegrationOverride(ctx, db.UndoIntegrationOverrideParams{ID: prev.ID, Checkpoint: prev.Checkpoint, Reason: prev.Reason, CompletedAt: &now, UpdatedAt: now}); err != nil {
 			return err
 		}
-		idea, err := lockIdea(ctx, q, prev.StoryID)
-		if err != nil || idea.Status != contracts.IdeaIntegrating {
+		story, err := lockStory(ctx, q, prev.StoryID)
+		if err != nil || story.Status != contracts.StoryIntegrating {
 			return err
 		}
-		p := ideaParams(idea)
-		if err := transitionIntegration(&p, contracts.IdeaReadyToIntegrate, "the override of the integration "+prev.ID+" could not be applied", now); err != nil {
+		p := storyParams(story)
+		if err := transitionIntegration(&p, contracts.StoryReadyToIntegrate, "the override of the integration "+prev.ID+" could not be applied", now); err != nil {
 			return err
 		}
 		return q.UpdateStory(ctx, p)
@@ -857,9 +857,9 @@ func (s *Service) undoOverride(ctx context.Context, prev db.IntegrationOperation
 // failingTests lists the checks of tests (unit, system or mutation) that
 // failed on the candidate of the integration operation id; none when the
 // operation or its task cannot be read (the override then reports why).
-func (s *Service) failingTests(ctx context.Context, ideaID, id, candidate string) ([]string, error) {
+func (s *Service) failingTests(ctx context.Context, storyID, id, candidate string) ([]string, error) {
 	op, err := s.q().GetIntegrationOperation(ctx, id)
-	if store.IsNoRows(err) || (err == nil && op.StoryID != ideaID) {
+	if store.IsNoRows(err) || (err == nil && op.StoryID != storyID) {
 		return nil, nil
 	}
 	if err != nil {
@@ -869,7 +869,7 @@ func (s *Service) failingTests(ctx context.Context, ideaID, id, candidate string
 	if err != nil || branch.ExecutionID == "" {
 		return nil, nil
 	}
-	view, err := s.tasks.Get(ctx, branch.ExecutionID)
+	view, err := s.executions.Get(ctx, branch.ExecutionID)
 	if err != nil {
 		return nil, nil
 	}

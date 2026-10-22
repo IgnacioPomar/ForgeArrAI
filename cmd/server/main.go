@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dor/internal/circuit"
-	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/policy"
 	"dor/internal/registry"
@@ -26,6 +25,7 @@ import (
 	"dor/internal/space"
 	"dor/internal/store"
 	"dor/internal/work"
+	"dor/internal/workflows"
 )
 
 func main() {
@@ -104,7 +104,7 @@ func main() {
 	}
 	deps.Queue = queue
 	// Tasks created through the API name only the models of the planner.
-	deps.TaskModels = splitList(*planModels)
+	deps.ExecutionModels = splitList(*planModels)
 	tasks := circuit.New(queue, time.Now)
 	// Tasks created before their conflict resolver was fixed in them.
 	tasks.SetConflictResolver(*registry.ConflictResolver.Pin(*resolverModel, nil))
@@ -115,18 +115,18 @@ func main() {
 		}
 	}
 	if plans != nil {
-		plans.SetTasks(tasks)
+		plans.SetExecutions(tasks)
 		plans.SetFlows(flowSvc)
-		tasks.SetBranchTaken(plans.IdeaBranchTaken)
-		tasks.SetIdeaBranchRecorder(plans.RecordIdeaBranch)
-		tasks.SetUnitBranchRecorder(plans.RecordUnitBranch)
+		tasks.SetBranchTaken(plans.StoryBranchTaken)
+		tasks.SetStoryBranchRecorder(plans.RecordStoryBranch)
+		tasks.SetTaskBranchRecorder(plans.RecordTaskBranch)
 		tasks.SetPublications(plans)
 		tasks.SetIntegrations(plans)
 		// Once the tasks are restored and wired: the reconciliation also
 		// completes the integrations a restart left pending.
 		go reconcile(ctx, plans, logger)
 	}
-	deps.Tasks = tasks
+	deps.Executions = tasks
 	if st, err := os.Stat(filepath.Join(*webDir, "index.html")); err == nil && !st.IsDir() {
 		deps.Web = spa(*webDir)
 		logger.Info("serving web UI", "dir", *webDir)

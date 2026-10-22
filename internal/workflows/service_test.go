@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/workflows"
 	"dor/internal/space"
 	"dor/internal/store/db"
 	"dor/internal/store/storetest"
+	"dor/internal/workflows"
 	"dor/pkg/contracts"
 )
 
@@ -286,25 +286,25 @@ func TestResolutionIdeaOverNotebookOverGlobal(t *testing.T) {
 
 	// The idea overrides everything.
 	idea := newIdea(t, e, child)
-	r, err = e.svc.ResolveIdea(ctx, idea)
+	r, err = e.svc.ResolveStory(ctx, idea)
 	require.NoError(t, err)
 	assert.Equal(t, cf, r.FlowID)
 	gf := publish("Global alternativo", nil)
-	require.NoError(t, e.svc.SetIdeaWorkflow(ctx, idea, &gf))
-	r, _ = e.svc.ResolveIdea(ctx, idea)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: gf, Name: "Global alternativo", Version: 1, Source: contracts.FlowSourceIdea, HasTests: true, Policy: "development", Runnable: true}, r)
-	require.NoError(t, e.svc.SetIdeaWorkflow(ctx, idea, nil))
-	r, _ = e.svc.ResolveIdea(ctx, idea)
+	require.NoError(t, e.svc.SetStoryWorkflow(ctx, idea, &gf))
+	r, _ = e.svc.ResolveStory(ctx, idea)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: gf, Name: "Global alternativo", Version: 1, Source: contracts.FlowSourceStory, HasTests: true, Policy: "development", Runnable: true}, r)
+	require.NoError(t, e.svc.SetStoryWorkflow(ctx, idea, nil))
+	r, _ = e.svc.ResolveStory(ctx, idea)
 	assert.Equal(t, cf, r.FlowID, "clearing the override goes back to the notebook")
 
 	// The pin follows the latest published version.
 	_, err = e.svc.SaveWorkflowDraft(ctx, cf, contracts.SaveFlowDraftRequest{Definition: flowJSON("implementer@1")})
 	require.NoError(t, err)
-	r, _ = e.svc.ResolveIdea(ctx, idea)
+	r, _ = e.svc.ResolveStory(ctx, idea)
 	assert.Equal(t, 1, r.Version, "a draft is never resolved")
 	_, err = e.svc.PublishWorkflow(ctx, cf)
 	require.NoError(t, err)
-	r, _ = e.svc.ResolveIdea(ctx, idea)
+	r, _ = e.svc.ResolveStory(ctx, idea)
 	assert.Equal(t, 2, r.Version)
 
 	// Another global default.
@@ -323,7 +323,7 @@ func TestResolutionIdeaOverNotebookOverGlobal(t *testing.T) {
 	list, _ = e.svc.ListWorkflows(ctx, other)
 	assert.Len(t, list, 3, "global flows only")
 
-	_, err = e.svc.ResolveIdea(ctx, "01900000-0000-7000-8000-00000000dead")
+	_, err = e.svc.ResolveStory(ctx, "01900000-0000-7000-8000-00000000dead")
 	assert.ErrorIs(t, err, workflows.ErrNotFound)
 }
 
@@ -395,10 +395,10 @@ func TestSchemaV4PublishesAndRuns(t *testing.T) {
 	_, err = e.svc.PublishWorkflow(ctx, f.ID)
 	require.NoError(t, err)
 	idea := newIdea(t, e, space.PersonalID)
-	require.NoError(t, e.svc.SetIdeaWorkflow(ctx, idea, &f.ID))
-	r, err := e.svc.ResolveIdea(ctx, idea)
+	require.NoError(t, e.svc.SetStoryWorkflow(ctx, idea, &f.ID))
+	r, err := e.svc.ResolveStory(ctx, idea)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.ResolvedFlow{FlowID: f.ID, Name: "Por idea", Version: 1, Source: contracts.FlowSourceIdea, HasTests: true, Policy: "development", Runnable: true}, r)
+	assert.Equal(t, contracts.ResolvedFlow{FlowID: f.ID, Name: "Por idea", Version: 1, Source: contracts.FlowSourceStory, HasTests: true, Policy: "development", Runnable: true}, r)
 
 	d, err := e.svc.CreateWorkflow(ctx, contracts.CreateFlowRequest{Name: "Por idea con integrate", Definition: json.RawMessage(withIntegrate)})
 	require.NoError(t, err)

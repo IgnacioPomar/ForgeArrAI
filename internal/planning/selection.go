@@ -45,7 +45,7 @@ func activePolicy(ctx context.Context, q *db.Queries) (p contracts.SelectionPoli
 // assessed with another version is selected again with the active one
 // (reselect); assessed is then the version it was assessed with (0
 // otherwise). The status is the one of the row.
-func rowSelection(row db.TaskSelection, pol contracts.SelectionPolicy, version int, ok bool) (sel contracts.UnitSelection, assessed int, err error) {
+func rowSelection(row db.TaskSelection, pol contracts.SelectionPolicy, version int, ok bool) (sel contracts.TaskSelection, assessed int, err error) {
 	if err := json.Unmarshal(row.Selection, &sel); err != nil {
 		return sel, 0, fmt.Errorf("selection of unit %s: %w", row.TaskID, err)
 	}
@@ -56,34 +56,34 @@ func rowSelection(row db.TaskSelection, pol contracts.SelectionPolicy, version i
 	return reselect(sel, pol, version), sel.PolicyVersion, nil
 }
 
-// unitSelection is the selection computed for a unit of a new plan version.
-type unitSelection struct {
-	unit       contracts.PlanUnit
-	assessment *contracts.UnitAssessment
-	selection  contracts.UnitSelection
+// taskSelection is the selection computed for a unit of a new plan version.
+type taskSelection struct {
+	task       contracts.PlanTask
+	assessment *contracts.TaskAssessment
+	selection  contracts.TaskSelection
 	proposed   *contracts.ProposedSelection
 }
 
-// selectUnits computes the selection of every unit with the policy (ok false
+// selectTasks computes the selection of every unit with the policy (ok false
 // when there is none). A model or effort proposed by the planner is never
 // read: it is cleared from the unit and kept apart for the audit; a ready
 // unit carries instead the model and effort the policy assigned. The
 // complexity of the unit is derived from its total when the scores are
 // valid, so the "complexity:" conditions and model_by_complexity keep
 // working.
-func selectUnits(units []contracts.PlanUnit, pol contracts.SelectionPolicy, version int, ok bool) []unitSelection {
-	out := make([]unitSelection, 0, len(units))
-	for _, u := range units {
-		us := unitSelection{assessment: u.Assessment}
+func selectTasks(tasks []contracts.PlanTask, pol contracts.SelectionPolicy, version int, ok bool) []taskSelection {
+	out := make([]taskSelection, 0, len(tasks))
+	for _, u := range tasks {
+		us := taskSelection{assessment: u.Assessment}
 		if u.Model != "" || u.Effort != "" {
 			us.proposed = &contracts.ProposedSelection{Model: u.Model, Effort: u.Effort}
 		}
 		u.Model, u.Effort, u.Complexity = "", "", ""
 		switch {
 		case !ok:
-			us.selection = contracts.UnitSelection{Status: contracts.SelectionInvalid, Problems: []string{"there is no published selection policy"}}
+			us.selection = contracts.TaskSelection{Status: contracts.SelectionInvalid, Problems: []string{"there is no published selection policy"}}
 		case u.Assessment == nil:
-			us.selection = contracts.UnitSelection{Delegation: pol.Delegation, Status: contracts.SelectionUnscored, Problems: []string{"the planner delivered no assessment"}}
+			us.selection = contracts.TaskSelection{Delegation: pol.Delegation, Status: contracts.SelectionUnscored, Problems: []string{"the planner delivered no assessment"}}
 		default:
 			us.selection = policy.Select(*u.Assessment, pol)
 		}
@@ -96,7 +96,7 @@ func selectUnits(units []contracts.PlanUnit, pol contracts.SelectionPolicy, vers
 			// execution; the stored selection is the reference.
 			u.Model, u.Effort = us.selection.Model, us.selection.Effort
 		}
-		us.unit = u
+		us.task = u
 		out = append(out, us)
 	}
 	return out
@@ -114,7 +114,7 @@ func scored(status string) bool {
 // next round; until then they block the approval of the plan version. So
 // does a ready plan without units, which the policy cannot assess. An
 // exception request leaves its unit in exception_pending for a person.
-func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.Story, r db.Run, planStatus string, sels []unitSelection, now time.Time) error {
+func (s *Service) storeSelections(ctx context.Context, q *db.Queries, story db.Story, r db.Run, planStatus string, sels []taskSelection, now time.Time) error {
 	var findings []db.InsertFindingParams
 	for i, us := range sels {
 		selRaw, err := json.Marshal(us.selection)
@@ -131,10 +131,10 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.St
 			if proposedRaw, err = json.Marshal(us.proposed); err != nil {
 				return err
 			}
-			s.log.Warn("model proposed by the planner ignored", "idea_id", idea.ID, "round", r.Round, "unit", us.unit.ID, "model", us.proposed.Model, "effort", us.proposed.Effort)
+			s.log.Warn("model proposed by the planner ignored", "idea_id", story.ID, "round", r.Round, "unit", us.task.ID, "model", us.proposed.Model, "effort", us.proposed.Effort)
 		}
 		if err := q.InsertTaskSelection(ctx, db.InsertTaskSelectionParams{
-			StoryID: idea.ID, PlanVersion: r.Round, TaskID: us.unit.ID, Position: int32(i),
+			StoryID: story.ID, PlanVersion: r.Round, TaskID: us.task.ID, Position: int32(i),
 			Assessment: assessRaw, Selection: selRaw, Status: us.selection.Status,
 			PolicyVersion: int32(us.selection.PolicyVersion), ProposedIgnored: proposedRaw, CreatedAt: now,
 		}); err != nil {
@@ -145,7 +145,7 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.St
 			"model": us.selection.Model, "effort": us.selection.Effort, "proposed_ignored": us.proposed,
 		})
 		if err := q.InsertTaskSelectionEvent(ctx, db.InsertTaskSelectionEventParams{
-			StoryID: idea.ID, PlanVersion: r.Round, TaskID: us.unit.ID, Kind: "assessed", Author: authorPlanner,
+			StoryID: story.ID, PlanVersion: r.Round, TaskID: us.task.ID, Kind: "assessed", Author: authorPlanner,
 			Payload: payload, CreatedAt: now,
 		}); err != nil {
 			return err
@@ -155,19 +155,19 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.St
 			// approved on its behalf.
 			payload, _ := json.Marshal(d)
 			if err := q.InsertTaskSelectionEvent(ctx, db.InsertTaskSelectionEventParams{
-				StoryID: idea.ID, PlanVersion: r.Round, TaskID: us.unit.ID, Kind: "exception_decided", Author: d.Decision.Approver,
+				StoryID: story.ID, PlanVersion: r.Round, TaskID: us.task.ID, Kind: "exception_decided", Author: d.Decision.Approver,
 				Reason: d.Decision.Reason, Payload: payload, CreatedAt: now,
 			}); err != nil {
 				return err
 			}
 		}
 		if !scored(us.selection.Status) {
-			findings = append(findings, policyFinding(idea.ID, us, len(findings)))
+			findings = append(findings, policyFinding(story.ID, us, len(findings)))
 		}
 	}
 	if len(sels) == 0 && planStatus == contracts.PlanReady {
 		findings = append(findings, db.InsertFindingParams{
-			ID: newID("F"), StoryID: idea.ID, Key: "policy_units", Severity: "major", PlanSection: policySection,
+			ID: newID("F"), StoryID: story.ID, Key: "policy_units", Severity: "major", PlanSection: policySection,
 			Title:      "El plan no tiene unidades de desarrollo",
 			Detail:     "the plan is ready but has no units of development: the selection policy has nothing to assess and the plan cannot be approved",
 			Suggestion: "Divide el plan en al menos una unidad de desarrollo con su evaluación (puntuaciones, riesgo y, si hace falta, solicitud de excepción).",
@@ -178,7 +178,7 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.St
 	}
 	reviewID := newID("V")
 	if err := q.InsertReview(ctx, db.InsertReviewParams{
-		ID: reviewID, StoryID: idea.ID, PlanVersion: r.Round, RunID: r.ID, CreatedAt: now,
+		ID: reviewID, StoryID: story.ID, PlanVersion: r.Round, RunID: r.ID, CreatedAt: now,
 		Summary: fmt.Sprintf("Política de selección: %d hallazgo(s) en las unidades del plan.", len(findings)),
 	}); err != nil {
 		return err
@@ -197,25 +197,25 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, idea db.St
 
 // policyFinding is the finding sent back to the planner for a unit whose
 // scores are invalid or missing.
-func policyFinding(ideaID string, us unitSelection, position int) db.InsertFindingParams {
-	title := fmt.Sprintf("Unidad %q: puntuación no válida", us.unit.ID)
+func policyFinding(storyID string, us taskSelection, position int) db.InsertFindingParams {
+	title := fmt.Sprintf("Unidad %q: puntuación no válida", us.task.ID)
 	if us.selection.Status == contracts.SelectionUnscored {
-		title = fmt.Sprintf("Unidad %q: sin puntuar", us.unit.ID)
+		title = fmt.Sprintf("Unidad %q: sin puntuar", us.task.ID)
 	}
 	return db.InsertFindingParams{
-		ID: newID("F"), StoryID: ideaID, Key: "policy_" + us.unit.ID, Severity: "major",
-		PlanSection: policySection + us.unit.ID, Title: title, Detail: strings.Join(us.selection.Problems, "; "),
+		ID: newID("F"), StoryID: storyID, Key: "policy_" + us.task.ID, Severity: "major",
+		PlanSection: policySection + us.task.ID, Title: title, Detail: strings.Join(us.selection.Problems, "; "),
 		Suggestion: "Puntúa los cuatro factores de 0 a 2 con su motivo, indica el nivel de riesgo (R0..R3) y, si pides una excepción, que sea un modelo y un esfuerzo permitidos con su justificación.",
 		Position:   int32(position),
 	}
 }
 
-// UnitSelections returns the selections of the units of a plan version, in
+// TaskSelections returns the selections of the units of a plan version, in
 // the order of the plan, under the active policy version (see rowSelection):
 // a unit assessed with another version shows the selection the active one
 // gives it, with the version it was assessed with.
-func (s *Service) UnitSelections(ctx context.Context, ideaID string, planVersion int) ([]contracts.UnitSelectionView, error) {
-	rows, err := s.q().ListTaskSelections(ctx, db.ListTaskSelectionsParams{StoryID: ideaID, PlanVersion: int32(planVersion)})
+func (s *Service) TaskSelections(ctx context.Context, storyID string, planVersion int) ([]contracts.TaskSelectionView, error) {
+	rows, err := s.q().ListTaskSelections(ctx, db.ListTaskSelectionsParams{StoryID: storyID, PlanVersion: int32(planVersion)})
 	if err != nil {
 		return nil, err
 	}
@@ -223,14 +223,14 @@ func (s *Service) UnitSelections(ctx context.Context, ideaID string, planVersion
 	if err != nil {
 		return nil, err
 	}
-	out := []contracts.UnitSelectionView{}
+	out := []contracts.TaskSelectionView{}
 	for _, row := range rows {
-		v := contracts.UnitSelectionView{UnitID: row.TaskID, PlanVersion: int(row.PlanVersion), Position: int(row.Position), UpdatedAt: row.UpdatedAt}
+		v := contracts.TaskSelectionView{TaskID: row.TaskID, PlanVersion: int(row.PlanVersion), Position: int(row.Position), UpdatedAt: row.UpdatedAt}
 		if v.Selection, v.AssessedPolicyVersion, err = rowSelection(row, pol, version, ok); err != nil {
 			return nil, err
 		}
 		if len(row.Assessment) > 0 {
-			v.Assessment = &contracts.UnitAssessment{}
+			v.Assessment = &contracts.TaskAssessment{}
 			if err := json.Unmarshal(row.Assessment, v.Assessment); err != nil {
 				return nil, fmt.Errorf("assessment of unit %s: %w", row.TaskID, err)
 			}
@@ -257,15 +257,15 @@ func (s *Service) UnitSelections(ctx context.Context, ideaID string, planVersion
 // follows the legacy rule of the active policy when it has units:
 // require_scoring refuses it until it is scored or planned again;
 // run_as_planned lets it run with the model and effort of its units, which
-// the caller restricts with clampLegacyUnits (runAsPlanned is true). Without
+// the caller restricts with clampLegacyTasks (runAsPlanned is true). Without
 // units it keeps running as one implicit unit, as before the policy.
-func checkSelectionsReady(ctx context.Context, q *db.Queries, ideaID string, version int32) (runAsPlanned bool, err error) {
-	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: ideaID, Version: version})
+func checkSelectionsReady(ctx context.Context, q *db.Queries, storyID string, version int32) (runAsPlanned bool, err error) {
+	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: storyID, Version: version})
 	if err != nil {
 		return false, err
 	}
 	if plan.SelectionPolicyVersion == nil {
-		if len(planUnits(plan.Tasks)) == 0 {
+		if len(planTasks(plan.Tasks)) == 0 {
 			return false, nil
 		}
 		pol, _, ok, err := activePolicy(ctx, q)
@@ -277,7 +277,7 @@ func checkSelectionsReady(ctx context.Context, q *db.Queries, ideaID string, ver
 		}
 		return false, conflictf("plan v%d predates the selection policy and its units are not scored (legacy: %s); score them in the UI or plan again", version, contracts.LegacyRequireScoring)
 	}
-	rows, err := q.ListTaskSelections(ctx, db.ListTaskSelectionsParams{StoryID: ideaID, PlanVersion: version})
+	rows, err := q.ListTaskSelections(ctx, db.ListTaskSelectionsParams{StoryID: storyID, PlanVersion: version})
 	if err != nil {
 		return false, err
 	}
@@ -288,7 +288,7 @@ func checkSelectionsReady(ctx context.Context, q *db.Queries, ideaID string, ver
 	if err != nil {
 		return false, err
 	}
-	var blocked blockedUnits
+	var blocked blockedTasks
 	for _, row := range rows {
 		sel, _, err := rowSelection(row, pol, active, ok)
 		if err != nil {
@@ -298,7 +298,7 @@ func checkSelectionsReady(ctx context.Context, q *db.Queries, ideaID string, ver
 			blocked.add(row.TaskID, sel)
 		}
 	}
-	if len(blocked.units) > 0 {
+	if len(blocked.tasks) > 0 {
 		return false, conflictf("units of plan v%d without a runnable selection under the active selection policy v%d: %s; %s", version, active, blocked, unblockHint)
 	}
 	return false, nil
@@ -308,15 +308,15 @@ func checkSelectionsReady(ctx context.Context, q *db.Queries, ideaID string, ver
 // keeps under run_as_planned; xhigh and max become high.
 var legacyEfforts = []string{"low", "medium", "high"}
 
-// clampLegacyUnits restricts the units of a plan that predates the policy
+// clampLegacyTasks restricts the units of a plan that predates the policy
 // run as planned: a model outside models, or claude-fable-5-1 (only an
 // approved exception may use it), is cleared so that the model of the
 // execution applies, and xhigh or max become high. Each correction is a
 // warning for the report.
-func clampLegacyUnits(units []contracts.PlanUnit, models []string) ([]contracts.PlanUnit, []string) {
+func clampLegacyTasks(tasks []contracts.PlanTask, models []string) ([]contracts.PlanTask, []string) {
 	var warnings []string
-	out := make([]contracts.PlanUnit, len(units))
-	for i, u := range units {
+	out := make([]contracts.PlanTask, len(tasks))
+	for i, u := range tasks {
 		if u.Model != "" && (u.Model == policy.FableModel || !slices.Contains(models, u.Model)) {
 			warnings = append(warnings, fmt.Sprintf("unidad %d (%s, legacy): el modelo %q no está permitido sin una excepción aprobada; se usa el de la ejecución", i+1, u.Title, u.Model))
 			u.Model = ""
@@ -333,18 +333,18 @@ func clampLegacyUnits(units []contracts.PlanUnit, models []string) ([]contracts.
 // checkAssignedModels refuses the units of a plan of the policy whose
 // assigned model (band or approved exception) is empty or no longer allowed
 // by the server: such a unit runs on the model the policy assigned or not
-// at all, and never falls back to the model of the execution (which taskUnits
+// at all, and never falls back to the model of the execution (which executionTasks
 // would do). The exception are the units kept as legacy (legacy:
 // run_as_planned), which run as planned and may have no model, like the
 // units of a plan that predates the policy. It is one step of
-// planTaskUnits; plans that predate the policy are restricted by the other
+// planExecutionTasks; plans that predate the policy are restricted by the other
 // steps.
-func (s *Service) checkAssignedModels(plan db.GetPlanVersionRow, units []contracts.PlanUnit, legacy map[string]bool) error {
+func (s *Service) checkAssignedModels(plan db.GetPlanVersionRow, tasks []contracts.PlanTask, legacy map[string]bool) error {
 	if plan.SelectionPolicyVersion == nil {
 		return nil
 	}
 	var refused []string
-	for _, u := range units {
+	for _, u := range tasks {
 		if (u.Model == "" && !legacy[u.ID]) || (u.Model != "" && s.checkModel(u.Model) != nil) {
 			refused = append(refused, fmt.Sprintf("%s (%q)", u.ID, u.Model))
 		}
@@ -355,14 +355,14 @@ func (s *Service) checkAssignedModels(plan db.GetPlanVersionRow, units []contrac
 	return nil
 }
 
-// planTaskUnits turns an approved plan version into the units of a task with
+// planExecutionTasks turns an approved plan version into the units of a task with
 // model as the model of the execution, applying every rule of the selection
 // policy in one place. Every path that creates or replans a task from a plan
 // (launch and the continue of a redesign) goes through it:
 //
 //  1. checkSelectionsReady: no unit without a runnable selection, the legacy
 //     rule of the policy for plans that predate it;
-//  2. clampLegacyUnits for a legacy plan run as planned;
+//  2. clampLegacyTasks for a legacy plan run as planned;
 //  3. selectionSnapshots: the selection of every unit under the active policy
 //     version (computed again when the plan was assessed with another one),
 //     which fixes its model, effort and complexity (never the copy in the
@@ -370,17 +370,17 @@ func (s *Service) checkAssignedModels(plan db.GetPlanVersionRow, units []contrac
 //  4. Fable never as the fallback model of a legacy plan (its implicit unit
 //     or a unit without an allowed model);
 //  5. checkAssignedModels: a unit of the policy keeps its assigned model;
-//  6. taskUnits, which pins the snapshots in the units of the task.
-func (s *Service) planTaskUnits(ctx context.Context, q *db.Queries, plan db.GetPlanVersionRow, model string) (units []contracts.TaskUnit, models, warnings []string, err error) {
+//  6. executionTasks, which pins the snapshots in the units of the task.
+func (s *Service) planExecutionTasks(ctx context.Context, q *db.Queries, plan db.GetPlanVersionRow, model string) (tasks []contracts.ExecutionTask, models, warnings []string, err error) {
 	runAsPlanned, err := checkSelectionsReady(ctx, q, plan.StoryID, plan.Version)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	original := planUnits(plan.Tasks)
+	original := planTasks(plan.Tasks)
 	planned := original
 	var legacyWarnings []string
 	if runAsPlanned {
-		planned, legacyWarnings = clampLegacyUnits(planned, s.cfg.PlanModels)
+		planned, legacyWarnings = clampLegacyTasks(planned, s.cfg.PlanModels)
 	}
 	snaps, policyWarnings, err := s.selectionSnapshots(ctx, q, plan, original, planned, runAsPlanned)
 	if err != nil {
@@ -395,7 +395,7 @@ func (s *Service) planTaskUnits(ctx context.Context, q *db.Queries, plan db.GetP
 	// (or a plan that predates the policy) cannot have: none may fall back
 	// to it as the model of the execution.
 	if model == policy.FableModel && (plan.SelectionPolicyVersion == nil && len(planned) == 0 ||
-		slices.ContainsFunc(planned, func(u contracts.PlanUnit) bool {
+		slices.ContainsFunc(planned, func(u contracts.PlanTask) bool {
 			return u.Model == "" && (plan.SelectionPolicyVersion == nil || legacy[u.ID])
 		})) {
 		return nil, nil, nil, conflictf("plan v%d predates the selection policy: its implicit unit or units without an allowed model would fall back to %s, which is only allowed as an approved exception; choose another execution model", plan.Version, policy.FableModel)
@@ -403,11 +403,11 @@ func (s *Service) planTaskUnits(ctx context.Context, q *db.Queries, plan db.GetP
 	if err := s.checkAssignedModels(plan, planned, legacy); err != nil {
 		return nil, nil, nil, err
 	}
-	units, models, warnings, err = s.taskUnits(planned, model, snaps)
+	tasks, models, warnings, err = s.executionTasks(planned, model, snaps)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return units, models, slices.Concat(legacyWarnings, policyWarnings, warnings), nil
+	return tasks, models, slices.Concat(legacyWarnings, policyWarnings, warnings), nil
 }
 
 // selectionSnapshots builds the snapshot each unit of the plan version will
@@ -428,7 +428,7 @@ func (s *Service) planTaskUnits(ctx context.Context, q *db.Queries, plan db.GetP
 // A plan that predates the policy and runs as planned gets a legacy snapshot
 // for each unit, stamped with the active policy version; without
 // run_as_planned it has none (an implicit unit).
-func (s *Service) selectionSnapshots(ctx context.Context, q *db.Queries, plan db.GetPlanVersionRow, original, planned []contracts.PlanUnit, runAsPlanned bool) (map[string]*contracts.SelectionSnapshot, []string, error) {
+func (s *Service) selectionSnapshots(ctx context.Context, q *db.Queries, plan db.GetPlanVersionRow, original, planned []contracts.PlanTask, runAsPlanned bool) (map[string]*contracts.SelectionSnapshot, []string, error) {
 	snaps := map[string]*contracts.SelectionSnapshot{}
 	if plan.SelectionPolicyVersion == nil && !runAsPlanned {
 		return snaps, nil, nil
@@ -443,12 +443,12 @@ func (s *Service) selectionSnapshots(ctx context.Context, q *db.Queries, plan db
 	if plan.SelectionPolicyVersion == nil {
 		for i, u := range planned {
 			snap := &contracts.SelectionSnapshot{
-				UnitSelection: contracts.UnitSelection{PolicyVersion: version, Model: u.Model, Effort: u.Effort, Delegation: pol.Delegation, Status: contracts.SelectionLegacy},
+				TaskSelection: contracts.TaskSelection{PolicyVersion: version, Model: u.Model, Effort: u.Effort, Delegation: pol.Delegation, Status: contracts.SelectionLegacy},
 				Complexity:    u.Complexity,
 				Legacy:        true,
 			}
 			if o := original[i]; o.Model != u.Model || o.Effort != u.Effort {
-				// What clampLegacyUnits dropped or lowered.
+				// What clampLegacyTasks dropped or lowered.
 				snap.ProposedIgnored, _ = json.Marshal(contracts.ProposedSelection{Model: o.Model, Effort: o.Effort})
 			}
 			snaps[u.ID] = snap
@@ -459,19 +459,19 @@ func (s *Service) selectionSnapshots(ctx context.Context, q *db.Queries, plan db
 	if err != nil {
 		return nil, nil, err
 	}
-	byUnit := make(map[string]db.TaskSelection, len(rows))
+	byTask := make(map[string]db.TaskSelection, len(rows))
 	for _, r := range rows {
-		byUnit[r.TaskID] = r
+		byTask[r.TaskID] = r
 	}
 	var warnings []string
-	var blocked blockedUnits
+	var blocked blockedTasks
 	for i := range planned {
 		u := &planned[i]
-		row, ok := byUnit[u.ID]
+		row, ok := byTask[u.ID]
 		if !ok {
 			return nil, nil, conflictf("unit %s of plan v%d has no selection of the policy; plan again", u.ID, plan.Version)
 		}
-		var stored contracts.UnitSelection
+		var stored contracts.TaskSelection
 		if err := json.Unmarshal(row.Selection, &stored); err != nil {
 			return nil, nil, fmt.Errorf("selection of unit %s: %w", u.ID, err)
 		}
@@ -483,7 +483,7 @@ func (s *Service) selectionSnapshots(ctx context.Context, q *db.Queries, plan db
 			warnings = append(warnings, fmt.Sprintf("unidad %s: la política v%d cambia su selección (evaluada con v%d): %s %s/%s → %s %s/%s",
 				u.ID, version, assessed, row.Status, stored.Model, stored.Effort, sel.Status, sel.Model, sel.Effort))
 		}
-		snap := &contracts.SelectionSnapshot{UnitSelection: sel, AssessedPolicyVersion: assessed, ProposedIgnored: row.ProposedIgnored}
+		snap := &contracts.SelectionSnapshot{TaskSelection: sel, AssessedPolicyVersion: assessed, ProposedIgnored: row.ProposedIgnored}
 		switch sel.Status {
 		case contracts.SelectionReady:
 			snap = PinSelection(sel, pol, assessed, row.ProposedIgnored)
@@ -497,7 +497,7 @@ func (s *Service) selectionSnapshots(ctx context.Context, q *db.Queries, plan db
 		}
 		snaps[u.ID] = snap
 	}
-	if len(blocked.units) > 0 {
+	if len(blocked.tasks) > 0 {
 		return nil, nil, conflictf("units of plan v%d without a runnable selection under the active selection policy v%d: %s; %s", plan.Version, version, blocked, unblockHint)
 	}
 	return snaps, warnings, nil
@@ -509,9 +509,9 @@ func (s *Service) selectionSnapshots(ctx context.Context, q *db.Queries, plan db
 // was assessed with (0 when it was assessed with the active one) and the
 // model the planner proposed and was ignored (nil when none). The task
 // copies it when it is created, and the planner builds it the same way.
-func PinSelection(sel contracts.UnitSelection, pol contracts.SelectionPolicy, assessed int, proposed json.RawMessage) *contracts.SelectionSnapshot {
+func PinSelection(sel contracts.TaskSelection, pol contracts.SelectionPolicy, assessed int, proposed json.RawMessage) *contracts.SelectionSnapshot {
 	return &contracts.SelectionSnapshot{
-		UnitSelection:         sel,
+		TaskSelection:         sel,
 		AssessedPolicyVersion: assessed,
 		ProposedIgnored:       proposed,
 		BudgetEnforce:         pol.Budget.Enforce,
@@ -525,19 +525,19 @@ func PinSelection(sel contracts.UnitSelection, pol contracts.SelectionPolicy, as
 // policy no longer allows, in the review of the plan (see lockSelection).
 const unblockHint = "score them, decide their exception or withdraw one that is no longer allowed (PATCH …/units/{unit}/scores, POST …/units/{unit}/exception); an approved plan keeps its approval"
 
-// blockedUnits lists the units whose selection cannot run, each with its
+// blockedTasks lists the units whose selection cannot run, each with its
 // status, followed by their problems.
-type blockedUnits struct{ units, problems []string }
+type blockedTasks struct{ tasks, problems []string }
 
-func (b *blockedUnits) add(id string, sel contracts.UnitSelection) {
-	b.units = append(b.units, fmt.Sprintf("%s (%s)", id, sel.Status))
+func (b *blockedTasks) add(id string, sel contracts.TaskSelection) {
+	b.tasks = append(b.tasks, fmt.Sprintf("%s (%s)", id, sel.Status))
 	if len(sel.Problems) > 0 {
 		b.problems = append(b.problems, id+": "+strings.Join(sel.Problems, "; "))
 	}
 }
 
-func (b blockedUnits) String() string {
-	out := strings.Join(b.units, ", ")
+func (b blockedTasks) String() string {
+	out := strings.Join(b.tasks, ", ")
 	if len(b.problems) > 0 {
 		out += " [" + strings.Join(b.problems, " | ") + "]"
 	}
@@ -552,7 +552,7 @@ func (b blockedUnits) String() string {
 // (AutoApprover) does not, since the new version may require a person. A
 // legacy unit stays legacy, with the delegation of the new version, while
 // the new version lets units run as planned; otherwise it must be scored.
-func reselect(stored contracts.UnitSelection, pol contracts.SelectionPolicy, version int) contracts.UnitSelection {
+func reselect(stored contracts.TaskSelection, pol contracts.SelectionPolicy, version int) contracts.TaskSelection {
 	if stored.Status == contracts.SelectionLegacy {
 		next := stored
 		next.PolicyVersion, next.Delegation = version, pol.Delegation
@@ -562,7 +562,7 @@ func reselect(stored contracts.UnitSelection, pol contracts.SelectionPolicy, ver
 		}
 		return next
 	}
-	a := contracts.UnitAssessment{Scores: stored.Scores, Risk: stored.Risk}
+	a := contracts.TaskAssessment{Scores: stored.Scores, Risk: stored.Risk}
 	var decision *contracts.ExceptionDecision
 	if ex := stored.Exception; ex != nil {
 		r := ex.Request

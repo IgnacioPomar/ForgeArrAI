@@ -23,7 +23,7 @@ func (a *api) calibrationRoutes(mux *http.ServeMux) {
 			a.fail(w, http.StatusNotImplemented, "not_implemented")
 			return
 		}
-		f := contracts.CalibrationFilter{IdeaID: r.URL.Query().Get("idea")}
+		f := contracts.CalibrationFilter{StoryID: r.URL.Query().Get("idea")}
 		if v := r.URL.Query().Get("since"); v != "" {
 			t, err := time.Parse(time.RFC3339, v)
 			if err != nil {

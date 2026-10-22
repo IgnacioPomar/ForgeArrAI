@@ -17,7 +17,7 @@ const handoffPlaceholder = "{{handoff_path}}"
 // template for a fresh run, the "<key>-fix" template that resumes it with
 // feedback. Without a pinned template (the built-in flow, or a step whose
 // resume prompt does not exist) the runner builds its built-in prompt.
-func (t *task) renderPrompt(step workflowdef.Step, spec *contracts.AgentSpec, fb *feedback) {
+func (t *execution) renderPrompt(step workflowdef.Step, spec *contracts.AgentSpec, fb *feedback) {
 	if step.Prompt == "" {
 		return
 	}
@@ -40,12 +40,12 @@ func (t *task) renderPrompt(step workflowdef.Step, spec *contracts.AgentSpec, fb
 // promptVars are the values of the template variables (see workflows.Variables)
 // for an agent step. Everything is derived from the task: the render is
 // deterministic.
-func (t *task) promptVars(spec *contracts.AgentSpec, fb *feedback) map[string]string {
+func (t *execution) promptVars(spec *contracts.AgentSpec, fb *feedback) map[string]string {
 	vars := map[string]string{
 		"branch":           t.view.Branch,
 		"spec":             t.req.Spec,
 		"unit.index":       "",
-		"unit.total":       strconv.Itoa(len(t.view.Units)),
+		"unit.total":       strconv.Itoa(len(t.view.Tasks)),
 		"unit.title":       "",
 		"unit.spec":        "",
 		"previous_units":   "",
@@ -61,19 +61,19 @@ func (t *task) promptVars(spec *contracts.AgentSpec, fb *feedback) map[string]st
 		"answers":          "",
 		"decision":         "",
 	}
-	previous := spec.PreviousUnits
-	if u := spec.Unit; u != nil {
+	previous := spec.PreviousTasks
+	if u := spec.Task; u != nil {
 		vars["unit.index"] = strconv.Itoa(u.Index)
 		vars["unit.title"] = u.Title
 		vars["unit.spec"] = strings.TrimSpace(u.Spec)
 	} else if t.stage() == workflowdef.StageFinal {
 		// The final stage looks back at every unit.
-		previous = previousUnits(t, len(t.view.Units))
+		previous = previousTasks(t, len(t.view.Tasks))
 	} else {
 		// A task without units is a single unit with the whole spec.
 		vars["unit.index"], vars["unit.total"] = "1", "1"
 	}
-	vars["previous_units"] = previousUnitsSection(previous)
+	vars["previous_units"] = previousTasksSection(previous)
 	if fb != nil {
 		vars["tested_commit"] = fb.testedCommit
 		vars["max_corrections"] = strconv.Itoa(fb.max)
@@ -88,15 +88,15 @@ func (t *task) promptVars(spec *contracts.AgentSpec, fb *feedback) map[string]st
 	return vars
 }
 
-// previousUnitsSection lists the units already done, as the runner does in
+// previousTasksSection lists the units already done, as the runner does in
 // its built-in prompt.
-func previousUnitsSection(units []contracts.UnitSummary) string {
-	if len(units) == 0 {
+func previousTasksSection(tasks []contracts.TaskSummary) string {
+	if len(tasks) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString("## Units already done\n\nThey are already committed on this branch; build on them.\n\n")
-	for i, p := range units {
+	for i, p := range tasks {
 		fmt.Fprintf(&b, "%d. %s", i+1, p.Title)
 		if p.Commit != "" {
 			fmt.Fprintf(&b, " (%s)", shortSHA(p.Commit))

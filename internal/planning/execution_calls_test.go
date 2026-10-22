@@ -8,23 +8,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/store/db"
 	"dor/internal/work"
+	"dor/internal/workflows"
 	"dor/pkg/contracts"
 )
 
-func (e *implEnv) commandsOf(taskID string) []db.CommandRun {
+func (e *implEnv) commandsOf(executionID string) []db.CommandRun {
 	e.t.Helper()
-	rows, err := db.New(e.pool).ListCommandRunsByExecution(e.ctx, taskID)
+	rows, err := db.New(e.pool).ListCommandRunsByExecution(e.ctx, executionID)
 	require.NoError(e.t, err)
 	return rows
 }
 
-func (e *implEnv) taskCalls(taskID string) []db.LlmCall {
+func (e *implEnv) executionCalls(executionID string) []db.LlmCall {
 	e.t.Helper()
-	rows, err := db.New(e.pool).ListLLMCallsByExecution(e.ctx, taskID)
+	rows, err := db.New(e.pool).ListLLMCallsByExecution(e.ctx, executionID)
 	require.NoError(e.t, err)
 	return rows
 }
@@ -49,12 +49,12 @@ func (e *implEnv) claimTool() (*work.Lease, contracts.RunnerAction) {
 // executor and its correction are executors, the review step whose output is
 // findings is the adversary. The tool steps write command_runs. A result
 // that arrives again changes nothing.
-func TestTaskExecutionsWriteTheirCalls(t *testing.T) {
+func TestExecutionExecutionsWriteTheirCalls(t *testing.T) {
 	e := setupImpl(t)
 	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 	h := json.RawMessage(`{"summary":"hecho","commit":"abc123def456"}`)
 
 	lease := e.claimAgent()
@@ -63,10 +63,10 @@ func TestTaskExecutionsWriteTheirCalls(t *testing.T) {
 		Usage:    json.RawMessage(`{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":300,"cache_creation_input_tokens":5}`),
 		Estimate: &contracts.TokenEstimate{Method: contracts.TokenEstimateMethod, InputTokens: 90, OutputTokens: 25}})
 
-	calls := e.taskCalls(task.ID)
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 1)
 	c := calls[0]
-	attempts := e.attemptsOf(task.ID)
+	attempts := e.attemptsOf(execution.ID)
 	require.Len(t, attempts, 1)
 	assert.Equal(t, "implementation", c.Phase)
 	assert.Equal(t, "executor", c.Role)
@@ -79,7 +79,7 @@ func TestTaskExecutionsWriteTheirCalls(t *testing.T) {
 	require.NotNil(t, c.StepAttemptID)
 	assert.Equal(t, attempts[0].ID, *c.StepAttemptID)
 	require.NotNil(t, c.StoryID)
-	assert.Equal(t, task.IdeaID, *c.StoryID)
+	assert.Equal(t, execution.StoryID, *c.StoryID)
 	assert.Equal(t, "claude-haiku-5-5", c.Model)
 	assert.InDelta(t, 0.5, *c.CostUsd, 1e-9)
 	assert.EqualValues(t, 7, *c.NumTurns)
@@ -103,19 +103,19 @@ func TestTaskExecutionsWriteTheirCalls(t *testing.T) {
 	raw, err := json.Marshal(contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "sess", Handoff: h, CostUSD: f64(0.5)})
 	require.NoError(t, err)
 	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
-	assert.Len(t, e.taskCalls(task.ID), 1)
+	assert.Len(t, e.executionCalls(execution.ID), 1)
 
 	// The tests fail: the command is recorded with its outcome, and the
 	// correction that follows points to the execution it corrects.
 	tool, action := e.claimTool()
 	e.complete(tool, contracts.ToolOutput{Outcome: contracts.OutcomeTestsFailed, Classification: "test", ExitCode: 1, TargetCommit: "abc123def456",
 		Command: action.Tool.Command, StartedAt: e.now.Add(-time.Minute), EndedAt: e.now, Diagnostic: "--- FAIL: TestSub"})
-	cmds := e.commandsOf(task.ID)
+	cmds := e.commandsOf(execution.ID)
 	require.Len(t, cmds, 1)
 	cmd := cmds[0]
 	assert.Equal(t, "go test -json ./...", cmd.Command)
 	assert.Equal(t, "unit_tests", cmd.StepID)
-	assert.Equal(t, e.attemptsOf(task.ID)[1].TaskID, cmd.TaskID)
+	assert.Equal(t, e.attemptsOf(execution.ID)[1].TaskID, cmd.TaskID)
 	require.NotNil(t, cmd.ExitCode)
 	assert.EqualValues(t, 1, *cmd.ExitCode)
 	assert.Equal(t, contracts.OutcomeTestsFailed, cmd.Outcome)
@@ -124,13 +124,13 @@ func TestTaskExecutionsWriteTheirCalls(t *testing.T) {
 	assert.Equal(t, "--- FAIL: TestSub", cmd.Diagnostic)
 	assert.WithinDuration(t, e.now.Add(-time.Minute), cmd.StartedAt, time.Millisecond)
 	assert.Equal(t, tool.WorkItemID, cmd.WorkItemID)
-	assert.Equal(t, e.attemptsOf(task.ID)[1].ID, cmd.StepAttemptID)
-	assert.Len(t, e.taskCalls(task.ID), 1, "a tool is not an LLM call")
+	assert.Equal(t, e.attemptsOf(execution.ID)[1].ID, cmd.StepAttemptID)
+	assert.Len(t, e.executionCalls(execution.ID), 1, "a tool is not an LLM call")
 
 	fix := e.claimAgent()
 	h2 := json.RawMessage(`{"summary":"corregido","commit":"def456abc123"}`)
 	e.complete(fix, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "def456abc123", SessionID: "sess", Handoff: h2, CostUSD: f64(0.25)})
-	calls = e.taskCalls(task.ID)
+	calls = e.executionCalls(execution.ID)
 	require.Len(t, calls, 2)
 	assert.Equal(t, "executor", calls[1].Role)
 	require.NoError(t, json.Unmarshal(calls[1].InputRefs, &refs))
@@ -141,25 +141,25 @@ func TestTaskExecutionsWriteTheirCalls(t *testing.T) {
 
 	tool, action = e.claimTool()
 	e.complete(tool, contracts.ToolOutput{Outcome: contracts.OutcomeTestsPassed, ExitCode: 0, TargetCommit: "def456abc123", Command: action.Tool.Command, StartedAt: e.now, EndedAt: e.now})
-	require.Len(t, e.commandsOf(task.ID), 2)
+	require.Len(t, e.commandsOf(execution.ID), 2)
 
 	// The review step outputs findings: the adversary, with its count.
 	review := e.claimAgent()
 	e.complete(review, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "def456abc123", SessionID: "rev", Handoff: h2, CostUSD: f64(0.1),
 		Findings: []contracts.Finding{{Severity: "minor", Title: "a"}, {Severity: "minor", Title: "b"}}})
-	calls = e.taskCalls(task.ID)
+	calls = e.executionCalls(execution.ID)
 	require.Len(t, calls, 3)
 	adv := calls[2]
 	assert.Equal(t, "adversary", adv.Role)
 	assert.Equal(t, "review", adv.StepID)
 	require.NotNil(t, adv.FindingsCount)
 	assert.EqualValues(t, 2, *adv.FindingsCount)
-	assert.InDelta(t, 0.85, *e.sumCost(task.ID), 1e-9)
+	assert.InDelta(t, 0.85, *e.sumCost(execution.ID), 1e-9)
 }
 
-func (e *implEnv) sumCost(taskID string) *float64 {
+func (e *implEnv) sumCost(executionID string) *float64 {
 	total := 0.0
-	for _, c := range e.taskCalls(taskID) {
+	for _, c := range e.executionCalls(executionID) {
 		if c.CostUsd != nil {
 			total += *c.CostUsd
 		}
@@ -171,12 +171,12 @@ func (e *implEnv) sumCost(taskID string) *float64 {
 // retry of the lease is another row, and a failure without metrics (nothing
 // ran) writes none. A tool that failed to run writes its command with the
 // error kind as outcome.
-func TestTaskFailuresWriteTheirCalls(t *testing.T) {
+func TestExecutionFailuresWriteTheirCalls(t *testing.T) {
 	e := setupImpl(t)
 	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 
 	lease := e.claimAgent()
 	metrics, err := json.Marshal(contracts.FailureMetrics{CostUSD: f64(1.2), DurationMS: 90000, NumTurns: intp(30), ModelsUsed: []string{"claude-haiku-5-5"},
@@ -184,9 +184,9 @@ func TestTaskFailuresWriteTheirCalls(t *testing.T) {
 	require.NoError(t, err)
 	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt, ErrorKind: "budget_exhausted", Retryable: true, Metrics: metrics}
 	require.NoError(t, e.queue.Fail(e.ctx, sub))
-	require.NoError(t, e.tasks.FailureRecorded(e.ctx, sub, "cap"))
+	require.NoError(t, e.executions.FailureRecorded(e.ctx, sub, "cap"))
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "cap"))
-	calls := e.taskCalls(task.ID)
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "failed", calls[0].Status)
 	assert.Equal(t, "budget_exhausted", calls[0].ErrorKind)
@@ -196,13 +196,13 @@ func TestTaskFailuresWriteTheirCalls(t *testing.T) {
 
 	// Reported twice: still one row.
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "cap"))
-	assert.Len(t, e.taskCalls(task.ID), 1)
+	assert.Len(t, e.executionCalls(execution.ID), 1)
 
 	retry := e.claimAgent()
 	require.Equal(t, 2, retry.Attempt)
 	e.complete(retry, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "s", CostUSD: f64(0.3),
 		Handoff: json.RawMessage(`{"summary":"ok","commit":"abc123def456"}`)})
-	calls = e.taskCalls(task.ID)
+	calls = e.executionCalls(execution.ID)
 	require.Len(t, calls, 2)
 	assert.Equal(t, "succeeded", calls[1].Status)
 	assert.EqualValues(t, 2, calls[1].LeaseAttempt)
@@ -210,31 +210,31 @@ func TestTaskFailuresWriteTheirCalls(t *testing.T) {
 	tool, action := e.claimTool()
 	sub = work.FailureSubmission{WorkItemID: tool.WorkItemID, RunnerID: tool.RunnerID, Attempt: tool.Attempt, ErrorKind: "runner_error", Retryable: true}
 	require.NoError(t, e.queue.Fail(e.ctx, sub))
-	require.NoError(t, e.tasks.FailureRecorded(e.ctx, sub, "boom"))
+	require.NoError(t, e.executions.FailureRecorded(e.ctx, sub, "boom"))
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "boom"))
-	cmds := e.commandsOf(task.ID)
+	cmds := e.commandsOf(execution.ID)
 	require.Len(t, cmds, 1)
 	assert.Equal(t, "runner_error", cmds[0].Outcome)
 	assert.Equal(t, "go test -json ./...", cmds[0].Command)
 	assert.Equal(t, action.Tool.Command, []string{"go", "test", "-json", "./..."})
 	assert.Nil(t, cmds[0].ExitCode)
-	assert.Len(t, e.taskCalls(task.ID), 2)
+	assert.Len(t, e.executionCalls(execution.ID), 2)
 }
 
 // The conflict resolver of an integration is a call of phase integration and
 // role resolver, linked to its operation, with the model the runner reports.
 func TestResolverCallIsRecorded(t *testing.T) {
 	e := setupImpl(t)
-	idea, _ := e.readyIdea()
-	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "")
+	story, _ := e.readyStory()
+	op, err := e.svc.PrepareIntegration(e.ctx, story.ID, "")
 	require.NoError(t, err)
 	lease, spec := e.claimPrepare()
-	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, IdeaTip: "abc123def456",
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, StoryTip: "abc123def456",
 		TargetTip: "m0ved0000000", Reason: "1 conflicto", Conflicts: []contracts.IntegrationConflict{{Path: "a.go", Kind: contracts.ConflictContent, Code: "UU"}}})
 
 	lease, resolve := e.claimResolver()
 	e.svc.Leased(e.ctx, lease)
-	for _, c := range e.callsOf(idea.ID) {
+	for _, c := range e.callsOf(story.ID) {
 		if c.Role == "resolver" {
 			assert.Equal(t, "running", c.Status, "the resolver call exists from the lease")
 			assert.Equal(t, "integration", c.Phase)
@@ -248,7 +248,7 @@ func TestResolverCallIsRecorded(t *testing.T) {
 		Estimate: &contracts.TokenEstimate{Method: contracts.TokenEstimateMethod, InputTokens: 12, OutputTokens: 6}})
 
 	var calls []db.LlmCall
-	for _, c := range e.callsOf(idea.ID) {
+	for _, c := range e.callsOf(story.ID) {
 		if c.Role == "resolver" {
 			calls = append(calls, c)
 		}
@@ -276,10 +276,10 @@ func TestResolverCallIsRecorded(t *testing.T) {
 // the tokens NULL, the start of the attempt and the references.
 func TestAgentFailureWithoutMetricsWritesAFailedCall(t *testing.T) {
 	e := setupImpl(t)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 	lease := e.claimAgent()
 	e.fail(lease, "runner_error", "boom")
-	calls := e.taskCalls(task.ID)
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 1)
 	c := calls[0]
 	assert.Equal(t, "failed", c.Status)
@@ -291,7 +291,7 @@ func TestAgentFailureWithoutMetricsWritesAFailedCall(t *testing.T) {
 	assert.Nil(t, c.EstInputTokens)
 	assert.Empty(t, c.EstMethod)
 	assert.Nil(t, c.FindingsCount)
-	attempt := e.attemptsOf(task.ID)[0]
+	attempt := e.attemptsOf(execution.ID)[0]
 	require.NotNil(t, c.StepAttemptID)
 	assert.Equal(t, attempt.ID, *c.StepAttemptID)
 	assert.True(t, c.StartedAt.Equal(attempt.StartedAt))
@@ -299,7 +299,7 @@ func TestAgentFailureWithoutMetricsWritesAFailedCall(t *testing.T) {
 	var refs map[string]any
 	require.NoError(t, json.Unmarshal(c.InputRefs, &refs))
 	assert.EqualValues(t, 1, refs["attempt_number"])
-	assert.Empty(t, e.commandsOf(task.ID))
+	assert.Empty(t, e.commandsOf(execution.ID))
 }
 
 // A failed adversary is an adversary call without findings count (the count
@@ -310,7 +310,7 @@ func TestFailedAdversaryCancelledAndResolverCalls(t *testing.T) {
 	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 	h := json.RawMessage(`{"summary":"hecho","commit":"abc123def456"}`)
 	e.complete(e.claimAgent(), contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "sess", Handoff: h})
 	tool, action := e.claimTool()
@@ -321,9 +321,9 @@ func TestFailedAdversaryCancelledAndResolverCalls(t *testing.T) {
 	require.NoError(t, err)
 	sub := work.FailureSubmission{WorkItemID: review.WorkItemID, RunnerID: review.RunnerID, Attempt: review.Attempt, ErrorKind: "cancelled", Retryable: true, Metrics: metrics}
 	require.NoError(t, e.queue.Fail(e.ctx, sub))
-	require.NoError(t, e.tasks.FailureRecorded(e.ctx, sub, "stop"))
+	require.NoError(t, e.executions.FailureRecorded(e.ctx, sub, "stop"))
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "stop"))
-	calls := e.taskCalls(task.ID)
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 2)
 	adv := calls[1]
 	assert.Equal(t, "adversary", adv.Role)
@@ -340,11 +340,11 @@ func TestFailedAdversaryCancelledAndResolverCalls(t *testing.T) {
 // in the integration phase, linked to its operation.
 func TestResolverFailureWritesAFailedCall(t *testing.T) {
 	e := setupImpl(t)
-	idea, _ := e.readyIdea()
-	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "")
+	story, _ := e.readyStory()
+	op, err := e.svc.PrepareIntegration(e.ctx, story.ID, "")
 	require.NoError(t, err)
 	lease, spec := e.claimPrepare()
-	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, IdeaTip: "abc123def456",
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, StoryTip: "abc123def456",
 		TargetTip: "m0ved0000000", Reason: "1 conflicto", Conflicts: []contracts.IntegrationConflict{{Path: "a.go", Kind: contracts.ConflictContent, Code: "UU"}}})
 	rl, _ := e.claimResolver()
 	e.svc.Leased(e.ctx, rl)
@@ -352,10 +352,10 @@ func TestResolverFailureWritesAFailedCall(t *testing.T) {
 	require.NoError(t, err)
 	sub := work.FailureSubmission{WorkItemID: rl.WorkItemID, RunnerID: rl.RunnerID, Attempt: rl.Attempt, ErrorKind: "time_limit", Retryable: true, Metrics: metrics}
 	require.NoError(t, e.queue.Fail(e.ctx, sub))
-	require.NoError(t, e.tasks.FailureRecorded(e.ctx, sub, "late"))
+	require.NoError(t, e.executions.FailureRecorded(e.ctx, sub, "late"))
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "late"))
 	var resolver []db.LlmCall
-	for _, c := range e.callsOf(idea.ID) {
+	for _, c := range e.callsOf(story.ID) {
 		if c.Role == "resolver" {
 			resolver = append(resolver, c)
 		}
@@ -374,18 +374,18 @@ func TestResolverFailureWritesAFailedCall(t *testing.T) {
 // row is written from the execution the circuit records, here one of the gate.
 func TestIntegrationToolCommandKeepsItsOperation(t *testing.T) {
 	e := setupImpl(t)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 	e.claimAgent()
-	a := e.attemptsOf(task.ID)[0]
-	ex := contracts.ExecutionView{WorkItemID: a.WorkItemID, StepID: "tests", Operation: "IO-9", Kind: "tool"}
+	a := e.attemptsOf(execution.ID)[0]
+	ex := contracts.AttemptView{WorkItemID: a.WorkItemID, StepID: "tests", Operation: "IO-9", Kind: "tool"}
 	out, err := json.Marshal(contracts.ToolOutput{Outcome: contracts.OutcomeTestsFailed, Classification: "build", ExitCode: 127, TargetCommit: "m1",
 		Command: []string{"go", "test", "./..."}, StartedAt: e.now, EndedAt: e.now})
 	require.NoError(t, err)
 	q := db.New(e.pool)
-	view := contracts.TaskView{ID: task.ID, IdeaID: task.IdeaID}
+	view := contracts.ExecutionView{ID: execution.ID, StoryID: execution.StoryID}
 	require.NoError(t, planning.RecordCommandRun(e.ctx, q, view, ex, a, nil, out, nil, e.now))
 	require.NoError(t, planning.RecordCommandRun(e.ctx, q, view, ex, a, nil, out, nil, e.now), "again")
-	cmds := e.commandsOf(task.ID)
+	cmds := e.commandsOf(execution.ID)
 	require.Len(t, cmds, 1)
 	assert.Equal(t, "IO-9", cmds[0].OperationID)
 	assert.Equal(t, "tests", cmds[0].StepID)
@@ -438,16 +438,16 @@ func TestFailureWithoutAttemptNumberIsRecorded(t *testing.T) {
 	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 
 	lease := e.claimAgent()
 	metrics, err := json.Marshal(contracts.FailureMetrics{CostUSD: f64(0.7), DurationMS: 100})
 	require.NoError(t, err)
 	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, ErrorKind: "budget_exhausted", Retryable: true, Metrics: metrics}
 	require.NoError(t, e.queue.Fail(e.ctx, sub))
-	require.NoError(t, e.tasks.FailureRecorded(e.ctx, sub, "cap"))
+	require.NoError(t, e.executions.FailureRecorded(e.ctx, sub, "cap"))
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "cap"))
-	calls := e.taskCalls(task.ID)
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 1)
 	assert.EqualValues(t, lease.Attempt, calls[0].LeaseAttempt)
 	assert.Equal(t, "failed", calls[0].Status)
@@ -459,9 +459,9 @@ func TestFailureWithoutAttemptNumberIsRecorded(t *testing.T) {
 	tool, _ := e.claimTool()
 	sub = work.FailureSubmission{WorkItemID: tool.WorkItemID, RunnerID: tool.RunnerID, ErrorKind: "runner_error", Retryable: true}
 	require.NoError(t, e.queue.Fail(e.ctx, sub))
-	require.NoError(t, e.tasks.FailureRecorded(e.ctx, sub, "boom"))
+	require.NoError(t, e.executions.FailureRecorded(e.ctx, sub, "boom"))
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "boom"))
-	cmds := e.commandsOf(task.ID)
+	cmds := e.commandsOf(execution.ID)
 	require.Len(t, cmds, 1)
 	assert.EqualValues(t, tool.Attempt, cmds[0].LeaseAttempt)
 	assert.Equal(t, "runner_error", cmds[0].Outcome)
@@ -474,11 +474,11 @@ func TestUnreadableOutputKeepsTheRow(t *testing.T) {
 	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 
 	lease := e.claimAgent()
 	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, json.RawMessage(`"not an object"`)))
-	calls := e.taskCalls(task.ID)
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "succeeded", calls[0].Status)
 	assert.Nil(t, calls[0].CostUsd)
@@ -492,45 +492,45 @@ func TestUnreadableToolOutputKeepsTheCommand(t *testing.T) {
 	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 	e.complete(e.claimAgent(), contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "s",
 		Handoff: json.RawMessage(`{"summary":"ok","commit":"abc123def456"}`)})
 	tool, _ := e.claimTool()
 	require.NoError(t, e.svc.ResultAccepted(e.ctx, tool.WorkItemID, json.RawMessage(`[1]`)))
-	cmds := e.commandsOf(task.ID)
+	cmds := e.commandsOf(execution.ID)
 	require.Len(t, cmds, 1)
 	assert.Equal(t, "unreadable_output", cmds[0].Outcome)
 	assert.Nil(t, cmds[0].ExitCode)
 }
 
-// taskAtReview starts the task of an approved idea under the default flow
+// executionAtReview starts the task of an approved idea under the default flow
 // and leaves its executor delivered and its tests green, so that the next
 // agent to claim is the adversary.
-func (e *implEnv) taskAtReview() contracts.TaskView {
+func (e *implEnv) executionAtReview() contracts.ExecutionView {
 	e.t.Helper()
 	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(e.t, flowSvc)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 	h := json.RawMessage(`{"summary":"hecho","commit":"abc123def456"}`)
 	e.complete(e.claimAgent(), contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "sess", Handoff: h})
 	tool, action := e.claimTool()
 	e.complete(tool, contracts.ToolOutput{Outcome: contracts.OutcomeTestsPassed, TargetCommit: "abc123def456", Command: action.Tool.Command, StartedAt: e.now, EndedAt: e.now})
-	return task
+	return execution
 }
 
 // The call of an agent step exists, running, from the lease: with its run,
 // its attempt, the prompt it was sent and, for the adversary, the skill. The
 // result closes that same row and says how the call reached the provider.
-func TestTaskCallIsRunningFromTheLease(t *testing.T) {
+func TestExecutionCallIsRunningFromTheLease(t *testing.T) {
 	e := setupImpl(t)
-	task := e.taskAtReview()
-	calls := e.taskCalls(task.ID)
+	execution := e.executionAtReview()
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "", calls[0].SkillRef, "only the adversary carries a skill")
 
 	review := e.claimAgent()
-	calls = e.taskCalls(task.ID)
+	calls = e.executionCalls(execution.ID)
 	require.Len(t, calls, 2)
 	adv := calls[1]
 	assert.Equal(t, "running", adv.Status)
@@ -539,7 +539,7 @@ func TestTaskCallIsRunningFromTheLease(t *testing.T) {
 	assert.Nil(t, adv.CostUsd)
 	require.NotNil(t, adv.RunID)
 	require.NotNil(t, adv.StepAttemptID)
-	assert.Equal(t, e.attemptsOf(task.ID)[2].ID, *adv.StepAttemptID)
+	assert.Equal(t, e.attemptsOf(execution.ID)[2].ID, *adv.StepAttemptID)
 	assert.NotEmpty(t, adv.PromptRef)
 	assert.Equal(t, adv.PromptRef, adv.SkillRef)
 	var src map[string]any
@@ -549,13 +549,13 @@ func TestTaskCallIsRunningFromTheLease(t *testing.T) {
 
 	// A second notification of the same lease keeps the one row.
 	e.svc.Leased(e.ctx, review)
-	require.Len(t, e.taskCalls(task.ID), 2)
+	require.Len(t, e.executionCalls(execution.ID), 2)
 
 	h := json.RawMessage(`{"summary":"hecho","commit":"abc123def456"}`)
 	e.complete(review, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "rev", Handoff: h, CostUSD: f64(0.1),
 		Findings:   []contracts.Finding{{Severity: "minor", Title: "a"}},
 		Invocation: &contracts.Invocation{Family: "claude", SessionID: "rev", PromptSent: contracts.PromptSentFull}})
-	calls = e.taskCalls(task.ID)
+	calls = e.executionCalls(execution.ID)
 	require.Len(t, calls, 2)
 	closed := calls[1]
 	assert.Equal(t, adv.ID, closed.ID, "the result closes the row the lease opened")
@@ -571,12 +571,12 @@ func TestTaskCallIsRunningFromTheLease(t *testing.T) {
 // A correction resumes the session of the executor: its call continues that
 // call and, with the Invocation, says it resumed and sent only the delta. If
 // the runner fell back to a new session it continues nothing.
-func TestTaskCorrectionCallLinksToTheCallItContinues(t *testing.T) {
+func TestExecutionCorrectionCallLinksToTheCallItContinues(t *testing.T) {
 	e := setupImpl(t)
 	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 	h := json.RawMessage(`{"summary":"hecho","commit":"abc123def456"}`)
 	first := e.claimAgent()
 	e.complete(first, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "abc123def456", SessionID: "sess", Handoff: h})
@@ -584,7 +584,7 @@ func TestTaskCorrectionCallLinksToTheCallItContinues(t *testing.T) {
 	e.complete(tool, contracts.ToolOutput{Outcome: contracts.OutcomeTestsFailed, ExitCode: 1, TargetCommit: "abc123def456", Command: action.Tool.Command, StartedAt: e.now, EndedAt: e.now})
 
 	fix := e.claimAgent()
-	calls := e.taskCalls(task.ID)
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 2)
 	running := calls[1]
 	assert.Equal(t, "running", running.Status)
@@ -596,7 +596,7 @@ func TestTaskCorrectionCallLinksToTheCallItContinues(t *testing.T) {
 
 	e.complete(fix, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "def456abc123", SessionID: "sess", Handoff: h,
 		Invocation: &contracts.Invocation{Family: "claude", SessionID: "sess", RequestedResume: true, Resumed: true, PromptSent: contracts.PromptSentDelta}})
-	calls = e.taskCalls(task.ID)
+	calls = e.executionCalls(execution.ID)
 	require.Len(t, calls, 2)
 	assert.Equal(t, "succeeded", calls[1].Status)
 	assert.True(t, calls[1].Resumed)
@@ -613,7 +613,7 @@ func TestTaskCorrectionCallLinksToTheCallItContinues(t *testing.T) {
 	again := e.claimAgent()
 	e.complete(again, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "fedcba987654", SessionID: "other", Handoff: h,
 		Invocation: &contracts.Invocation{Family: "claude", SessionID: "other", RequestedResume: true, Fallback: true, FallbackReason: "session lost", PromptSent: contracts.PromptSentFull}})
-	calls = e.taskCalls(task.ID)
+	calls = e.executionCalls(execution.ID)
 	require.Len(t, calls, 3)
 	assert.True(t, calls[2].Fallback)
 	assert.False(t, calls[2].Resumed)
@@ -623,18 +623,18 @@ func TestTaskCorrectionCallLinksToTheCallItContinues(t *testing.T) {
 
 // A lease that expires leaves its call running; the next lease of the work
 // item closes it as lost and opens its own, so there is one running call.
-func TestTaskCallOfAnExpiredLeaseIsClosedByTheNextLease(t *testing.T) {
+func TestExecutionCallOfAnExpiredLeaseIsClosedByTheNextLease(t *testing.T) {
 	e := setupImpl(t)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 	lease := e.claimAgent()
-	require.Equal(t, "running", e.taskCalls(task.ID)[0].Status)
+	require.Equal(t, "running", e.executionCalls(execution.ID)[0].Status)
 
 	_, err := e.pool.Exec(e.ctx, `UPDATE work_items SET lease_expires_at = now() - interval '1 minute' WHERE id = $1`, lease.WorkItemID)
 	require.NoError(t, err)
 	next := e.claimAgent()
 	require.Equal(t, lease.WorkItemID, next.WorkItemID)
 	require.Greater(t, next.Attempt, lease.Attempt)
-	calls := e.taskCalls(task.ID)
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 2)
 	assert.Equal(t, "failed", calls[0].Status)
 	assert.Equal(t, "lease_lost", calls[0].ErrorKind)
@@ -649,15 +649,15 @@ func TestTaskCallOfAnExpiredLeaseIsClosedByTheNextLease(t *testing.T) {
 
 // A runner that stops reporting leaves no running call behind: the task
 // that the reconciler fails for lack of a heartbeat closes it as lost.
-func TestTaskCallOfASilentRunnerIsClosedWithTheTask(t *testing.T) {
+func TestExecutionCallOfASilentRunnerIsClosedWithTheExecution(t *testing.T) {
 	e := setupImpl(t)
-	task := e.execute(e.approvedIdea("").ID)
+	execution := e.execute(e.approvedStory("").ID)
 	lease := e.claimAgent()
-	require.Equal(t, "running", e.taskCalls(task.ID)[0].Status)
+	require.Equal(t, "running", e.executionCalls(execution.ID)[0].Status)
 
 	e.now = lease.ExpiresAt.Add(10 * time.Minute)
 	require.NoError(t, e.svc.Reconcile(e.ctx))
-	calls := e.taskCalls(task.ID)
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "failed", calls[0].Status)
 	assert.Equal(t, "lease_lost", calls[0].ErrorKind)
@@ -665,18 +665,18 @@ func TestTaskCallOfASilentRunnerIsClosedWithTheTask(t *testing.T) {
 }
 
 // A step the user cancelled that its runner never reported ends cancelled.
-func TestTaskCallOfACancelledStepIsClosedAsCancelled(t *testing.T) {
+func TestExecutionCallOfACancelledStepIsClosedAsCancelled(t *testing.T) {
 	e := setupImpl(t)
-	idea := e.approvedIdea("")
-	task := e.execute(idea.ID)
+	story := e.approvedStory("")
+	execution := e.execute(story.ID)
 	lease := e.claimAgent()
-	require.Equal(t, "running", e.taskCalls(task.ID)[0].Status)
+	require.Equal(t, "running", e.executionCalls(execution.ID)[0].Status)
 
-	require.NoError(t, e.svc.CancelRun(e.ctx, e.get(idea.ID).LastRunID))
+	require.NoError(t, e.svc.CancelRun(e.ctx, e.get(story.ID).LastRunID))
 	// The runner is gone: nothing reports, the task ends by the reconciler.
 	e.now = lease.ExpiresAt.Add(10 * time.Minute)
 	require.NoError(t, e.svc.Reconcile(e.ctx))
-	calls := e.taskCalls(task.ID)
+	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "cancelled", calls[0].Status)
 	assert.Equal(t, "cancelled", calls[0].ErrorKind)
@@ -690,15 +690,15 @@ func TestTaskCallOfACancelledStepIsClosedAsCancelled(t *testing.T) {
 // that fell back to a new session continues nothing.
 func TestResolverCallIsClosedInPlaceWithItsInvocation(t *testing.T) {
 	e := setupImpl(t)
-	idea, _ := e.readyIdea()
-	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "")
+	story, _ := e.readyStory()
+	op, err := e.svc.PrepareIntegration(e.ctx, story.ID, "")
 	require.NoError(t, err)
 	lease, spec := e.claimPrepare()
-	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, IdeaTip: "abc123def456",
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, StoryTip: "abc123def456",
 		TargetTip: "m0ved0000000", Reason: "1 conflicto", Conflicts: []contracts.IntegrationConflict{{Path: "a.go", Kind: contracts.ConflictContent, Code: "UU"}}})
 	resolverCalls := func() []db.LlmCall {
 		var out []db.LlmCall
-		for _, c := range e.callsOf(idea.ID) {
+		for _, c := range e.callsOf(story.ID) {
 			if c.Role == "resolver" {
 				out = append(out, c)
 			}
@@ -755,7 +755,7 @@ func TestResolverCallIsClosedInPlaceWithItsInvocation(t *testing.T) {
 	// A person decides and the resolver runs again in a new work item. Its first
 	// attempt is lost, and the retry could not resume the session: it opens a
 	// new one with the whole prompt.
-	_, err = e.svc.RespondIntegration(e.ctx, idea.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "x", By: "ana"})
+	_, err = e.svc.RespondIntegration(e.ctx, story.ID, op.ID, contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "x", By: "ana"})
 	require.NoError(t, err)
 	third, _ := e.claimResolver()
 	e.svc.Leased(e.ctx, third)

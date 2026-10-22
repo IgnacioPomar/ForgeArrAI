@@ -26,7 +26,7 @@ import (
 // why. The runner removes the worktrees, the branches of units and
 // candidates, the hidden refs and the branches of the idea already contained
 // in their target, and keeps the branch of an idea not integrated (see
-// contracts.CleanupIdeaSpec). Its result makes the cleanup done (failed
+// contracts.CleanupStorySpec). Its result makes the cleanup done (failed
 // when a removal failed) and its merge report final. A cleanup is
 // idempotent: archiving the idea again once it failed queues another one;
 // one that is done is not repeated. Unarchiving the idea cancels a cleanup
@@ -41,28 +41,28 @@ var cleanupSchema = work.Schema{Required: []string{"outcome"}, Properties: map[s
 
 // requestCleanup records, in the transaction that archives the idea, that
 // its local copy is to be cleaned. A cleanup already pending stays as it is.
-func requestCleanup(ctx context.Context, q *db.Queries, ideaID string, now time.Time) error {
-	return q.RequestStoryCleanup(ctx, db.RequestStoryCleanupParams{StoryID: ideaID, UpdatedAt: now})
+func requestCleanup(ctx context.Context, q *db.Queries, storyID string, now time.Time) error {
+	return q.RequestStoryCleanup(ctx, db.RequestStoryCleanupParams{StoryID: storyID, UpdatedAt: now})
 }
 
 // kickCleanup queues the pending cleanup of an idea, if any. The archive is
 // already recorded: an error is only logged, and the reconciliation tries
 // again.
-func (s *Service) kickCleanup(ctx context.Context, ideaID string) {
-	if ideaID == "" {
+func (s *Service) kickCleanup(ctx context.Context, storyID string) {
+	if storyID == "" {
 		return
 	}
-	if err := s.startCleanup(ctx, ideaID); err != nil {
-		s.log.Warn("the cleanup of the idea could not be queued", "idea_id", ideaID, "error", err)
+	if err := s.startCleanup(ctx, storyID); err != nil {
+		s.log.Warn("the cleanup of the idea could not be queued", "idea_id", storyID, "error", err)
 	}
 }
 
 // startCleanup queues the pending cleanup of an archived idea that is not
 // queued yet. While a step of one of its tasks is in flight it waits, and
 // says why; an idea no longer archived has its cleanup cancelled.
-func (s *Service) startCleanup(ctx context.Context, ideaID string) error {
+func (s *Service) startCleanup(ctx context.Context, storyID string) error {
 	q := s.q()
-	c, err := q.GetStoryCleanup(ctx, ideaID)
+	c, err := q.GetStoryCleanup(ctx, storyID)
 	if store.IsNoRows(err) {
 		return nil
 	}
@@ -72,22 +72,22 @@ func (s *Service) startCleanup(ctx context.Context, ideaID string) error {
 	if c.State != contracts.CleanupPending || c.OperationID != "" {
 		return nil
 	}
-	idea, err := q.GetStory(ctx, ideaID)
+	story, err := q.GetStory(ctx, storyID)
 	if err != nil {
 		return err
 	}
-	if idea.ArchivedAt == nil {
-		return s.cancelCleanup(ctx, ideaID)
+	if story.ArchivedAt == nil {
+		return s.cancelCleanup(ctx, storyID)
 	}
-	plan, wait, err := s.cleanupPlan(ctx, q, idea)
+	plan, wait, err := s.cleanupPlan(ctx, q, story)
 	if err != nil {
 		return err
 	}
 	if wait != "" {
-		return q.WaitStoryCleanup(ctx, db.WaitStoryCleanupParams{StoryID: ideaID, Error: wait, UpdatedAt: s.now()})
+		return q.WaitStoryCleanup(ctx, db.WaitStoryCleanupParams{StoryID: storyID, Error: wait, UpdatedAt: s.now()})
 	}
 	return s.tx(ctx, func(q *db.Queries) error {
-		c, err := q.GetStoryCleanupForUpdate(ctx, ideaID)
+		c, err := q.GetStoryCleanupForUpdate(ctx, storyID)
 		if err != nil {
 			return err
 		}
@@ -95,30 +95,30 @@ func (s *Service) startCleanup(ctx context.Context, ideaID string) error {
 			return nil
 		}
 		now := s.now()
-		op := fmt.Sprintf("%s%s-%d", cleanupPrefix, ideaID, c.Attempts+1)
+		op := fmt.Sprintf("%s%s-%d", cleanupPrefix, storyID, c.Attempts+1)
 		plan.spec.OperationID = op
-		if rows, err := q.StartStoryCleanup(ctx, db.StartStoryCleanupParams{StoryID: ideaID, OperationID: op, RunnerID: plan.runner, UpdatedAt: now}); err != nil || rows == 0 {
+		if rows, err := q.StartStoryCleanup(ctx, db.StartStoryCleanupParams{StoryID: storyID, OperationID: op, RunnerID: plan.runner, UpdatedAt: now}); err != nil || rows == 0 {
 			return err
 		}
 		c.OperationID, c.RunnerID, c.Attempts = op, plan.runner, c.Attempts+1
 		if plan.runner == "" {
 			// Nothing of the idea lives on a runner: nothing to remove.
-			return s.finishCleanup(ctx, q, c, contracts.CleanupIdeaOutput{Outcome: contracts.OutcomeCleaned,
+			return s.finishCleanup(ctx, q, c, contracts.CleanupStoryOutput{Outcome: contracts.OutcomeCleaned,
 				Warnings: []string{"la idea no tiene copia local en ningún runner: no hay nada que limpiar"}}, "", false)
 		}
-		action := contracts.RunnerAction{IdeaID: ideaID, StepID: contracts.KindCleanupIdea, Workspace: plan.ws, CleanupIdea: &plan.spec}
+		action := contracts.RunnerAction{StoryID: storyID, StepID: contracts.KindCleanupStory, Workspace: plan.ws, CleanupStory: &plan.spec}
 		payload, err := json.Marshal(action)
 		if err != nil {
 			return err
 		}
 		if err := store.InsertWorkItem(ctx, q, work.WorkItem{
-			ID: op, PhaseStepID: contracts.KindCleanupIdea, Kind: contracts.KindCleanupIdea, Status: work.ItemReady, AvailableAt: now,
+			ID: op, PhaseStepID: contracts.KindCleanupStory, Kind: contracts.KindCleanupStory, Status: work.ItemReady, AvailableAt: now,
 			MaxAttempts: s.cfg.ItemMaxAttempts, OutputSchema: cleanupSchema, AffinityRunnerID: plan.runner,
-			Capability: work.Capabilities(contracts.CapabilityIdeaBranches), Payload: payload,
+			Capability: work.Capabilities(contracts.CapabilityStoryBranches), Payload: payload,
 		}); err != nil {
 			return err
 		}
-		_, err = s.recordMergeReport(ctx, q, cleanupReport(c, plan.report, contracts.CleanupIdeaOutput{}, contracts.MergeOutcomeInProgress, "", false))
+		_, err = s.recordMergeReport(ctx, q, cleanupReport(c, plan.report, contracts.CleanupStoryOutput{}, contracts.MergeOutcomeInProgress, "", false))
 		return err
 	})
 }
@@ -126,7 +126,7 @@ func (s *Service) startCleanup(ctx context.Context, ideaID string) error {
 // cleanupPlan is what the cleanup of an idea removes, on which runner and
 // in which repository, and the merge report it belongs to.
 type cleanupPlan struct {
-	spec   contracts.CleanupIdeaSpec
+	spec   contracts.CleanupStorySpec
 	runner string
 	ws     *contracts.Workspace
 	report mergeReportInput
@@ -137,14 +137,14 @@ type cleanupPlan struct {
 // its units and the candidates of its integrations. The cleanup runs on the
 // runner that holds the latest of its tasks (or its planning checkout). It
 // returns why the cleanup waits when a step of a task is in flight.
-func (s *Service) cleanupPlan(ctx context.Context, q *db.Queries, idea db.Story) (cleanupPlan, string, error) {
-	p := cleanupPlan{spec: contracts.CleanupIdeaSpec{IdeaID: idea.ID}, report: mergeReportInput{IdeaID: idea.ID}}
-	ids, err := q.ListStoryExecutionIDs(ctx, idea.ID)
+func (s *Service) cleanupPlan(ctx context.Context, q *db.Queries, story db.Story) (cleanupPlan, string, error) {
+	p := cleanupPlan{spec: contracts.CleanupStorySpec{StoryID: story.ID}, report: mergeReportInput{StoryID: story.ID}}
+	ids, err := q.ListStoryExecutionIDs(ctx, story.ID)
 	if err != nil {
 		return p, "", err
 	}
-	if idea.ExecutionID != "" && !slices.Contains(ids, idea.ExecutionID) {
-		ids = append(ids, idea.ExecutionID)
+	if story.ExecutionID != "" && !slices.Contains(ids, story.ExecutionID) {
+		ids = append(ids, story.ExecutionID)
 	}
 	seen := map[string]bool{}
 	addBranch := func(name, target string) {
@@ -154,18 +154,18 @@ func (s *Service) cleanupPlan(ctx context.Context, q *db.Queries, idea db.Story)
 		}
 	}
 	for _, id := range ids {
-		p.spec.Tasks = append(p.spec.Tasks, id)
-		if s.tasks == nil {
+		p.spec.Executions = append(p.spec.Executions, id)
+		if s.executions == nil {
 			continue
 		}
-		view, err := s.tasks.Get(ctx, id)
+		view, err := s.executions.Get(ctx, id)
 		if errors.Is(err, circuit.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return p, "", err
 		}
-		for _, ex := range view.Executions {
+		for _, ex := range view.Attempts {
 			if ex.Status == strings.ToLower(string(work.ItemReady)) || ex.Status == strings.ToLower(string(work.ItemLeased)) {
 				return p, fmt.Sprintf("waiting for the task %s to stop: its step %s is %s", id, ex.StepID, ex.Status), nil
 			}
@@ -174,52 +174,52 @@ func (s *Service) cleanupPlan(ctx context.Context, q *db.Queries, idea db.Story)
 			addBranch(view.Branch, view.BaseRef)
 		}
 		if view.OwnerRunner != "" {
-			p.runner, p.report.TaskID = view.OwnerRunner, view.ID
+			p.runner, p.report.ExecutionID = view.OwnerRunner, view.ID
 			p.ws = &contracts.Workspace{RepoPath: view.RepoPath, RepoURL: view.RepoURL}
 		}
 	}
-	branches, err := q.ListStoryBranches(ctx, idea.ID)
+	branches, err := q.ListStoryBranches(ctx, story.ID)
 	if err != nil {
 		return p, "", err
 	}
 	names := map[string]string{}
 	for _, b := range branches {
-		names[b.ID], p.report.IdeaBranchID = b.Name, b.ID
-		if b.Status == contracts.IdeaBranchCleaned {
+		names[b.ID], p.report.StoryBranchID = b.Name, b.ID
+		if b.Status == contracts.StoryBranchCleaned {
 			continue
 		}
 		addBranch(b.Name, b.Target)
-		units, err := q.ListTaskBranches(ctx, b.ID)
+		tasks, err := q.ListTaskBranches(ctx, b.ID)
 		if err != nil {
 			return p, "", err
 		}
-		for _, u := range units {
-			if u.Name != "" && u.Status != contracts.UnitBranchCleaned {
-				p.spec.UnitBranches = append(p.spec.UnitBranches, u.Name)
+		for _, u := range tasks {
+			if u.Name != "" && u.Status != contracts.TaskBranchCleaned {
+				p.spec.TaskBranches = append(p.spec.TaskBranches, u.Name)
 			}
 		}
 	}
-	ops, err := q.ListIntegrationOperations(ctx, idea.ID)
+	ops, err := q.ListIntegrationOperations(ctx, story.ID)
 	if err != nil {
 		return p, "", err
 	}
 	for _, op := range ops {
 		if ref := gitname.IntegrationRef(op.ID); ref != "" {
 			p.spec.Candidates = append(p.spec.Candidates, contracts.CleanupCandidate{OperationID: op.ID, Ref: ref, Candidate: op.CandidateSha,
-				IdeaBranch: names[op.StoryBranchID], Target: op.Target})
+				StoryBranch: names[op.StoryBranchID], Target: op.Target})
 		}
 	}
 	if p.runner == "" {
 		// An idea that never ran on a runner: its planning checkout.
-		runner, err := q.LatestPlanRunner(ctx, idea.ID)
+		runner, err := q.LatestPlanRunner(ctx, story.ID)
 		if err != nil && !store.IsNoRows(err) {
 			return p, "", err
 		}
-		src, err := codeOf(ctx, q, idea)
+		src, err := codeOf(ctx, q, story)
 		if err != nil {
 			return p, "", err
 		}
-		if ws := workspace(idea, src); ws != nil && runner != "" {
+		if ws := workspace(story, src); ws != nil && runner != "" {
 			p.runner, p.ws = runner, &contracts.Workspace{RepoPath: ws.RepoPath, RepoURL: ws.RepoURL}
 		}
 	}
@@ -228,7 +228,7 @@ func (s *Service) cleanupPlan(ctx context.Context, q *db.Queries, idea db.Story)
 
 // cleanupReport is the merge report of the cleanup c: the outcome, what was
 // removed, what was kept and why, and what failed.
-func cleanupReport(c db.StoryCleanup, in mergeReportInput, out contracts.CleanupIdeaOutput, outcome, reason string, final bool) mergeReportInput {
+func cleanupReport(c db.StoryCleanup, in mergeReportInput, out contracts.CleanupStoryOutput, outcome, reason string, final bool) mergeReportInput {
 	in.Final = final
 	in.Content = contracts.MergeReportContent{Operation: contracts.MergeOpCleanup, OperationID: c.OperationID, Outcome: outcome,
 		Reason: reason, Attempts: int(c.Attempts), LocalOnly: true, Cleaned: out.Cleaned, Kept: out.Kept,
@@ -240,7 +240,7 @@ func cleanupReport(c db.StoryCleanup, in mergeReportInput, out contracts.Cleanup
 // or with why it did not run (failure; cancelled when it was cancelled):
 // done when everything went, failed otherwise. The branches it removed are
 // recorded as cleaned, and its merge report becomes final.
-func (s *Service) finishCleanup(ctx context.Context, q *db.Queries, c db.StoryCleanup, out contracts.CleanupIdeaOutput, failure string, cancelled bool) error {
+func (s *Service) finishCleanup(ctx context.Context, q *db.Queries, c db.StoryCleanup, out contracts.CleanupStoryOutput, failure string, cancelled bool) error {
 	state, outcome, reason := contracts.CleanupDone, contracts.MergeOutcomeCleaned, ""
 	switch {
 	case cancelled:
@@ -262,9 +262,9 @@ func (s *Service) finishCleanup(ctx context.Context, q *db.Queries, c db.StoryCl
 	if c.OperationID == "" {
 		return nil // never queued: there is no operation to report
 	}
-	in := mergeReportInput{IdeaID: c.StoryID}
+	in := mergeReportInput{StoryID: c.StoryID}
 	if b, err := q.GetCurrentStoryBranch(ctx, c.StoryID); err == nil {
-		in.IdeaBranchID, in.TaskID = b.ID, b.ExecutionID
+		in.StoryBranchID, in.ExecutionID = b.ID, b.ExecutionID
 	} else if !store.IsNoRows(err) {
 		return err
 	}
@@ -274,7 +274,7 @@ func (s *Service) finishCleanup(ctx context.Context, q *db.Queries, c db.StoryCl
 
 // markCleaned records as cleaned the branches of the idea, and of its
 // units, the runner removed: their names are free again.
-func (s *Service) markCleaned(ctx context.Context, q *db.Queries, ideaID string, removed []string, now time.Time) error {
+func (s *Service) markCleaned(ctx context.Context, q *db.Queries, storyID string, removed []string, now time.Time) error {
 	if len(removed) == 0 {
 		return nil
 	}
@@ -282,23 +282,23 @@ func (s *Service) markCleaned(ctx context.Context, q *db.Queries, ideaID string,
 	for _, name := range removed {
 		gone[name] = true
 	}
-	branches, err := q.ListStoryBranches(ctx, ideaID)
+	branches, err := q.ListStoryBranches(ctx, storyID)
 	if err != nil {
 		return err
 	}
 	for _, b := range branches {
-		if gone[b.Name] && b.Status != contracts.IdeaBranchCleaned {
-			if err := q.SetStoryBranchStatus(ctx, db.SetStoryBranchStatusParams{ID: b.ID, Status: contracts.IdeaBranchCleaned, UpdatedAt: now}); err != nil {
+		if gone[b.Name] && b.Status != contracts.StoryBranchCleaned {
+			if err := q.SetStoryBranchStatus(ctx, db.SetStoryBranchStatusParams{ID: b.ID, Status: contracts.StoryBranchCleaned, UpdatedAt: now}); err != nil {
 				return err
 			}
 		}
-		units, err := q.ListTaskBranches(ctx, b.ID)
+		tasks, err := q.ListTaskBranches(ctx, b.ID)
 		if err != nil {
 			return err
 		}
-		for _, u := range units {
-			if gone[u.Name] && u.Status != contracts.UnitBranchCleaned {
-				if err := q.SetTaskBranchStatus(ctx, db.SetTaskBranchStatusParams{ID: u.ID, Status: contracts.UnitBranchCleaned, UpdatedAt: now}); err != nil {
+		for _, u := range tasks {
+			if gone[u.Name] && u.Status != contracts.TaskBranchCleaned {
+				if err := q.SetTaskBranchStatus(ctx, db.SetTaskBranchStatusParams{ID: u.ID, Status: contracts.TaskBranchCleaned, UpdatedAt: now}); err != nil {
 					return err
 				}
 			}
@@ -309,7 +309,7 @@ func (s *Service) markCleaned(ctx context.Context, q *db.Queries, ideaID string,
 
 // endCleanup ends the cleanup op, if it is still the pending one of its
 // idea, with what the runner did or why it did not run.
-func (s *Service) endCleanup(ctx context.Context, op string, out contracts.CleanupIdeaOutput, failure string, cancelled bool) error {
+func (s *Service) endCleanup(ctx context.Context, op string, out contracts.CleanupStoryOutput, failure string, cancelled bool) error {
 	return s.tx(ctx, func(q *db.Queries) error {
 		c, err := q.GetStoryCleanupByOperation(ctx, op)
 		if store.IsNoRows(err) {
@@ -334,7 +334,7 @@ func (s *Service) cleanupResult(ctx context.Context, workItemID string, output j
 	if !strings.HasPrefix(workItemID, cleanupPrefix) {
 		return false, nil
 	}
-	var out contracts.CleanupIdeaOutput
+	var out contracts.CleanupStoryOutput
 	if err := json.Unmarshal(output, &out); err != nil {
 		return true, s.endCleanup(ctx, workItemID, out, fmt.Sprintf("invalid result of the runner: %v", err), false)
 	}
@@ -354,13 +354,13 @@ func (s *Service) cleanupFailed(ctx context.Context, workItemID, kind, message s
 	if err != nil || item.Status != work.ItemFailed {
 		return true, err
 	}
-	return true, s.endCleanup(ctx, workItemID, contracts.CleanupIdeaOutput{}, strings.TrimSpace(kind+": "+message), item.CancelRequested)
+	return true, s.endCleanup(ctx, workItemID, contracts.CleanupStoryOutput{}, strings.TrimSpace(kind+": "+message), item.CancelRequested)
 }
 
 // cancelCleanup cancels the pending cleanup of an idea that was unarchived,
 // unless the runner already took it: it then ends as it ends.
-func (s *Service) cancelCleanup(ctx context.Context, ideaID string) error {
-	c, err := s.q().GetStoryCleanup(ctx, ideaID)
+func (s *Service) cancelCleanup(ctx context.Context, storyID string) error {
+	c, err := s.q().GetStoryCleanup(ctx, storyID)
 	if store.IsNoRows(err) {
 		return nil
 	}
@@ -374,14 +374,14 @@ func (s *Service) cancelCleanup(ctx context.Context, ideaID string) error {
 		}
 	}
 	return s.tx(ctx, func(q *db.Queries) error {
-		cur, err := q.GetStoryCleanupForUpdate(ctx, ideaID)
+		cur, err := q.GetStoryCleanupForUpdate(ctx, storyID)
 		if err != nil {
 			return err
 		}
 		if cur.State != contracts.CleanupPending || cur.OperationID != c.OperationID {
 			return nil
 		}
-		return s.finishCleanup(ctx, q, cur, contracts.CleanupIdeaOutput{}, "the idea was unarchived before its cleanup ran", true)
+		return s.finishCleanup(ctx, q, cur, contracts.CleanupStoryOutput{}, "the idea was unarchived before its cleanup ran", true)
 	})
 }
 
@@ -424,15 +424,15 @@ func (s *Service) reconcileCleanups(ctx context.Context) error {
 }
 
 // cleanupState is the view of the cleanup of an idea, nil when it has none.
-func cleanupState(ctx context.Context, q *db.Queries, ideaID string) (*contracts.CleanupState, error) {
-	c, err := q.GetStoryCleanup(ctx, ideaID)
+func cleanupState(ctx context.Context, q *db.Queries, storyID string) (*contracts.CleanupState, error) {
+	c, err := q.GetStoryCleanup(ctx, storyID)
 	if store.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	v := &contracts.CleanupState{IdeaID: c.StoryID, State: c.State, Error: c.Error, OperationID: c.OperationID, RunnerID: c.RunnerID, UpdatedAt: c.UpdatedAt}
+	v := &contracts.CleanupState{StoryID: c.StoryID, State: c.State, Error: c.Error, OperationID: c.OperationID, RunnerID: c.RunnerID, UpdatedAt: c.UpdatedAt}
 	if c.OperationID != "" {
 		v.MergeReportID = mergeReportID(c.OperationID)
 		if _, err := q.GetMergeReport(ctx, v.MergeReportID); store.IsNoRows(err) {

@@ -224,7 +224,7 @@ func TestGateReusesAnIdenticalTree(t *testing.T) {
 	assert.Equal(t, "w-tip", e.WorkItemID, "it points at the run that produced it")
 	assert.True(t, workflowdef.Current(e, "squash", hashes["unit-tests"]))
 	last := l.Events[len(l.Events)-1]
-	assert.Equal(t, contracts.TaskEvent{At: at, Kind: contracts.EventGate, Unit: "u1", StepID: "unit_tests", CheckID: "unit-tests",
+	assert.Equal(t, contracts.ExecutionEvent{At: at, Kind: contracts.EventGate, Task: "u1", StepID: "unit_tests", CheckID: "unit-tests",
 		Reason: contracts.ReasonTreeIdentical, OldCommit: "tip", NewCommit: "squash"}, last)
 	assert.Equal(t, "squash", l.Attempts[len(l.Attempts)-1].Commit)
 	assert.Empty(t, workflowdef.GatePending(l, demand, squash, hashes))
@@ -383,7 +383,7 @@ func TestIntegrationKeepsTheReviewsOfTheSameChange(t *testing.T) {
 	assert.Equal(t, "merge", e.Commit)
 	assert.True(t, workflowdef.Current(e, "merge", hashes["review"]))
 	assert.Contains(t, e.Diagnostics, "idea-tip")
-	assert.Equal(t, contracts.TaskEvent{At: at, Kind: contracts.EventGate, StepID: "review", CheckID: "review",
+	assert.Equal(t, contracts.ExecutionEvent{At: at, Kind: contracts.EventGate, StepID: "review", CheckID: "review",
 		Reason: contracts.ReasonTreeIdentical, OldCommit: "idea-tip", NewCommit: "merge"}, kept.Events[len(kept.Events)-1])
 	assert.Equal(t, []string{"unit-tests"}, ids(workflowdef.GatePending(kept, demand, merge, hashes)), "only the tests are left to run")
 	assert.Equal(t, kept, workflowdef.KeepGateReviews(kept, demand, merge, "idea-tip", true, hashes, at), "applying it twice changes nothing")

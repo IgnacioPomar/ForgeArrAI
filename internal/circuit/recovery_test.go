@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRecoverFailedUnitPreservesProgressAndSerializesRequests(t *testing.T) {
+func TestRecoverFailedTaskPreservesProgressAndSerializesRequests(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, unitTask(3))
+	execution, err := c.Create(ctx, taskExecution(3))
 	require.NoError(t, err)
 	all := caps("haiku", "opus", "sonnet")
 	lease, action := claimFor(t, q, "r1", all)
@@ -27,20 +27,24 @@ func TestRecoverFailedUnitPreservesProgressAndSerializesRequests(t *testing.T) {
 	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: "r1", Attempt: lease.Attempt, ErrorKind: "provider_usage_limit"}
 	require.NoError(t, q.Fail(ctx, sub))
 	require.NoError(t, c.FailureRecorded(ctx, sub, "resets 11:40 UTC"))
-	before, err := c.Get(ctx, task.ID)
+	before, err := c.Get(ctx, execution.ID)
 	require.NoError(t, err)
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, e := c.ResumeFailure(ctx, task.ID, lease.WorkItemID); assert.NoError(t, e) }()
+		go func() {
+			defer wg.Done()
+			_, e := c.ResumeFailure(ctx, execution.ID, lease.WorkItemID)
+			assert.NoError(t, e)
+		}()
 	}
 	wg.Wait()
-	after, err := c.Get(ctx, task.ID)
+	after, err := c.Get(ctx, execution.ID)
 	require.NoError(t, err)
-	require.Len(t, after.Executions, len(before.Executions)+1)
-	assert.Equal(t, before.Executions, after.Executions[:len(before.Executions)])
-	assert.Equal(t, before.Units[0], after.Units[0])
-	assert.Equal(t, 1, after.CurrentUnit)
+	require.Len(t, after.Attempts, len(before.Attempts)+1)
+	assert.Equal(t, before.Attempts, after.Attempts[:len(before.Attempts)])
+	assert.Equal(t, before.Tasks[0], after.Tasks[0])
+	assert.Equal(t, 1, after.CurrentTask)
 	assert.Equal(t, before.Branch, after.Branch)
 	assert.Equal(t, before.LastCommit, after.LastCommit)
 	assert.Equal(t, before.GreenCommit, after.GreenCommit)
@@ -52,16 +56,16 @@ func TestRecoverFailedUnitPreservesProgressAndSerializesRequests(t *testing.T) {
 	assert.Equal(t, original.Agent.Model, recovered.Agent.Model)
 	assert.Equal(t, original.Agent.Effort, recovered.Agent.Effort)
 	assert.Equal(t, original.Agent.Prompt, recovered.Agent.Prompt)
-	assert.Equal(t, original.Agent.PreviousUnits, recovered.Agent.PreviousUnits)
+	assert.Equal(t, original.Agent.PreviousTasks, recovered.Agent.PreviousTasks)
 	_, err = q.ClaimFor(ctx, "r1", all)
 	assert.ErrorIs(t, err, work.ErrNoWork)
 	// The recovered unit still advances normally through tests and the next unit.
 	complete(t, c, q, retry, delivered("c2", recovered.Agent.SessionID))
 	tests, _ := claimFor(t, q, "r1", all)
 	complete(t, c, q, tests, tested(contracts.OutcomeTestsPassed, "c2"))
-	next, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, 2, next.CurrentUnit)
-	_, err = c.ResumeFailure(ctx, task.ID, "obsolete-item")
+	next, _ := c.Get(ctx, execution.ID)
+	assert.Equal(t, 2, next.CurrentTask)
+	_, err = c.ResumeFailure(ctx, execution.ID, "obsolete-item")
 	assert.ErrorIs(t, err, circuit.ErrConflict)
 }
 
@@ -70,7 +74,7 @@ func TestRecoveryRejectsActiveCancelledAndWrongExecution(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			c, q := setup(t)
 			ctx := context.Background()
-			task, err := c.Create(ctx, devTask(3))
+			execution, err := c.Create(ctx, devExecution(3))
 			require.NoError(t, err)
 			lease, _ := claim(t, q, "r1")
 			if mode == "cancelled" {
@@ -86,7 +90,7 @@ func TestRecoveryRejectsActiveCancelledAndWrongExecution(t *testing.T) {
 			if mode == "wrong" {
 				id = "old"
 			}
-			_, err = c.ResumeFailure(ctx, task.ID, id)
+			_, err = c.ResumeFailure(ctx, execution.ID, id)
 			assert.ErrorIs(t, err, circuit.ErrConflict)
 		})
 	}
@@ -97,7 +101,7 @@ func TestRecoverySurvivesRestartAndCannotReplayIntoNewFailure(t *testing.T) {
 	ctx := context.Background()
 	store := circuit.NewMemStore()
 	require.NoError(t, c.Restore(ctx, store))
-	task, err := c.Create(ctx, devTask(3))
+	execution, err := c.Create(ctx, devExecution(3))
 	require.NoError(t, err)
 	lease, _ := claim(t, q, "r1")
 	fail := func(l *work.Lease) {
@@ -108,17 +112,17 @@ func TestRecoverySurvivesRestartAndCannotReplayIntoNewFailure(t *testing.T) {
 	fail(lease)
 	c = circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, c.Restore(ctx, store))
-	first, err := c.ResumeFailure(ctx, task.ID, lease.WorkItemID)
+	first, err := c.ResumeFailure(ctx, execution.ID, lease.WorkItemID)
 	require.NoError(t, err)
 	retry, _ := claim(t, q, "r1")
 	fail(retry)
 	c = circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, c.Restore(ctx, store))
-	replay, err := c.ResumeFailure(ctx, task.ID, lease.WorkItemID)
+	replay, err := c.ResumeFailure(ctx, execution.ID, lease.WorkItemID)
 	require.NoError(t, err)
-	assert.Len(t, replay.Executions, len(first.Executions))
-	assert.Equal(t, contracts.TaskBlockedFailure, replay.Status)
-	next, err := c.ResumeFailure(ctx, task.ID, retry.WorkItemID)
+	assert.Len(t, replay.Attempts, len(first.Attempts))
+	assert.Equal(t, contracts.ExecutionBlockedFailure, replay.Status)
+	next, err := c.ResumeFailure(ctx, execution.ID, retry.WorkItemID)
 	require.NoError(t, err)
-	assert.Len(t, next.Executions, len(first.Executions)+1)
+	assert.Len(t, next.Attempts, len(first.Attempts)+1)
 }

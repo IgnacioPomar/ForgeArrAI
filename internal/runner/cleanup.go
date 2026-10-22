@@ -14,8 +14,8 @@ import (
 	"dor/pkg/contracts"
 )
 
-// runCleanupIdea removes from the local copy what an archived idea no
-// longer needs (see CleanupIdeaSpec), without AI and without touching any
+// runCleanupStory removes from the local copy what an archived idea no
+// longer needs (see CleanupStorySpec), without AI and without touching any
 // target: the worktrees of its tasks and its planning checkout (what they
 // held uncommitted is listed first), the candidate branches of its
 // integrations that hold only what the operation made, the agent_ branches
@@ -25,26 +25,26 @@ import (
 // a branch checked out somewhere else. Repeating it finds nothing left to
 // remove. Only an action that cannot be run as it was asked is a failure:
 // a removal that fails is reported in Errors.
-func (w *Worker) runCleanupIdea(ctx context.Context, action *contracts.RunnerAction, log *slog.Logger) (contracts.CleanupIdeaOutput, error) {
-	spec, ws := action.CleanupIdea, action.Workspace
+func (w *Worker) runCleanupStory(ctx context.Context, action *contracts.RunnerAction, log *slog.Logger) (contracts.CleanupStoryOutput, error) {
+	spec, ws := action.CleanupStory, action.Workspace
 	if err := checkCleanupSpec(spec, ws); err != nil {
-		return contracts.CleanupIdeaOutput{}, err
+		return contracts.CleanupStoryOutput{}, err
 	}
 	repo, err := integrationRepo(ctx, w.cfg.RepoRoot, ws)
 	if err != nil {
-		return contracts.CleanupIdeaOutput{}, workspaceError(err)
+		return contracts.CleanupStoryOutput{}, workspaceError(err)
 	}
-	c := &ideaCleanup{repo: repo, workdir: w.cfg.Workdir, spec: spec, out: contracts.CleanupIdeaOutput{Outcome: contracts.OutcomeCleaned}}
+	c := &storyCleanup{repo: repo, workdir: w.cfg.Workdir, spec: spec, out: contracts.CleanupStoryOutput{Outcome: contracts.OutcomeCleaned}}
 	c.worktrees(ctx)
 	c.candidates(ctx)
-	c.unitBranches(ctx)
+	c.taskBranches(ctx)
 	c.hiddenRefs(ctx)
 	c.branches(ctx)
 	for _, warning := range c.out.Warnings {
-		log.Warn("the cleanup of the idea left something behind", "idea", spec.IdeaID, "warning", warning)
+		log.Warn("the cleanup of the idea left something behind", "idea", spec.StoryID, "warning", warning)
 	}
 	for _, e := range c.out.Errors {
-		log.Error("the cleanup of the idea could not remove something", "idea", spec.IdeaID, "error", e)
+		log.Error("the cleanup of the idea could not remove something", "idea", spec.StoryID, "error", e)
 	}
 	w.hub.Line(PanelTools, cleanupLine(spec, c.out))
 	return c.out, nil
@@ -52,7 +52,7 @@ func (w *Worker) runCleanupIdea(ctx context.Context, action *contracts.RunnerAct
 
 // checkCleanupSpec rejects a cleanup_idea action that lacks what it needs,
 // or names something that cannot be the idea's.
-func checkCleanupSpec(spec *contracts.CleanupIdeaSpec, ws *contracts.Workspace) error {
+func checkCleanupSpec(spec *contracts.CleanupStorySpec, ws *contracts.Workspace) error {
 	unsupported := func(format string, args ...any) error {
 		return &deliveryError{"unsupported_action", fmt.Sprintf(format, args...)}
 	}
@@ -61,10 +61,10 @@ func checkCleanupSpec(spec *contracts.CleanupIdeaSpec, ws *contracts.Workspace) 
 		return unsupported("cleanup_idea without its spec")
 	case ws == nil:
 		return unsupported("cleanup_idea without a workspace")
-	case gitname.IdeaUnitRef(spec.IdeaID, "x") == "":
-		return unsupported("cleanup_idea with an invalid idea id %q", spec.IdeaID)
+	case gitname.StoryTaskRef(spec.StoryID, "x") == "":
+		return unsupported("cleanup_idea with an invalid idea id %q", spec.StoryID)
 	}
-	for _, t := range spec.Tasks {
+	for _, t := range spec.Executions {
 		if gitname.AbandonedRef(t, "x") == "" {
 			return unsupported("cleanup_idea with an invalid task id %q", t)
 		}
@@ -74,7 +74,7 @@ func checkCleanupSpec(spec *contracts.CleanupIdeaSpec, ws *contracts.Workspace) 
 			return unsupported("cleanup_idea with an invalid branch %q or target %q", b.Name, b.Target)
 		}
 	}
-	for _, b := range spec.UnitBranches {
+	for _, b := range spec.TaskBranches {
 		if !gitname.Valid(b) || !strings.HasPrefix(b, "agent_") {
 			return unsupported("cleanup_idea with %q, which is not the branch of a unit", b)
 		}
@@ -87,34 +87,34 @@ func checkCleanupSpec(spec *contracts.CleanupIdeaSpec, ws *contracts.Workspace) 
 	return nil
 }
 
-// ideaCleanup is one run of the cleanup of an idea in repo.
-type ideaCleanup struct {
+// storyCleanup is one run of the cleanup of an idea in repo.
+type storyCleanup struct {
 	repo, workdir string
-	spec          *contracts.CleanupIdeaSpec
-	out           contracts.CleanupIdeaOutput
+	spec          *contracts.CleanupStorySpec
+	out           contracts.CleanupStoryOutput
 }
 
-func (c *ideaCleanup) cleaned(format string, args ...any) {
+func (c *storyCleanup) cleaned(format string, args ...any) {
 	c.out.Cleaned = append(c.out.Cleaned, fmt.Sprintf(format, args...))
 }
 
-func (c *ideaCleanup) kept(format string, args ...any) {
+func (c *storyCleanup) kept(format string, args ...any) {
 	c.out.Kept = append(c.out.Kept, fmt.Sprintf(format, args...))
 }
 
-func (c *ideaCleanup) warn(format string, args ...any) {
+func (c *storyCleanup) warn(format string, args ...any) {
 	c.out.Warnings = append(c.out.Warnings, fmt.Sprintf(format, args...))
 }
 
-func (c *ideaCleanup) fail(format string, args ...any) {
+func (c *storyCleanup) fail(format string, args ...any) {
 	c.out.Errors = append(c.out.Errors, fmt.Sprintf(format, args...))
 }
 
 // roots are the directories of the runner that only the idea uses: those of
 // its tasks and its planning directory.
-func (c *ideaCleanup) roots() []string {
-	roots := []string{filepath.Join(c.workdir, "ideas", c.spec.IdeaID)}
-	for _, t := range c.spec.Tasks {
+func (c *storyCleanup) roots() []string {
+	roots := []string{filepath.Join(c.workdir, "ideas", c.spec.StoryID)}
+	for _, t := range c.spec.Executions {
 		roots = append(roots, filepath.Join(c.workdir, "tasks", t))
 	}
 	return roots
@@ -125,7 +125,7 @@ func (c *ideaCleanup) roots() []string {
 // still records of worktrees gone and the directories left empty. A
 // checkout found there that repo does not know (of another repository) is
 // left.
-func (c *ideaCleanup) worktrees(ctx context.Context) {
+func (c *storyCleanup) worktrees(ctx context.Context) {
 	roots := c.roots()
 	list, err := git(ctx, c.repo, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -164,7 +164,7 @@ func (c *ideaCleanup) worktrees(ctx context.Context) {
 
 // foreignCheckouts warns of the checkouts left under root: they are not
 // worktrees of the repository, so they are not the idea's to remove.
-func (c *ideaCleanup) foreignCheckouts(root string) {
+func (c *storyCleanup) foreignCheckouts(root string) {
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -224,7 +224,7 @@ func removeEmptyDirs(root string) {
 
 // candidates removes the candidate branches of the integration operations
 // of the idea when what they hold is the operation's (dropCandidateBranch).
-func (c *ideaCleanup) candidates(ctx context.Context) {
+func (c *storyCleanup) candidates(ctx context.Context) {
 	for _, k := range c.spec.Candidates {
 		tip, err := git(ctx, c.repo, "rev-parse", "--verify", "--quiet", k.Ref)
 		if err != nil {
@@ -235,7 +235,7 @@ func (c *ideaCleanup) candidates(ctx context.Context) {
 			known = []string{k.Candidate}
 		}
 		removed, warning := dropCandidateBranch(ctx, operationFiles{repo: c.repo, op: k.OperationID, candidateRef: k.Ref,
-			target: k.Target, idea: k.IdeaBranch, known: known})
+			target: k.Target, story: k.StoryBranch, known: known})
 		if removed != "" {
 			c.cleaned("rama %s (en %s)", strings.TrimPrefix(k.Ref, "refs/heads/"), short(tip))
 			c.out.RemovedBranches = append(c.out.RemovedBranches, strings.TrimPrefix(k.Ref, "refs/heads/"))
@@ -246,22 +246,22 @@ func (c *ideaCleanup) candidates(ctx context.Context) {
 	}
 }
 
-// unitBranches removes the agent_ branches of the units of the idea: those
+// taskBranches removes the agent_ branches of the units of the idea: those
 // the platform recorded and those the runner created for its tasks (marked
 // with the task and the unit). A branch marked as another task's, or
 // checked out somewhere, is left. Its tip stays in the report.
-func (c *ideaCleanup) unitBranches(ctx context.Context) {
-	names := slices.Clone(c.spec.UnitBranches)
-	for _, t := range c.spec.Tasks {
-		for _, name := range branchesWith(ctx, c.repo, forgeTaskKey, t) {
-			if unit, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeUnitKey); unit != "" && strings.HasPrefix(name, "agent_") {
+func (c *storyCleanup) taskBranches(ctx context.Context) {
+	names := slices.Clone(c.spec.TaskBranches)
+	for _, t := range c.spec.Executions {
+		for _, name := range branchesWith(ctx, c.repo, forgeExecutionKey, t) {
+			if task, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeTaskKey); task != "" && strings.HasPrefix(name, "agent_") {
 				names = append(names, name)
 			}
 		}
 	}
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
-		if owner, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeTaskKey); owner != "" && !slices.Contains(c.spec.Tasks, owner) {
+		if owner, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeExecutionKey); owner != "" && !slices.Contains(c.spec.Executions, owner) {
 			c.warn("la rama %s es de la tarea %s, no de esta idea: se deja", name, owner)
 			continue
 		}
@@ -272,7 +272,7 @@ func (c *ideaCleanup) unitBranches(ctx context.Context) {
 // dropBranch removes the branch name with its configuration, with
 // compare-and-swap on the tip it read, unless it is checked out somewhere.
 // why completes the line of the report.
-func (c *ideaCleanup) dropBranch(ctx context.Context, name, why string) {
+func (c *storyCleanup) dropBranch(ctx context.Context, name, why string) {
 	ref := "refs/heads/" + name
 	tip, err := git(ctx, c.repo, "rev-parse", "--verify", "--quiet", ref)
 	if err != nil {
@@ -294,9 +294,9 @@ func (c *ideaCleanup) dropBranch(ctx context.Context, name, why string) {
 // hiddenRefs removes the refs the platform kept for the idea
 // (refs/forge/ideas/<idea>/) and its tasks (refs/forge/abandoned/<task>/).
 // Their commits stay named in the report.
-func (c *ideaCleanup) hiddenRefs(ctx context.Context) {
-	prefixes := []string{gitname.HiddenPrefix + "ideas/" + c.spec.IdeaID + "/"}
-	for _, t := range c.spec.Tasks {
+func (c *storyCleanup) hiddenRefs(ctx context.Context) {
+	prefixes := []string{gitname.HiddenPrefix + "ideas/" + c.spec.StoryID + "/"}
+	for _, t := range c.spec.Executions {
 		prefixes = append(prefixes, gitname.HiddenPrefix+"abandoned/"+t+"/")
 	}
 	for _, prefix := range prefixes {
@@ -324,10 +324,10 @@ func (c *ideaCleanup) hiddenRefs(ctx context.Context) {
 // and is kept. Also the branch of the idea the runner created for a task
 // and the platform never recorded. A branch that is a target, that is
 // marked as another task's, or that is checked out somewhere is left.
-func (c *ideaCleanup) branches(ctx context.Context) {
+func (c *storyCleanup) branches(ctx context.Context) {
 	list := slices.Clone(c.spec.Branches)
-	for _, t := range c.spec.Tasks {
-		if created := findIdeaRef(ctx, c.repo, t); created != nil {
+	for _, t := range c.spec.Executions {
+		if created := findStoryRef(ctx, c.repo, t); created != nil {
 			list = append(list, contracts.CleanupBranch{Name: created.Name, Target: created.Target})
 		}
 	}
@@ -350,7 +350,7 @@ func (c *ideaCleanup) branches(ctx context.Context) {
 			c.warn("la rama %s es el destino de una rama de la idea: no se toca", b.Name)
 			continue
 		}
-		if owner, _ := git(ctx, c.repo, "config", "--get", "branch."+b.Name+"."+forgeTaskKey); owner != "" && !slices.Contains(c.spec.Tasks, owner) {
+		if owner, _ := git(ctx, c.repo, "config", "--get", "branch."+b.Name+"."+forgeExecutionKey); owner != "" && !slices.Contains(c.spec.Executions, owner) {
 			c.warn("la rama %s es de la tarea %s, no de esta idea: se deja", b.Name, owner)
 			continue
 		}
@@ -369,7 +369,7 @@ func (c *ideaCleanup) branches(ctx context.Context) {
 // resolveTarget is the ref of the target branch of a branch of the idea: the
 // local branch (HEAD: the one checked out in repo), or the remote one of a
 // clone; "" when there is none.
-func (c *ideaCleanup) resolveTarget(ctx context.Context, target string) string {
+func (c *storyCleanup) resolveTarget(ctx context.Context, target string) string {
 	if target == "" || target == "HEAD" {
 		head, err := git(ctx, c.repo, "symbolic-ref", "-q", "HEAD")
 		if err != nil || head == "" {
@@ -386,8 +386,8 @@ func (c *ideaCleanup) resolveTarget(ctx context.Context, target string) string {
 }
 
 // cleanupLine is the panel line of a cleanup_idea action.
-func cleanupLine(spec *contracts.CleanupIdeaSpec, out contracts.CleanupIdeaOutput) string {
-	line := fmt.Sprintf("✔ limpieza de la idea %s: %d elementos eliminados, %d conservados", spec.IdeaID, len(out.Cleaned), len(out.Kept))
+func cleanupLine(spec *contracts.CleanupStorySpec, out contracts.CleanupStoryOutput) string {
+	line := fmt.Sprintf("✔ limpieza de la idea %s: %d elementos eliminados, %d conservados", spec.StoryID, len(out.Cleaned), len(out.Kept))
 	if len(out.Warnings) > 0 {
 		line += fmt.Sprintf(", %d avisos", len(out.Warnings))
 	}

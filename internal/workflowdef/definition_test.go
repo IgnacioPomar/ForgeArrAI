@@ -222,7 +222,9 @@ func TestV3SchemaIssues(t *testing.T) {
 
 	// the missing "required" is reported on the check.
 	var verr *workflowdef.ValidationError
-	err := mutate(func(d *workflowdef.Definition) { d.Checks["review"] = workflowdef.CheckDef{Type: "review", Scope: "unit"} })
+	err := mutate(func(d *workflowdef.Definition) {
+		d.Checks["review"] = workflowdef.CheckDef{Type: "review", Scope: "unit"}
+	})
 	require.ErrorAs(t, err, &verr)
 	assert.Equal(t, "review", verr.Issues[0].Check)
 }

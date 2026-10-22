@@ -50,9 +50,9 @@ func TestTraceAPI(t *testing.T) {
 		RunID: "R-1", ExecutionID: "T-1", TaskID: "u1", StepID: "implement", WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: 1, StartedAt: now,
 	})
 	require.NoError(t, err)
-	idea, p := "I-1", "p"
+	story, p := "I-1", "p"
 	require.NoError(t, q.InsertLLMCall(ctx, db.InsertLLMCallParams{
-		StoryID: &idea, ExecutionID: "T-1", RunID: &runID, StepAttemptID: &a.ID, WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: 1,
+		StoryID: &story, ExecutionID: "T-1", RunID: &runID, StepAttemptID: &a.ID, WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: 1,
 		Phase: "implementation", Role: "executor", StepID: "implement", TaskID: "u1", Status: "succeeded", CostUsd: f64p(0.5),
 		InputTokens: i64ptr(10), OutputTokens: i64ptr(5), EstInputTokens: i64ptr(12), EstOutputTokens: i64ptr(6), EstMethod: "chars4-v1",
 		PromptSha256: &p, StartedAt: now, CreatedAt: now,
@@ -60,8 +60,8 @@ func TestTraceAPI(t *testing.T) {
 
 	rec := do(t, h, http.MethodGet, "/api/v1/ideas/I-1/trace", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	v := decodeAs[contracts.IdeaTraceView](t, rec.Body.Bytes())
-	assert.Equal(t, "I-1", v.IdeaID)
+	v := decodeAs[contracts.StoryTraceView](t, rec.Body.Bytes())
+	assert.Equal(t, "I-1", v.StoryID)
 	assert.Equal(t, 1, v.Totals.Calls)
 	assert.InDelta(t, 0.5, v.Totals.CostUSD, 1e-9)
 	assert.EqualValues(t, 10, v.Totals.Tokens.Input)
@@ -78,14 +78,14 @@ func TestTraceAPI(t *testing.T) {
 	for query, want := range map[string]int{"?role=executor": 1, "?role=adversary": 0, "?phase=plan": 0, "?task_id=T-1": 1, "?task_id=T-2": 0, "?pending=true": 0, "?pending=false": 1} {
 		rec = do(t, h, http.MethodGet, "/api/v1/ideas/I-1/trace"+query, "", nil)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		assert.Len(t, decodeAs[contracts.IdeaTraceView](t, rec.Body.Bytes()).Calls, want, query)
+		assert.Len(t, decodeAs[contracts.StoryTraceView](t, rec.Body.Bytes()).Calls, want, query)
 	}
 
 	rec = do(t, h, http.MethodGet, "/api/v1/tasks/T-1/trace", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	tv := decodeAs[contracts.TaskTraceView](t, rec.Body.Bytes())
-	assert.Equal(t, "T-1", tv.TaskID)
-	assert.Equal(t, "I-1", tv.IdeaID)
+	tv := decodeAs[contracts.ExecutionTraceView](t, rec.Body.Bytes())
+	assert.Equal(t, "T-1", tv.ExecutionID)
+	assert.Equal(t, "I-1", tv.StoryID)
 	assert.Equal(t, 1, tv.Totals.Calls)
 	require.NotNil(t, tv.Plan)
 

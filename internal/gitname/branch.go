@@ -67,9 +67,9 @@ func Valid(name string) bool {
 	return true
 }
 
-// IdeaBranchName is the branch of an idea: "forge/" + the slug of its title
+// StoryBranchName is the branch of an idea: "forge/" + the slug of its title
 // (or of the proposed branch), cut and dated like BranchName.
-func IdeaBranchName(title string, date time.Time) string {
+func StoryBranchName(title string, date time.Time) string {
 	return BranchName(title, date)
 }
 
@@ -97,24 +97,24 @@ const IntegrationPrefix = Prefix + "integrations/"
 // the branches, so that git gc and the branch lists do not show them.
 const HiddenPrefix = "refs/forge/"
 
-// IdeaUnitRef keeps the tip of a unit after its branch is removed:
+// StoryTaskRef keeps the tip of a unit after its branch is removed:
 // refs/forge/ideas/<idea>/units/<op>. It returns "" when an id is not a
 // single component of a ref name.
-func IdeaUnitRef(idea, op string) string {
-	if !component(idea) || !component(op) {
+func StoryTaskRef(story, op string) string {
+	if !component(story) || !component(op) {
 		return ""
 	}
-	return HiddenPrefix + "ideas/" + idea + "/units/" + op
+	return HiddenPrefix + "ideas/" + story + "/units/" + op
 }
 
 // AbandonedRef keeps a head discarded from a task:
 // refs/forge/abandoned/<task>/<sha>. It returns "" when an id is not a
 // single component of a ref name.
-func AbandonedRef(task, sha string) string {
-	if !component(task) || !component(sha) {
+func AbandonedRef(execution, sha string) string {
+	if !component(execution) || !component(sha) {
 		return ""
 	}
-	return HiddenPrefix + "abandoned/" + task + "/" + sha
+	return HiddenPrefix + "abandoned/" + execution + "/" + sha
 }
 
 // component reports whether s can be one component of a ref name: non-empty,

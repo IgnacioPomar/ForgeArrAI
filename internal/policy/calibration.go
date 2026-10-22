@@ -14,7 +14,7 @@ const calibrationLegacy = "legacy"
 // Calibrate aggregates the units of the task views by band, risk level,
 // model, effort and policy version. Units without a pinned selection, and
 // legacy ones, fall under the key "legacy".
-func Calibrate(views []contracts.TaskView) contracts.CalibrationReport {
+func Calibrate(views []contracts.ExecutionView) contracts.CalibrationReport {
 	type acc struct {
 		g        contracts.CalibrationGroup
 		ms       int64
@@ -25,15 +25,15 @@ func Calibrate(views []contracts.TaskView) contracts.CalibrationReport {
 	for i := range dims {
 		dims[i] = map[string]*acc{}
 	}
-	rep := contracts.CalibrationReport{Tasks: len(views)}
+	rep := contracts.CalibrationReport{Executions: len(views)}
 	for _, v := range views {
-		for _, u := range v.Units {
-			rep.Units++
+		for _, u := range v.Tasks {
+			rep.Tasks++
 			s := u.Selection
 			legacy := s == nil || s.Legacy
 			keys := [5]string{calibrationLegacy, calibrationLegacy, calibrationLegacy, calibrationLegacy, calibrationLegacy}
 			if legacy {
-				rep.LegacyUnits++
+				rep.LegacyTasks++
 				if u.Model != "" {
 					keys[2] = u.Model
 				}
@@ -61,11 +61,11 @@ func Calibrate(views []contracts.TaskView) contracts.CalibrationReport {
 					a = &acc{g: contracts.CalibrationGroup{Key: k}}
 					dims[i][k] = a
 				}
-				a.g.Units++
+				a.g.Tasks++
 				switch u.Status {
-				case contracts.UnitDone:
+				case contracts.TaskDone:
 					a.g.Done++
-				case contracts.UnitFailed:
+				case contracts.TaskFailed:
 					a.g.Failed++
 				}
 				a.g.Corrections += u.Round
@@ -91,8 +91,8 @@ func Calibrate(views []contracts.TaskView) contracts.CalibrationReport {
 		gs := make([]contracts.CalibrationGroup, 0, len(m))
 		for _, a := range m {
 			g := a.g
-			g.AvgSpentUSD = g.SpentUSD / float64(g.Units)
-			g.AvgMinutes = float64(a.ms) / float64(g.Units) / 60000
+			g.AvgSpentUSD = g.SpentUSD / float64(g.Tasks)
+			g.AvgMinutes = float64(a.ms) / float64(g.Tasks) / 60000
 			if g.LimitUSD > 0 {
 				g.Utilization = a.limitedS / g.LimitUSD
 			}
@@ -108,7 +108,7 @@ func Calibrate(views []contracts.TaskView) contracts.CalibrationReport {
 // CalibrationService builds the calibration report from the stored tasks.
 type CalibrationService struct {
 	// Views returns the view of every task.
-	Views func(ctx context.Context, f contracts.CalibrationFilter) ([]contracts.TaskView, error)
+	Views func(ctx context.Context, f contracts.CalibrationFilter) ([]contracts.ExecutionView, error)
 }
 
 func (s CalibrationService) Calibration(ctx context.Context, f contracts.CalibrationFilter) (contracts.CalibrationReport, error) {

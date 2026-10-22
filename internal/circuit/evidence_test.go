@@ -62,10 +62,10 @@ const gateFlow = `{
   }
 }`
 
-// oneUnit is a task on def with a single unit and nothing to integrate.
-func oneUnit(def string) contracts.CreateTaskRequest {
-	req := flowTask(def)
-	req.Units, req.Integrate = req.Units[:1], false
+// oneTask is a task on def with a single unit and nothing to integrate.
+func oneTask(def string) contracts.CreateExecutionRequest {
+	req := flowExecution(def)
+	req.Tasks, req.Integrate = req.Tasks[:1], false
 	return req
 }
 
@@ -79,18 +79,18 @@ func cleaned(target, commit string) func(contracts.RunnerAction) any {
 }
 
 // evidence maps each check of scope (and unit) to "status@commit".
-func evidence(v contracts.TaskView, scope, unit string) map[string]string {
+func evidence(v contracts.ExecutionView, scope, task string) map[string]string {
 	out := map[string]string{}
 	for _, e := range v.Checks {
-		if e.Scope == scope && e.Unit == unit {
+		if e.Scope == scope && e.Task == task {
 			out[e.CheckID] = e.Status + "@" + e.Commit
 		}
 	}
 	return out
 }
 
-func eventsOf(v contracts.TaskView, kind string) []contracts.TaskEvent {
-	var out []contracts.TaskEvent
+func eventsOf(v contracts.ExecutionView, kind string) []contracts.ExecutionEvent {
+	var out []contracts.ExecutionEvent
 	for _, e := range v.Events {
 		if e.Kind == kind {
 			out = append(out, e)
@@ -99,7 +99,7 @@ func eventsOf(v contracts.TaskView, kind string) []contracts.TaskEvent {
 	return out
 }
 
-func flowStepOf(t *testing.T, v contracts.TaskView, id string) contracts.FlowStepView {
+func flowStepOf(t *testing.T, v contracts.ExecutionView, id string) contracts.FlowStepView {
 	t.Helper()
 	for _, s := range v.Flow.Steps {
 		if s.ID == id {
@@ -112,7 +112,7 @@ func flowStepOf(t *testing.T, v contracts.TaskView, id string) contracts.FlowSte
 
 // rewriteView changes the persisted view of a task, as a deploy or an older
 // version of the circuit would have left it.
-func rewriteView(t *testing.T, store *circuit.MemStore, id string, change func(*contracts.TaskView)) {
+func rewriteView(t *testing.T, store *circuit.MemStore, id string, change func(*contracts.ExecutionView)) {
 	t.Helper()
 	ctx := context.Background()
 	recs, err := store.List(ctx)
@@ -121,7 +121,7 @@ func rewriteView(t *testing.T, store *circuit.MemStore, id string, change func(*
 		if rec.ID != id {
 			continue
 		}
-		var v contracts.TaskView
+		var v contracts.ExecutionView
 		require.NoError(t, json.Unmarshal(rec.View, &v))
 		change(&v)
 		rec.View, err = json.Marshal(v)
@@ -138,30 +138,30 @@ func rewriteView(t *testing.T, store *circuit.MemStore, id string, change func(*
 func TestCleanerChangeRunsTheChecksAgain(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, flowTask(cleanFlow))
+	execution, err := c.Create(ctx, flowExecution(cleanFlow))
 	require.NoError(t, err)
-	assert.Equal(t, "development", task.Policy)
-	assert.Equal(t, map[string]string{"unit-tests": "pending@", "review": "pending@"}, evidence(task, "unit", "sub"))
+	assert.Equal(t, "development", execution.Policy)
+	assert.Equal(t, map[string]string{"unit-tests": "pending@", "review": "pending@"}, evidence(execution, "unit", "sub"))
 
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("A", a.Agent.SessionID) })
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("A") })
 	step(t, c, q, "review", reviewed("A"))
-	got, _ := c.Get(ctx, task.ID)
+	got, _ := c.Get(ctx, execution.ID)
 	assert.Equal(t, map[string]string{"unit-tests": "passed@A", "review": "passed@A"}, evidence(got, "unit", "sub"))
 	assert.Equal(t, "A", got.GreenCommit)
 
 	step(t, c, q, "clean", cleaned("A", "B"))
-	got, _ = c.Get(ctx, task.ID)
+	got, _ = c.Get(ctx, execution.ID)
 	assert.Equal(t, "B", got.LastCommit)
 	assert.Empty(t, got.GreenCommit, "nothing is verified on B yet")
 	assert.Equal(t, map[string]string{"unit-tests": "running@B", "review": "stale@A"}, evidence(got, "unit", "sub"), "the tests run again at once, on B")
-	assert.Equal(t, contracts.UnitTesting, got.Units[0].Status, "the unit does not close on the evidence of A")
+	assert.Equal(t, contracts.TaskTesting, got.Tasks[0].Status, "the unit does not close on the evidence of A")
 	assert.Equal(t, map[string]string{"implement": "DONE", "unit_tests": "RUNNING", "review": "PENDING", "clean": "DONE"}, flowStatus(t, got))
-	assert.Equal(t, []contracts.TaskEvent{
-		{At: t0, Kind: contracts.EventTransition, Unit: "sub", StepID: "implement", Reason: contracts.ReasonAgentCommit, NewCommit: "A"},
-		{At: t0, Kind: contracts.EventTransition, Unit: "sub", StepID: "clean", Reason: contracts.ReasonToolCommit, OldCommit: "A", NewCommit: "B"},
-		{At: t0, Kind: contracts.EventInvalidation, Unit: "sub", CheckID: "review", Reason: contracts.ReasonToolCommit, OldCommit: "A", NewCommit: "B"},
-		{At: t0, Kind: contracts.EventInvalidation, Unit: "sub", CheckID: "unit-tests", Reason: contracts.ReasonToolCommit, OldCommit: "A", NewCommit: "B"},
+	assert.Equal(t, []contracts.ExecutionEvent{
+		{At: t0, Kind: contracts.EventTransition, Task: "sub", StepID: "implement", Reason: contracts.ReasonAgentCommit, NewCommit: "A"},
+		{At: t0, Kind: contracts.EventTransition, Task: "sub", StepID: "clean", Reason: contracts.ReasonToolCommit, OldCommit: "A", NewCommit: "B"},
+		{At: t0, Kind: contracts.EventInvalidation, Task: "sub", CheckID: "review", Reason: contracts.ReasonToolCommit, OldCommit: "A", NewCommit: "B"},
+		{At: t0, Kind: contracts.EventInvalidation, Task: "sub", CheckID: "unit-tests", Reason: contracts.ReasonToolCommit, OldCommit: "A", NewCommit: "B"},
 	}, got.Events)
 
 	action := step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("B") })
@@ -171,9 +171,9 @@ func TestCleanerChangeRunsTheChecksAgain(t *testing.T) {
 	assert.Equal(t, "B", lease.InputGitCommit, "the review runs again, on B")
 	complete(t, c, q, lease, delivered("B", action.Agent.SessionID))
 
-	got, _ = c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.UnitDone, got.Units[0].Status)
-	assert.Equal(t, "B", got.Units[0].Commit)
+	got, _ = c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.TaskDone, got.Tasks[0].Status)
+	assert.Equal(t, "B", got.Tasks[0].Commit)
 	assert.Equal(t, map[string]string{"unit-tests": "passed@B", "review": "passed@B"}, evidence(got, "unit", "sub"))
 	var attempts []string
 	for _, a := range got.CheckAttempts {
@@ -186,7 +186,7 @@ func TestCleanerChangeRunsTheChecksAgain(t *testing.T) {
 		"review passed@B superseded=false ",
 	}, attempts, "every result is kept, those of A superseded")
 	cleans := 0
-	for _, ex := range got.Executions {
+	for _, ex := range got.Attempts {
 		if ex.StepID == "clean" {
 			cleans++
 		}
@@ -195,8 +195,8 @@ func TestCleanerChangeRunsTheChecksAgain(t *testing.T) {
 
 	_, action = claimFor(t, q, "r1", caps("opus"))
 	assert.Equal(t, "implement", action.StepID)
-	assert.Equal(t, "cli", action.Agent.Unit.ID)
-	assert.Equal(t, "B", action.Agent.UnitBase, "the next unit starts on the verified commit")
+	assert.Equal(t, "cli", action.Agent.Task.ID)
+	assert.Equal(t, "B", action.Agent.TaskBase, "the next unit starts on the verified commit")
 }
 
 // Findings of the review of the cleaned code go back to the implementer, and
@@ -205,7 +205,7 @@ func TestCleanerChangeRunsTheChecksAgain(t *testing.T) {
 func TestFindingsReopenTheSequenceWithTheCleaner(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, oneUnit(cleanFlow))
+	execution, err := c.Create(ctx, oneTask(cleanFlow))
 	require.NoError(t, err)
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("A", a.Agent.SessionID) })
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("A") })
@@ -218,8 +218,8 @@ func TestFindingsReopenTheSequenceWithTheCleaner(t *testing.T) {
 		return out
 	})
 
-	got, _ := c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskCorrecting, got.Status)
+	got, _ := c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionCorrecting, got.Status)
 	assert.Equal(t, map[string]string{"implement": "RUNNING", "unit_tests": "PENDING", "review": "PENDING", "clean": "PENDING"}, flowStatus(t, got),
 		"the correction reopens the sequence, the cleaner included")
 	assert.Equal(t, map[string]string{"unit-tests": "passed@B", "review": "failed@B"}, evidence(got, "unit", "sub"))
@@ -233,13 +233,13 @@ func TestFindingsReopenTheSequenceWithTheCleaner(t *testing.T) {
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("C") })
 	step(t, c, q, "review", reviewed("C"))
 	step(t, c, q, "clean", cleaned("C", "D"))
-	got, _ = c.Get(ctx, task.ID)
+	got, _ = c.Get(ctx, execution.ID)
 	assert.Equal(t, 2, flowStepOf(t, got, "clean").Passes, "one pass per unit and one per correction")
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("D") })
 	step(t, c, q, "review", reviewed("D"))
 
-	got, _ = c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status)
+	got, _ = c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status)
 	assert.Equal(t, "D", got.GreenCommit)
 	assert.Equal(t, map[string]string{"unit-tests": "passed@D", "review": "passed@D"}, evidence(got, "unit", "sub"))
 }
@@ -251,12 +251,12 @@ func TestFindingsReopenTheSequenceWithTheCleaner(t *testing.T) {
 func TestStepOutOfPassesPauses(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, oneUnit(replanFlow))
+	execution, err := c.Create(ctx, oneTask(replanFlow))
 	require.NoError(t, err)
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("A", a.Agent.SessionID) })
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("A") })
 	step(t, c, q, "review", reviewed("B"))
-	got, _ := c.Get(ctx, task.ID)
+	got, _ := c.Get(ctx, execution.ID)
 	assert.Equal(t, "B", got.LastCommit)
 	assert.Equal(t, map[string]string{"unit-tests": "running@B", "review": "stale@A"}, evidence(got, "unit", "sub"))
 	assert.Equal(t, map[string]string{"implement": "DONE", "unit_tests": "RUNNING", "review": "PENDING", "integrate": "PENDING"}, flowStatus(t, got))
@@ -264,8 +264,8 @@ func TestStepOutOfPassesPauses(t *testing.T) {
 
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("B") })
 	step(t, c, q, "review", reviewed("C"))
-	got, _ = c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got, _ = c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	require.NotNil(t, got.Pause)
 	assert.Equal(t, contracts.PauseLimit, got.Pause.Reason)
 	assert.Equal(t, "review", got.Pause.StepID)
@@ -275,12 +275,12 @@ func TestStepOutOfPassesPauses(t *testing.T) {
 	_, err = q.Claim(ctx, "r1")
 	assert.ErrorIs(t, err, work.ErrNoWork)
 
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("C") })
 	step(t, c, q, "review", reviewed("C"))
-	got, _ = c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status)
+	got, _ = c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status)
 	assert.Equal(t, "C", got.GreenCommit)
 }
 
@@ -289,34 +289,34 @@ func TestStepOutOfPassesPauses(t *testing.T) {
 func TestHumanGateOpensAgainOnNewCode(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, oneUnit(gateFlow))
+	execution, err := c.Create(ctx, oneTask(gateFlow))
 	require.NoError(t, err)
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("A", a.Agent.SessionID) })
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("A") })
-	got, _ := c.Get(ctx, task.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	got, _ := c.Get(ctx, execution.ID)
+	require.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 	require.Equal(t, "approve", got.Pause.StepID)
-	got, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionApprove})
+	got, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionApprove})
 	require.NoError(t, err)
 	assert.Equal(t, "A", flowStepOf(t, got, "approve").Commit)
 
 	step(t, c, q, "review", reviewed("A"))
 	step(t, c, q, "clean", cleaned("A", "B"))
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("B") })
-	got, _ = c.Get(ctx, task.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, got.Status, got.BlockedReason)
+	got, _ = c.Get(ctx, execution.ID)
+	require.Equal(t, contracts.ExecutionWaitingHuman, got.Status, got.BlockedReason)
 	assert.Equal(t, contracts.PauseGate, got.Pause.Reason)
 	assert.Equal(t, "approve", got.Pause.StepID)
 	assert.Len(t, got.PauseHistory, 1)
-	assert.Contains(t, eventsOf(got, contracts.EventInvalidation), contracts.TaskEvent{At: t0, Kind: contracts.EventInvalidation, Unit: "sub",
+	assert.Contains(t, eventsOf(got, contracts.EventInvalidation), contracts.ExecutionEvent{At: t0, Kind: contracts.EventInvalidation, Task: "sub",
 		StepID: "approve", Reason: contracts.ReasonToolCommit, OldCommit: "A", NewCommit: "B"})
 
-	got, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionApprove})
+	got, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionApprove})
 	require.NoError(t, err)
 	assert.Equal(t, "B", flowStepOf(t, got, "approve").Commit)
 	step(t, c, q, "review", reviewed("B"))
-	got, _ = c.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status)
+	got, _ = c.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status)
 	assert.Equal(t, "B", got.GreenCommit)
 }
 
@@ -324,7 +324,7 @@ func TestHumanGateOpensAgainOnNewCode(t *testing.T) {
 // and the task takes the same next step as without it.
 func TestRestartKeepsTheEvidenceAndTheNextStep(t *testing.T) {
 	type next struct {
-		view   contracts.TaskView
+		view   contracts.ExecutionView
 		action contracts.RunnerAction
 		input  string
 	}
@@ -333,18 +333,18 @@ func TestRestartKeepsTheEvidenceAndTheNextStep(t *testing.T) {
 		c, q := setup(t)
 		store := circuit.NewMemStore()
 		require.NoError(t, c.Restore(ctx, store))
-		task, err := c.Create(ctx, flowTask(cleanFlow))
+		execution, err := c.Create(ctx, flowExecution(cleanFlow))
 		require.NoError(t, err)
 		step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("A", a.Agent.SessionID) })
 		step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("A") })
 		step(t, c, q, "review", reviewed("A"))
 		step(t, c, q, "clean", cleaned("A", "B"))
 		if restart {
-			before, err := c.Get(ctx, task.ID)
+			before, err := c.Get(ctx, execution.ID)
 			require.NoError(t, err)
 			c = circuit.New(q, func() time.Time { return t0 })
 			require.NoError(t, c.Restore(ctx, store))
-			after, err := c.Get(ctx, task.ID)
+			after, err := c.Get(ctx, execution.ID)
 			require.NoError(t, err)
 			assert.Equal(t, before.Checks, after.Checks)
 			assert.Equal(t, before.CheckAttempts, after.CheckAttempts)
@@ -354,7 +354,7 @@ func TestRestartKeepsTheEvidenceAndTheNextStep(t *testing.T) {
 		}
 		step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("B") })
 		lease, action := claimFor(t, q, "r1", caps("opus"))
-		view, err := c.Get(ctx, task.ID)
+		view, err := c.Get(ctx, execution.ID)
 		require.NoError(t, err)
 		return next{view: view, action: action, input: lease.InputGitCommit}
 	}
@@ -378,13 +378,13 @@ func TestChangedConfigurationRunsTheCheckAgain(t *testing.T) {
 	c, q := setup(t)
 	store := circuit.NewMemStore()
 	require.NoError(t, c.Restore(ctx, store))
-	task, err := c.Create(ctx, oneUnit(cleanFlow))
+	execution, err := c.Create(ctx, oneTask(cleanFlow))
 	require.NoError(t, err)
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("A", a.Agent.SessionID) })
 	lease, action := claimFor(t, q, "r1", caps("opus"))
 	require.Equal(t, "unit_tests", action.StepID)
 
-	rewriteView(t, store, task.ID, func(v *contracts.TaskView) {
+	rewriteView(t, store, execution.ID, func(v *contracts.ExecutionView) {
 		for i := range v.Checks {
 			if v.Checks[i].CheckID == "unit-tests" {
 				v.Checks[i].ConfigHash = "an older configuration"
@@ -393,17 +393,17 @@ func TestChangedConfigurationRunsTheCheckAgain(t *testing.T) {
 	})
 	restarted := circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, restarted.Restore(ctx, store))
-	got, _ := restarted.Get(ctx, task.ID)
+	got, _ := restarted.Get(ctx, execution.ID)
 	assert.Equal(t, "stale@A", evidence(got, "unit", "sub")["unit-tests"])
-	assert.Contains(t, got.Events, contracts.TaskEvent{At: t0, Kind: contracts.EventInvalidation, Unit: "sub", CheckID: "unit-tests",
+	assert.Contains(t, got.Events, contracts.ExecutionEvent{At: t0, Kind: contracts.EventInvalidation, Task: "sub", CheckID: "unit-tests",
 		Reason: contracts.ReasonConfigChanged, OldCommit: "A", NewCommit: "A"})
 
 	complete(t, restarted, q, lease, passed("A"))
-	got, _ = restarted.Get(ctx, task.ID)
+	got, _ = restarted.Get(ctx, execution.ID)
 	rejected := eventsOf(got, contracts.EventResultRejected)
 	require.Len(t, rejected, 1)
 	assert.Equal(t, contracts.ReasonNotRunning, rejected[0].Reason)
-	assert.Contains(t, got.Executions[1].Message, "result rejected")
+	assert.Contains(t, got.Attempts[1].Message, "result rejected")
 	e := got.Checks[slices.IndexFunc(got.Checks, func(e contracts.CheckEvidence) bool { return e.CheckID == "unit-tests" })]
 	assert.Equal(t, contracts.CheckRunning, e.Status, "the result did not validate A: the check runs again")
 	assert.NotEqual(t, lease.WorkItemID, e.WorkItemID)
@@ -412,17 +412,17 @@ func TestChangedConfigurationRunsTheCheckAgain(t *testing.T) {
 	assert.Equal(t, "A", action.Tool.TargetCommit, "the check runs again on the head")
 	step(t, restarted, q, "review", reviewed("A"))
 	step(t, restarted, q, "clean", func(contracts.RunnerAction) any { return passed("A") })
-	got, _ = restarted.Get(ctx, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status)
+	got, _ = restarted.Get(ctx, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status)
 	assert.Equal(t, map[string]string{"unit-tests": "passed@A", "review": "passed@A"}, evidence(got, "unit", "sub"))
 }
 
 // A new task does not run a v2 flow any more: publishing a v3 version of it
 // is the way on.
-func TestV2FlowIsRefusedForNewTasks(t *testing.T) {
+func TestV2FlowIsRefusedForNewExecutions(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	_, err := c.Create(ctx, flowTask(testFlowV2))
+	_, err := c.Create(ctx, flowExecution(testFlowV2))
 	require.ErrorIs(t, err, circuit.ErrInvalid)
 	assert.Contains(t, err.Error(), "flow Con adversario@4: it is a schema_version 2 flow")
 	assert.Contains(t, err.Error(), "publish a schema_version 3 version of it")
@@ -434,14 +434,14 @@ func TestV2FlowIsRefusedForNewTasks(t *testing.T) {
 // persistedV2 stores a task as the circuit persisted it before schema v3: a
 // v2 flow pinned in its request, no evidence in its view and its first step
 // (implement) queued. It returns a circuit restored from that store.
-func persistedV2(t *testing.T, req contracts.CreateTaskRequest) (*circuit.Circuit, *work.Queue, string) {
+func persistedV2(t *testing.T, req contracts.CreateExecutionRequest) (*circuit.Circuit, *work.Queue, string) {
 	t.Helper()
 	ctx := context.Background()
 	def, err := workflowdef.Parse(req.Flow.Definition)
 	require.NoError(t, err)
 	require.Equal(t, workflowdef.SchemaVersionWorkflow, def.SchemaVersion)
 	const id, session = "T-v2", "s-v2"
-	flow := &contracts.TaskFlowView{FlowID: req.Flow.FlowID, Name: req.Flow.Name, Version: req.Flow.Version, Stage: "unit", HasTests: true}
+	flow := &contracts.ExecutionFlowView{FlowID: req.Flow.FlowID, Name: req.Flow.Name, Version: req.Flow.Version, Stage: "unit", HasTests: true}
 	for _, stage := range []workflowdef.Stage{workflowdef.StageUnit, workflowdef.StageFinal} {
 		for _, s := range def.StageSteps(stage) {
 			fs := contracts.FlowStepView{ID: s.ID, Stage: string(stage), Kind: string(s.Kind), Status: "PENDING"}
@@ -455,26 +455,26 @@ func persistedV2(t *testing.T, req contracts.CreateTaskRequest) (*circuit.Circui
 		}
 	}
 	flow.Steps[0].Status, flow.Steps[0].Runs = "RUNNING", 1
-	view := contracts.TaskView{ID: id, Status: contracts.TaskImplementing, RepoPath: req.RepoPath, Branch: "forge/" + id, BaseRef: "HEAD",
+	view := contracts.ExecutionView{ID: id, Status: contracts.ExecutionImplementing, RepoPath: req.RepoPath, Branch: "forge/" + id, BaseRef: "HEAD",
 		MaxCorrections: 3, SessionID: session, Flow: flow, CreatedAt: t0, UpdatedAt: t0}
-	item, unit := id+"-implement-r0", ""
-	for i, u := range req.Units {
-		uv := contracts.TaskUnitView{ID: u.ID, Title: u.Title, Status: contracts.UnitPending}
+	item, task := id+"-implement-r0", ""
+	for i, u := range req.Tasks {
+		uv := contracts.ExecutionTaskView{ID: u.ID, Title: u.Title, Status: contracts.TaskPending}
 		if i == 0 {
-			uv.Status, uv.SessionID = contracts.UnitImplementing, session
-			item, unit = id+"-u1-implement-r0", u.ID
+			uv.Status, uv.SessionID = contracts.TaskImplementing, session
+			item, task = id+"-u1-implement-r0", u.ID
 		}
-		view.Units = append(view.Units, uv)
+		view.Tasks = append(view.Tasks, uv)
 	}
 	q := work.New(work.NewMemStore(), func() time.Time { return t0 }, time.Minute)
-	payload, err := json.Marshal(contracts.RunnerAction{TaskID: id, StepID: "implement", Agent: &contracts.AgentSpec{SessionID: session, Model: req.Model}})
+	payload, err := json.Marshal(contracts.RunnerAction{ExecutionID: id, StepID: "implement", Agent: &contracts.AgentSpec{SessionID: session, Model: req.Model}})
 	require.NoError(t, err)
 	require.NoError(t, q.Enqueue(ctx, work.WorkItem{ID: item, PhaseStepID: "implement", Kind: "agent", InputGitCommit: "HEAD", MaxAttempts: 2, Payload: payload}))
 	rawReq, err := json.Marshal(req)
 	require.NoError(t, err)
 	rawView, err := json.Marshal(view)
 	require.NoError(t, err)
-	execs, err := json.Marshal([]map[string]any{{"item_id": item, "step_id": "implement", "unit": unit, "kind": "agent", "created_at": t0}})
+	execs, err := json.Marshal([]map[string]any{{"item_id": item, "step_id": "implement", "unit": task, "kind": "agent", "created_at": t0}})
 	require.NoError(t, err)
 	store := circuit.NewMemStore()
 	require.NoError(t, store.Save(ctx, circuit.Record{ID: id, Req: rawReq, View: rawView, Attempts: execs, CreatedAt: t0}))
@@ -487,10 +487,10 @@ func persistedV2(t *testing.T, req contracts.CreateTaskRequest) (*circuit.Circui
 // with the legacy policy derived from its flow: its test steps are its
 // checks (not the formatter, which modifies the code), its evidence is
 // rebuilt as pending, and it ends green on verified code.
-func TestV2TaskRunsOnAfterRestore(t *testing.T) {
+func TestV2ExecutionRunsOnAfterRestore(t *testing.T) {
 	ctx := context.Background()
-	req := flowTask(testFlowV2)
-	req.Units = req.Units[:1]
+	req := flowExecution(testFlowV2)
+	req.Tasks = req.Tasks[:1]
 	c, q, id := persistedV2(t, req)
 	got, err := c.Get(ctx, id)
 	require.NoError(t, err)
@@ -517,7 +517,7 @@ func TestV2TaskRunsOnAfterRestore(t *testing.T) {
 
 	got, err = c.Get(ctx, id)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskTestsGreen, got.Status, got.BlockedReason)
+	assert.Equal(t, contracts.ExecutionTestsGreen, got.Status, got.BlockedReason)
 	assert.Equal(t, "c2", got.GreenCommit)
 	assert.Equal(t, map[string]string{"unit_tests": "passed@c2"}, evidence(got, "unit", "sub"))
 	assert.Equal(t, map[string]string{"integration": "passed@c2"}, evidence(got, "final", ""))
@@ -527,17 +527,17 @@ func TestV2TaskRunsOnAfterRestore(t *testing.T) {
 // checks changed since it closed) is not kept by a continued redesign: the
 // worktree goes back to the last commit with current evidence, here where
 // the task started, and the unit runs again.
-func TestRedesignKeepsOnlyUnitsWithCurrentEvidence(t *testing.T) {
+func TestRedesignKeepsOnlyTasksWithCurrentEvidence(t *testing.T) {
 	ctx := context.Background()
 	c, q := setup(t)
 	store := circuit.NewMemStore()
 	require.NoError(t, c.Restore(ctx, store))
-	task := redesignAtUnit2(t, c, q)
-	_, err := c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	execution := redesignAtUnit2(t, c, q)
+	_, err := c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionContinue})
 	require.NoError(t, err)
-	rewriteView(t, store, task.ID, func(v *contracts.TaskView) {
+	rewriteView(t, store, execution.ID, func(v *contracts.ExecutionView) {
 		for i := range v.Checks {
-			if v.Checks[i].Unit == "sub" {
+			if v.Checks[i].Task == "sub" {
 				v.Checks[i].ConfigHash = "an older configuration"
 			}
 		}
@@ -545,7 +545,7 @@ func TestRedesignKeepsOnlyUnitsWithCurrentEvidence(t *testing.T) {
 	restarted := circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, restarted.Restore(ctx, store))
 
-	view, err := restarted.Replan(ctx, task.ID, "the new plan", []contracts.TaskUnit{
+	view, err := restarted.Replan(ctx, execution.ID, "the new plan", []contracts.ExecutionTask{
 		{ID: "sub", Title: "Add Sub", Spec: "scope sub"},
 		{ID: "cli", Title: "Add the CLI", Spec: "scope cli"},
 	})
@@ -554,9 +554,9 @@ func TestRedesignKeepsOnlyUnitsWithCurrentEvidence(t *testing.T) {
 	assert.Equal(t, 0, view.Replans[0].Kept)
 	assert.Equal(t, "base0", view.Replans[0].BaseCommit)
 	assert.Equal(t, "base0", view.LastCommit)
-	assert.Equal(t, contracts.UnitImplementing, view.Units[0].Status)
+	assert.Equal(t, contracts.TaskImplementing, view.Tasks[0].Status)
 	_, action := claimFor(t, q, "r1", caps("opus"))
-	assert.Equal(t, "sub", action.Agent.Unit.ID)
+	assert.Equal(t, "sub", action.Agent.Task.ID)
 	assert.Equal(t, "base0", action.Agent.ResetTo)
 }
 
@@ -566,7 +566,7 @@ func TestRedesignKeepsOnlyUnitsWithCurrentEvidence(t *testing.T) {
 func TestFailedModifierWithChangesInvalidatesTheEvidence(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, oneUnit(cleanFlow))
+	execution, err := c.Create(ctx, oneTask(cleanFlow))
 	require.NoError(t, err)
 
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any { return delivered("A", a.Agent.SessionID) })
@@ -577,9 +577,9 @@ func TestFailedModifierWithChangesInvalidatesTheEvidence(t *testing.T) {
 		out.TreeChanged, out.Discarded = true, true
 		return out
 	})
-	got, _ := c.Get(ctx, task.ID)
+	got, _ := c.Get(ctx, execution.ID)
 	assert.Empty(t, got.GreenCommit)
-	assert.NotEqual(t, contracts.UnitDone, got.Units[0].Status)
+	assert.NotEqual(t, contracts.TaskDone, got.Tasks[0].Status)
 	for id, e := range evidence(got, "unit", "sub") {
 		assert.NotEqual(t, "passed@A", e, id)
 	}

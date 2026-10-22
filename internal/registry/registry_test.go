@@ -235,7 +235,7 @@ func TestOfflineAndDeregister(t *testing.T) {
 	// b keeps beating, a misses three heartbeats.
 	for range 3 {
 		e.clock.advance(31 * time.Second)
-		_, err := e.reg.Heartbeat(e.ctx, b.RunnerID, contracts.RunnerPresenceRequest{Status: "busy", Task: "T-1"})
+		_, err := e.reg.Heartbeat(e.ctx, b.RunnerID, contracts.RunnerPresenceRequest{Status: "busy", Execution: "T-1"})
 		require.NoError(t, err)
 	}
 	assert.Equal(t, map[string]string{a.RunnerID: "offline", b.RunnerID: "busy"}, status())

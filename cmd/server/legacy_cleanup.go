@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"dor/internal/circuit"
-	"dor/internal/workflows"
 	"dor/internal/legacycleanup"
 	"dor/internal/planning"
 	"dor/internal/registry"
 	"dor/internal/store"
 	"dor/internal/work"
+	"dor/internal/workflows"
 )
 
 // legacyCleanup is the subcommand `server legacy-history-cleanup`: it retires
@@ -58,7 +58,7 @@ func legacyCleanup(args []string) int {
 			return nil, fmt.Errorf("restore tasks: %w", err)
 		}
 		plans := planning.New(pool, queue, planning.DefaultConfig(), time.Now, logger)
-		plans.SetTasks(tasks)
+		plans.SetExecutions(tasks)
 		plans.SetFlows(workflows.New(pool, nil, time.Now, logger))
 		return plans, nil
 	}

@@ -103,11 +103,11 @@ func TestStatusAfterPlan(t *testing.T) {
 		round, maxRnd int
 		want          string
 	}{
-		{contracts.PlanReady, false, 1, 5, contracts.IdeaPlanReady},
-		{contracts.PlanReady, false, 5, 5, contracts.IdeaPlanReady},
-		{contracts.PlanNeedsAnswers, false, 1, 5, contracts.IdeaAwaitingAnswers},
-		{contracts.PlanNeedsAnswers, false, 5, 5, contracts.IdeaRoundLimit},
-		{contracts.PlanNeedsAnswers, true, 5, 5, contracts.IdeaPlanReady},
+		{contracts.PlanReady, false, 1, 5, contracts.StoryPlanReady},
+		{contracts.PlanReady, false, 5, 5, contracts.StoryPlanReady},
+		{contracts.PlanNeedsAnswers, false, 1, 5, contracts.StoryAwaitingAnswers},
+		{contracts.PlanNeedsAnswers, false, 5, 5, contracts.StoryRoundLimit},
+		{contracts.PlanNeedsAnswers, true, 5, 5, contracts.StoryPlanReady},
 	}
 	for _, c := range cases {
 		assert.Equal(t, c.want, statusAfterPlan(c.status, c.forced, c.round, c.maxRnd), "%+v", c)
@@ -140,7 +140,7 @@ func TestPlanResultValidate(t *testing.T) {
 
 func TestPrompts(t *testing.T) {
 	rc := roundContext{
-		Title: "CLI", Round: 2, MaxRounds: 2, IdeaVersion: 2, Idea: "Add a CLI", IdeaChanged: true,
+		Title: "CLI", Round: 2, MaxRounds: 2, StoryVersion: 2, Story: "Add a CLI", StoryChanged: true,
 		PrevPlan:   &prevPlan{Version: 1, Status: contracts.PlanNeedsAnswers, Markdown: "# Draft"},
 		History:    []answeredQ{{Round: 1, ID: "q1", Text: "How?", Selected: []string{"Args"}}, {Round: 1, ID: "q2", Text: "Tests?", Assumed: true}},
 		NewAnswers: []answeredQ{{Round: 1, ID: "q1", Text: "How?", Selected: []string{"Args"}}},
@@ -156,13 +156,13 @@ func TestPrompts(t *testing.T) {
 	assert.NotContains(t, delta, "# Draft", "a resumed session already has its plan")
 	assert.NotContains(t, delta, "q2", "assumed answers already sent are not repeated")
 
-	rc.IdeaChanged, rc.NewAnswers, rc.Findings = false, nil, nil
+	rc.StoryChanged, rc.NewAnswers, rc.Findings = false, nil, nil
 	assert.True(t, strings.Contains(resumePrompt(rc), "without new input"))
 }
 
 func TestPromptsNotes(t *testing.T) {
 	rc := roundContext{
-		Title: "CLI", Round: 3, MaxRounds: 5, IdeaVersion: 1, Idea: "Add a CLI",
+		Title: "CLI", Round: 3, MaxRounds: 5, StoryVersion: 1, Story: "Add a CLI",
 		PrevPlan: &prevPlan{Version: 2, Status: contracts.PlanReady, Markdown: "# Draft"},
 		Notes:    []noteContext{{Round: 1, Text: "Use Cobra"}, {Round: 2, Text: "Why no tests?"}},
 		NewNotes: []noteContext{{Round: 2, Text: "Why no tests?"}},

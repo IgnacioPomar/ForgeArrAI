@@ -17,7 +17,7 @@ func attemptID(p *int64) int64 {
 
 func stepAttemptView(a db.StepAttempt) contracts.StepAttemptView {
 	return contracts.StepAttemptView{
-		ID: a.ID, RunID: a.RunID, TaskID: a.ExecutionID, UnitID: a.TaskID, StepID: a.StepID, OperationID: a.OperationID,
+		ID: a.ID, RunID: a.RunID, ExecutionID: a.ExecutionID, TaskID: a.TaskID, StepID: a.StepID, OperationID: a.OperationID,
 		WorkItemID: a.WorkItemID, LeaseAttempt: int(a.LeaseAttempt), Number: int(a.Number), StartedAt: a.StartedAt, EndedAt: a.EndedAt,
 	}
 }
@@ -51,36 +51,36 @@ func (s *Service) registerStepAttempt(ctx context.Context, q *db.Queries, workIt
 	if !store.IsNoRows(err) {
 		return nil, err
 	}
-	taskID := s.taskOf(workItemID)
-	if taskID == "" {
+	executionID := s.executionOf(workItemID)
+	if executionID == "" {
 		return nil, nil
 	}
-	view, err := s.tasks.Get(ctx, taskID)
+	view, err := s.executions.Get(ctx, executionID)
 	if err != nil {
 		return nil, err
 	}
-	var ex *contracts.ExecutionView
-	for i := range view.Executions {
-		if view.Executions[i].WorkItemID == workItemID {
-			ex = &view.Executions[i]
+	var ex *contracts.AttemptView
+	for i := range view.Attempts {
+		if view.Attempts[i].WorkItemID == workItemID {
+			ex = &view.Attempts[i]
 			break
 		}
 	}
 	if ex == nil {
-		s.log.Warn("step attempt not registered: the task has no such execution", "task_id", taskID, "work_item_id", workItemID)
+		s.log.Warn("step attempt not registered: the task has no such execution", "task_id", executionID, "work_item_id", workItemID)
 		return nil, nil
 	}
-	run, err := s.runForTaskItem(ctx, q, taskID, workItemID)
+	run, err := s.runForExecutionItem(ctx, q, executionID, workItemID)
 	if err != nil {
 		return nil, err
 	}
 	// The ordinal is computed per step; concurrent registrations of the same
 	// task are serialised so two attempts never share one.
-	if err := q.LockExecutionAttempts(ctx, taskID); err != nil {
+	if err := q.LockExecutionAttempts(ctx, executionID); err != nil {
 		return nil, err
 	}
 	created, err := q.InsertStepAttempt(ctx, db.InsertStepAttemptParams{
-		RunID: run.ID, ExecutionID: taskID, TaskID: ex.Unit, StepID: ex.StepID, OperationID: ex.Operation,
+		RunID: run.ID, ExecutionID: executionID, TaskID: ex.Task, StepID: ex.StepID, OperationID: ex.Operation,
 		WorkItemID: workItemID, LeaseAttempt: int32(leaseAttempt), StartedAt: s.now(),
 	})
 	if store.IsNoRows(err) { // registered meanwhile by another request
@@ -124,10 +124,10 @@ func (s *Service) endStepAttempts(ctx context.Context, workItemID string) {
 // StepAttemptTranscript returns the transcript lines of one attempt of a
 // step of a task after the cursor. Only the lines of that attempt are
 // returned, whatever other attempts the work item or the step has.
-func (s *Service) StepAttemptTranscript(ctx context.Context, taskID string, attemptID int64, after int64, limit int) (contracts.RunEventsPage, error) {
+func (s *Service) StepAttemptTranscript(ctx context.Context, executionID string, attemptID int64, after int64, limit int) (contracts.RunEventsPage, error) {
 	q := s.q()
 	a, err := q.GetStepAttempt(ctx, attemptID)
-	if store.IsNoRows(err) || (err == nil && a.ExecutionID != taskID) {
+	if store.IsNoRows(err) || (err == nil && a.ExecutionID != executionID) {
 		return contracts.RunEventsPage{}, ErrNotFound
 	}
 	if err != nil {

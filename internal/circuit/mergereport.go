@@ -21,51 +21,51 @@ import (
 
 // PublicationReport is the merge report of an operation as the circuit
 // hands it over: the operation is OperationID (the publication of a unit,
-// or an integration) of the task TaskID, on the branch of the idea
-// IdeaBranchID. A report that is not Final replaces the provisional one of
+// or an integration) of the task ExecutionID, on the branch of the idea
+// StoryBranchID. A report that is not Final replaces the provisional one of
 // the same operation.
 type PublicationReport struct {
-	IdeaBranchID string
-	IdeaID       string
-	TaskID       string
-	OperationID  string
-	Final        bool
-	Content      contracts.MergeReportContent
+	StoryBranchID string
+	StoryID       string
+	ExecutionID   string
+	OperationID   string
+	Final         bool
+	Content       contracts.MergeReportContent
 }
 
 // publicationReport builds the report of the publication of the current
 // unit, which must have started. outcome says where it stands or how it
 // ended; for a final report that published, the idea is left at the
 // candidate.
-func (t *task) publicationReport(outcome, reason string, final bool) PublicationReport {
-	u, p := t.pubUnit(), t.publication()
+func (t *execution) publicationReport(outcome, reason string, final bool) PublicationReport {
+	u, p := t.pubTask(), t.publication()
 	c := contracts.MergeReportContent{
-		Version: contracts.MergeReportVersion, Operation: contracts.MergeOpPublishUnit, OperationID: p.OperationID,
+		Version: contracts.MergeReportVersion, Operation: contracts.MergeOpPublishTask, OperationID: p.OperationID,
 		Outcome: outcome, Reason: reason, Attempts: p.Preparations,
-		IdeaID: t.req.IdeaID, TaskID: t.view.ID, IdeaBranch: t.view.Branch, LocalOnly: true,
-		Unit: &contracts.MergeReportUnit{ID: u.ID, Title: unitTitle(*u), Branch: p.SourceBranch},
-		SHAs: contracts.MergeReportSHAs{IdeaBase: t.view.IdeaBaseSHA, IdeaTipBefore: p.ExpectedTip, SourceTip: p.SourceTip,
+		StoryID: t.req.StoryID, ExecutionID: t.view.ID, StoryBranch: t.view.Branch, LocalOnly: true,
+		Task: &contracts.MergeReportTask{ID: u.ID, Title: taskTitle(*u), Branch: p.SourceBranch},
+		SHAs: contracts.MergeReportSHAs{StoryBase: t.view.StoryBaseSHA, StoryTipBefore: p.ExpectedTip, SourceTip: p.SourceTip,
 			PrivateRef: p.PrivateRef, Candidate: p.Candidate, CandidateTree: p.CandidateTree},
 		Checks: t.publicationChecks(),
 	}
 	if !final {
 		c.Phase = p.Phase
 	} else {
-		c.SHAs.IdeaTipAfter = t.ideaTip()
+		c.SHAs.StoryTipAfter = t.storyTip()
 		if outcome == contracts.MergeOutcomePublished {
-			c.SHAs.IdeaTipAfter, c.SHAs.Commit = p.Candidate, p.Candidate
+			c.SHAs.StoryTipAfter, c.SHAs.Commit = p.Candidate, p.Candidate
 		}
 	}
 	if t.view.UrgentSkipPublishChecks {
 		c.Urgency = &contracts.MergeReportUrgency{Enabled: true, By: t.view.UrgentSkipBy, At: t.view.UrgentSkipAt}
 	}
-	return PublicationReport{IdeaBranchID: t.view.IdeaBranchID, IdeaID: t.req.IdeaID, TaskID: t.view.ID, OperationID: p.OperationID, Final: final, Content: c}
+	return PublicationReport{StoryBranchID: t.view.StoryBranchID, StoryID: t.req.StoryID, ExecutionID: t.view.ID, OperationID: p.OperationID, Final: final, Content: c}
 }
 
 // publicationChecks is how each check the publish_unit gate demands was
 // settled on the candidate of the current unit, in the order of the gate;
 // none while there is no candidate.
-func (t *task) publicationChecks() []contracts.MergeReportCheck {
+func (t *execution) publicationChecks() []contracts.MergeReportCheck {
 	cand := t.publishCandidate()
 	if cand.Commit == "" {
 		return nil
@@ -80,7 +80,7 @@ func (t *task) publicationChecks() []contracts.MergeReportCheck {
 // settledCheck reads from the ledger how check r stands on the candidate.
 // Evidence on another commit is not evidence of the candidate: the check is
 // pending.
-func (t *task) settledCheck(r workflowdef.CheckView, cand workflowdef.Candidate) contracts.MergeReportCheck {
+func (t *execution) settledCheck(r workflowdef.CheckView, cand workflowdef.Candidate) contracts.MergeReportCheck {
 	m := contracts.MergeReportCheck{ID: r.ID, Type: r.Type, Scope: r.Scope, Status: contracts.CheckPending, Mode: contracts.CheckModePending}
 	e, ok := workflowdef.FindEvidence(t.view.Checks, r.ID, r.Scope, cand.Unit)
 	if !ok || e.Commit != cand.Commit {
@@ -94,7 +94,7 @@ func (t *task) settledCheck(r workflowdef.CheckView, cand workflowdef.Candidate)
 		m.Mode = contracts.CheckModeExecuted
 		for i := len(t.view.Events) - 1; i >= 0; i-- {
 			ev := t.view.Events[i]
-			if ev.Kind == contracts.EventGate && ev.Reason == contracts.ReasonTreeIdentical && ev.CheckID == r.ID && ev.Unit == e.Unit && ev.NewCommit == cand.Commit {
+			if ev.Kind == contracts.EventGate && ev.Reason == contracts.ReasonTreeIdentical && ev.CheckID == r.ID && ev.Task == e.Task && ev.NewCommit == cand.Commit {
 				m.Mode, m.SourceCommit = contracts.CheckModeReused, ev.OldCommit
 				break
 			}
@@ -110,8 +110,8 @@ func (t *task) settledCheck(r workflowdef.CheckView, cand workflowdef.Candidate)
 // record of progress: when it cannot be stored the publication goes on and
 // the next report carries the same facts. It is a no-op without a
 // publication that started or a platform to record it.
-func (c *Circuit) reportPublication(ctx context.Context, t *task, outcome, reason string, final bool) error {
-	u, p := t.pubUnit(), t.publication()
+func (c *Circuit) reportPublication(ctx context.Context, t *execution, outcome, reason string, final bool) error {
+	u, p := t.pubTask(), t.publication()
 	if c.publications == nil || u == nil || p == nil || p.OperationID == "" {
 		return nil
 	}
@@ -127,8 +127,8 @@ func (c *Circuit) reportPublication(ctx context.Context, t *task, outcome, reaso
 // target, the candidate, the conflicts and, for every check the integration
 // gate demands, how it was settled on the candidate. Only the final report
 // of an operation that integrated says that the target changed.
-func (t *task) integrationReport(outcome string, final bool) PublicationReport {
-	in := t.view.IdeaIntegration
+func (t *execution) integrationReport(outcome string, final bool) PublicationReport {
+	in := t.view.StoryIntegration
 	reason := strings.TrimSpace(in.Reason)
 	if d := strings.TrimSpace(in.Diagnostics); d != "" {
 		reason = strings.TrimSpace(reason + "\n\n" + d)
@@ -136,9 +136,9 @@ func (t *task) integrationReport(outcome string, final bool) PublicationReport {
 	c := contracts.MergeReportContent{
 		Version: contracts.MergeReportVersion, Operation: contracts.MergeOpIntegration, OperationID: in.OperationID,
 		Outcome: outcome, Reason: reason, Attempts: in.Publications,
-		IdeaID: t.req.IdeaID, TaskID: t.view.ID, IdeaBranch: t.view.Branch, Target: in.Target, LocalOnly: true,
+		StoryID: t.req.StoryID, ExecutionID: t.view.ID, StoryBranch: t.view.Branch, Target: in.Target, LocalOnly: true,
 		TargetModified: final && outcome == contracts.MergeOutcomeIntegrated,
-		SHAs: contracts.MergeReportSHAs{IdeaBase: t.view.IdeaBaseSHA, IdeaTipBefore: in.IdeaTip, TargetTipBefore: in.TargetTip, MergeBase: in.MergeBase,
+		SHAs: contracts.MergeReportSHAs{StoryBase: t.view.StoryBaseSHA, StoryTipBefore: in.StoryTip, TargetTipBefore: in.TargetTip, MergeBase: in.MergeBase,
 			Candidate: in.Candidate, CandidateTree: in.CandidateTree},
 		Checks:     t.integrationChecks(),
 		Conflicts:  slices.Clone(in.Conflicts),
@@ -154,18 +154,18 @@ func (t *task) integrationReport(outcome string, final bool) PublicationReport {
 	if !final {
 		c.Phase = in.Status
 	} else {
-		c.SHAs.IdeaTipAfter = in.IdeaTip
+		c.SHAs.StoryTipAfter = in.StoryTip
 		if c.TargetModified {
 			c.SHAs.TargetTipAfter, c.SHAs.Commit = in.Result, in.Result
 		}
 	}
-	return PublicationReport{IdeaBranchID: t.view.IdeaBranchID, IdeaID: t.req.IdeaID, TaskID: t.view.ID, OperationID: in.OperationID, Final: final, Content: c}
+	return PublicationReport{StoryBranchID: t.view.StoryBranchID, StoryID: t.req.StoryID, ExecutionID: t.view.ID, OperationID: in.OperationID, Final: final, Content: c}
 }
 
 // integrationChecks is how each check the integration gate demands was
 // settled on the candidate, in the order of the gate; none while there is
 // no candidate.
-func (t *task) integrationChecks() []contracts.MergeReportCheck {
+func (t *execution) integrationChecks() []contracts.MergeReportCheck {
 	cand := t.integrationCandidate()
 	if cand.Commit == "" {
 		return nil

@@ -27,42 +27,42 @@ func (e *implEnv) ask(lease *work.Lease, questions ...string) {
 		InputGitCommit: lease.InputGitCommit, IdempotencyKey: fmt.Sprintf("%s:%d", lease.WorkItemID, lease.Attempt), Output: raw,
 	})
 	require.NoError(e.t, err)
-	require.NoError(e.t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+	require.NoError(e.t, e.executions.ResultAccepted(e.ctx, lease.WorkItemID, raw))
 	require.NoError(e.t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
 }
 
 // A task waiting for a person pauses its idea, with the reason, while the run
 // stays active; the answer brings the idea back to IMPLEMENTING. Cancelling
 // the run of a paused idea stops the task and ends the run as cancelled.
-func TestPausedTaskPausesTheIdea(t *testing.T) {
+func TestPausedExecutionPausesTheStory(t *testing.T) {
 	e := setupImpl(t)
-	idea := e.approvedIdea("")
-	task := e.execute(idea.ID)
+	story := e.approvedStory("")
+	execution := e.execute(story.ID)
 
 	e.ask(e.claimAgent(), "Which storage?")
-	view := e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaPaused, view.Status)
+	view := e.get(story.ID)
+	assert.Equal(t, contracts.StoryPaused, view.Status)
 	assert.Equal(t, "implement asks 1 question(s)", view.StatusReason)
 	assert.Equal(t, contracts.RunRunning, e.run(view.LastRunID).Status)
-	_, err := e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+	_, err := e.svc.Execute(e.ctx, story.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	assert.ErrorIs(t, err, planning.ErrConflict)
-	assert.Equal(t, []string{idea.ID}, e.listIDs(contracts.IdeaFilter{Statuses: []string{contracts.IdeaPaused}}))
+	assert.Equal(t, []string{story.ID}, e.listIDs(contracts.StoryFilter{Statuses: []string{contracts.StoryPaused}}))
 
-	_, err = e.tasks.Respond(e.ctx, task.ID, contracts.TaskHumanResponse{Answers: []string{"Postgres"}})
+	_, err = e.executions.Respond(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Answers: []string{"Postgres"}})
 	require.NoError(t, err)
-	require.NoError(t, e.svc.TaskChanged(e.ctx, task.ID))
-	view = e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaImplementing, view.Status)
+	require.NoError(t, e.svc.ExecutionChanged(e.ctx, execution.ID))
+	view = e.get(story.ID)
+	assert.Equal(t, contracts.StoryImplementing, view.Status)
 	assert.Empty(t, view.StatusReason)
 
 	e.ask(e.claimAgent(), "And the port?")
-	assert.Equal(t, contracts.IdeaPaused, e.get(idea.ID).Status)
+	assert.Equal(t, contracts.StoryPaused, e.get(story.ID).Status)
 	require.NoError(t, e.svc.CancelRun(e.ctx, view.LastRunID))
-	view = e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaImplementationFailed, view.Status)
+	view = e.get(story.ID)
+	assert.Equal(t, contracts.StoryImplementationFailed, view.Status)
 	assert.Equal(t, contracts.RunCancelled, e.run(view.LastRunID).Status)
-	got, err := e.tasks.Get(e.ctx, task.ID)
+	got, err := e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskBlockedHumanStep, got.Status)
+	assert.Equal(t, contracts.ExecutionBlockedHumanStep, got.Status)
 	assert.Contains(t, got.BlockedReason, "the run was cancelled")
 }

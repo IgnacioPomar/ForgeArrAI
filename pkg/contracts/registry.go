@@ -85,10 +85,10 @@ type RegisterRunnerResponse struct {
 // RunnerPresenceRequest is the periodic heartbeat of a runner process (not
 // the lease heartbeat of a work item).
 type RunnerPresenceRequest struct {
-	Status string `json:"status"` // idle | busy
-	Task   string `json:"task,omitempty"`
-	Branch string `json:"branch,omitempty"`
-	Commit string `json:"commit,omitempty"`
+	Status    string `json:"status"` // idle | busy
+	Execution string `json:"task,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	Commit    string `json:"commit,omitempty"`
 }
 
 // RunnerPresenceResponse carries the current assignment; Changed is set when
@@ -130,7 +130,7 @@ type RunnerProcessView struct {
 	RootPath        string      `json:"root_path"`
 	Cwd             string      `json:"cwd,omitempty"`
 	Status          string      `json:"status"`
-	Task            string      `json:"task,omitempty"`
+	Execution       string      `json:"task,omitempty"`
 	Branch          string      `json:"branch,omitempty"`
 	Commit          string      `json:"commit,omitempty"`
 	Hostname        string      `json:"hostname,omitempty"`

@@ -16,7 +16,7 @@ import (
 // model and effort when the task has units.
 func agentHeader(verb string, action *contracts.RunnerAction) string {
 	spec := action.Agent
-	if spec.Unit == nil {
+	if spec.Task == nil {
 		return fmt.Sprintf("━━ %s · ronda %d · sesión %s", verb, action.Round, short(spec.SessionID))
 	}
 	model, effort := spec.Model, spec.Effort
@@ -26,10 +26,10 @@ func agentHeader(verb string, action *contracts.RunnerAction) string {
 	if effort == "" {
 		effort = "por defecto"
 	}
-	return fmt.Sprintf("━━ %s · unidad %d/%d · %s/%s · ronda %d · sesión %s — %s", verb, spec.Unit.Index, spec.Unit.Total, model, effort, action.Round, short(spec.SessionID), spec.Unit.Title)
+	return fmt.Sprintf("━━ %s · unidad %d/%d · %s/%s · ronda %d · sesión %s — %s", verb, spec.Task.Index, spec.Task.Total, model, effort, action.Round, short(spec.SessionID), spec.Task.Title)
 }
 
-func unitLabel(u *contracts.AgentUnit) string {
+func taskLabel(u *contracts.AgentTask) string {
 	if u == nil {
 		return ""
 	}
@@ -60,13 +60,13 @@ func effortArgs(help, effort string) []string {
 	return []string{"--settings", string(settings)}
 }
 
-// squashUnit leaves exactly one commit of the unit on top of base: several
+// squashTask leaves exactly one commit of the unit on top of base: several
 // commits are squashed into one with the message of the first. A merge or
 // a HEAD that does not descend from base is an invalid delivery. It returns
 // the resulting HEAD. The branch of a unit with a branch per idea is never
 // squashed here: its commits stay private and the unit is published as one
 // commit.
-func squashUnit(ctx context.Context, dir, base string) (string, error) {
+func squashTask(ctx context.Context, dir, base string) (string, error) {
 	invalid := func(format string, args ...any) error {
 		return &deliveryError{"agent_delivery_invalid", fmt.Sprintf(format, args...)}
 	}
@@ -100,13 +100,13 @@ func squashUnit(ctx context.Context, dir, base string) (string, error) {
 	return headCommit(ctx, dir)
 }
 
-// writeUnitPrompt is the specification part of the prompt of a unit: the
+// writeTaskPrompt is the specification part of the prompt of a unit: the
 // whole plan once, the current unit and the units already done. ownBranch is
 // a unit on a branch of its own, published as one commit on the branch of
 // the idea; otherwise the commits of the unit are squashed on the branch of
 // the task.
-func writeUnitPrompt(b *strings.Builder, spec *contracts.AgentSpec, ownBranch bool) {
-	u := spec.Unit
+func writeTaskPrompt(b *strings.Builder, spec *contracts.AgentSpec, ownBranch bool) {
+	u := spec.Task
 	b.WriteString("## Full plan (for context)\n\n")
 	b.WriteString(spec.Spec)
 	b.WriteString("\n\n")
@@ -115,13 +115,13 @@ func writeUnitPrompt(b *strings.Builder, spec *contracts.AgentSpec, ownBranch bo
 		b.WriteString(s)
 		b.WriteString("\n\n")
 	}
-	if len(spec.PreviousUnits) > 0 {
+	if len(spec.PreviousTasks) > 0 {
 		if ownBranch {
 			b.WriteString("## Units already done\n\nThey are already published on the branch of the idea, where the branch of this unit starts; build on them.\n\n")
 		} else {
 			b.WriteString("## Units already done\n\nThey are already committed on this branch; build on them.\n\n")
 		}
-		for i, p := range spec.PreviousUnits {
+		for i, p := range spec.PreviousTasks {
 			fmt.Fprintf(b, "%d. %s", i+1, p.Title)
 			if p.Commit != "" {
 				fmt.Fprintf(b, " (%s)", short(p.Commit))

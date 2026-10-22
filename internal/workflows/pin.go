@@ -15,11 +15,11 @@ import (
 // with feedback: "<key>-fix" for the step prompt "<key>@<version>".
 const resumeSuffix = "-fix"
 
-// PinIdeaWorkflow resolves the flow an idea runs (idea > closest notebook >
+// PinStoryWorkflow resolves the flow an idea runs (idea > closest notebook >
 // global default) and pins it for a task: the latest published version with
 // the text of every prompt its agent steps use, and of the latest published
 // "<key>-fix" prompt that resumes them with feedback, when there is one.
-func (s *Service) PinIdeaWorkflow(ctx context.Context, ideaID string) (contracts.FlowRef, error) {
+func (s *Service) PinStoryWorkflow(ctx context.Context, ideaID string) (contracts.FlowRef, error) {
 	var ref contracts.FlowRef
 	err := s.read(ctx, func(q *db.Queries) error {
 		idea, err := notFound(q.GetStory(ctx, ideaID))

@@ -87,7 +87,7 @@ func resolve(ctx context.Context, q *db.Queries, ideaFlow *string, spaceID strin
 		if f, v, ok, err := usable(ctx, q, *ideaFlow); err != nil {
 			return contracts.ResolvedFlow{}, err
 		} else if ok {
-			return resolved(f, v, contracts.FlowSourceIdea, ""), nil
+			return resolved(f, v, contracts.FlowSourceStory, ""), nil
 		}
 	}
 	if spaceID != "" {
@@ -123,9 +123,9 @@ func resolve(ctx context.Context, q *db.Queries, ideaFlow *string, spaceID strin
 	return resolved(f, v, contracts.FlowSourceGlobal, ""), nil
 }
 
-// ResolveIdea returns the flow an idea runs, pinned at the latest published
+// ResolveStory returns the flow an idea runs, pinned at the latest published
 // version.
-func (s *Service) ResolveIdea(ctx context.Context, ideaID string) (contracts.ResolvedFlow, error) {
+func (s *Service) ResolveStory(ctx context.Context, ideaID string) (contracts.ResolvedFlow, error) {
 	var out contracts.ResolvedFlow
 	err := s.read(ctx, func(q *db.Queries) error {
 		idea, err := notFound(q.GetStory(ctx, ideaID))
@@ -202,8 +202,8 @@ func (s *Service) SetSpaceWorkflow(ctx context.Context, spaceID string, flowID *
 	})
 }
 
-// SetIdeaWorkflow overrides the flow of one idea; nil clears the override.
-func (s *Service) SetIdeaWorkflow(ctx context.Context, ideaID string, flowID *string) error {
+// SetStoryWorkflow overrides the flow of one idea; nil clears the override.
+func (s *Service) SetStoryWorkflow(ctx context.Context, ideaID string, flowID *string) error {
 	return s.tx(ctx, func(q *db.Queries) error {
 		idea, err := notFound(q.GetStoryForUpdate(ctx, ideaID))
 		if err != nil {

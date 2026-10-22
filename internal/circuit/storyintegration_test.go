@@ -78,35 +78,35 @@ func integrationFlow(review bool) string {
 }`
 }
 
-// readyTask takes a task of the idea I-1 with one unit through its
+// readyExecution takes a task of the idea I-1 with one unit through its
 // development: the unit is published as s1 (tree t1) and the idea is
 // finalized there, ready to integrate into main.
-func readyTask(t *testing.T, review bool) (*circuit.Circuit, *work.Queue, *fakePublications, *fakeIntegrations, string) {
+func readyExecution(t *testing.T, review bool) (*circuit.Circuit, *work.Queue, *fakePublications, *fakeIntegrations, string) {
 	t.Helper()
 	c, q := setup(t)
 	pubs, ins := &fakePublications{}, &fakeIntegrations{}
 	c.SetPublications(pubs)
 	c.SetIntegrations(ins)
-	task, err := c.Create(context.Background(), finalizeTask(integrationFlow(review)))
+	execution, err := c.Create(context.Background(), finalizeExecution(integrationFlow(review)))
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	if review {
 		step(t, c, q, "review", func(a contracts.RunnerAction) any { return delivered("c1", a.Agent.SessionID) })
 	}
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se"))
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t1"))
 	systemTests(t, c, q, "s1", nil)
-	view := get(t, c, task.ID)
-	require.Equal(t, contracts.TaskDelivered, view.Status, view.BlockedReason)
+	view := get(t, c, execution.ID)
+	require.Equal(t, contracts.ExecutionDelivered, view.Status, view.BlockedReason)
 	require.Equal(t, contracts.FinalizationDone, view.Finalization.Phase)
 	noWork(t, q)
 	pubs.acquired, pubs.released = nil, nil
-	return c, q, pubs, ins, task.ID
+	return c, q, pubs, ins, execution.ID
 }
 
-func prepareIO1(t *testing.T, c *circuit.Circuit, id string) contracts.TaskView {
+func prepareIO1(t *testing.T, c *circuit.Circuit, id string) contracts.ExecutionView {
 	t.Helper()
-	view, err := c.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: "IO-1", Target: "main", IdeaTip: "s1"})
+	view, err := c.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: "IO-1", Target: "main", StoryTip: "s1"})
 	require.NoError(t, err)
 	return view
 }
@@ -125,7 +125,7 @@ func preparation(t *testing.T, c *circuit.Circuit, q *work.Queue, output contrac
 // mergedAt is a prepared candidate m1 on the target tip tip, with tree.
 func mergedAt(tip, tree string) contracts.IntegrationPrepareOutput {
 	return contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomePrepared, CandidateRef: "refs/heads/forge/integrations/IO-1",
-		Candidate: "m1", CandidateTree: tree, IdeaTip: "s1", IdeaTree: "t1", TargetTip: tip, TargetTree: "tb", MergeBase: "b4se", FastForward: tip == "b4se"}
+		Candidate: "m1", CandidateTree: tree, StoryTip: "s1", StoryTree: "t1", TargetTip: tip, TargetTree: "tb", MergeBase: "b4se", FastForward: tip == "b4se"}
 }
 
 // The idea is merged into a candidate the runner prepares, on its own: the
@@ -134,26 +134,26 @@ func mergedAt(tip, tree string) contracts.IntegrationPrepareOutput {
 // default) reuses the evidence of that tree and nothing runs again: the
 // candidate is ready at once. The branch of the idea is held while it
 // prepares, and every step is recorded.
-func TestIntegrationOfAnIdeaWhoseTargetDidNotMove(t *testing.T) {
-	c, q, pubs, ins, id := readyTask(t, false)
+func TestIntegrationOfAnStoryWhoseTargetDidNotMove(t *testing.T) {
+	c, q, pubs, ins, id := readyExecution(t, false)
 	view := prepareIO1(t, c, id)
-	require.NotNil(t, view.IdeaIntegration)
-	assert.Equal(t, contracts.TaskDelivered, view.Status, "the task is not touched")
-	assert.Equal(t, contracts.IntegrationOpPreparing, view.IdeaIntegration.Status)
+	require.NotNil(t, view.StoryIntegration)
+	assert.Equal(t, contracts.ExecutionDelivered, view.Status, "the task is not touched")
+	assert.Equal(t, contracts.IntegrationOpPreparing, view.StoryIntegration.Status)
 	assert.Equal(t, []string{"IB-1/IO-1"}, pubs.acquired, "the branch of the idea is held by the operation")
 
 	action := preparation(t, c, q, mergedAt("b4se", "t1"))
-	assert.Equal(t, &contracts.IntegrationPrepareSpec{OperationID: "IO-1", IdeaID: "I-1", IdeaBranch: "forge/the_idea", IdeaTip: "s1", Target: "main",
+	assert.Equal(t, &contracts.IntegrationPrepareSpec{OperationID: "IO-1", StoryID: "I-1", StoryBranch: "forge/the_idea", StoryTip: "s1", Target: "main",
 		CandidateRef: "refs/heads/forge/integrations/IO-1", Title: "Merge branch 'forge/the_idea' into main"}, action.IntegrationPrepare)
 	assert.Equal(t, "main", action.Workspace.BaseRef)
 	assert.Equal(t, "forge/the_idea", action.Workspace.Branch)
-	assert.Nil(t, action.Workspace.Unit)
+	assert.Nil(t, action.Workspace.Task)
 	assert.Nil(t, action.Workspace.Integration)
 
 	view = get(t, c, id)
-	in := view.IdeaIntegration
+	in := view.StoryIntegration
 	require.NotNil(t, in)
-	prep := view.Executions[len(view.Executions)-1]
+	prep := view.Attempts[len(view.Attempts)-1]
 	assert.Equal(t, contracts.KindIntegrationPrepare, prep.Kind)
 	assert.Equal(t, "s1", prep.TargetCommit, "it prepares the tip of the idea")
 	assert.Equal(t, contracts.OutcomePrepared, prep.Outcome)
@@ -162,7 +162,7 @@ func TestIntegrationOfAnIdeaWhoseTargetDidNotMove(t *testing.T) {
 	assert.Equal(t, "m1", in.Candidate)
 	assert.Equal(t, "b4se", in.TargetTip)
 	assert.True(t, in.FastForward)
-	assert.Equal(t, contracts.TaskDelivered, view.Status)
+	assert.Equal(t, contracts.ExecutionDelivered, view.Status)
 	for _, check := range []string{"unit-tests", "system"} {
 		e := evidenceOf(t, view, check, workflowdef.ScopeIntegration, "")
 		assert.Equal(t, contracts.CheckPassed, e.Status, check)
@@ -182,13 +182,13 @@ func TestIntegrationOfAnIdeaWhoseTargetDidNotMove(t *testing.T) {
 	}
 	assert.Equal(t, []string{contracts.ReasonCandidateCreated, contracts.ReasonCandidateChecked}, steps)
 	assert.Equal(t, []string{"preparing/candidate_created", "ready/checked"}, ins.statuses())
-	assert.Equal(t, circuit.IntegrationRecord{IdeaID: "I-1", IdeaBranchID: "IB-1", TaskID: id, Integration: *in}, ins.records[1])
+	assert.Equal(t, circuit.IntegrationRecord{StoryID: "I-1", StoryBranchID: "IB-1", ExecutionID: id, Integration: *in}, ins.records[1])
 	assert.Equal(t, []string{"IB-1/IO-1"}, pubs.released, "the lease is given back once it is ready")
 	noWork(t, q)
 
 	again, err := c.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: "IO-1", Target: "main"})
 	require.NoError(t, err)
-	assert.Equal(t, view.IdeaIntegration, again.IdeaIntegration, "asked again, the same operation is returned")
+	assert.Equal(t, view.StoryIntegration, again.StoryIntegration, "asked again, the same operation is returned")
 	_, err = c.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: "IO-2", Target: "main"})
 	assert.ErrorIs(t, err, circuit.ErrConflict, "another operation while one is in flight")
 	noWork(t, q)
@@ -199,17 +199,17 @@ func TestIntegrationOfAnIdeaWhoseTargetDidNotMove(t *testing.T) {
 // One that fails fails the operation; the target did not move and the task
 // is not touched.
 func TestIntegrationRunsTheChecksOnACandidateOfAnotherTree(t *testing.T) {
-	c, q, pubs, ins, id := readyTask(t, false)
+	c, q, pubs, ins, id := readyExecution(t, false)
 	prepareIO1(t, c, id)
 	preparation(t, c, q, mergedAt("m4in", "t2"))
 
 	view := get(t, c, id)
-	assert.Equal(t, contracts.IntegrationOpPreparing, view.IdeaIntegration.Status)
-	assert.Equal(t, contracts.CheckpointCandidateCreated, view.IdeaIntegration.Checkpoint)
-	assert.False(t, view.IdeaIntegration.FastForward)
+	assert.Equal(t, contracts.IntegrationOpPreparing, view.StoryIntegration.Status)
+	assert.Equal(t, contracts.CheckpointCandidateCreated, view.StoryIntegration.Checkpoint)
+	assert.False(t, view.StoryIntegration.FastForward)
 	tests := step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("m1", "t2") })
 	assert.Equal(t, &contracts.WorkspaceIntegration{OperationID: "IO-1", CandidateBranch: "forge/integrations/IO-1", Candidate: "m1"}, tests.Workspace.Integration)
-	assert.Nil(t, tests.Workspace.Unit)
+	assert.Nil(t, tests.Workspace.Task)
 	assert.Equal(t, "m1", tests.Tool.TargetCommit)
 	assert.Equal(t, "main", tests.Workspace.BaseRef)
 	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, get(t, c, id), "unit-tests", workflowdef.ScopeIntegration, "").Status)
@@ -221,13 +221,13 @@ func TestIntegrationRunsTheChecksOnACandidateOfAnotherTree(t *testing.T) {
 		return out
 	})
 	view = get(t, c, id)
-	in := view.IdeaIntegration
+	in := view.StoryIntegration
 	assert.Equal(t, contracts.IntegrationOpFailed, in.Status)
 	assert.Equal(t, contracts.CheckpointCandidateCreated, in.Checkpoint, "it got as far as the candidate")
 	assert.Contains(t, in.Reason, "check system failed on the candidate m1")
 	assert.Contains(t, in.Diagnostics, "--- FAIL: TestSum")
 	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "system", workflowdef.ScopeIntegration, "").Status)
-	assert.Equal(t, contracts.TaskDelivered, view.Status)
+	assert.Equal(t, contracts.ExecutionDelivered, view.Status)
 	assert.Equal(t, []string{"preparing/candidate_created", "failed/candidate_created"}, ins.statuses())
 	assert.Equal(t, []string{"IB-1/IO-1", "IB-1/IO-1", "IB-1/IO-1"}, pubs.acquired, "taken, then renewed before each check")
 	assert.Equal(t, []string{"IB-1/IO-1"}, pubs.released)
@@ -236,8 +236,8 @@ func TestIntegrationRunsTheChecksOnACandidateOfAnotherTree(t *testing.T) {
 	// A failed operation is over: another one can start.
 	view, err := c.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: "IO-2", Target: "main"})
 	require.NoError(t, err)
-	assert.Equal(t, "IO-2", view.IdeaIntegration.OperationID)
-	assert.Equal(t, "refs/heads/forge/integrations/IO-2", view.IdeaIntegration.CandidateRef)
+	assert.Equal(t, "IO-2", view.StoryIntegration.OperationID)
+	assert.Equal(t, "refs/heads/forge/integrations/IO-2", view.StoryIntegration.CandidateRef)
 }
 
 // A review is kept on a candidate with the tree of the idea it reviewed; on
@@ -245,11 +245,11 @@ func TestIntegrationRunsTheChecksOnACandidateOfAnotherTree(t *testing.T) {
 // own, and blocking findings fail the operation.
 func TestIntegrationReviews(t *testing.T) {
 	t.Run("same tree", func(t *testing.T) {
-		c, q, _, _, id := readyTask(t, true)
+		c, q, _, _, id := readyExecution(t, true)
 		prepareIO1(t, c, id)
 		preparation(t, c, q, mergedAt("b4se", "t1"))
 		view := get(t, c, id)
-		assert.Equal(t, contracts.IntegrationOpReady, view.IdeaIntegration.Status, view.IdeaIntegration.Reason)
+		assert.Equal(t, contracts.IntegrationOpReady, view.StoryIntegration.Status, view.StoryIntegration.Reason)
 		review := evidenceOf(t, view, "review", workflowdef.ScopeIntegration, "")
 		assert.Equal(t, contracts.CheckPassed, review.Status)
 		assert.Equal(t, "m1", review.Commit)
@@ -257,7 +257,7 @@ func TestIntegrationReviews(t *testing.T) {
 		noWork(t, q)
 	})
 	t.Run("another tree", func(t *testing.T) {
-		c, q, _, _, id := readyTask(t, true)
+		c, q, _, _, id := readyExecution(t, true)
 		prepareIO1(t, c, id)
 		preparation(t, c, q, mergedAt("m4in", "t2"))
 		step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("m1", "t2") })
@@ -272,12 +272,12 @@ func TestIntegrationReviews(t *testing.T) {
 		assert.NotEmpty(t, reviewer.Agent.SessionID)
 		assert.NotNil(t, reviewer.Workspace.Integration)
 		view := get(t, c, id)
-		assert.Equal(t, "m1", view.Executions[len(view.Executions)-1].TargetCommit, "the reviewer reviews the candidate")
-		in := view.IdeaIntegration
+		assert.Equal(t, "m1", view.Attempts[len(view.Attempts)-1].TargetCommit, "the reviewer reviews the candidate")
+		in := view.StoryIntegration
 		assert.Equal(t, contracts.IntegrationOpFailed, in.Status)
 		assert.Contains(t, in.Reason, "check review has findings on the candidate m1")
 		assert.Contains(t, in.Diagnostics, "The merge drops the CLI flags")
-		assert.Equal(t, contracts.TaskDelivered, view.Status)
+		assert.Equal(t, contracts.ExecutionDelivered, view.Status)
 		noWork(t, q)
 	})
 }
@@ -295,27 +295,27 @@ func TestIntegrationWithoutCandidate(t *testing.T) {
 		checkpoint string
 		event      string
 	}{
-		{"no changes", contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeNoChanges, IdeaTip: "s1", TargetTip: "s1",
+		{"no changes", contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeNoChanges, StoryTip: "s1", TargetTip: "s1",
 			Reason: "la idea ya está contenida en main"}, contracts.IntegrationOpNoChanges, contracts.CheckpointCompleted, contracts.ReasonNoChanges},
-		{"idea moved", contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeIdeaMoved, IdeaTip: "zz", Reason: "la rama de la idea se movió"},
-			contracts.IntegrationOpStale, "", contracts.ReasonIdeaMoved},
-		{"operational error", contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeOperationalError, IdeaTip: "s1", TargetTip: "m4in",
+		{"idea moved", contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeStoryMoved, StoryTip: "zz", Reason: "la rama de la idea se movió"},
+			contracts.IntegrationOpStale, "", contracts.ReasonStoryMoved},
+		{"operational error", contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeOperationalError, StoryTip: "s1", TargetTip: "m4in",
 			Reason: "git no pudo fusionar", Diagnostics: "fatal: refusing to merge unrelated histories"}, contracts.IntegrationOpFailed, "", contracts.ReasonIntegrationFail},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c, q, pubs, ins, id := readyTask(t, false)
+			c, q, pubs, ins, id := readyExecution(t, false)
 			prepareIO1(t, c, id)
 			preparation(t, c, q, tc.out)
 			view := get(t, c, id)
-			in := view.IdeaIntegration
+			in := view.StoryIntegration
 			assert.Equal(t, tc.status, in.Status)
 			assert.Equal(t, tc.checkpoint, in.Checkpoint)
 			assert.Equal(t, tc.out.Reason, in.Reason)
 			assert.Equal(t, tc.out.Diagnostics, in.Diagnostics)
 			assert.Equal(t, tc.out.Conflicts, in.Conflicts)
 			assert.Empty(t, in.Candidate)
-			assert.Equal(t, contracts.TaskDelivered, view.Status)
+			assert.Equal(t, contracts.ExecutionDelivered, view.Status)
 			events := eventsOf(view, contracts.EventIntegration)
 			require.NotEmpty(t, events)
 			assert.Equal(t, tc.event, events[len(events)-1].Reason)
@@ -334,11 +334,11 @@ func TestIntegrationWithoutCandidate(t *testing.T) {
 func TestIntegrationPreconditionsAndFailures(t *testing.T) {
 	t.Run("not ready", func(t *testing.T) {
 		c, q := setup(t)
-		task, err := c.Create(context.Background(), finalizeTask(integrationFlow(false)))
+		execution, err := c.Create(context.Background(), finalizeExecution(integrationFlow(false)))
 		require.NoError(t, err)
-		_, err = c.PrepareIntegration(context.Background(), task.ID, circuit.IntegrationRequest{OperationID: "IO-1", Target: "main"})
+		_, err = c.PrepareIntegration(context.Background(), execution.ID, circuit.IntegrationRequest{OperationID: "IO-1", Target: "main"})
 		assert.ErrorIs(t, err, circuit.ErrConflict)
-		legacy, err := c.Create(context.Background(), devTask(3))
+		legacy, err := c.Create(context.Background(), devExecution(3))
 		require.NoError(t, err)
 		_, err = c.PrepareIntegration(context.Background(), legacy.ID, circuit.IntegrationRequest{OperationID: "IO-1", Target: "main"})
 		assert.ErrorIs(t, err, circuit.ErrInvalid)
@@ -347,7 +347,7 @@ func TestIntegrationPreconditionsAndFailures(t *testing.T) {
 		_ = q
 	})
 	t.Run("invalid request", func(t *testing.T) {
-		c, _, _, _, id := readyTask(t, false)
+		c, _, _, _, id := readyExecution(t, false)
 		for _, req := range []circuit.IntegrationRequest{
 			{OperationID: "IO/1", Target: "main"},
 			{OperationID: "IO-1", Target: "HEAD"},
@@ -356,39 +356,39 @@ func TestIntegrationPreconditionsAndFailures(t *testing.T) {
 			_, err := c.PrepareIntegration(context.Background(), id, req)
 			assert.ErrorIs(t, err, circuit.ErrInvalid, "%+v", req)
 		}
-		_, err := c.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: "IO-1", Target: "main", IdeaTip: "other"})
+		_, err := c.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: "IO-1", Target: "main", StoryTip: "other"})
 		assert.ErrorIs(t, err, circuit.ErrConflict, "the idea is ready at another tip")
 	})
 	t.Run("lease held", func(t *testing.T) {
-		c, q, pubs, _, id := readyTask(t, false)
+		c, q, pubs, _, id := readyExecution(t, false)
 		pubs.other = true
 		_, err := c.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: "IO-1", Target: "main"})
 		assert.ErrorIs(t, err, circuit.ErrConflict)
-		assert.Nil(t, get(t, c, id).IdeaIntegration)
+		assert.Nil(t, get(t, c, id).StoryIntegration)
 		noWork(t, q)
 	})
 	t.Run("the runner fails", func(t *testing.T) {
-		c, q, pubs, ins, id := readyTask(t, false)
+		c, q, pubs, ins, id := readyExecution(t, false)
 		prepareIO1(t, c, id)
 		lease, _ := claimFor(t, q, "r1", caps("opus", "haiku"))
 		sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt, ErrorKind: "workspace"}
 		require.NoError(t, q.Fail(context.Background(), sub))
 		require.NoError(t, c.FailureRecorded(context.Background(), sub, "the candidate worktree belongs to another repository"))
 		view := get(t, c, id)
-		assert.Equal(t, contracts.IntegrationOpFailed, view.IdeaIntegration.Status)
-		assert.Equal(t, "integration_prepare failed: workspace", view.IdeaIntegration.Reason)
-		assert.Equal(t, "the candidate worktree belongs to another repository", view.IdeaIntegration.Diagnostics)
-		assert.Equal(t, contracts.TaskDelivered, view.Status, "the task is not blocked")
+		assert.Equal(t, contracts.IntegrationOpFailed, view.StoryIntegration.Status)
+		assert.Equal(t, "integration_prepare failed: workspace", view.StoryIntegration.Reason)
+		assert.Equal(t, "the candidate worktree belongs to another repository", view.StoryIntegration.Diagnostics)
+		assert.Equal(t, contracts.ExecutionDelivered, view.Status, "the task is not blocked")
 		assert.Empty(t, view.BlockedReason)
 		assert.Equal(t, []string{"failed/"}, ins.statuses())
 		assert.Equal(t, []string{"IB-1/IO-1"}, pubs.released)
 	})
 	t.Run("the platform cannot record the candidate", func(t *testing.T) {
-		c, q, pubs, ins, id := readyTask(t, false)
+		c, q, pubs, ins, id := readyExecution(t, false)
 		prepareIO1(t, c, id)
 		ins.fail = errors.New("database down")
 		preparation(t, c, q, mergedAt("b4se", "t1"))
-		in := get(t, c, id).IdeaIntegration
+		in := get(t, c, id).StoryIntegration
 		assert.Equal(t, contracts.IntegrationOpFailed, in.Status)
 		assert.Contains(t, in.Reason, "the platform could not record it")
 		assert.Equal(t, "database down", in.Diagnostics)
@@ -401,7 +401,7 @@ func TestIntegrationPreconditionsAndFailures(t *testing.T) {
 // The integration survives a restart of the server: the result of the
 // preparation queued before it is applied after it.
 func TestIntegrationSurvivesARestart(t *testing.T) {
-	c, q, _, _, id := readyTask(t, false)
+	c, q, _, _, id := readyExecution(t, false)
 	store := circuit.NewMemStore()
 	require.NoError(t, c.Restore(context.Background(), store))
 	prepareIO1(t, c, id)
@@ -414,8 +414,8 @@ func TestIntegrationSurvivesARestart(t *testing.T) {
 	require.NotNil(t, action.IntegrationPrepare)
 	complete(t, restored, q, lease, mergedAt("b4se", "t1"))
 	view := get(t, restored, id)
-	assert.Equal(t, contracts.IntegrationOpReady, view.IdeaIntegration.Status, view.IdeaIntegration.Reason)
-	raw, err := json.Marshal(view.Executions)
+	assert.Equal(t, contracts.IntegrationOpReady, view.StoryIntegration.Status, view.StoryIntegration.Reason)
+	raw, err := json.Marshal(view.Attempts)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "integration_prepare")
 }

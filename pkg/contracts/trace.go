@@ -58,11 +58,11 @@ const (
 
 // Kinds of what a call waits for from a person (TracePending.Kind).
 const (
-	PendingQuestions   = "questions"   // open questions of the last round of the plan
-	PendingFindings    = "findings"    // findings of a review not yet triaged
-	PendingChat        = "chat"        // an elaboration turn is done and waits for the user
-	PendingTaskPause   = "task_pause"  // an agent escalated questions or a decision
-	PendingIntegration = "integration" // an integration waits for a person
+	PendingQuestions      = "questions"   // open questions of the last round of the plan
+	PendingFindings       = "findings"    // findings of a review not yet triaged
+	PendingChat           = "chat"        // an elaboration turn is done and waits for the user
+	PendingExecutionPause = "task_pause"  // an agent escalated questions or a decision
+	PendingIntegration    = "integration" // an integration waits for a person
 )
 
 // TraceSource is what a call read: the story or the plan, by version. Sent
@@ -109,8 +109,8 @@ type TracePendingSummary struct {
 type TraceCall struct {
 	Kind          string          `json:"kind"`
 	ID            int64           `json:"id"`
-	IdeaID        string          `json:"idea_id,omitempty"`
-	TaskID        string          `json:"task_id,omitempty"`
+	StoryID       string          `json:"idea_id,omitempty"`
+	ExecutionID   string          `json:"task_id,omitempty"`
 	RunID         string          `json:"run_id"`
 	StepAttemptID *int64          `json:"step_attempt_id,omitempty"`
 	WorkItemID    string          `json:"work_item_id"`
@@ -118,7 +118,7 @@ type TraceCall struct {
 	Phase         string          `json:"phase"`
 	Role          string          `json:"role"`
 	StepID        string          `json:"step_id,omitempty"`
-	UnitID        string          `json:"unit_id,omitempty"`
+	TaskID        string          `json:"unit_id,omitempty"`
 	OperationID   string          `json:"operation_id,omitempty"`
 	Round         *int            `json:"round,omitempty"`
 	Provider      string          `json:"provider,omitempty"`
@@ -166,14 +166,14 @@ type TraceCall struct {
 // TraceCommand is one execution of a tool step (a row of command_runs).
 type TraceCommand struct {
 	ID             int64      `json:"id"`
-	IdeaID         string     `json:"idea_id,omitempty"`
-	TaskID         string     `json:"task_id,omitempty"`
+	StoryID        string     `json:"idea_id,omitempty"`
+	ExecutionID    string     `json:"task_id,omitempty"`
 	RunID          string     `json:"run_id"`
 	StepAttemptID  int64      `json:"step_attempt_id"`
 	WorkItemID     string     `json:"work_item_id"`
 	LeaseAttempt   int        `json:"lease_attempt"`
 	StepID         string     `json:"step_id,omitempty"`
-	UnitID         string     `json:"unit_id,omitempty"`
+	TaskID         string     `json:"unit_id,omitempty"`
 	OperationID    string     `json:"operation_id,omitempty"`
 	Command        string     `json:"command"`
 	Dir            string     `json:"dir,omitempty"`
@@ -209,8 +209,8 @@ type TraceTokenGap struct {
 // TraceDeviation is what departed from the straight path in a task (StepID
 // empty) or in one step of the flow (across the tasks of the trace).
 type TraceDeviation struct {
-	TaskID string `json:"task_id,omitempty"`
-	StepID string `json:"step_id,omitempty"`
+	ExecutionID string `json:"task_id,omitempty"`
+	StepID      string `json:"step_id,omitempty"`
 	// Attempts are the step attempts; Retries those beyond the first of each
 	// unit and step.
 	Attempts int `json:"attempts"`
@@ -234,27 +234,27 @@ type TraceDeviation struct {
 
 // TraceDeviations groups the deviations by task and by step.
 type TraceDeviations struct {
-	ByTask []TraceDeviation `json:"by_task"`
-	ByStep []TraceDeviation `json:"by_step"`
+	ByExecution []TraceDeviation `json:"by_task"`
+	ByStep      []TraceDeviation `json:"by_step"`
 }
 
 // TraceUntracked is a run that predates the traceability: only its total is
 // known.
 type TraceUntracked struct {
-	RunID      string     `json:"run_id"`
-	Kind       string     `json:"kind"`
-	TaskID     string     `json:"task_id,omitempty"`
-	CostUSD    *float64   `json:"cost_usd,omitempty"`
-	DurationMS *int64     `json:"duration_ms,omitempty"`
-	StartedAt  *time.Time `json:"started_at,omitempty"`
-	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	RunID       string     `json:"run_id"`
+	Kind        string     `json:"kind"`
+	ExecutionID string     `json:"task_id,omitempty"`
+	CostUSD     *float64   `json:"cost_usd,omitempty"`
+	DurationMS  *int64     `json:"duration_ms,omitempty"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
 }
 
 // TraceFilter narrows a trace to a task, a phase or a role.
 type TraceFilter struct {
-	TaskID string
-	Phase  string
-	Role   string
+	ExecutionID string
+	Phase       string
+	Role        string
 	// Pending keeps only the calls that wait for a person.
 	Pending bool
 }
@@ -262,36 +262,36 @@ type TraceFilter struct {
 // TracePlan is the plan a task implements: the summary of the approved plan
 // and the part of the unit; in a task without an idea, its specification.
 type TracePlan struct {
-	IdeaID      string          `json:"idea_id,omitempty"`
+	StoryID     string          `json:"idea_id,omitempty"`
 	PlanVersion *int            `json:"plan_version,omitempty"`
 	Summary     string          `json:"summary,omitempty"`
 	Spec        string          `json:"spec,omitempty"`
-	Units       []TracePlanUnit `json:"units,omitempty"`
+	Tasks       []TracePlanTask `json:"units,omitempty"`
 }
 
-// TracePlanUnit is the part of a unit of the plan that the trace shows.
-type TracePlanUnit struct {
+// TracePlanTask is the part of a unit of the plan that the trace shows.
+type TracePlanTask struct {
 	ID         string          `json:"id"`
 	Title      string          `json:"title"`
 	Goal       string          `json:"goal,omitempty"`
 	ScopeMD    string          `json:"scope_md,omitempty"`
-	Assessment *UnitAssessment `json:"assessment,omitempty"`
+	Assessment *TaskAssessment `json:"assessment,omitempty"`
 }
 
-// IdeaTraceView is the trace of an idea: everything the platform called and
+// StoryTraceView is the trace of an idea: everything the platform called and
 // ran for it since the traceability exists.
-type IdeaTraceView struct {
-	IdeaID   string         `json:"idea_id,omitempty"`
-	TaskID   string         `json:"task_id,omitempty"`
-	Plan     *TracePlan     `json:"plan,omitempty"`
-	Totals   TraceTotals    `json:"totals"`
-	ByPhase  []TraceGroup   `json:"by_phase"`
-	ByTask   []TraceGroup   `json:"by_task"`
-	ByStep   []TraceGroup   `json:"by_step"`
-	ByRole   []TraceGroup   `json:"by_role"`
-	ByModel  []TraceGroup   `json:"by_model"`
-	Calls    []TraceCall    `json:"calls"`
-	Commands []TraceCommand `json:"commands"`
+type StoryTraceView struct {
+	StoryID     string         `json:"idea_id,omitempty"`
+	ExecutionID string         `json:"task_id,omitempty"`
+	Plan        *TracePlan     `json:"plan,omitempty"`
+	Totals      TraceTotals    `json:"totals"`
+	ByPhase     []TraceGroup   `json:"by_phase"`
+	ByExecution []TraceGroup   `json:"by_task"`
+	ByStep      []TraceGroup   `json:"by_step"`
+	ByRole      []TraceGroup   `json:"by_role"`
+	ByModel     []TraceGroup   `json:"by_model"`
+	Calls       []TraceCall    `json:"calls"`
+	Commands    []TraceCommand `json:"commands"`
 	// PendingSummary counts the calls of the view that wait for a person.
 	PendingSummary TracePendingSummary `json:"pending_summary"`
 	Deviation      TraceDeviations     `json:"deviations"`
@@ -305,5 +305,5 @@ type PromptBlobView struct {
 	Content string `json:"content"`
 }
 
-// TaskTraceView is the trace of one task; Plan says what it implements.
-type TaskTraceView = IdeaTraceView
+// ExecutionTraceView is the trace of one task; Plan says what it implements.
+type ExecutionTraceView = StoryTraceView

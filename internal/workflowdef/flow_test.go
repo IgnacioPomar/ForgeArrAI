@@ -173,8 +173,12 @@ func TestValidateRejectsV2(t *testing.T) {
 		{"unknown predicate", func(d *workflowdef.Definition) { d.Unit[0].When = "risk:extreme" }, workflowdef.IssueUnknownPredicate, "implement"},
 		{"empty command", func(d *workflowdef.Definition) { d.Tools["unit"] = workflowdef.ToolDef{Command: "  "} }, workflowdef.IssueInvalidTool, ""},
 		{"unterminated quote", func(d *workflowdef.Definition) { d.Tools["unit"] = workflowdef.ToolDef{Command: `go test "./...`} }, workflowdef.IssueInvalidTool, ""},
-		{"unknown evaluator", func(d *workflowdef.Definition) { d.Tools["unit"] = workflowdef.ToolDef{Command: "x", Evaluator: "regex"} }, workflowdef.IssueInvalidTool, ""},
-		{"negative timeout", func(d *workflowdef.Definition) { d.Tools["unit"] = workflowdef.ToolDef{Command: "x", TimeoutSeconds: -1} }, workflowdef.IssueInvalidTool, ""},
+		{"unknown evaluator", func(d *workflowdef.Definition) {
+			d.Tools["unit"] = workflowdef.ToolDef{Command: "x", Evaluator: "regex"}
+		}, workflowdef.IssueInvalidTool, ""},
+		{"negative timeout", func(d *workflowdef.Definition) {
+			d.Tools["unit"] = workflowdef.ToolDef{Command: "x", TimeoutSeconds: -1}
+		}, workflowdef.IssueInvalidTool, ""},
 		{"unknown kind", func(d *workflowdef.Definition) { d.Unit[0].Kind = "script" }, workflowdef.IssueUnknownKind, "implement"},
 	}
 	for _, tc := range cases {
@@ -310,7 +314,7 @@ func TestModelFor(t *testing.T) {
 
 // The agent steps of the unit stage that fix their model override the
 // selection of the unit; tool steps and the final stage do not count.
-func TestUnitModelOverrides(t *testing.T) {
+func TestTaskModelOverrides(t *testing.T) {
 	def := workflowdef.Definition{
 		Unit: []workflowdef.Step{
 			{ID: "implement", Kind: workflowdef.KindAgent, Model: workflowdef.ModelUnit},
@@ -320,9 +324,9 @@ func TestUnitModelOverrides(t *testing.T) {
 		},
 		Final: []workflowdef.Step{{ID: "final_review", Kind: workflowdef.KindAgent, Model: "claude-opus-5-5"}},
 	}
-	assert.Equal(t, []contracts.StepModelOverride{{Step: "review", Model: "claude-opus-5-5"}, {Step: "style", Model: "claude-haiku-5-5"}}, def.UnitModelOverrides("low"))
-	assert.Equal(t, []contracts.StepModelOverride{{Step: "review", Model: "claude-opus-5-5"}}, def.UnitModelOverrides("high"))
-	assert.Nil(t, workflowdef.Definition{Unit: def.Unit[:2]}.UnitModelOverrides("low"))
+	assert.Equal(t, []contracts.StepModelOverride{{Step: "review", Model: "claude-opus-5-5"}, {Step: "style", Model: "claude-haiku-5-5"}}, def.TaskModelOverrides("low"))
+	assert.Equal(t, []contracts.StepModelOverride{{Step: "review", Model: "claude-opus-5-5"}}, def.TaskModelOverrides("high"))
+	assert.Nil(t, workflowdef.Definition{Unit: def.Unit[:2]}.TaskModelOverrides("low"))
 }
 
 func TestDefaults(t *testing.T) {

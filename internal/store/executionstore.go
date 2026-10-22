@@ -26,7 +26,7 @@ var _ circuit.Store = (*ExecutionStore)(nil)
 func (s *ExecutionStore) Save(ctx context.Context, rec circuit.Record) error {
 	return InTx(ctx, s.pool, func(q *db.Queries) error {
 		if err := q.UpsertExecution(ctx, db.UpsertExecutionParams{
-			ID: rec.ID, StoryID: rec.IdeaID, Req: rec.Req, View: rec.View, Attempts: rec.Attempts,
+			ID: rec.ID, StoryID: rec.StoryID, Req: rec.Req, View: rec.View, Attempts: rec.Attempts,
 			CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
 		}); err != nil {
 			return err
@@ -37,7 +37,7 @@ func (s *ExecutionStore) Save(ctx context.Context, rec circuit.Record) error {
 				return err
 			}
 			if err := q.InsertTaskBudgetEvent(ctx, db.InsertTaskBudgetEventParams{
-				ExecutionID: rec.ID, Seq: int32(e.Seq), StoryID: rec.IdeaID, TaskID: e.Unit, Kind: e.Kind, Dimension: e.Dimension,
+				ExecutionID: rec.ID, Seq: int32(e.Seq), StoryID: rec.StoryID, TaskID: e.Task, Kind: e.Kind, Dimension: e.Dimension,
 				Threshold: e.Threshold, SpentUsd: e.SpentUSD, LimitUsd: e.LimitUSD, ElapsedMs: e.ElapsedMS, LimitMinutes: int32(e.LimitMinutes),
 				Author: e.Author, Payload: payload, CreatedAt: e.At,
 			}); err != nil {
@@ -55,21 +55,21 @@ func (s *ExecutionStore) List(ctx context.Context) ([]circuit.Record, error) {
 	}
 	out := make([]circuit.Record, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, circuit.Record{ID: r.ID, IdeaID: r.StoryID, Req: r.Req, View: r.View, Attempts: r.Attempts, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt})
+		out = append(out, circuit.Record{ID: r.ID, StoryID: r.StoryID, Req: r.Req, View: r.View, Attempts: r.Attempts, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt})
 	}
 	return out, nil
 }
 
 // Views returns the units of the tasks that match the filter, for the
 // calibration report; the rest of each view is not read.
-func (s *ExecutionStore) Views(ctx context.Context, f contracts.CalibrationFilter) ([]contracts.TaskView, error) {
-	rows, err := db.New(s.pool).ListExecutionTaskViews(ctx, db.ListExecutionTaskViewsParams{StoryID: f.IdeaID, Since: f.Since})
+func (s *ExecutionStore) Views(ctx context.Context, f contracts.CalibrationFilter) ([]contracts.ExecutionView, error) {
+	rows, err := db.New(s.pool).ListExecutionTaskViews(ctx, db.ListExecutionTaskViewsParams{StoryID: f.StoryID, Since: f.Since})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]contracts.TaskView, 0, len(rows))
+	out := make([]contracts.ExecutionView, 0, len(rows))
 	for _, r := range rows {
-		var v contracts.TaskView
+		var v contracts.ExecutionView
 		if err := json.Unmarshal(r.View, &v); err != nil {
 			return nil, err
 		}

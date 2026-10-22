@@ -27,9 +27,9 @@ type FlowService interface {
 	ValidateDefinition(ctx context.Context, raw json.RawMessage) (contracts.ValidateFlowResponse, error)
 	SetGlobalDefault(ctx context.Context, flowID string) error
 	SetSpaceWorkflow(ctx context.Context, spaceID string, flowID *string) error
-	SetIdeaWorkflow(ctx context.Context, ideaID string, flowID *string) error
+	SetStoryWorkflow(ctx context.Context, storyID string, flowID *string) error
 	ResolveSpace(ctx context.Context, spaceID string) (contracts.ResolvedFlow, error)
-	ResolveIdea(ctx context.Context, ideaID string) (contracts.ResolvedFlow, error)
+	ResolveStory(ctx context.Context, storyID string) (contracts.ResolvedFlow, error)
 	ResolveSpaceElaborationSkill(ctx context.Context, spaceID string) (contracts.SpaceElaborationPromptView, error)
 	SetSpaceElaborationSkill(ctx context.Context, spaceID string, key *string) error
 
@@ -152,7 +152,7 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		return reply(w, http.StatusOK, v, err)
 	}))
 	mux.HandleFunc("GET /api/v1/ideas/{id}/flow", a.flows(func(w http.ResponseWriter, r *http.Request) error {
-		f, err := a.deps.Flows.ResolveIdea(r.Context(), r.PathValue("id"))
+		f, err := a.deps.Flows.ResolveStory(r.Context(), r.PathValue("id"))
 		return reply(w, http.StatusOK, f, err)
 	}))
 	mux.HandleFunc("PUT /api/v1/ideas/{id}/flow", a.flows(func(w http.ResponseWriter, r *http.Request) error {
@@ -160,10 +160,10 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		if err := a.deps.Flows.SetIdeaWorkflow(r.Context(), r.PathValue("id"), req.FlowID); err != nil {
+		if err := a.deps.Flows.SetStoryWorkflow(r.Context(), r.PathValue("id"), req.FlowID); err != nil {
 			return err
 		}
-		f, err := a.deps.Flows.ResolveIdea(r.Context(), r.PathValue("id"))
+		f, err := a.deps.Flows.ResolveStory(r.Context(), r.PathValue("id"))
 		return reply(w, http.StatusOK, f, err)
 	}))
 

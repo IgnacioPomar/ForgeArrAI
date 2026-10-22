@@ -51,9 +51,9 @@ func checkSyncSpec(spec *contracts.SyncTargetSpec, ws *contracts.Workspace) erro
 		return unsupported("sync_target without a workspace")
 	case spec.OperationID == "" || spec.ExpectedTip == "":
 		return unsupported("sync_target without operation or expected tip")
-	case !gitname.Valid(spec.IdeaBranch) || !gitname.Valid(spec.Target):
-		return unsupported("sync_target with an invalid idea branch %q or target %q", spec.IdeaBranch, spec.Target)
-	case spec.IdeaBranch == spec.Target:
+	case !gitname.Valid(spec.StoryBranch) || !gitname.Valid(spec.Target):
+		return unsupported("sync_target with an invalid idea branch %q or target %q", spec.StoryBranch, spec.Target)
+	case spec.StoryBranch == spec.Target:
 		return unsupported("sync_target of the branch %q into itself", spec.Target)
 	}
 	return nil
@@ -67,15 +67,15 @@ type syncOp struct {
 
 func (s syncOp) run(ctx context.Context) (contracts.SyncTargetOutput, error) {
 	var out contracts.SyncTargetOutput
-	tip, err := git(ctx, s.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+s.spec.IdeaBranch)
+	tip, err := git(ctx, s.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+s.spec.StoryBranch)
 	if err != nil {
-		return out, invalidPublication("the branch of the idea %s is not in %s", s.spec.IdeaBranch, s.repo)
+		return out, invalidPublication("the branch of the idea %s is not in %s", s.spec.StoryBranch, s.repo)
 	}
 	targetTip, err := git(ctx, s.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+s.spec.Target)
 	if err != nil {
 		return out, invalidPublication("the target branch %s is not in %s", s.spec.Target, s.repo)
 	}
-	out.IdeaTip, out.TargetTip = tip, targetTip
+	out.StoryTip, out.TargetTip = tip, targetTip
 	expected, err := git(ctx, s.repo, "rev-parse", "--verify", s.spec.ExpectedTip+"^{commit}")
 	if err != nil {
 		return out, invalidPublication("the published tip of the idea %s is not in %s", s.spec.ExpectedTip, s.repo)
@@ -85,12 +85,12 @@ func (s syncOp) run(ctx context.Context) (contracts.SyncTargetOutput, error) {
 			// An earlier attempt whose result was lost.
 			return s.synced(ctx, out, tip)
 		}
-		out.Outcome = contracts.OutcomeIdeaMoved
-		out.Reason = fmt.Sprintf("la rama de la idea %s está en %s, no en su punta publicada %s: no se toca", s.spec.IdeaBranch, short(tip), short(expected))
+		out.Outcome = contracts.OutcomeStoryMoved
+		out.Reason = fmt.Sprintf("la rama de la idea %s está en %s, no en su punta publicada %s: no se toca", s.spec.StoryBranch, short(tip), short(expected))
 		return out, nil
 	}
 	if _, err := git(ctx, s.repo, "merge-base", "--is-ancestor", targetTip, tip); err == nil {
-		if out.IdeaTree, err = treeOf(ctx, s.repo, tip); err != nil {
+		if out.StoryTree, err = treeOf(ctx, s.repo, tip); err != nil {
 			return out, err
 		}
 		out.Outcome = contracts.OutcomeNoChanges
@@ -103,23 +103,23 @@ func (s syncOp) run(ctx context.Context) (contracts.SyncTargetOutput, error) {
 	}
 	if len(conflicts) > 0 {
 		out.Outcome, out.Conflicts = contracts.OutcomeConflicts, conflicts
-		out.Reason = fmt.Sprintf("traer %s a %s se detiene en %d archivo(s) en conflicto: no se toca nada", s.spec.Target, s.spec.IdeaBranch, len(conflicts))
+		out.Reason = fmt.Sprintf("traer %s a %s se detiene en %d archivo(s) en conflicto: no se toca nada", s.spec.Target, s.spec.StoryBranch, len(conflicts))
 		return out, nil
 	}
 	candidate, err := s.commit(ctx, tip, targetTip, tree)
 	if err != nil {
 		return out, err
 	}
-	moved, why, err := advanceBranch(ctx, s.repo, s.spec.IdeaBranch, tip, candidate)
+	moved, why, err := advanceBranch(ctx, s.repo, s.spec.StoryBranch, tip, candidate)
 	switch {
 	case err != nil:
 		return out, err
 	case moved:
-		now, _ := git(ctx, s.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+s.spec.IdeaBranch)
+		now, _ := git(ctx, s.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+s.spec.StoryBranch)
 		if now == candidate {
 			break // moved there by an earlier attempt
 		}
-		out.Outcome, out.IdeaTip, out.Reason = contracts.OutcomeIdeaMoved, now, why
+		out.Outcome, out.StoryTip, out.Reason = contracts.OutcomeStoryMoved, now, why
 		return out, nil
 	case why != "":
 		out.Outcome, out.Reason = contracts.OutcomeBlocked, why
@@ -134,7 +134,7 @@ func (s syncOp) synced(ctx context.Context, out contracts.SyncTargetOutput, cand
 	if err != nil {
 		return out, err
 	}
-	out.Outcome, out.Candidate, out.CandidateTree, out.IdeaTip, out.IdeaTree = contracts.OutcomeSynced, candidate, tree, candidate, tree
+	out.Outcome, out.Candidate, out.CandidateTree, out.StoryTip, out.StoryTree = contracts.OutcomeSynced, candidate, tree, candidate, tree
 	if parents, err := git(ctx, s.repo, "rev-list", "--parents", "-n", "1", candidate); err == nil {
 		if f := strings.Fields(parents); len(f) == 3 {
 			out.TargetTip = f[2]
@@ -173,9 +173,9 @@ func (s syncOp) commit(ctx context.Context, tip, targetTip, tree string) (string
 	env := []string{"GIT_AUTHOR_NAME=" + f[0], "GIT_AUTHOR_EMAIL=" + f[1], "GIT_AUTHOR_DATE=" + f[2],
 		"GIT_COMMITTER_NAME=" + f[3], "GIT_COMMITTER_EMAIL=" + f[4], "GIT_COMMITTER_DATE=" + f[5]}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Merge branch '%s' into %s\n\n", s.spec.Target, s.spec.IdeaBranch)
+	fmt.Fprintf(&b, "Merge branch '%s' into %s\n\n", s.spec.Target, s.spec.StoryBranch)
 	for _, t := range [][2]string{
-		{"Forge-Idea", s.spec.IdeaID}, {"Forge-Operation", s.spec.OperationID},
+		{"Forge-Idea", s.spec.StoryID}, {"Forge-Operation", s.spec.OperationID},
 		{"Forge-Sync-Target", s.spec.Target}, {"Forge-Target-Tip", targetTip},
 	} {
 		if t[1] != "" {
@@ -217,7 +217,7 @@ func mergeTree(ctx context.Context, repo, ours, theirs string) (tree string, con
 func syncLine(spec *contracts.SyncTargetSpec, out contracts.SyncTargetOutput) string {
 	switch out.Outcome {
 	case contracts.OutcomeSynced:
-		return fmt.Sprintf("✔ %s traído a %s: merge %s (destino en %s)", spec.Target, spec.IdeaBranch, short(out.Candidate), short(out.TargetTip))
+		return fmt.Sprintf("✔ %s traído a %s: merge %s (destino en %s)", spec.Target, spec.StoryBranch, short(out.Candidate), short(out.TargetTip))
 	case contracts.OutcomeNoChanges:
 		return "✔ sin cambios: " + out.Reason
 	}

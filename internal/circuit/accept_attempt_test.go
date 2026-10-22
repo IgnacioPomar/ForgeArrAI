@@ -29,18 +29,18 @@ func testsFail(t *testing.T, c *circuit.Circuit, q *work.Queue, candidate, tree 
 // committed a resolution (rNc, tree t(N+2)) and its tests failed.
 func exhausted(t *testing.T, def string) (*circuit.Circuit, *work.Queue, *fakeIntegrations, string) {
 	t.Helper()
-	c, q, _, ins, id := conflictsTask(t, def)
+	c, q, _, ins, id := conflictsExecution(t, def)
 	for _, n := range []string{"1", "2", "3"} {
 		resolverRun(t, c, q, resolvedAt("r"+n+"c", "t"+n+"x"))
 		testsFail(t, c, q, "r"+n+"c", "t"+n+"x")
 	}
-	in := get(t, c, id).IdeaIntegration
+	in := get(t, c, id).StoryIntegration
 	require.NotNil(t, in.Resolution.Pause)
 	require.Equal(t, contracts.ResolutionPauseBudget, in.Resolution.Pause.Reason)
 	return c, q, ins, id
 }
 
-func accept(c *circuit.Circuit, id string, attempt int) (contracts.TaskView, error) {
+func accept(c *circuit.Circuit, id string, attempt int) (contracts.ExecutionView, error) {
 	return c.RespondIntegration(context.Background(), id, "IO-1", contracts.IntegrationResponse{Decision: contracts.ResolutionAcceptAttempt, By: "ana", Note: "lo he revisado", Attempt: attempt})
 }
 
@@ -56,7 +56,7 @@ func TestAPersonAcceptsTheLatestAttemptAndTheGateChecksIt(t *testing.T) {
 	before := len(ins.records)
 	view, err := accept(c, id, 0)
 	require.NoError(t, err)
-	in := view.IdeaIntegration
+	in := view.StoryIntegration
 	r := in.Resolution
 	assert.Nil(t, r.Pause)
 	assert.True(t, r.Resolved)
@@ -87,8 +87,8 @@ func TestAPersonAcceptsTheLatestAttemptAndTheGateChecksIt(t *testing.T) {
 	step(t, c, q, "review", func(a contracts.RunnerAction) any { return delivered("r3c", a.Agent.SessionID) })
 	step(t, c, q, "system_tests", func(a contracts.RunnerAction) any { return passedTree("r3c", "t3x") })
 	view = get(t, c, id)
-	assert.Equal(t, contracts.IntegrationOpReady, view.IdeaIntegration.Status, view.IdeaIntegration.Reason)
-	assert.Equal(t, contracts.CheckpointChecked, view.IdeaIntegration.Checkpoint)
+	assert.Equal(t, contracts.IntegrationOpReady, view.StoryIntegration.Status, view.StoryIntegration.Reason)
+	assert.Equal(t, contracts.CheckpointChecked, view.StoryIntegration.Checkpoint)
 	noWorkFor(t, q)
 }
 
@@ -102,7 +102,7 @@ func TestAnAcceptedAttemptWhoseTestsFailCanBeOverridden(t *testing.T) {
 	testsFail(t, c, q, "r3c", "t3x")
 
 	view := get(t, c, id)
-	in := view.IdeaIntegration
+	in := view.StoryIntegration
 	assert.Equal(t, contracts.IntegrationOpFailed, in.Status, in.Reason)
 	assert.Contains(t, in.Reason, "that a person accepted")
 	assert.Equal(t, "r3c", in.Candidate)
@@ -112,7 +112,7 @@ func TestAnAcceptedAttemptWhoseTestsFailCanBeOverridden(t *testing.T) {
 
 	view, err = override(c, id, "r3c", "las pruebas dependen de un servicio externo")
 	require.NoError(t, err)
-	in = view.IdeaIntegration
+	in = view.StoryIntegration
 	assert.Equal(t, contracts.IntegrationOpReady, in.Status)
 	assert.Equal(t, contracts.CheckpointChecked, in.Checkpoint)
 	require.NotNil(t, in.Override)
@@ -120,7 +120,7 @@ func TestAnAcceptedAttemptWhoseTestsFailCanBeOverridden(t *testing.T) {
 	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "unit-tests", workflowdef.ScopeIntegration, "").Status)
 	_, err = c.PublishIntegration(context.Background(), id, circuit.IntegrationPublishRequest{OperationID: "IO-1", Candidate: "r3c"})
 	require.NoError(t, err)
-	assert.Equal(t, contracts.IntegrationOpPublishing, get(t, c, id).IdeaIntegration.Status)
+	assert.Equal(t, contracts.IntegrationOpPublishing, get(t, c, id).StoryIntegration.Status)
 }
 
 // A person who asked for another resolution gets it back under the resolver:
@@ -135,13 +135,13 @@ func TestAskingAgainAfterAcceptingSendsTheResolutionBackToTheResolver(t *testing
 		out.Findings = []contracts.Finding{{Severity: "blocker", Title: "scope"}}
 		return out
 	})
-	in := get(t, c, id).IdeaIntegration
+	in := get(t, c, id).StoryIntegration
 	require.NotNil(t, in.Resolution.Pause)
 	assert.Equal(t, contracts.ResolutionPauseFindings, in.Resolution.Pause.Reason, "a review that objects still pauses for a person")
 
 	_, err = c.RespondIntegration(context.Background(), id, "IO-1", contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "otra vez"})
 	require.NoError(t, err)
-	assert.Zero(t, get(t, c, id).IdeaIntegration.Resolution.AcceptedAttempt)
+	assert.Zero(t, get(t, c, id).StoryIntegration.Resolution.AcceptedAttempt)
 	again := resolverRun(t, c, q, rejected("x"))
 	assert.Equal(t, "r3c", again.ResolveConflicts.PreviousCandidate)
 }
@@ -163,12 +163,12 @@ func TestEveryPauseOfAResolutionHasAHumanAction(t *testing.T) {
 	pauses := []pause{
 		{name: "binary", reason: contracts.ResolutionPauseBinary, retry: contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Note: "keep the logo of main"},
 			setup: func(t *testing.T) (*circuit.Circuit, *work.Queue, string) {
-				c, q, _, _, id := conflictsTask(t, integrationFlow(true), bin)
+				c, q, _, _, id := conflictsExecution(t, integrationFlow(true), bin)
 				return c, q, id
 			}},
 		{name: "ambiguous", reason: contracts.ResolutionPauseAmbiguous, accepts: true, retry: contracts.IntegrationResponse{Decision: contracts.ResolutionRetry, Answers: []string{"main wins"}},
 			setup: func(t *testing.T) (*circuit.Circuit, *work.Queue, string) {
-				c, q, _, _, id := conflictsTask(t, integrationFlow(true))
+				c, q, _, _, id := conflictsExecution(t, integrationFlow(true))
 				resolverRun(t, c, q, resolvedAt("r1c", "t3"))
 				testsFail(t, c, q, "r1c", "t3")
 				resolverRun(t, c, q, func(s *contracts.ResolveConflictsSpec) contracts.ResolveConflictsOutput {
@@ -183,13 +183,13 @@ func TestEveryPauseOfAResolutionHasAHumanAction(t *testing.T) {
 			}},
 		{name: "review_unavailable", reason: contracts.ResolutionPauseNoReview, accepts: true, retry: contracts.IntegrationResponse{Decision: contracts.ResolutionRetry},
 			setup: func(t *testing.T) (*circuit.Circuit, *work.Queue, string) {
-				c, q, _, _, id := conflictsTask(t, integrationFlow(false))
+				c, q, _, _, id := conflictsExecution(t, integrationFlow(false))
 				resolverRun(t, c, q, resolvedAt("r1c", "t3"))
 				return c, q, id
 			}},
 		{name: "review_findings", reason: contracts.ResolutionPauseFindings, accepts: true, retry: contracts.IntegrationResponse{Decision: contracts.ResolutionRetry},
 			setup: func(t *testing.T) (*circuit.Circuit, *work.Queue, string) {
-				c, q, _, _, id := conflictsTask(t, integrationFlow(true))
+				c, q, _, _, id := conflictsExecution(t, integrationFlow(true))
 				resolverRun(t, c, q, resolvedAt("r1c", "t3"))
 				step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("r1c", "t3") })
 				step(t, c, q, "review", func(a contracts.RunnerAction) any {
@@ -203,7 +203,7 @@ func TestEveryPauseOfAResolutionHasAHumanAction(t *testing.T) {
 	for _, p := range pauses {
 		t.Run(p.name+"/accept", func(t *testing.T) {
 			c, q, id := p.setup(t)
-			in := get(t, c, id).IdeaIntegration
+			in := get(t, c, id).StoryIntegration
 			require.NotNil(t, in.Resolution.Pause)
 			require.Equal(t, p.reason, in.Resolution.Pause.Reason)
 			view, err := accept(c, id, 0)
@@ -212,7 +212,7 @@ func TestEveryPauseOfAResolutionHasAHumanAction(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			in = view.IdeaIntegration
+			in = view.StoryIntegration
 			assert.Nil(t, in.Resolution.Pause)
 			assert.Equal(t, contracts.IntegrationOpPreparing, in.Status)
 			assert.NotZero(t, in.Resolution.AcceptedAttempt)
@@ -226,7 +226,7 @@ func TestEveryPauseOfAResolutionHasAHumanAction(t *testing.T) {
 			c, q, id := p.setup(t)
 			view, err := c.RespondIntegration(context.Background(), id, "IO-1", p.retry)
 			require.NoError(t, err)
-			assert.Nil(t, view.IdeaIntegration.Resolution.Pause)
+			assert.Nil(t, view.StoryIntegration.Resolution.Pause)
 			lease, _ := claimFor(t, q, "r1", resolverCaps)
 			assert.Equal(t, contracts.KindResolveConflicts, lease.Kind)
 		})
@@ -234,7 +234,7 @@ func TestEveryPauseOfAResolutionHasAHumanAction(t *testing.T) {
 			c, _, id := p.setup(t)
 			view, err := c.CancelIntegration(context.Background(), id, "IO-1")
 			require.NoError(t, err)
-			assert.Equal(t, contracts.IntegrationOpCancelled, view.IdeaIntegration.Status)
+			assert.Equal(t, contracts.IntegrationOpCancelled, view.StoryIntegration.Status)
 		})
 	}
 }
@@ -245,13 +245,13 @@ func TestEveryPauseOfAResolutionHasAHumanAction(t *testing.T) {
 // resolver said of its latest resolution is not attributed to it. An attempt
 // that committed nothing, or does not exist, is refused.
 func TestAnEarlierAttemptCanBeAcceptedWhenTheLatestCommittedNothing(t *testing.T) {
-	c, q, _, _, id := conflictsTask(t, integrationFlow(true))
+	c, q, _, _, id := conflictsExecution(t, integrationFlow(true))
 	resolverRun(t, c, q, resolvedAt("r1c", "t3"))
 	testsFail(t, c, q, "r1c", "t3")
 	resolverRun(t, c, q, resolvedAt("r2c", "t4"))
 	testsFail(t, c, q, "r2c", "t4")
 	resolverRun(t, c, q, rejected("markers"))
-	require.Equal(t, contracts.ResolutionPauseBudget, get(t, c, id).IdeaIntegration.Resolution.Pause.Reason)
+	require.Equal(t, contracts.ResolutionPauseBudget, get(t, c, id).StoryIntegration.Resolution.Pause.Reason)
 	for _, n := range []int{3, 4} {
 		_, err := accept(c, id, n)
 		assert.ErrorIs(t, err, circuit.ErrInvalid, "attempt %d", n)
@@ -259,7 +259,7 @@ func TestAnEarlierAttemptCanBeAcceptedWhenTheLatestCommittedNothing(t *testing.T
 
 	view, err := accept(c, id, 1)
 	require.NoError(t, err)
-	in := view.IdeaIntegration
+	in := view.StoryIntegration
 	assert.Equal(t, "r1c", in.Candidate)
 	assert.Equal(t, 1, in.Resolution.AcceptedAttempt)
 	assert.Equal(t, 1, in.Resolution.Decisions[len(in.Resolution.Decisions)-1].Attempt)
@@ -267,7 +267,7 @@ func TestAnEarlierAttemptCanBeAcceptedWhenTheLatestCommittedNothing(t *testing.T
 	step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("r1c", "t3") })
 	step(t, c, q, "review", func(a contracts.RunnerAction) any { return delivered("r1c", a.Agent.SessionID) })
 	step(t, c, q, "system_tests", func(a contracts.RunnerAction) any { return passedTree("r1c", "t3") })
-	require.Equal(t, contracts.IntegrationOpReady, get(t, c, id).IdeaIntegration.Status)
+	require.Equal(t, contracts.IntegrationOpReady, get(t, c, id).StoryIntegration.Status)
 
 	_, err = c.PublishIntegration(context.Background(), id, circuit.IntegrationPublishRequest{OperationID: "IO-1", Candidate: "r1c"})
 	require.NoError(t, err)
@@ -279,7 +279,7 @@ func TestAnEarlierAttemptCanBeAcceptedWhenTheLatestCommittedNothing(t *testing.T
 
 // A resolution nobody accepted is published only if the branch holds it.
 func TestAResolutionNobodyAcceptedIsPublishedWithoutRepointing(t *testing.T) {
-	c, q, _, _, id := conflictsTask(t, integrationFlow(true))
+	c, q, _, _, id := conflictsExecution(t, integrationFlow(true))
 	resolverRun(t, c, q, resolvedAt("r1c", "t3"))
 	step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("r1c", "t3") })
 	step(t, c, q, "review", func(a contracts.RunnerAction) any { return delivered("r1c", a.Agent.SessionID) })
@@ -296,7 +296,7 @@ func TestTheAuthorOfAnAcceptedAttemptIsRecorded(t *testing.T) {
 	c, _, _, id := exhausted(t, integrationFlow(true))
 	view, err := c.RespondIntegration(context.Background(), id, "IO-1", contracts.IntegrationResponse{Decision: contracts.ResolutionAcceptAttempt})
 	require.NoError(t, err)
-	d := view.IdeaIntegration.Resolution.Decisions
+	d := view.StoryIntegration.Resolution.Decisions
 	assert.Equal(t, "una persona", d[len(d)-1].By)
 }
 
@@ -304,11 +304,11 @@ func TestTheAuthorOfAnAcceptedAttemptIsRecorded(t *testing.T) {
 // The candidate is not lost nor integrated unchecked: the resolution waits
 // for a person, whose acceptance records it and starts the gate.
 func TestAResolutionThePlatformCannotRecordWaitsForAPerson(t *testing.T) {
-	c, q, pubs, ins, id := conflictsTask(t, integrationFlow(true))
+	c, q, pubs, ins, id := conflictsExecution(t, integrationFlow(true))
 	ins.fail = errors.New("database down")
 	resolverRun(t, c, q, resolvedAt("r1c", "t3"))
 
-	in := get(t, c, id).IdeaIntegration
+	in := get(t, c, id).StoryIntegration
 	assert.Equal(t, contracts.IntegrationOpResolving, in.Status)
 	require.NotNil(t, in.Resolution.Pause)
 	assert.Equal(t, contracts.ResolutionPauseRecord, in.Resolution.Pause.Reason)
@@ -319,26 +319,26 @@ func TestAResolutionThePlatformCannotRecordWaitsForAPerson(t *testing.T) {
 
 	view, err := accept(c, id, 0)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.IntegrationOpPreparing, view.IdeaIntegration.Status)
+	assert.Equal(t, contracts.IntegrationOpPreparing, view.StoryIntegration.Status)
 	assert.Equal(t, "preparing/candidate_created", ins.statuses()[len(ins.statuses())-1])
 	step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("r1c", "t3") })
 	step(t, c, q, "review", func(a contracts.RunnerAction) any { return delivered("r1c", a.Agent.SessionID) })
 	step(t, c, q, "system_tests", func(a contracts.RunnerAction) any { return passedTree("r1c", "t3") })
-	assert.Equal(t, contracts.IntegrationOpReady, get(t, c, id).IdeaIntegration.Status)
+	assert.Equal(t, contracts.IntegrationOpReady, get(t, c, id).StoryIntegration.Status)
 }
 
 // F3.record: the gate passed on a resolution but "ready" cannot be recorded.
 // The evidence stays, and accepting the resolution records it again without
 // running anything.
 func TestAResolutionThatPassedItsGateButCannotBeRecordedReadyWaitsForAPerson(t *testing.T) {
-	c, q, _, ins, id := conflictsTask(t, integrationFlow(true))
+	c, q, _, ins, id := conflictsExecution(t, integrationFlow(true))
 	resolverRun(t, c, q, resolvedAt("r1c", "t3"))
 	step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("r1c", "t3") })
 	step(t, c, q, "review", func(a contracts.RunnerAction) any { return delivered("r1c", a.Agent.SessionID) })
 	ins.failOn = contracts.IntegrationOpReady
 	step(t, c, q, "system_tests", func(a contracts.RunnerAction) any { return passedTree("r1c", "t3") })
 
-	in := get(t, c, id).IdeaIntegration
+	in := get(t, c, id).StoryIntegration
 	require.NotNil(t, in.Resolution.Pause)
 	assert.Equal(t, contracts.ResolutionPauseRecord, in.Resolution.Pause.Reason)
 	assert.Contains(t, in.Reason, "passed its gate")
@@ -346,8 +346,8 @@ func TestAResolutionThatPassedItsGateButCannotBeRecordedReadyWaitsForAPerson(t *
 
 	view, err := accept(c, id, 0)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.IntegrationOpReady, view.IdeaIntegration.Status, view.IdeaIntegration.Reason)
-	assert.Equal(t, contracts.CheckpointChecked, view.IdeaIntegration.Checkpoint)
+	assert.Equal(t, contracts.IntegrationOpReady, view.StoryIntegration.Status, view.StoryIntegration.Reason)
+	assert.Equal(t, contracts.CheckpointChecked, view.StoryIntegration.Checkpoint)
 	noWorkFor(t, q)
 }
 
@@ -355,35 +355,35 @@ func TestAResolutionThatPassedItsGateButCannotBeRecordedReadyWaitsForAPerson(t *
 // fails with the candidate and its gate passed, so that a person integrates it
 // with the override.
 func TestACleanCandidateThePlatformCannotRecordCanBeOverridden(t *testing.T) {
-	c, q, _, ins, id := readyTask(t, false)
+	c, q, _, ins, id := readyExecution(t, false)
 	prepareIO1(t, c, id)
 	preparation(t, c, q, mergedAt("m4in", "t2"))
 	step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("m1", "t2") })
 	ins.failOn = contracts.IntegrationOpReady
 	step(t, c, q, "system_tests", func(a contracts.RunnerAction) any { return passedTree("m1", "t2") })
-	in := get(t, c, id).IdeaIntegration
+	in := get(t, c, id).StoryIntegration
 	require.Equal(t, contracts.IntegrationOpFailed, in.Status)
 	assert.Equal(t, contracts.CheckpointCandidateCreated, in.Checkpoint)
 
 	view, err := override(c, id, "m1", "las comprobaciones pasaron; solo falló el registro")
 	require.NoError(t, err)
-	assert.Equal(t, contracts.IntegrationOpReady, view.IdeaIntegration.Status)
+	assert.Equal(t, contracts.IntegrationOpReady, view.StoryIntegration.Status)
 }
 
 // A flow without a review cannot check a resolution with an adversary:
 // accepting an attempt is the approval it would otherwise ask for, also for an
 // attempt other than the one that waits.
 func TestAcceptingAnEarlierAttemptWithoutAReviewNeedsNoSecondApproval(t *testing.T) {
-	c, q, _, _, id := conflictsTask(t, integrationFlow(false))
+	c, q, _, _, id := conflictsExecution(t, integrationFlow(false))
 	resolverRun(t, c, q, resolvedAt("r1c", "t3"))
 	_, err := c.RespondIntegration(context.Background(), id, "IO-1", contracts.IntegrationResponse{Decision: contracts.ResolutionRetry})
 	require.NoError(t, err)
 	resolverRun(t, c, q, resolvedAt("r2c", "t4"))
-	require.Equal(t, contracts.ResolutionPauseNoReview, get(t, c, id).IdeaIntegration.Resolution.Pause.Reason)
+	require.Equal(t, contracts.ResolutionPauseNoReview, get(t, c, id).StoryIntegration.Resolution.Pause.Reason)
 
 	view, err := accept(c, id, 1)
 	require.NoError(t, err)
-	in := view.IdeaIntegration
+	in := view.StoryIntegration
 	assert.Nil(t, in.Resolution.Pause)
 	assert.True(t, in.Resolution.ReviewApproved)
 	assert.Equal(t, "r1c", in.Candidate)

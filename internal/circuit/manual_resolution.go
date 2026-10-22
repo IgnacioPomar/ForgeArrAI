@@ -25,8 +25,8 @@ import (
 
 // adoptManual asks the runner to adopt the commit of resp, answering pause.
 // While it verifies it the resolution is not paused (Adopting keeps the pause).
-func (c *Circuit) adoptManual(ctx context.Context, t *task, resp contracts.IntegrationResponse, pause contracts.IntegrationPause) {
-	in := t.view.IdeaIntegration
+func (c *Circuit) adoptManual(ctx context.Context, t *execution, resp contracts.IntegrationResponse, pause contracts.IntegrationPause) {
+	in := t.view.StoryIntegration
 	r := in.Resolution
 	p := pause
 	p.Questions = slices.Clone(pause.Questions)
@@ -36,11 +36,11 @@ func (c *Circuit) adoptManual(ctx context.Context, t *task, resp contracts.Integ
 		r.Adopting = nil
 		return
 	}
-	spec := contracts.IntegrationAdoptSpec{OperationID: in.OperationID, IdeaID: t.req.IdeaID, IdeaBranch: t.view.Branch, IdeaTip: in.IdeaTip,
+	spec := contracts.IntegrationAdoptSpec{OperationID: in.OperationID, StoryID: t.req.StoryID, StoryBranch: t.view.Branch, StoryTip: in.StoryTip,
 		Target: in.Target, TargetTip: in.TargetTip, CandidateRef: in.CandidateRef, Conflicts: slices.Clone(in.Conflicts),
 		Commit: resp.Commit, Branch: resp.Branch, By: resp.By}
 	if err := c.enqueue(ctx, t, stepIntegrationAdopt, contracts.KindIntegrationAdopt, resp.Commit, t.view.OwnerRunner, integrationAdoptSchema,
-		contracts.RunnerAction{IntegrationAdopt: &spec}, execution{operation: in.OperationID}); err != nil {
+		contracts.RunnerAction{IntegrationAdopt: &spec}, attempt{operation: in.OperationID}); err != nil {
 		c.adoptionFailed(ctx, t, "the verification of the manual resolution could not be queued", err.Error())
 		return
 	}
@@ -52,8 +52,8 @@ func (c *Circuit) adoptManual(ctx context.Context, t *task, resp contracts.Integ
 // adoptionResult applies the outcome of the verification of a manual
 // resolution: a commit that holds becomes the candidate and goes to the gate;
 // one the runner rejects leaves the resolution paused again.
-func (c *Circuit) adoptionResult(ctx context.Context, t *task, ex *execution, out contracts.IntegrationAdoptOutput) error {
-	in := t.view.IdeaIntegration
+func (c *Circuit) adoptionResult(ctx context.Context, t *execution, ex *attempt, out contracts.IntegrationAdoptOutput) error {
+	in := t.view.StoryIntegration
 	r := in.Resolution
 	dec := lastDecision(r)
 	what := fmt.Sprintf("the resolution %s that %s pushed to %s", shortSHA(dec.Commit), dec.By, dec.Branch)
@@ -61,7 +61,7 @@ func (c *Circuit) adoptionResult(ctx context.Context, t *task, ex *execution, ou
 		c.adoptionFailed(ctx, t, what+" was rejected: "+strings.TrimSpace(out.Reason), out.Diagnostics)
 		return nil
 	}
-	if why := badResolution(in, contracts.ResolveConflictsOutput{Candidate: out.Candidate, CandidateTree: out.CandidateTree, TargetTip: out.TargetTip, IdeaTip: out.IdeaTip}); why != "" {
+	if why := badResolution(in, contracts.ResolveConflictsOutput{Candidate: out.Candidate, CandidateTree: out.CandidateTree, TargetTip: out.TargetTip, StoryTip: out.StoryTip}); why != "" {
 		c.adoptionFailed(ctx, t, what+" cannot be adopted: "+why, "")
 		return nil
 	}
@@ -84,8 +84,8 @@ func (c *Circuit) adoptionResult(ctx context.Context, t *task, ex *execution, ou
 // adoptionFailed puts the resolution back to waiting for a person, with the
 // pause it had and why the manual resolution did not hold: the person can
 // push another one, or choose anything else the pause allows.
-func (c *Circuit) adoptionFailed(ctx context.Context, t *task, what, diagnostics string) {
-	in := t.view.IdeaIntegration
+func (c *Circuit) adoptionFailed(ctx context.Context, t *execution, what, diagnostics string) {
+	in := t.view.StoryIntegration
 	r := in.Resolution
 	p := r.Adopting
 	r.Adopting = nil

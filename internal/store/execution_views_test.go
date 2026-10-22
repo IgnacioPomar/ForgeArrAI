@@ -36,9 +36,9 @@ func TestExecutionStoreViews(t *testing.T) {
 	require.NoError(t, Migrate(ctx, pool))
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	view, err := json.Marshal(contracts.TaskView{ID: "T-1", Units: []contracts.TaskUnitView{{
-		ID: "a", Status: contracts.UnitDone, Budget: &contracts.UnitBudgetView{SpentUSD: 2},
-		Selection: &contracts.SelectionSnapshot{UnitSelection: contracts.UnitSelection{PolicyVersion: 1, Model: "m", Effort: "low", Band: &contracts.PolicyBand{Min: 0, Max: 2}}},
+	view, err := json.Marshal(contracts.ExecutionView{ID: "T-1", Tasks: []contracts.ExecutionTaskView{{
+		ID: "a", Status: contracts.TaskDone, Budget: &contracts.TaskBudgetView{SpentUSD: 2},
+		Selection: &contracts.SelectionSnapshot{TaskSelection: contracts.TaskSelection{PolicyVersion: 1, Model: "m", Effort: "low", Band: &contracts.PolicyBand{Min: 0, Max: 2}}},
 	}}})
 	require.NoError(t, err)
 	s := NewExecutionStore(pool)
@@ -48,9 +48,9 @@ func TestExecutionStoreViews(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, views, 1)
 	assert.Equal(t, "T-1", views[0].ID)
-	require.Len(t, views[0].Units, 1)
-	assert.Equal(t, 1, views[0].Units[0].Selection.PolicyVersion)
-	assert.InDelta(t, 2, views[0].Units[0].Budget.SpentUSD, 1e-9)
+	require.Len(t, views[0].Tasks, 1)
+	assert.Equal(t, 1, views[0].Tasks[0].Selection.PolicyVersion)
+	assert.InDelta(t, 2, views[0].Tasks[0].Budget.SpentUSD, 1e-9)
 }
 
 func TestExecutionStoreViewsFilter(t *testing.T) {
@@ -71,12 +71,12 @@ func TestExecutionStoreViewsFilter(t *testing.T) {
 	require.NoError(t, Migrate(ctx, pool))
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	s := NewExecutionStore(pool)
-	require.NoError(t, s.Save(ctx, circuit.Record{ID: "T-1", IdeaID: "I-1", Req: json.RawMessage(`{}`), View: json.RawMessage(`{"id":"T-1"}`), Attempts: json.RawMessage(`[]`), CreatedAt: now, UpdatedAt: now}))
+	require.NoError(t, s.Save(ctx, circuit.Record{ID: "T-1", StoryID: "I-1", Req: json.RawMessage(`{}`), View: json.RawMessage(`{"id":"T-1"}`), Attempts: json.RawMessage(`[]`), CreatedAt: now, UpdatedAt: now}))
 
-	views, err := s.Views(ctx, contracts.CalibrationFilter{IdeaID: "I-1"})
+	views, err := s.Views(ctx, contracts.CalibrationFilter{StoryID: "I-1"})
 	require.NoError(t, err)
 	assert.Len(t, views, 1)
-	views, err = s.Views(ctx, contracts.CalibrationFilter{IdeaID: "other"})
+	views, err = s.Views(ctx, contracts.CalibrationFilter{StoryID: "other"})
 	require.NoError(t, err)
 	assert.Empty(t, views)
 	views, err = s.Views(ctx, contracts.CalibrationFilter{Since: now.Add(-time.Hour)})

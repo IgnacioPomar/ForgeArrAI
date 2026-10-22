@@ -139,9 +139,9 @@ func TestPublishRejectsInvalidPolicies(t *testing.T) {
 func TestPreview(t *testing.T) {
 	ctx := context.Background()
 	s := newService(t)
-	a := contracts.UnitAssessment{
-		Scores: contracts.UnitScores{Uncertainty: pts(2), Coupling: pts(1), Coordination: pts(1), Verification: pts(1)},
-		Risk:   contracts.UnitRisk{Level: "R2"},
+	a := contracts.TaskAssessment{
+		Scores: contracts.TaskScores{Uncertainty: pts(2), Coupling: pts(1), Coordination: pts(1), Verification: pts(1)},
+		Risk:   contracts.TaskRisk{Level: "R2"},
 	}
 	r, err := s.Preview(ctx, nil, a)
 	require.NoError(t, err)
@@ -168,7 +168,7 @@ func TestPreview(t *testing.T) {
 	assert.ErrorIs(t, err, policy.ErrInvalid)
 
 	// Unscored units get no complexity.
-	r, err = s.Preview(ctx, nil, contracts.UnitAssessment{Risk: contracts.UnitRisk{Level: "R0"}})
+	r, err = s.Preview(ctx, nil, contracts.TaskAssessment{Risk: contracts.TaskRisk{Level: "R0"}})
 	require.NoError(t, err)
 	assert.Equal(t, contracts.SelectionUnscored, r.Selection.Status)
 	assert.Empty(t, r.Complexity)

@@ -12,10 +12,10 @@ var models = []string{"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"
 func basePolicy() contracts.SelectionPolicy {
 	return contracts.SelectionPolicy{
 		Bands: []contracts.PolicyBand{
-			{Min: 0, Max: 2, Model: "claude-haiku-5-5", Effort: "low", Budget: contracts.UnitBudget{MaxCostUSD: 1, MaxMinutes: 20}},
-			{Min: 3, Max: 4, Model: "claude-sonnet-5-5", Effort: "medium", Budget: contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}},
-			{Min: 5, Max: 6, Model: "claude-sonnet-5-5", Effort: "high", Budget: contracts.UnitBudget{MaxCostUSD: 6, MaxMinutes: 60}},
-			{Min: 7, Max: 8, Model: "claude-opus-5-5", Effort: "high", Budget: contracts.UnitBudget{MaxCostUSD: 10, MaxMinutes: 90}, Warn: "revisar división"},
+			{Min: 0, Max: 2, Model: "claude-haiku-5-5", Effort: "low", Budget: contracts.TaskBudget{MaxCostUSD: 1, MaxMinutes: 20}},
+			{Min: 3, Max: 4, Model: "claude-sonnet-5-5", Effort: "medium", Budget: contracts.TaskBudget{MaxCostUSD: 3, MaxMinutes: 40}},
+			{Min: 5, Max: 6, Model: "claude-sonnet-5-5", Effort: "high", Budget: contracts.TaskBudget{MaxCostUSD: 6, MaxMinutes: 60}},
+			{Min: 7, Max: 8, Model: "claude-opus-5-5", Effort: "high", Budget: contracts.TaskBudget{MaxCostUSD: 10, MaxMinutes: 90}, Warn: "revisar división"},
 		},
 		Exceptions: contracts.PolicyExceptions{Models: []string{"claude-opus-5-5", FableModel}, Efforts: []string{"high", "xhigh", "max"}, RequireApproval: true},
 		Risk: map[string]contracts.RiskRule{

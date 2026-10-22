@@ -15,7 +15,7 @@ import (
 type Ledger struct {
 	Checks   []contracts.CheckEvidence
 	Attempts []contracts.CheckAttempt
-	Events   []contracts.TaskEvent
+	Events   []contracts.ExecutionEvent
 }
 
 func (l Ledger) clone() Ledger {
@@ -166,7 +166,7 @@ func KeepReviews(l Ledger, reqs []CheckView, reviewed, candidate string, samePat
 				e.Status, e.Commit, e.ConfigHash, e.WorkItemID, e.Attempt = contracts.CheckPassed, candidate, hash, src.WorkItemID, src.Attempt
 				e.Diagnostics = "kept: the candidate has the patch-id of the reviewed commit " + reviewed
 				l.Attempts = append(l.Attempts, contracts.CheckAttempt{CheckEvidence: e})
-				l.Events = append(l.Events, contracts.TaskEvent{At: at, Kind: contracts.EventIntegration, StepID: r.StepID, CheckID: r.ID,
+				l.Events = append(l.Events, contracts.ExecutionEvent{At: at, Kind: contracts.EventIntegration, StepID: r.StepID, CheckID: r.ID,
 					Reason: contracts.ReasonPatchIDMatch, OldCommit: reviewed, NewCommit: candidate})
 			}
 		}
@@ -200,7 +200,7 @@ func FindEvidence(evidence []contracts.CheckEvidence, checkID, scope, unit strin
 func findEvidence(evidence []contracts.CheckEvidence, checkID, scope, unit string) int {
 	unit = scopeUnit(scope, unit)
 	return slices.IndexFunc(evidence, func(e contracts.CheckEvidence) bool {
-		return e.CheckID == checkID && e.Scope == scope && e.Unit == unit
+		return e.CheckID == checkID && e.Scope == scope && e.Task == unit
 	})
 }
 
@@ -266,7 +266,7 @@ func Seed(l Ledger, def Definition, scope, unit, risk, complexity string, at tim
 		}
 		i := findEvidence(l.Checks, c.ID, scope, unit)
 		if i < 0 {
-			l.Checks = append(l.Checks, contracts.CheckEvidence{CheckID: c.ID, Type: c.Type, Scope: scope, Unit: unit,
+			l.Checks = append(l.Checks, contracts.CheckEvidence{CheckID: c.ID, Type: c.Type, Scope: scope, Task: unit,
 				Required: required[c.ID], Status: status, UpdatedAt: at})
 			continue
 		}
@@ -296,7 +296,7 @@ type Run struct {
 // accepted for it.
 func Start(l Ledger, c CheckView, unit string, run Run, hash string, at time.Time) Ledger {
 	l = l.clone()
-	e := contracts.CheckEvidence{CheckID: c.ID, Type: c.Type, Scope: c.Scope, Unit: scopeUnit(c.Scope, unit), Required: c.Required,
+	e := contracts.CheckEvidence{CheckID: c.ID, Type: c.Type, Scope: c.Scope, Task: scopeUnit(c.Scope, unit), Required: c.Required,
 		Status: contracts.CheckRunning, Commit: run.Commit, ConfigHash: hash, WorkItemID: run.WorkItemID, Attempt: run.Attempt, UpdatedAt: at}
 	if i := findEvidence(l.Checks, c.ID, c.Scope, unit); i >= 0 {
 		e.Required = l.Checks[i].Required
@@ -317,11 +317,11 @@ func Invalidate(l Ledger, scope, unit, oldCommit, newCommit, reason string, at t
 	unit = scopeUnit(scope, unit)
 	for i := range l.Checks {
 		e := &l.Checks[i]
-		if e.Scope != scope || e.Unit != unit || e.Commit == newCommit || !produced(e.Status) {
+		if e.Scope != scope || e.Task != unit || e.Commit == newCommit || !produced(e.Status) {
 			continue
 		}
 		l.stale(i, reason, at)
-		l.Events = append(l.Events, contracts.TaskEvent{At: at, Kind: contracts.EventInvalidation, Unit: unit,
+		l.Events = append(l.Events, contracts.ExecutionEvent{At: at, Kind: contracts.EventInvalidation, Task: unit,
 			CheckID: e.CheckID, Reason: reason, OldCommit: oldCommit, NewCommit: newCommit})
 	}
 	return l
@@ -337,7 +337,7 @@ func Rehash(l Ledger, hashes map[string]string, at time.Time) Ledger {
 			continue
 		}
 		l.stale(i, contracts.ReasonConfigChanged, at)
-		l.Events = append(l.Events, contracts.TaskEvent{At: at, Kind: contracts.EventInvalidation, Unit: e.Unit,
+		l.Events = append(l.Events, contracts.ExecutionEvent{At: at, Kind: contracts.EventInvalidation, Task: e.Task,
 			CheckID: e.CheckID, Reason: contracts.ReasonConfigChanged, OldCommit: e.Commit, NewCommit: e.Commit})
 	}
 	return l
@@ -366,7 +366,7 @@ func (l *Ledger) stale(i int, reason string, at time.Time) {
 }
 
 func sameKey(a, b contracts.CheckEvidence) bool {
-	return a.CheckID == b.CheckID && a.Scope == b.Scope && a.Unit == b.Unit
+	return a.CheckID == b.CheckID && a.Scope == b.Scope && a.Task == b.Task
 }
 
 // Result is the outcome of a run of a check.
@@ -407,7 +407,7 @@ const (
 // result of the same run is ignored.
 func Record(l Ledger, r Result, head string) (Ledger, Verdict) {
 	r.Unit = scopeUnit(r.Scope, r.Unit)
-	key := contracts.CheckEvidence{CheckID: r.CheckID, Scope: r.Scope, Unit: r.Unit}
+	key := contracts.CheckEvidence{CheckID: r.CheckID, Scope: r.Scope, Task: r.Unit}
 	if slices.ContainsFunc(l.Attempts, func(a contracts.CheckAttempt) bool {
 		return sameKey(a.CheckEvidence, key) && a.WorkItemID == r.WorkItemID && a.Attempt == r.Attempt
 	}) {
@@ -440,7 +440,7 @@ func Record(l Ledger, r Result, head string) (Ledger, Verdict) {
 	}
 	if reason != "" {
 		l.Attempts = append(l.Attempts, contracts.CheckAttempt{CheckEvidence: got, Superseded: true, StaleReason: reason})
-		l.Events = append(l.Events, contracts.TaskEvent{At: r.At, Kind: contracts.EventResultRejected, Unit: r.Unit,
+		l.Events = append(l.Events, contracts.ExecutionEvent{At: r.At, Kind: contracts.EventResultRejected, Task: r.Unit,
 			StepID: r.StepID, CheckID: r.CheckID, Reason: reason, OldCommit: r.Commit, NewCommit: head})
 		return l, VerdictRejected
 	}
@@ -497,7 +497,7 @@ func ApplyGate(l Ledger, d GateDemand, c Candidate, hashes map[string]string, at
 		hash := hashes[r.ID]
 		unit := scopeUnit(r.Scope, c.Unit)
 		i := findEvidence(l.Checks, r.ID, r.Scope, unit)
-		e := contracts.CheckEvidence{CheckID: r.ID, Type: r.Type, Scope: r.Scope, Unit: unit, Required: true, Status: contracts.CheckPending, UpdatedAt: at}
+		e := contracts.CheckEvidence{CheckID: r.ID, Type: r.Type, Scope: r.Scope, Task: unit, Required: true, Status: contracts.CheckPending, UpdatedAt: at}
 		if i >= 0 {
 			e = l.Checks[i]
 			inFlight := e.Status == contracts.CheckRunning && e.Commit == c.Commit && e.ConfigHash == hash
@@ -505,7 +505,7 @@ func ApplyGate(l Ledger, d GateDemand, c Candidate, hashes map[string]string, at
 				continue
 			}
 		}
-		event := contracts.TaskEvent{At: at, Kind: contracts.EventGate, Unit: unit, StepID: r.StepID, CheckID: r.ID, NewCommit: c.Commit}
+		event := contracts.ExecutionEvent{At: at, Kind: contracts.EventGate, Task: unit, StepID: r.StepID, CheckID: r.ID, NewCommit: c.Commit}
 		src, reused := contracts.CheckEvidence{}, false
 		if d.SkipIfTreeTested && !d.UrgentSkip {
 			src, reused = l.FindByTree(r.ID, c.Tree, hash)

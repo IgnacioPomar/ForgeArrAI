@@ -9,64 +9,64 @@ import (
 	"time"
 
 	"dor/internal/circuit"
-	"dor/internal/workflows"
 	"dor/internal/gitname"
 	"dor/internal/registry"
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/internal/workflowdef"
+	"dor/internal/workflows"
 	"dor/pkg/contracts"
 )
 
 // Tasks creates and reads the development tasks that implement approved
 // plans. The circuit implements it.
-type Tasks interface {
-	Create(ctx context.Context, req contracts.CreateTaskRequest) (contracts.TaskView, error)
-	Get(ctx context.Context, id string) (contracts.TaskView, error)
+type Executions interface {
+	Create(ctx context.Context, req contracts.CreateExecutionRequest) (contracts.ExecutionView, error)
+	Get(ctx context.Context, id string) (contracts.ExecutionView, error)
 	// WaitingHuman tells, without building the view, whether a task waits for
 	// a person.
 	WaitingHuman(id string) bool
-	// TaskOfItem returns the task that owns a work item, or "".
-	TaskOfItem(workItemID string) string
+	// ExecutionOfItem returns the task that owns a work item, or "".
+	ExecutionOfItem(workItemID string) string
 	// PinnedFlow returns the flow pinned in a task, nil if it has none.
 	PinnedFlow(id string) (*contracts.FlowRef, error)
 	// Respond applies the response of a person to a task waiting for one.
-	Respond(ctx context.Context, id string, resp contracts.TaskHumanResponse) (contracts.TaskView, error)
+	Respond(ctx context.Context, id string, resp contracts.ExecutionHumanResponse) (contracts.ExecutionView, error)
 	// Replan continues a task waiting for a new plan with the approved one;
 	// Supersede closes it for the task by.
-	Replan(ctx context.Context, id, spec string, units []contracts.TaskUnit) (contracts.TaskView, error)
-	Supersede(ctx context.Context, id, by string) (contracts.TaskView, error)
+	Replan(ctx context.Context, id, spec string, tasks []contracts.ExecutionTask) (contracts.ExecutionView, error)
+	Supersede(ctx context.Context, id, by string) (contracts.ExecutionView, error)
 	// PrepareIntegration starts the integration operation of the idea of
 	// a task that ended with the idea ready to integrate; PublishIntegration
 	// publishes its checked candidate into the target and
 	// CancelIntegration cancels it.
-	PrepareIntegration(ctx context.Context, id string, req circuit.IntegrationRequest) (contracts.TaskView, error)
-	PublishIntegration(ctx context.Context, id string, req circuit.IntegrationPublishRequest) (contracts.TaskView, error)
-	CancelIntegration(ctx context.Context, id, op string) (contracts.TaskView, error)
+	PrepareIntegration(ctx context.Context, id string, req circuit.IntegrationRequest) (contracts.ExecutionView, error)
+	PublishIntegration(ctx context.Context, id string, req circuit.IntegrationPublishRequest) (contracts.ExecutionView, error)
+	CancelIntegration(ctx context.Context, id, op string) (contracts.ExecutionView, error)
 	// OverrideIntegration accepts the candidate of a failed integration
 	// operation although checks of its gate failed.
-	OverrideIntegration(ctx context.Context, id string, req circuit.IntegrationOverrideRequest) (contracts.TaskView, error)
-	// AppendCorrectionUnit starts the correction of the finished task of an
+	OverrideIntegration(ctx context.Context, id string, req circuit.IntegrationOverrideRequest) (contracts.ExecutionView, error)
+	// AppendCorrectionTask starts the correction of the finished task of an
 	// idea whose integration failed: the target is merged into the branch of
 	// the idea and then the unit is appended.
-	AppendCorrectionUnit(ctx context.Context, id string, req circuit.CorrectionRequest) (contracts.TaskView, error)
+	AppendCorrectionTask(ctx context.Context, id string, req circuit.CorrectionRequest) (contracts.ExecutionView, error)
 	// RespondIntegration applies the decision of a person to the paused
 	// resolution of the conflicts of an integration operation.
-	RespondIntegration(ctx context.Context, id, op string, resp contracts.IntegrationResponse) (contracts.TaskView, error)
+	RespondIntegration(ctx context.Context, id, op string, resp contracts.IntegrationResponse) (contracts.ExecutionView, error)
 	// SetUrgentSkip switches the checks of the publish_unit gate off or on
 	// for the units the task publishes from then on.
-	SetUrgentSkip(ctx context.Context, id string, enabled bool, by string) (contracts.TaskView, error)
+	SetUrgentSkip(ctx context.Context, id string, enabled bool, by string) (contracts.ExecutionView, error)
 	// ReconcileIntegrations applies what a restart left pending in the
 	// integration operations of ideas.
 	ReconcileIntegrations(ctx context.Context) error
 }
 
-// SetTasks enables Execute. Call it before serving.
-func (s *Service) SetTasks(t Tasks) { s.tasks = t }
+// SetExecutions enables Execute. Call it before serving.
+func (s *Service) SetExecutions(t Executions) { s.executions = t }
 
 // Flows pins the flow an idea runs. The flows service implements it.
 type Flows interface {
-	PinIdeaWorkflow(ctx context.Context, ideaID string) (contracts.FlowRef, error)
+	PinStoryWorkflow(ctx context.Context, storyID string) (contracts.FlowRef, error)
 	// PinSkill pins a published prompt version (key@version).
 	PinSkill(ctx context.Context, ref string) (contracts.PinnedPrompt, error)
 }
@@ -81,13 +81,13 @@ func (s *Service) SetFlows(f Flows) { s.flows = f }
 // followed by an implementation run. The idea becomes IMPLEMENTING. An idea
 // whose implementation failed may be executed again (new branch, new run);
 // one that is implementing or delivered may not.
-func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.ExecuteRequest) (contracts.TaskView, error) {
-	if s.tasks == nil {
-		return contracts.TaskView{}, conflictf("task execution is not enabled")
+func (s *Service) Execute(ctx context.Context, storyID string, req contracts.ExecuteRequest) (contracts.ExecutionView, error) {
+	if s.executions == nil {
+		return contracts.ExecutionView{}, conflictf("task execution is not enabled")
 	}
-	var task contracts.TaskView
+	var execution contracts.ExecutionView
 	err := s.tx(ctx, func(q *db.Queries) error {
-		idea, err := lockIdea(ctx, q, ideaID)
+		story, err := lockStory(ctx, q, storyID)
 		if err != nil {
 			return err
 		}
@@ -95,92 +95,92 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 			if req.Model != "" {
 				return conflictf("recovery preserves the pinned model; do not supply a new model")
 			}
-			task, err = s.resumeImplementation(ctx, q, idea, req.ResumeFailedItem)
+			execution, err = s.resumeImplementation(ctx, q, story, req.ResumeFailedItem)
 			return err
 		}
-		if idea.ApprovedPlanVersion == nil || (idea.Status != contracts.IdeaApproved && idea.Status != contracts.IdeaImplementationFailed) {
-			switch idea.Status {
-			case contracts.IdeaImplementing:
-				return conflictf("the plan is already being executed (task %s)", idea.ExecutionID)
-			case contracts.IdeaPaused:
-				return conflictf("the execution of the plan waits for a person (task %s)", idea.ExecutionID)
-			case contracts.IdeaDelivered:
-				return conflictf("the plan was already delivered (task %s)", idea.ExecutionID)
-			case contracts.IdeaReadyToIntegrate, contracts.IdeaIntegrating, contracts.IdeaIntegrated:
-				return conflictf("the plan was already implemented on its branch (task %s, %s)", idea.ExecutionID, idea.Status)
+		if story.ApprovedPlanVersion == nil || (story.Status != contracts.StoryApproved && story.Status != contracts.StoryImplementationFailed) {
+			switch story.Status {
+			case contracts.StoryImplementing:
+				return conflictf("the plan is already being executed (task %s)", story.ExecutionID)
+			case contracts.StoryPaused:
+				return conflictf("the execution of the plan waits for a person (task %s)", story.ExecutionID)
+			case contracts.StoryDelivered:
+				return conflictf("the plan was already delivered (task %s)", story.ExecutionID)
+			case contracts.StoryReadyToIntegrate, contracts.StoryIntegrating, contracts.StoryIntegrated:
+				return conflictf("the plan was already implemented on its branch (task %s, %s)", story.ExecutionID, story.Status)
 			}
 			return conflictf("only an approved plan can be executed")
 		}
 		model := req.Model
 		if model == "" {
-			model = idea.Model
+			model = story.Model
 		}
 		if err := s.checkModel(model); err != nil {
 			return err
 		}
 		// An idea approved before implementations were followed may still
 		// have a task of its own.
-		if idea.Status == contracts.IdeaApproved && idea.ExecutionID != "" {
-			prev, err := s.tasks.Get(ctx, idea.ExecutionID)
-			if err == nil && !strings.HasPrefix(prev.Status, "BLOCKED") && prev.Status != contracts.TaskSuperseded {
+		if story.Status == contracts.StoryApproved && story.ExecutionID != "" {
+			prev, err := s.executions.Get(ctx, story.ExecutionID)
+			if err == nil && !strings.HasPrefix(prev.Status, "BLOCKED") && prev.Status != contracts.ExecutionSuperseded {
 				return conflictf("the plan is already being executed (task %s, %s)", prev.ID, prev.Status)
 			}
 			if err != nil && !errors.Is(err, circuit.ErrNotFound) {
 				return err
 			}
 		}
-		task, err = s.launch(ctx, q, idea, model, req.UrgentSkipPublishChecks, req.AcceptBaseChange)
+		execution, err = s.launch(ctx, q, story, model, req.UrgentSkipPublishChecks, req.AcceptBaseChange)
 		return err
 	})
-	return task, err
+	return execution, err
 }
 
 // launch creates the task that implements the approved plan of a locked
 // idea with model, and its implementation run; the idea becomes
 // IMPLEMENTING. A task with code gets the lifecycle with a branch per idea
-// (contracts.LifecycleIdeaBranchV1): its branch forge/<idea> is reserved here
+// (contracts.LifecycleStoryBranchV1): its branch forge/<idea> is reserved here
 // and created by the runner from the exact tip of the target branch, which is
 // never modified; urgentSkip starts it with the checks of the publish_unit
 // gate switched off. A task without code keeps the legacy lifecycle.
-func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Story, model string, urgentSkip, acceptBase bool) (contracts.TaskView, error) {
-	ideaID := idea.ID
-	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: ideaID, Version: *idea.ApprovedPlanVersion})
+func (s *Service) launch(ctx context.Context, q *db.Queries, story db.Story, model string, urgentSkip, acceptBase bool) (contracts.ExecutionView, error) {
+	storyID := story.ID
+	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: storyID, Version: *story.ApprovedPlanVersion})
 	if err != nil {
 		if store.IsNoRows(err) {
-			return contracts.TaskView{}, conflictf("the approved plan version is missing")
+			return contracts.ExecutionView{}, conflictf("the approved plan version is missing")
 		}
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	// The units of the task, with every restriction of the selection policy.
-	units, models, warnings, err := s.planTaskUnits(ctx, q, plan, model)
+	tasks, models, warnings, err := s.planExecutionTasks(ctx, q, plan, model)
 	if err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	// The flow is pinned now: later edits never change a running task. Its
 	// agent steps may fix models of their own.
-	flow, err := s.pinFlow(ctx, ideaID)
+	flow, err := s.pinFlow(ctx, storyID)
 	if err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
-	risk, err := s.resolveRisk(ctx, q, idea, plan.ProposedRisk, flow)
+	risk, err := s.resolveRisk(ctx, q, story, plan.ProposedRisk, flow)
 	if err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
-	models = flowModels(flow, units, model, models)
+	models = flowModels(flow, tasks, model, models)
 	for _, m := range models {
 		if err := s.checkRunnable(ctx, q, contracts.CapabilityImplement, m); err != nil {
-			return contracts.TaskView{}, err
+			return contracts.ExecutionView{}, err
 		}
 	}
-	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, models, requiredCapabilities(units)); err != nil {
-		return contracts.TaskView{}, err
+	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, models, requiredCapabilities(tasks)); err != nil {
+		return contracts.ExecutionView{}, err
 	}
 	// The code is the repo_path of the idea or the primary source
 	// repository of its notebook; with neither, the runner works on the
 	// repository it runs in.
-	src, err := codeOf(ctx, q, idea)
+	src, err := codeOf(ctx, q, story)
 	if err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	baseRef := src.Branch
 	if baseRef == "" {
@@ -195,88 +195,88 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, idea db.Story, mode
 	now := s.now()
 	branch := gitname.BranchName(plan.ProposedBranch, now)
 	if branch == "" {
-		branch = gitname.BranchName(idea.Title, now)
+		branch = gitname.BranchName(story.Title, now)
 	}
-	lifecycle, ideaBranchID := contracts.LifecycleLegacyIntegrate, ""
+	lifecycle, storyBranchID := contracts.LifecycleLegacyIntegrate, ""
 	if src.hasCode() {
-		lifecycle, ideaBranchID = contracts.LifecycleIdeaBranchV1, newID("IB")
+		lifecycle, storyBranchID = contracts.LifecycleStoryBranchV1, newID("IB")
 	}
-	if urgentSkip && lifecycle != contracts.LifecycleIdeaBranchV1 {
-		return contracts.TaskView{}, invalidf("urgent_skip_publish_checks only applies to an idea with code: units are not published without it")
+	if urgentSkip && lifecycle != contracts.LifecycleStoryBranchV1 {
+		return contracts.ExecutionView{}, invalidf("urgent_skip_publish_checks only applies to an idea with code: units are not published without it")
 	}
 	// The branch of the idea is only created from the commit the plan was
 	// written against, unless a person accepted the change of the base.
 	expectedBase := ""
-	if lifecycle == contracts.LifecycleIdeaBranchV1 && !acceptBase {
+	if lifecycle == contracts.LifecycleStoryBranchV1 && !acceptBase {
 		if pr, err := q.GetRun(ctx, plan.RunID); err == nil {
 			expectedBase = pr.BaseCommit
 		} else if !store.IsNoRows(err) {
-			return contracts.TaskView{}, err
+			return contracts.ExecutionView{}, err
 		}
 	}
 	var resolver *contracts.AgentRole
-	if lifecycle == contracts.LifecycleIdeaBranchV1 {
+	if lifecycle == contracts.LifecycleStoryBranchV1 {
 		if resolver, err = s.conflictResolver(ctx); err != nil {
-			return contracts.TaskView{}, err
+			return contracts.ExecutionView{}, err
 		}
 	}
-	task, err := s.tasks.Create(ctx, contracts.CreateTaskRequest{
-		RepoPath:         src.RepoPath,
-		RepoURL:          src.RepoURL,
-		ContextRepos:     src.Context,
-		BaseRef:          baseRef,
-		Spec:             plan.PlanMd,
-		Model:            model,
-		IdeaID:           ideaID,
-		Integrate:        lifecycle == contracts.LifecycleLegacyIntegrate && src.hasCode(),
-		Branch:           branch,
-		Units:            units,
-		Flow:             flow,
-		Risk:             risk,
-		Lifecycle:        lifecycle,
-		IdeaBranchID:     ideaBranchID,
-		ConflictResolver: resolver,
-		IdeaExpectedBase: expectedBase,
+	execution, err := s.executions.Create(ctx, contracts.CreateExecutionRequest{
+		RepoPath:          src.RepoPath,
+		RepoURL:           src.RepoURL,
+		ContextRepos:      src.Context,
+		BaseRef:           baseRef,
+		Spec:              plan.PlanMd,
+		Model:             model,
+		StoryID:           storyID,
+		Integrate:         lifecycle == contracts.LifecycleLegacyIntegrate && src.hasCode(),
+		Branch:            branch,
+		Tasks:             tasks,
+		Flow:              flow,
+		Risk:              risk,
+		Lifecycle:         lifecycle,
+		StoryBranchID:     storyBranchID,
+		ConflictResolver:  resolver,
+		StoryExpectedBase: expectedBase,
 
 		UrgentSkipPublishChecks: urgentSkip,
 		UrgentSkipBy:            urgentSkipActor,
 	})
 	if errors.Is(err, circuit.ErrInvalid) {
-		return contracts.TaskView{}, invalidf("%v", err)
+		return contracts.ExecutionView{}, invalidf("%v", err)
 	}
 	if err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
-	if ideaBranchID != "" {
-		if err := s.reserveIdeaBranch(ctx, q, ideaBranchID, idea.ID, task, baseRef, urgentSkip, now); err != nil {
-			return contracts.TaskView{}, err
+	if storyBranchID != "" {
+		if err := s.reserveStoryBranch(ctx, q, storyBranchID, story.ID, execution, baseRef, urgentSkip, now); err != nil {
+			return contracts.ExecutionView{}, err
 		}
 	}
-	if err := s.startImplementation(ctx, q, idea, task, flow, plan.PlanMd, model, warnings, now); err != nil {
-		return contracts.TaskView{}, err
+	if err := s.startImplementation(ctx, q, story, execution, flow, plan.PlanMd, model, warnings, now); err != nil {
+		return contracts.ExecutionView{}, err
 	}
-	return task, nil
+	return execution, nil
 }
 
 // startImplementation records the run that follows task and moves the idea
 // to IMPLEMENTING with it.
-func (s *Service) startImplementation(ctx context.Context, q *db.Queries, idea db.Story, task contracts.TaskView, flow *contracts.FlowRef, spec, model string, warnings []string, now time.Time) error {
-	run, err := s.insertImplementationRun(ctx, q, idea, task, flow, spec, warnings, now)
+func (s *Service) startImplementation(ctx context.Context, q *db.Queries, story db.Story, execution contracts.ExecutionView, flow *contracts.FlowRef, spec, model string, warnings []string, now time.Time) error {
+	run, err := s.insertImplementationRun(ctx, q, story, execution, flow, spec, warnings, now)
 	if err != nil {
 		return err
 	}
-	p := ideaParams(idea)
-	if err := transitionImplementation(&p, contracts.IdeaImplementing, "", now); err != nil {
+	p := storyParams(story)
+	if err := transitionImplementation(&p, contracts.StoryImplementing, "", now); err != nil {
 		return err
 	}
 	p.LastRunID = run.ID
 	if err := q.UpdateStory(ctx, p); err != nil {
 		return err
 	}
-	return q.SetStoryExecution(ctx, db.SetStoryExecutionParams{ID: idea.ID, ExecutionID: task.ID, ExecutionModel: model, UpdatedAt: now})
+	return q.SetStoryExecution(ctx, db.SetStoryExecutionParams{ID: story.ID, ExecutionID: execution.ID, ExecutionModel: model, UpdatedAt: now})
 }
 
-// taskUnits turns the units of the approved plan into the units of the task
+// executionTasks turns the units of the approved plan into the units of the task
 // and pins in each one its selection snapshot (snaps, by unit id; see
 // selectionSnapshots). A unit of the selection policy runs with the model
 // and effort of its selection or not at all: it must be ready, and its model
@@ -284,7 +284,7 @@ func (s *Service) startImplementation(ctx context.Context, q *db.Queries, idea d
 // with one that is not allowed, uses model (the model of the execution) and
 // leaves a warning for the report; its legacy snapshot records the model it
 // ends up with. models lists every distinct model of the task, model first.
-func (s *Service) taskUnits(plan []contracts.PlanUnit, model string, snaps map[string]*contracts.SelectionSnapshot) (units []contracts.TaskUnit, models, warnings []string, err error) {
+func (s *Service) executionTasks(plan []contracts.PlanTask, model string, snaps map[string]*contracts.SelectionSnapshot) (tasks []contracts.ExecutionTask, models, warnings []string, err error) {
 	models = []string{model}
 	if len(plan) > 0 {
 		models = nil
@@ -317,13 +317,13 @@ func (s *Service) taskUnits(plan []contracts.PlanUnit, model string, snaps map[s
 		if !slices.Contains(models, m) {
 			models = append(models, m)
 		}
-		units = append(units, contracts.TaskUnit{ID: u.ID, Title: u.Title, Spec: unitSpec(u), Model: m, Effort: effort, Complexity: u.Complexity, Selection: snap})
+		tasks = append(tasks, contracts.ExecutionTask{ID: u.ID, Title: u.Title, Spec: taskSpec(u), Model: m, Effort: effort, Complexity: u.Complexity, Selection: snap})
 	}
-	return units, models, warnings, nil
+	return tasks, models, warnings, nil
 }
 
-// unitSpec is the scope of a unit given to the agent.
-func unitSpec(u contracts.PlanUnit) string {
+// taskSpec is the scope of a unit given to the agent.
+func taskSpec(u contracts.PlanTask) string {
 	var b strings.Builder
 	if u.Goal != "" {
 		fmt.Fprintf(&b, "Goal: %s\n\n", u.Goal)
@@ -352,11 +352,11 @@ func (s *Service) conflictResolver(ctx context.Context) (*contracts.AgentRole, e
 }
 
 // pinFlow pins the flow of the idea, nil when flows are not enabled.
-func (s *Service) pinFlow(ctx context.Context, ideaID string) (*contracts.FlowRef, error) {
+func (s *Service) pinFlow(ctx context.Context, storyID string) (*contracts.FlowRef, error) {
 	if s.flows == nil {
 		return nil, nil
 	}
-	ref, err := s.flows.PinIdeaWorkflow(ctx, ideaID)
+	ref, err := s.flows.PinStoryWorkflow(ctx, storyID)
 	switch {
 	case errors.Is(err, workflows.ErrNotRunnable):
 		return nil, fmt.Errorf("%w: %v", ErrFlowNotRunnable, err)
@@ -371,7 +371,7 @@ func (s *Service) pinFlow(ctx context.Context, ideaID string) (*contracts.FlowRe
 // flowModels adds to models the ones the agent steps of the flow resolve to
 // in each unit (a step may fix its own model), so that a runner able to run
 // all of them is checked for before the task is created.
-func flowModels(flow *contracts.FlowRef, units []contracts.TaskUnit, model string, models []string) []string {
+func flowModels(flow *contracts.FlowRef, tasks []contracts.ExecutionTask, model string, models []string) []string {
 	if flow == nil {
 		return models
 	}
@@ -384,14 +384,14 @@ func flowModels(flow *contracts.FlowRef, units []contracts.TaskUnit, model strin
 			models = append(models, m)
 		}
 	}
-	if len(units) == 0 {
-		units = []contracts.TaskUnit{{Model: model}}
+	if len(tasks) == 0 {
+		tasks = []contracts.ExecutionTask{{Model: model}}
 	}
 	for _, s := range def.Unit {
 		if s.Kind != workflowdef.KindAgent {
 			continue
 		}
-		for _, u := range units {
+		for _, u := range tasks {
 			add(s.ModelFor(u.Model, u.Complexity))
 		}
 	}
@@ -408,10 +408,10 @@ func flowModels(flow *contracts.FlowRef, units []contracts.TaskUnit, model strin
 // one. It is empty when neither does; a flow that depends on the risk
 // (a "risk:" in a "when" or a "required_when") cannot then run, and the
 // creation is refused with the reason.
-func (s *Service) resolveRisk(ctx context.Context, q *db.Queries, idea db.Story, proposed string, flow *contracts.FlowRef) (string, error) {
+func (s *Service) resolveRisk(ctx context.Context, q *db.Queries, story db.Story, proposed string, flow *contracts.FlowRef) (string, error) {
 	risk := proposed
 	if risk == "" {
-		r, err := q.ResolveSpaceRisk(ctx, idea.SpaceID)
+		r, err := q.ResolveSpaceRisk(ctx, story.SpaceID)
 		switch {
 		case store.IsNoRows(err):
 		case err != nil:

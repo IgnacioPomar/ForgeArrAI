@@ -9,13 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/server"
 	"dor/internal/space"
 	"dor/internal/store"
 	"dor/internal/store/storetest"
 	"dor/internal/work"
+	"dor/internal/workflows"
 	"dor/pkg/contracts"
 )
 
@@ -36,22 +36,22 @@ func TestElaborationChatAPI(t *testing.T) {
 	h := elaborationHandler(t)
 	rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	idea := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
-	base := "/api/v1/ideas/" + idea.ID + "/chat"
+	story := decodeAs[contracts.StoryView](t, rec.Body.Bytes())
+	base := "/api/v1/ideas/" + story.ID + "/chat"
 
 	assertError(t, do(t, h, http.MethodGet, base, "", nil), http.StatusNotFound, server.CodeNotFound)
 	assertError(t, do(t, h, http.MethodGet, "/api/v1/ideas/nope/chat", "", nil), http.StatusNotFound, server.CodeNotFound)
 
 	rec = do(t, h, http.MethodPost, base, "", nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	chat := decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes())
+	chat := decodeAs[contracts.StoryChatView](t, rec.Body.Bytes())
 	assert.Equal(t, "claude", chat.Tool)
 	assert.Equal(t, contracts.ElaborationPromptKey, chat.Prompt.Key)
 	assertError(t, do(t, h, http.MethodPost, base, "", nil), http.StatusConflict, server.CodeConflict)
 
 	rec = do(t, h, http.MethodGet, base, "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, chat.ID, decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes()).ID)
+	assert.Equal(t, chat.ID, decodeAs[contracts.StoryChatView](t, rec.Body.Bytes()).ID)
 
 	// A model nobody serves, and a body that does not decode.
 	assertError(t, do(t, h, http.MethodPost, base+"/messages", `{"content_md":"hi","model":"gpt-nope","tool":"codex"}`, nil), http.StatusBadRequest, server.CodeInvalidRequest)
@@ -59,7 +59,7 @@ func TestElaborationChatAPI(t *testing.T) {
 
 	rec = do(t, h, http.MethodPost, base+"/messages", `{"content_md":"Also subtraction"}`, map[string]string{"Idempotency-Key": "k1"})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	chat = decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes())
+	chat = decodeAs[contracts.StoryChatView](t, rec.Body.Bytes())
 	require.Len(t, chat.Messages, 2)
 	assert.True(t, chat.Busy)
 	answer := chat.Messages[1]
@@ -67,10 +67,10 @@ func TestElaborationChatAPI(t *testing.T) {
 
 	rec = do(t, h, http.MethodPost, base+"/messages/"+answer.ID+"/cancel", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.False(t, decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes()).Busy)
+	assert.False(t, decodeAs[contracts.StoryChatView](t, rec.Body.Bytes()).Busy)
 	rec = do(t, h, http.MethodPost, base+"/messages/"+answer.ID+"/retry", "", map[string]string{"Idempotency-Key": "k3"})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	chat = decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes())
+	chat = decodeAs[contracts.StoryChatView](t, rec.Body.Bytes())
 	require.True(t, chat.Busy)
 	answer = chat.Messages[len(chat.Messages)-1]
 	assertError(t, do(t, h, http.MethodPost, base+"/messages/nope/cancel", "", nil), http.StatusNotFound, server.CodeNotFound)
@@ -81,24 +81,24 @@ func TestElaborationChatAPI(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	rec = do(t, h, http.MethodPut, base+"/prompt", `{"override_md":"Be brief."}`, nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	pv := decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes()).Prompt
+	pv := decodeAs[contracts.StoryChatView](t, rec.Body.Bytes()).Prompt
 	assert.True(t, pv.Overridden)
 	assert.Equal(t, "Be brief.", pv.Content)
 	rec = do(t, h, http.MethodPut, base+"/prompt", `{"clear_override":true}`, nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.False(t, decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes()).Prompt.Overridden)
+	assert.False(t, decodeAs[contracts.StoryChatView](t, rec.Body.Bytes()).Prompt.Overridden)
 
 	// Drafts: save, apply as a new version; the story never starts a plan.
 	rec = do(t, h, http.MethodPost, base+"/drafts", `{"content_md":"Add Sub and a CLI."}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	chat = decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes())
+	chat = decodeAs[contracts.StoryChatView](t, rec.Body.Bytes())
 	require.NotNil(t, chat.Draft)
 	assertError(t, do(t, h, http.MethodPost, base+"/drafts/nope/apply", "", nil), http.StatusNotFound, server.CodeNotFound)
 	rec = do(t, h, http.MethodPost, base+"/drafts/"+chat.Draft.ID+"/apply", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	view := decodeAs[contracts.IdeaView](t, rec.Body.Bytes())
+	view := decodeAs[contracts.StoryView](t, rec.Body.Bytes())
 	assert.Equal(t, 2, view.CurrentVersion)
-	assert.Equal(t, contracts.IdeaDraft, view.Status)
+	assert.Equal(t, contracts.StoryDraft, view.Status)
 }
 
 func TestSpaceElaborationPromptAPI(t *testing.T) {
@@ -152,24 +152,24 @@ func TestElaborationChatAPIErrorsAndReplay(t *testing.T) {
 	svc := planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5"}}, time.Now, nil)
 	svc.RunnerSeen(ctx, "runner-1", []string{"elaborate:claude/claude-opus-5-5", contracts.CapabilityPlanClaude, "plan:claude/claude-opus-5-5"}, nil)
 	h := server.NewHandler(server.Deps{Planning: svc, NewRequestID: func() string { return "req-1" }})
-	newIdea := func() (string, string) {
+	newStory := func() (string, string) {
 		rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-		id := decodeAs[contracts.IdeaView](t, rec.Body.Bytes()).ID
+		id := decodeAs[contracts.StoryView](t, rec.Body.Bytes()).ID
 		rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+id+"/chat", "", nil)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 		return id, "/api/v1/ideas/" + id + "/chat"
 	}
-	id, base := newIdea()
+	id, base := newStory()
 
 	// Replaying a request with the same key changes nothing.
 	hdr := map[string]string{"Idempotency-Key": "same"}
 	rec := do(t, h, http.MethodPost, base+"/messages", `{"content_md":"Also subtraction"}`, hdr)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	first := decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes())
+	first := decodeAs[contracts.StoryChatView](t, rec.Body.Bytes())
 	rec = do(t, h, http.MethodPost, base+"/messages", `{"content_md":"Also subtraction"}`, hdr)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	again := decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes())
+	again := decodeAs[contracts.StoryChatView](t, rec.Body.Bytes())
 	assert.Len(t, again.Messages, 2)
 	assert.Equal(t, first.Messages[1].ID, again.Messages[1].ID)
 	assert.Equal(t, first.Messages[1].RunID, again.Messages[1].RunID)
@@ -181,10 +181,10 @@ func TestElaborationChatAPIErrorsAndReplay(t *testing.T) {
 	hdr = map[string]string{"Idempotency-Key": "retry"}
 	rec = do(t, h, http.MethodPost, base+"/messages/"+failed.ID+"/retry", "", hdr)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	r1 := decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes())
+	r1 := decodeAs[contracts.StoryChatView](t, rec.Body.Bytes())
 	rec = do(t, h, http.MethodPost, base+"/messages/"+failed.ID+"/retry", "", hdr)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	r2 := decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes())
+	r2 := decodeAs[contracts.StoryChatView](t, rec.Body.Bytes())
 	assert.Equal(t, len(r1.Messages), len(r2.Messages))
 	assert.Equal(t, r1.Messages[len(r1.Messages)-1].RunID, r2.Messages[len(r2.Messages)-1].RunID)
 
@@ -198,29 +198,29 @@ func TestElaborationChatAPIErrorsAndReplay(t *testing.T) {
 	assertError(t, do(t, h, http.MethodPut, base+"/prompt", `{"override_md":"a","clear_override":true}`, nil), http.StatusBadRequest, server.CodeInvalidRequest)
 
 	// A draft of another conversation is not found.
-	_, otherBase := newIdea()
-	_, idleBase := newIdea()
+	_, otherBase := newStory()
+	_, idleBase := newStory()
 	rec = do(t, h, http.MethodPost, otherBase+"/drafts", `{"content_md":"Other text"}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	foreign := decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes()).Draft
+	foreign := decodeAs[contracts.StoryChatView](t, rec.Body.Bytes()).Draft
 	require.NotNil(t, foreign)
 	assertError(t, do(t, h, http.MethodPost, idleBase+"/drafts/"+foreign.ID+"/apply", "", nil), http.StatusNotFound, server.CodeNotFound)
 
 	// A running plan blocks a turn.
-	pid, pbase := newIdea()
+	pid, pbase := newStory()
 	rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+pid+"/rounds", `{}`, map[string]string{"Idempotency-Key": "p"})
 	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
 	assertError(t, do(t, h, http.MethodPost, pbase+"/messages", `{"content_md":"hi"}`, map[string]string{"Idempotency-Key": "m"}), http.StatusConflict, server.CodeConflict)
 
 	// A closed story is read-only.
-	cid, cbase := newIdea()
+	cid, cbase := newStory()
 	rec = do(t, h, http.MethodPost, cbase+"/drafts", `{"content_md":"Closed text"}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	draft := decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes()).Draft
+	draft := decodeAs[contracts.StoryChatView](t, rec.Body.Bytes()).Draft
 	require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/api/v1/ideas/"+cid+"/cancel", "", nil).Code)
 	assertError(t, do(t, h, http.MethodPost, cbase+"/messages", `{"content_md":"hi"}`, map[string]string{"Idempotency-Key": "c"}), http.StatusConflict, server.CodeConflict)
 	assertError(t, do(t, h, http.MethodPost, cbase+"/drafts/"+draft.ID+"/apply", "", nil), http.StatusConflict, server.CodeConflict)
 	rec = do(t, h, http.MethodGet, cbase, "", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.True(t, decodeAs[contracts.IdeaChatView](t, rec.Body.Bytes()).ReadOnly)
+	assert.True(t, decodeAs[contracts.StoryChatView](t, rec.Body.Bytes()).ReadOnly)
 }

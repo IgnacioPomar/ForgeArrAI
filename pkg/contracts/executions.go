@@ -5,12 +5,12 @@ import (
 	"time"
 )
 
-// CreateTaskRequest creates a development task: implement Spec in RepoPath
+// CreateExecutionRequest creates a development task: implement Spec in RepoPath
 // (or in the runner repository whose origin is RepoURL), run TestCommand on
 // each delivered commit and correct up to MaxCorrections times. Without Spec
 // the task only runs TestCommand on BaseRef. With Integrate, the final commit
 // is integrated into BaseRef in the runner repository before the task ends.
-type CreateTaskRequest struct {
+type CreateExecutionRequest struct {
 	RepoPath       string   `json:"repo_path"`
 	RepoURL        string   `json:"repo_url,omitempty"` // origin of the runner repository when RepoPath is empty
 	BaseRef        string   `json:"base_ref,omitempty"` // default HEAD
@@ -22,7 +22,7 @@ type CreateTaskRequest struct {
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	MaxCorrections *int     `json:"max_corrections,omitempty"` // default 3
 	Model          string   `json:"model,omitempty"`           // agent model; "" is the CLI default
-	IdeaID         string   `json:"idea_id,omitempty"`         // idea whose approved plan is the Spec
+	StoryID        string   `json:"idea_id,omitempty"`         // idea whose approved plan is the Spec
 	// ContextRepos are passed to the agent as additional context.
 	ContextRepos []ContextRepo `json:"context_repos,omitempty"`
 	// Integrate adds the integrate step before the final status.
@@ -32,7 +32,7 @@ type CreateTaskRequest struct {
 	// Units split Spec into units of development, implemented in order on
 	// the same branch, one commit each, each with its own model and effort.
 	// Empty: a single implicit unit with Model (the behaviour before units).
-	Units []TaskUnit `json:"units,omitempty"`
+	Tasks []ExecutionTask `json:"units,omitempty"`
 	// Flow is the flow the task runs, pinned when it is created. Without it
 	// the task runs the built-in flow of the request: implement, TestCommand
 	// with up to MaxCorrections corrections, and Integrate.
@@ -43,17 +43,17 @@ type CreateTaskRequest struct {
 	// Lifecycle fixes how the task delivers its work (see Lifecycle*);
 	// empty is LifecycleLegacyIntegrate (EffectiveLifecycle).
 	Lifecycle string `json:"lifecycle,omitempty"`
-	// IdeaExpectedBase is the commit the plan of the idea was written against
-	// (LifecycleIdeaBranchV1): the branch of the idea is only created from it.
-	IdeaExpectedBase string `json:"idea_expected_base,omitempty"`
+	// StoryExpectedBase is the commit the plan of the idea was written against
+	// (LifecycleStoryBranchV1): the branch of the idea is only created from it.
+	StoryExpectedBase string `json:"idea_expected_base,omitempty"`
 	// UrgentSkipPublishChecks starts the task with the checks of the
-	// publish_unit gate switched off by urgency (see TaskView).
+	// publish_unit gate switched off by urgency (see ExecutionView).
 	UrgentSkipPublishChecks bool `json:"urgent_skip_publish_checks,omitempty"`
 	// UrgentSkipBy is who switched the checks off at creation.
 	UrgentSkipBy string `json:"urgent_skip_by,omitempty"`
-	// IdeaBranchID is the id of the IdeaBranch the server reserved for the
-	// task; Branch is the name reserved in it (LifecycleIdeaBranchV1).
-	IdeaBranchID string `json:"idea_branch_id,omitempty"`
+	// StoryBranchID is the id of the StoryBranch the server reserved for the
+	// task; Branch is the name reserved in it (LifecycleStoryBranchV1).
+	StoryBranchID string `json:"idea_branch_id,omitempty"`
 	// ConflictResolver is the agent that resolves the conflicts of the
 	// integration of the idea (RoleConflictResolver), with the model and
 	// prompt fixed when the task is created. nil: the default of the
@@ -70,10 +70,10 @@ const (
 	// the base branch by the task itself. Tasks restored without the field
 	// have it.
 	LifecycleLegacyIntegrate = "legacy_integrate"
-	// LifecycleIdeaBranchV1: every unit is squashed into one commit on
+	// LifecycleStoryBranchV1: every unit is squashed into one commit on
 	// forge/<idea>, and the idea is integrated into its target branch by
 	// an explicit merge --no-ff.
-	LifecycleIdeaBranchV1 = "idea_branch_v1"
+	LifecycleStoryBranchV1 = "idea_branch_v1"
 )
 
 // EffectiveLifecycle is the lifecycle of a task that records l: a task
@@ -107,35 +107,35 @@ type PinnedPrompt struct {
 
 // Task statuses.
 const (
-	TaskImplementing = "IMPLEMENTING"
-	TaskTesting      = "TESTING"
-	TaskCorrecting   = "CORRECTING"
-	TaskIntegrating  = "INTEGRATING" // integrating the result into the base branch of the runner repository
-	// TaskPublishing is a task that publishes its current unit into the
-	// branch of the idea (LifecycleIdeaBranchV1; see UnitPublication).
-	TaskPublishing             = "PUBLISHING"
-	TaskTestsGreen             = "TESTS_GREEN" // awaiting human review; not accepted
-	TaskDelivered              = "DELIVERED"   // commit delivered, no tests configured; awaiting human review
-	TaskBlockedCorrectionLimit = "BLOCKED_CORRECTION_LIMIT"
-	TaskBlockedExecutionError  = "BLOCKED_EXECUTION_ERROR"
-	TaskBlockedFailure         = "BLOCKED_FAILURE"
-	// TaskWaitingHuman is a task paused until a person answers (see
-	// TaskView.Pause): an agent asked questions or a redesign, the flow
+	ExecutionImplementing = "IMPLEMENTING"
+	ExecutionTesting      = "TESTING"
+	ExecutionCorrecting   = "CORRECTING"
+	ExecutionIntegrating  = "INTEGRATING" // integrating the result into the base branch of the runner repository
+	// ExecutionPublishing is a task that publishes its current unit into the
+	// branch of the idea (LifecycleStoryBranchV1; see TaskPublication).
+	ExecutionPublishing             = "PUBLISHING"
+	ExecutionTestsGreen             = "TESTS_GREEN" // awaiting human review; not accepted
+	ExecutionDelivered              = "DELIVERED"   // commit delivered, no tests configured; awaiting human review
+	ExecutionBlockedCorrectionLimit = "BLOCKED_CORRECTION_LIMIT"
+	ExecutionBlockedError           = "BLOCKED_EXECUTION_ERROR"
+	ExecutionBlockedFailure         = "BLOCKED_FAILURE"
+	// ExecutionWaitingHuman is a task paused until a person answers (see
+	// ExecutionView.Pause): an agent asked questions or a redesign, the flow
 	// reached a human step, or a correction limit ran out. Nothing of the
 	// task is queued meanwhile.
-	TaskWaitingHuman = "WAITING_HUMAN"
-	// TaskBlockedHumanStep ends a task that a person stopped at a pause.
-	TaskBlockedHumanStep = "BLOCKED_HUMAN_STEP"
-	// TaskAwaitingPlan is a task whose redesign a person accepted: nothing
+	ExecutionWaitingHuman = "WAITING_HUMAN"
+	// ExecutionBlockedHumanStep ends a task that a person stopped at a pause.
+	ExecutionBlockedHumanStep = "BLOCKED_HUMAN_STEP"
+	// ExecutionAwaitingPlan is a task whose redesign a person accepted: nothing
 	// of it runs until the new plan of its idea is approved (see
-	// TaskView.RedesignMode).
-	TaskAwaitingPlan = "AWAITING_PLAN"
-	// TaskSuperseded ends a task replaced by a new one after a redesign
-	// accepted with restart (TaskView.SupersededBy).
-	TaskSuperseded = "SUPERSEDED"
+	// ExecutionView.RedesignMode).
+	ExecutionAwaitingPlan = "AWAITING_PLAN"
+	// ExecutionSuperseded ends a task replaced by a new one after a redesign
+	// accepted with restart (ExecutionView.SupersededBy).
+	ExecutionSuperseded = "SUPERSEDED"
 )
 
-// Reasons of a pause (TaskPause.Reason).
+// Reasons of a pause (ExecutionPause.Reason).
 const (
 	PauseQuestions = "questions" // the agent asked questions
 	PauseRedesign  = "redesign"  // the agent requested a redesign of the plan
@@ -143,7 +143,7 @@ const (
 	PauseGate      = "gate"      // a human step of the flow
 )
 
-// Decisions of a person on a pause (TaskHumanResponse.Decision). Questions
+// Decisions of a person on a pause (ExecutionHumanResponse.Decision). Questions
 // are answered with Answers and no decision.
 const (
 	DecisionApprove = "approve" // gate: the step passes
@@ -158,17 +158,17 @@ const (
 	DecisionRestart = "restart"
 )
 
-// TaskPause is why a task waits for a person and what it waits on. StepID is
+// ExecutionPause is why a task waits for a person and what it waits on. StepID is
 // the step that paused (the agent that asked, the human step, the step out
 // of corrections), in Stage and, in the unit stage, in Unit. Commit is where
 // the agent that asked stopped. For a limit on a feedback edge, FeedbackTo,
 // TestedCommit, Diagnostics and Findings are the correction that was not
 // sent: a retry sends it.
-type TaskPause struct {
+type ExecutionPause struct {
 	Reason       string           `json:"reason"`
 	Stage        string           `json:"stage"`
 	StepID       string           `json:"step_id"`
-	Unit         string           `json:"unit,omitempty"`
+	Task         string           `json:"unit,omitempty"`
 	Message      string           `json:"message"`
 	Questions    []string         `json:"questions,omitempty"`
 	Redesign     *RedesignRequest `json:"redesign_request,omitempty"`
@@ -178,33 +178,33 @@ type TaskPause struct {
 	Diagnostics  string           `json:"diagnostics,omitempty"`
 	Findings     string           `json:"findings,omitempty"`
 	// Budget is set on a limit pause because the budget of the unit ran
-	// out; a retry needs an extension (TaskHumanResponse.Budget).
+	// out; a retry needs an extension (ExecutionHumanResponse.Budget).
 	Budget    *BudgetPause `json:"budget,omitempty"`
 	CreatedAt time.Time    `json:"created_at"`
 	// Response is what the person decided, once they did.
-	Response    *TaskHumanResponse `json:"response,omitempty"`
-	RespondedAt *time.Time         `json:"responded_at,omitempty"`
+	Response    *ExecutionHumanResponse `json:"response,omitempty"`
+	RespondedAt *time.Time              `json:"responded_at,omitempty"`
 }
 
-// TaskHumanResponse resumes a task waiting for a person: Answers (one per
+// ExecutionHumanResponse resumes a task waiting for a person: Answers (one per
 // question, in order) for questions, or a Decision for the other reasons
 // (stop is valid on any pause). Note is passed on to the agent, or kept as
 // the reason of a stop. A redesign takes reject, continue or restart; while
 // the task awaits the new plan, continue or restart change the choice and
 // stop ends it.
 //
-// A retry of a pause for budget (TaskPause.Budget) needs Budget, an
+// A retry of a pause for budget (ExecutionPause.Budget) needs Budget, an
 // extension that leaves a balance in the limit that ran out.
-type TaskHumanResponse struct {
+type ExecutionHumanResponse struct {
 	Answers  []string         `json:"answers,omitempty"`
 	Decision string           `json:"decision,omitempty"`
 	Note     string           `json:"note,omitempty"`
 	Budget   *BudgetExtension `json:"budget,omitempty"`
 }
 
-type TaskView struct {
+type ExecutionView struct {
 	ID            string `json:"id"`
-	IdeaID        string `json:"idea_id,omitempty"`
+	StoryID       string `json:"idea_id,omitempty"`
 	Model         string `json:"model,omitempty"`
 	Status        string `json:"status"`
 	BlockedReason string `json:"blocked_reason,omitempty"`
@@ -224,24 +224,24 @@ type TaskView struct {
 	// Integration is the result of the integrate step, when the task has one.
 	Integration *IntegrateOutput `json:"integration,omitempty"`
 	// IntegrationState is the checked integration of the delivery while it
-	// runs and once it ended (see TaskIntegration).
-	IntegrationState *TaskIntegration `json:"integration_state,omitempty"`
+	// runs and once it ended (see ExecutionIntegration).
+	IntegrationState *ExecutionIntegration `json:"integration_state,omitempty"`
 	// Units of development, when the task has them, and the index of the
 	// current one.
-	Units       []TaskUnitView `json:"units,omitempty"`
-	CurrentUnit int            `json:"current_unit"`
+	Tasks       []ExecutionTaskView `json:"units,omitempty"`
+	CurrentTask int                 `json:"current_unit"`
 	// Flow is the progress of the flow the task runs.
-	Flow *TaskFlowView `json:"flow,omitempty"`
+	Flow *ExecutionFlowView `json:"flow,omitempty"`
 	// Pause is set while the task is WAITING_HUMAN; PauseHistory keeps the
 	// earlier pauses with their responses, oldest first.
-	Pause        *TaskPause  `json:"pause,omitempty"`
-	PauseHistory []TaskPause `json:"pause_history,omitempty"`
+	Pause        *ExecutionPause  `json:"pause,omitempty"`
+	PauseHistory []ExecutionPause `json:"pause_history,omitempty"`
 	// RedesignMode is the latest choice of a person on an accepted
 	// redesign (continue or restart); Replans records each new plan the
 	// task continued with, and SupersededBy the task that replaced it.
-	RedesignMode string       `json:"redesign_mode,omitempty"`
-	Replans      []TaskReplan `json:"replans,omitempty"`
-	SupersededBy string       `json:"superseded_by,omitempty"`
+	RedesignMode string            `json:"redesign_mode,omitempty"`
+	Replans      []ExecutionReplan `json:"replans,omitempty"`
+	SupersededBy string            `json:"superseded_by,omitempty"`
 	// ResetTo is the commit the worktree goes back to when the next unit
 	// starts: the last green commit, after a redesign.
 	ResetTo string `json:"reset_to,omitempty"`
@@ -254,34 +254,34 @@ type TaskView struct {
 	// Lifecycle is the lifecycle fixed when the task was created (see
 	// EffectiveLifecycle for tasks that predate it).
 	Lifecycle string `json:"lifecycle,omitempty"`
-	// IdeaBranchID is the branch of the idea (IdeaBranch) the units of the
-	// task are published on, in LifecycleIdeaBranchV1.
-	IdeaBranchID string `json:"idea_branch_id,omitempty"`
-	// IdeaBaseSHA is the exact tip of the target branch the branch of the
+	// StoryBranchID is the branch of the idea (StoryBranch) the units of the
+	// task are published on, in LifecycleStoryBranchV1.
+	StoryBranchID string `json:"idea_branch_id,omitempty"`
+	// StoryBaseSHA is the exact tip of the target branch the branch of the
 	// idea was created from; empty until the runner has created it.
-	IdeaBaseSHA string `json:"idea_base_sha,omitempty"`
-	// IdeaTipSHA is the published tip of the branch of the idea, where the
-	// branch of the next unit starts: IdeaBaseSHA until a unit is published.
-	IdeaTipSHA string `json:"idea_tip_sha,omitempty"`
-	// IdeaTipTree is the git tree of IdeaTipSHA when the platform knows it
+	StoryBaseSHA string `json:"idea_base_sha,omitempty"`
+	// StoryTipSHA is the published tip of the branch of the idea, where the
+	// branch of the next unit starts: StoryBaseSHA until a unit is published.
+	StoryTipSHA string `json:"idea_tip_sha,omitempty"`
+	// StoryTipTree is the git tree of StoryTipSHA when the platform knows it
 	// (from the publications); finalize_idea reuses by it the evidence of an
 	// identical tree. Empty is unknown.
-	IdeaTipTree string `json:"idea_tip_tree,omitempty"`
-	// FinalUnit is where the final stage works with a branch per idea and
+	StoryTipTree string `json:"idea_tip_tree,omitempty"`
+	// FinalTask is where the final stage works with a branch per idea and
 	// units: like a unit, on a branch agent_<timestamp> of its own, whose
 	// changes (the repair of the idea) are published into the branch of the
 	// idea as one squash commit before the idea is finalized.
-	FinalUnit *TaskUnitView `json:"final_unit,omitempty"`
+	FinalTask *ExecutionTaskView `json:"final_unit,omitempty"`
 	// Finalization is the finalize_idea gate on the tip of the idea, while
 	// it runs and once it ended.
-	Finalization *TaskFinalization `json:"finalization,omitempty"`
-	// IdeaIntegration is the latest integration operation of the idea into
+	Finalization *ExecutionFinalization `json:"finalization,omitempty"`
+	// StoryIntegration is the latest integration operation of the idea into
 	// its target branch, once the idea is finalized. It runs apart from the
 	// development of the task, whose status it never changes.
-	IdeaIntegration *TaskIdeaIntegration `json:"idea_integration,omitempty"`
+	StoryIntegration *ExecutionStoryIntegration `json:"idea_integration,omitempty"`
 	// Sync is the latest sync of the target into the branch of the idea that a
-	// correction unit asked for (see TaskSync).
-	Sync *TaskSync `json:"sync,omitempty"`
+	// correction unit asked for (see ExecutionSync).
+	Sync *ExecutionSync `json:"sync,omitempty"`
 	// UrgentSkipPublishChecks switches off the checks of the publish_unit
 	// gate when a unit is published; UrgentSkipBy and UrgentSkipAt record
 	// who did it and when. It never affects the checks of the unit cycle,
@@ -292,40 +292,40 @@ type TaskView struct {
 	// Checks is the current evidence of every check per scope (and unit);
 	// CheckAttempts every result received, never deleted; Events the
 	// invalidations, rejected results and transitions, oldest first.
-	Checks        []CheckEvidence `json:"checks,omitempty"`
-	CheckAttempts []CheckAttempt  `json:"check_attempts,omitempty"`
-	Events        []TaskEvent     `json:"events,omitempty"`
+	Checks        []CheckEvidence  `json:"checks,omitempty"`
+	CheckAttempts []CheckAttempt   `json:"check_attempts,omitempty"`
+	Events        []ExecutionEvent `json:"events,omitempty"`
 	// BudgetEvents are the thresholds, pauses, extensions and violations of
 	// the budgets of the units, oldest first.
-	BudgetEvents []UnitBudgetEvent `json:"budget_events,omitempty"`
-	// Findings are raised by the platform on the task (TaskFinding), oldest
+	BudgetEvents []TaskBudgetEvent `json:"budget_events,omitempty"`
+	// Findings are raised by the platform on the task (ExecutionFinding), oldest
 	// first.
-	Findings   []TaskFinding   `json:"findings,omitempty"`
-	CreatedAt  time.Time       `json:"created_at"`
-	UpdatedAt  time.Time       `json:"updated_at"`
-	Executions []ExecutionView `json:"executions"`
+	Findings  []ExecutionFinding `json:"findings,omitempty"`
+	CreatedAt time.Time          `json:"created_at"`
+	UpdatedAt time.Time          `json:"updated_at"`
+	Attempts  []AttemptView      `json:"executions"`
 }
 
-// TaskReplan is a new plan a task continued with after a redesign: it kept
-// the first Kept units (their commits) and replaced the rest, from FromUnit
+// ExecutionReplan is a new plan a task continued with after a redesign: it kept
+// the first Kept units (their commits) and replaced the rest, from FromTask
 // on, with Units units that start again on BaseCommit. Warnings name the
 // completed units the new plan changes or drops: their commits stay as
 // they are.
-type TaskReplan struct {
-	FromUnit   string    `json:"from_unit,omitempty"`
+type ExecutionReplan struct {
+	FromTask   string    `json:"from_unit,omitempty"`
 	Kept       int       `json:"kept"`
-	Units      int       `json:"units"`
+	Tasks      int       `json:"units"`
 	BaseCommit string    `json:"base_commit"`
 	Warnings   []string  `json:"warnings,omitempty"`
 	At         time.Time `json:"at"`
 }
 
-// ExecutionView is one work item of a task with its latest attempt. Earlier
+// AttemptView is one work item of a task with its latest attempt. Earlier
 // executions are never overwritten.
-type ExecutionView struct {
+type AttemptView struct {
 	WorkItemID string `json:"work_item_id"`
 	StepID     string `json:"step_id"`
-	Unit       string `json:"unit,omitempty"` // id of the unit of development
+	Task       string `json:"unit,omitempty"` // id of the unit of development
 	// Operation is the integration operation of the idea the execution
 	// belongs to (empty for the steps of the unit cycle).
 	Operation    string          `json:"operation,omitempty"`
@@ -351,9 +351,9 @@ type ExecutionView struct {
 	EndedAt      *time.Time `json:"ended_at,omitempty"`
 }
 
-// TaskFlowView is the flow of a task and the state of its steps in the
+// ExecutionFlowView is the flow of a task and the state of its steps in the
 // current unit (unit stage) or in the final stage.
-type TaskFlowView struct {
+type ExecutionFlowView struct {
 	// FlowID is empty for the built-in flow of a request without one.
 	FlowID   string         `json:"flow_id,omitempty"`
 	Name     string         `json:"name,omitempty"`
@@ -386,10 +386,10 @@ type FlowStepView struct {
 	Passes int    `json:"passes,omitempty"`
 }
 
-// TaskUnit is a unit of development of a task. Spec is its own scope (the
-// whole plan stays in CreateTaskRequest.Spec). An empty Model is the model
+// ExecutionTask is a unit of development of a task. Spec is its own scope (the
+// whole plan stays in CreateExecutionRequest.Spec). An empty Model is the model
 // of the task; an empty Effort the default of the CLI.
-type TaskUnit struct {
+type ExecutionTask struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
 	Spec   string `json:"spec,omitempty"`
@@ -405,20 +405,20 @@ type TaskUnit struct {
 
 // Unit statuses.
 const (
-	UnitPending      = "pending"
-	UnitImplementing = "implementing"
-	UnitTesting      = "testing"
-	UnitCorrecting   = "correcting"
-	UnitPublishing   = "publishing" // being squashed into the branch of the idea (see UnitPublication)
-	UnitWaiting      = "waiting"    // the task waits for a person on this unit
-	UnitDone         = "done"
-	UnitFailed       = "failed"
+	TaskPending      = "pending"
+	TaskImplementing = "implementing"
+	TaskTesting      = "testing"
+	TaskCorrecting   = "correcting"
+	TaskPublishing   = "publishing" // being squashed into the branch of the idea (see UnitPublication)
+	TaskWaiting      = "waiting"    // the task waits for a person on this unit
+	TaskDone         = "done"
+	TaskFailed       = "failed"
 )
 
-// TaskUnitView is the progress of a unit: BaseCommit is where it started
+// ExecutionTaskView is the progress of a unit: BaseCommit is where it started
 // (the green commit of the previous unit), Commit its latest delivery and
 // Round its correction round.
-type TaskUnitView struct {
+type ExecutionTaskView struct {
 	ID         string          `json:"id"`
 	Title      string          `json:"title"`
 	Model      string          `json:"model,omitempty"`
@@ -429,47 +429,47 @@ type TaskUnitView struct {
 	SessionID  string          `json:"session_id,omitempty"`
 	Round      int             `json:"round"`
 	Handoff    json.RawMessage `json:"handoff,omitempty"`
-	// UnitBranch is the agent_<timestamp> branch the unit works on until it
+	// TaskBranch is the agent_<timestamp> branch the unit works on until it
 	// is published; SquashCommit is its single commit on the branch of the
 	// idea and MergeReportID the report of that publication
-	// (LifecycleIdeaBranchV1).
-	UnitBranch    string `json:"unit_branch,omitempty"`
+	// (LifecycleStoryBranchV1).
+	TaskBranch    string `json:"unit_branch,omitempty"`
 	SquashCommit  string `json:"squash_commit,omitempty"`
 	MergeReportID string `json:"merge_report_id,omitempty"`
 	// Publication is the publication of the unit into the branch of the
 	// idea, while it runs and once it ended.
-	Publication *UnitPublication `json:"publication,omitempty"`
+	Publication *TaskPublication `json:"publication,omitempty"`
 	// Selection is the selection pinned in the unit when the task was
-	// created (TaskUnit.Selection). Legacy marks a unit that runs outside
+	// created (ExecutionTask.Selection). Legacy marks a unit that runs outside
 	// the selection policy: one of a task that predates it (no snapshot)
 	// or of a plan run as planned. Both are filled in the views only.
 	Selection *SelectionSnapshot `json:"selection,omitempty"`
 	Legacy    bool               `json:"legacy,omitempty"`
 	// Budget is what the agent invocations of the unit spent against its
 	// budget; filled in the views only.
-	Budget *UnitBudgetView `json:"budget,omitempty"`
+	Budget *TaskBudgetView `json:"budget,omitempty"`
 	// Steps is the state of the steps of the unit stage when the unit was
 	// closed, as the flow progress had it; empty while the unit runs (the
-	// live state is TaskView.Flow) and for units closed before it was kept.
+	// live state is ExecutionView.Flow) and for units closed before it was kept.
 	Steps []FlowStepView `json:"steps,omitempty"`
 }
 
-// FinalUnitID is the id of TaskView.FinalUnit, the unit of the final stage.
-const FinalUnitID = "final"
+// FinalTaskID is the id of ExecutionView.FinalTask, the unit of the final stage.
+const FinalTaskID = "final"
 
-// Phases of the finalization of an idea (TaskFinalization.Phase).
+// Phases of the finalization of an idea (ExecutionFinalization.Phase).
 const (
 	FinalizationChecking = "checking" // the checks of the finalize_idea gate run on the tip of the idea
 	FinalizationDone     = "done"     // the idea is ready to integrate
 	FinalizationStopped  = "stopped"  // the gate failed or could not run; a person decides
 )
 
-// TaskFinalization is the finalize_idea gate of a task with a branch per
+// ExecutionFinalization is the finalize_idea gate of a task with a branch per
 // idea: the checks it demands run on Tip, the tip of the idea, in a
 // worktree apart (reusing the evidence of its tree), and the idea is left
 // ready to integrate. Nothing moves in the target branch. Reason says why it
 // stopped; Runs counts the times the gate started.
-type TaskFinalization struct {
+type ExecutionFinalization struct {
 	Phase  string `json:"phase"`
 	Tip    string `json:"tip"`
 	Tree   string `json:"tree,omitempty"`
@@ -477,11 +477,11 @@ type TaskFinalization struct {
 	Runs   int    `json:"runs"`
 }
 
-// TaskIdeaIntegration is the integration operation OperationID of the idea
-// of a task with a branch per idea (LifecycleIdeaBranchV1) into Target.
+// ExecutionStoryIntegration is the integration operation OperationID of the idea
+// of a task with a branch per idea (LifecycleStoryBranchV1) into Target.
 // Prepare creates the candidate CandidateRef (forge/integrations/<op>) at
 // TargetTip, the tip of Target, with the merge --no-ff of the idea at
-// IdeaTip; its merge commit Candidate, of tree CandidateTree, is checked by
+// StoryTip; its merge commit Candidate, of tree CandidateTree, is checked by
 // the integration gate (evidence of the same tree and configuration is
 // reused, a review is kept while the candidate has the tree of the idea and
 // no conflict was resolved). Status and Checkpoint are those of the
@@ -505,14 +505,14 @@ type TaskFinalization struct {
 // the candidate or the operation was cancelled. MergeReportID is the merge
 // report of the operation and ReportFinal says that its final report is
 // recorded.
-type TaskIdeaIntegration struct {
+type ExecutionStoryIntegration struct {
 	OperationID   string                `json:"operation_id"`
 	Title         string                `json:"title,omitempty"`
 	Status        string                `json:"status"`
 	Checkpoint    string                `json:"checkpoint,omitempty"`
 	Target        string                `json:"target"`
-	IdeaTip       string                `json:"idea_tip"`
-	IdeaTree      string                `json:"idea_tree,omitempty"`
+	StoryTip      string                `json:"idea_tip"`
+	StoryTree     string                `json:"idea_tree,omitempty"`
 	TargetTip     string                `json:"target_tip,omitempty"`
 	MergeBase     string                `json:"merge_base,omitempty"`
 	FastForward   bool                  `json:"fast_forward,omitempty"`
@@ -673,7 +673,7 @@ type IntegrationDecision struct {
 	At     time.Time `json:"at"`
 }
 
-// Phases of the publication of a unit (UnitPublication.Phase).
+// Phases of the publication of a unit (TaskPublication.Phase).
 const (
 	PublicationPreparing = "preparing" // the runner squashes the unit, without moving the idea
 	PublicationChecking  = "checking"  // the checks of the publish_unit gate run on the candidate
@@ -681,8 +681,8 @@ const (
 	PublicationDone      = "done"      // published, or nothing to publish (Outcome)
 )
 
-// UnitPublication is the publication of an approved unit into the branch of
-// the idea (LifecycleIdeaBranchV1): SourceBranch at SourceTip, the commit
+// TaskPublication is the publication of an approved unit into the branch of
+// the idea (LifecycleStoryBranchV1): SourceBranch at SourceTip, the commit
 // whose evidence closed the unit, is squashed into Candidate, one commit on
 // ExpectedTip, the published tip of the idea; the publish_unit gate checks
 // the candidate (reusing the evidence of its tree, or skipping its checks
@@ -690,7 +690,7 @@ const (
 // compare-and-swap. Outcome is published or no_changes; Reason says why it
 // changed nothing or why it stopped. Preparations counts the prepare phases.
 // The tip of the unit stays under PrivateRef once its branch is removed.
-type UnitPublication struct {
+type TaskPublication struct {
 	OperationID   string `json:"operation_id"`
 	Phase         string `json:"phase"`
 	Outcome       string `json:"outcome,omitempty"`
@@ -706,7 +706,7 @@ type UnitPublication struct {
 }
 
 // ChecksVersion is the version of the evidence contract: CheckEvidence,
-// CheckAttempt and TaskEvent.
+// CheckAttempt and ExecutionEvent.
 const ChecksVersion = "checks/v1"
 
 // Statuses of the evidence of a check (CheckEvidence.Status).
@@ -733,7 +733,7 @@ type CheckEvidence struct {
 	CheckID  string `json:"check_id"`
 	Type     string `json:"type"`
 	Scope    string `json:"scope"`
-	Unit     string `json:"unit,omitempty"`
+	Task     string `json:"unit,omitempty"`
 	Required bool   `json:"required"`
 	Status   string `json:"status"`
 	Commit   string `json:"commit,omitempty"`
@@ -756,7 +756,7 @@ type CheckAttempt struct {
 	StaleReason string `json:"stale_reason,omitempty"`
 }
 
-// Kinds of TaskEvent.
+// Kinds of ExecutionEvent.
 const (
 	EventTransition     = "transition"
 	EventInvalidation   = "invalidation"
@@ -778,11 +778,11 @@ const (
 	// demands nothing.
 	EventSafeguardUnmet = "safeguard_unmet"
 	// EventSelectionViolation: an invocation of Unit at StepID broke its
-	// selection (Reason names the models); see TaskView.Findings.
+	// selection (Reason names the models); see ExecutionView.Findings.
 	EventSelectionViolation = "selection_violation"
 )
 
-// Reasons of an invalidation or a rejected result (TaskEvent.Reason,
+// Reasons of an invalidation or a rejected result (ExecutionEvent.Reason,
 // CheckAttempt.StaleReason) set by the evidence engine. An invalidation
 // caused by a change of code carries the reason given by the caller.
 const (
@@ -833,7 +833,7 @@ const (
 	ReasonPublished = "published"
 	ReasonNoChanges = "no_changes"
 	// Reasons of the events of the integration of an idea
-	// (EventIntegration, TaskIdeaIntegration): the candidate was created
+	// (EventIntegration, ExecutionStoryIntegration): the candidate was created
 	// (OldCommit the target tip, NewCommit the merge), the merge stopped on
 	// conflicts, the gate holds on the candidate, the idea moved before it
 	// was prepared, or it could not be prepared or checked (ReasonNoChanges
@@ -841,7 +841,7 @@ const (
 	ReasonCandidateCreated    = "candidate_created"
 	ReasonConflicts           = "conflicts"
 	ReasonCandidateChecked    = "candidate_checked"
-	ReasonIdeaMoved           = "idea_moved"
+	ReasonStoryMoved          = "idea_moved"
 	ReasonIntegrationFail     = "integration_failed"
 	ReasonIntegrationOverride = "integration_override"
 	// Reasons of the events of a correction unit (EventCorrection): the
@@ -879,7 +879,7 @@ const (
 	ReasonCancelled    = "cancelled"
 )
 
-// Phases of a checked integration (TaskIntegration.Phase).
+// Phases of a checked integration (ExecutionIntegration.Phase).
 const (
 	IntegrationPreparing = "preparing" // the runner rebases the delivery on the base, without moving it
 	IntegrationChecking  = "checking"  // the checks run on the rebased candidate
@@ -887,7 +887,7 @@ const (
 	IntegrationDone      = "done"      // integrated, or left as a branch (TaskView.Integration)
 )
 
-// TaskIntegration is the checked integration of a task: Commit, the
+// ExecutionIntegration is the checked integration of a task: Commit, the
 // delivery whose evidence is current, is prepared as Candidate on BaseTip;
 // a candidate other than Commit has its checks run again (integration
 // scope) before the base advances to it, with compare-and-swap. A review is
@@ -895,7 +895,7 @@ const (
 // Commit. Preparations counts the prepare phases and Moves the times the
 // base moved before advancing (at most MaxIntegrationMoves of them). Reason
 // says why it stopped or why the branch was left.
-type TaskIntegration struct {
+type ExecutionIntegration struct {
 	Phase         string `json:"phase"`
 	Commit        string `json:"commit"`
 	CommitPatchID string `json:"commit_patch_id,omitempty"`
@@ -911,15 +911,15 @@ type TaskIntegration struct {
 // candidate again because the base moved; one more move pauses the task.
 const MaxIntegrationMoves = 3
 
-// TaskEvent is something that changed the evidence of a task: an
+// ExecutionEvent is something that changed the evidence of a task: an
 // invalidation (the code moved from OldCommit to NewCommit; with StepID and
 // no CheckID, a human step approved on OldCommit opened again), a rejected
 // result, a transition (StepID moved the code from OldCommit to NewCommit)
 // or a phase of the integration.
-type TaskEvent struct {
+type ExecutionEvent struct {
 	At        time.Time `json:"at"`
 	Kind      string    `json:"kind"`
-	Unit      string    `json:"unit,omitempty"`
+	Task      string    `json:"unit,omitempty"`
 	StepID    string    `json:"step_id,omitempty"`
 	CheckID   string    `json:"check_id,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
@@ -927,10 +927,10 @@ type TaskEvent struct {
 	NewCommit string    `json:"new_commit,omitempty"`
 }
 
-// UpdateTaskRequest changes a running task: UrgentSkipPublishChecks switches
+// UpdateExecutionRequest changes a running task: UrgentSkipPublishChecks switches
 // the checks of the publish_unit gate off or on again for the units it
 // publishes from then on (Reason is kept in the history of the switch).
-type UpdateTaskRequest struct {
+type UpdateExecutionRequest struct {
 	UrgentSkipPublishChecks *bool  `json:"urgent_skip_publish_checks,omitempty"`
 	Reason                  string `json:"reason,omitempty"`
 }
