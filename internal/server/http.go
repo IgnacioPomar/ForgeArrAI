@@ -235,6 +235,11 @@ func (a *api) nextAction(w http.ResponseWriter, r *http.Request) {
 		a.deps.Planning.Leased(r.Context(), lease)
 	}
 	if contracts.SpeaksAgile(req.Capabilities) {
+		if action.Plan != nil && action.Plan.Legacy != nil {
+			plan := *action.Plan
+			plan.Legacy = nil
+			action.Plan = &plan
+		}
 		writeJSON(w, http.StatusOK, action)
 		return
 	}

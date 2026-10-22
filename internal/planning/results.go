@@ -108,7 +108,7 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, story db.Story, 
 	assumptions, _ := json.Marshal(nonNil(out.Result.Assumptions))
 	tasks, splits, warnings := normalizeTasks(out.Result.Tasks, out.Result.SplitSuggestions)
 	for _, w := range warnings {
-		s.log.Warn("plan units corrected", "idea_id", story.ID, "round", r.Round, "warning", w)
+		s.log.Warn("plan tasks corrected", "idea_id", story.ID, "round", r.Round, "warning", w)
 	}
 	// The server assigns model, effort and budget with the active policy;
 	// the plan keeps the selection the policy computed when it arrived.
@@ -116,10 +116,14 @@ func (s *Service) applyPlan(ctx context.Context, q *db.Queries, story db.Story, 
 	if err != nil {
 		return err
 	}
-	sels := selectTasks(tasks, pol, polVersion, polOK)
+	// The policy assesses the leaves: the tasks without subtasks and each
+	// subtask. The tree keeps the selection the policy gave each leaf.
+	sels := selectTasks(contracts.PlanLeaves(tasks), pol, polVersion, polOK)
+	leaves := make([]contracts.PlanTask, len(sels))
 	for i := range sels {
-		tasks[i] = sels[i].task
+		leaves[i] = sels[i].task
 	}
+	tasks = contracts.WithLeaves(tasks, leaves)
 	tasksJSON, _ := json.Marshal(tasks)
 	splitsJSON, _ := json.Marshal(splits)
 	// NOTE: the title/branch proposal piggybacks on the planner round for now.
@@ -424,43 +428,41 @@ func tail(s string, n int) string {
 	return "…" + s[len(s)-n:]
 }
 
-// normalizeTasks cleans the units of development and split suggestions of
-// a planner result. There is no limit on their number. A unit without a
-// title is dropped; ids become unique slugs. A model or effort proposed by
+// normalizeTasks cleans the tasks (with their subtasks) and split suggestions
+// of a planner result. There is no limit on their number. A task or subtask
+// without a title is dropped; ids become unique slugs across the whole plan,
+// since the selection of a leaf is keyed by its id. A task with subtasks
+// carries no assessment, model or effort of its own: they belong to its
+// subtasks, and a subtask cannot have subtasks. A model or effort proposed by
 // the planner is only reported here: selectTasks ignores it. Nothing here
 // fails the round: each correction is a warning.
 func normalizeTasks(tasks []contracts.PlanTask, splits []contracts.SplitSuggestion) ([]contracts.PlanTask, []contracts.SplitSuggestion, []string) {
 	var warnings []string
-	outTasks := []contracts.PlanTask{}
 	seen := map[string]bool{}
-	for i, u := range tasks {
-		u.Title = strings.TrimSpace(u.Title)
-		if u.Title == "" {
-			warnings = append(warnings, fmt.Sprintf("unit %d dropped: no title", i+1))
+	outTasks := []contracts.PlanTask{}
+	for i, t := range tasks {
+		label := fmt.Sprintf("task %d", i+1)
+		t, ok := normalizeTask(t, label, len(seen)+1, seen, &warnings)
+		if !ok {
 			continue
 		}
-		id := gitname.Slug(u.ID)
-		if id == "" {
-			id = gitname.Slug(u.Title)
+		subtasks := make([]contracts.PlanTask, 0, len(t.Subtasks))
+		for j, st := range t.Subtasks {
+			sl := fmt.Sprintf("%s, subtask %d", label, j+1)
+			if len(st.Subtasks) > 0 {
+				warnings = append(warnings, fmt.Sprintf("%s: its own subtasks are dropped; there is one level only", sl))
+				st.Subtasks = nil
+			}
+			if st, ok := normalizeTask(st, sl, len(seen)+1, seen, &warnings); ok {
+				subtasks = append(subtasks, st)
+			}
 		}
-		if id == "" {
-			id = fmt.Sprintf("unit_%d", len(outTasks)+1)
+		t.Subtasks = nil
+		if len(subtasks) > 0 {
+			t.Subtasks = subtasks
+			t.Assessment, t.Complexity, t.ComplexityReason, t.Model, t.Effort = nil, "", "", "", ""
 		}
-		base := id
-		for n := 2; seen[id]; n++ {
-			id = fmt.Sprintf("%s_%d", base, n)
-		}
-		seen[id] = true
-		u.ID = id
-		u.Goal = strings.TrimSpace(u.Goal)
-		u.ScopeMarkdown = strings.TrimSpace(u.ScopeMarkdown)
-		u.ComplexityReason = strings.TrimSpace(u.ComplexityReason)
-		u.Model = strings.TrimSpace(u.Model)
-		u.Effort = strings.ToLower(strings.TrimSpace(u.Effort))
-		if u.Model != "" || u.Effort != "" {
-			warnings = append(warnings, fmt.Sprintf("unit %q: the proposed model %q and effort %q are ignored; the selection policy assigns them", id, u.Model, u.Effort))
-		}
-		outTasks = append(outTasks, u)
+		outTasks = append(outTasks, t)
 	}
 	outSplits := []contracts.SplitSuggestion{}
 	for i, s := range splits {
@@ -492,4 +494,38 @@ func planSplits(raw json.RawMessage) []contracts.SplitSuggestion {
 		splits = []contracts.SplitSuggestion{}
 	}
 	return splits
+}
+
+// normalizeTask cleans one task or subtask and gives it an id that is not in
+// seen (which records it); ok is false for one without a title. n numbers the
+// ids made up for one without a usable id or title.
+func normalizeTask(u contracts.PlanTask, label string, n int, seen map[string]bool, warnings *[]string) (contracts.PlanTask, bool) {
+	u.Title = strings.TrimSpace(u.Title)
+	if u.Title == "" {
+		*warnings = append(*warnings, fmt.Sprintf("%s dropped: no title", label))
+		return u, false
+	}
+	id := gitname.Slug(u.ID)
+	if id == "" {
+		id = gitname.Slug(u.Title)
+	}
+	if id == "" {
+		id = fmt.Sprintf("task_%d", n)
+	}
+	base := id
+	for k := 2; seen[id]; k++ {
+		id = fmt.Sprintf("%s_%d", base, k)
+	}
+	seen[id] = true
+	u.ID = id
+	u.Parent = nil
+	u.Goal = strings.TrimSpace(u.Goal)
+	u.ScopeMarkdown = strings.TrimSpace(u.ScopeMarkdown)
+	u.ComplexityReason = strings.TrimSpace(u.ComplexityReason)
+	u.Model = strings.TrimSpace(u.Model)
+	u.Effort = strings.ToLower(strings.TrimSpace(u.Effort))
+	if u.Model != "" || u.Effort != "" {
+		*warnings = append(*warnings, fmt.Sprintf("task %q: the proposed model %q and effort %q are ignored; the selection policy assigns them", id, u.Model, u.Effort))
+	}
+	return u, true
 }

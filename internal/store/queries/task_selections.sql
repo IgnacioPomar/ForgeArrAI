@@ -1,6 +1,6 @@
 -- name: InsertTaskSelection :exec
-INSERT INTO task_selections (story_id, plan_version, task_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at)
-VALUES (@story_id, @plan_version, @task_id, @position, @assessment, @selection, @status, @policy_version, @proposed_ignored, @created_at, @created_at);
+INSERT INTO task_selections (story_id, plan_version, task_id, parent_task_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at)
+VALUES (@story_id, @plan_version, @task_id, sqlc.narg(parent_task_id), @position, @assessment, @selection, @status, @policy_version, @proposed_ignored, @created_at, @created_at);
 
 -- name: ListTaskSelections :many
 SELECT * FROM task_selections WHERE story_id = @story_id AND plan_version = @plan_version ORDER BY position, task_id;

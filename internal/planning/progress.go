@@ -167,7 +167,7 @@ func (s *Service) progressTasks(ctx context.Context, q *db.Queries, story db.Sto
 			return nil, err
 		}
 		if err == nil {
-			planned = planTasks(plan.Tasks)
+			planned = contracts.PlanLeaves(planTasks(plan.Tasks))
 		}
 	}
 	complexity := map[string]string{}

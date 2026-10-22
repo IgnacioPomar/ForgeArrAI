@@ -91,7 +91,7 @@ func TestRedesignContinueReplansTheSameExecution(t *testing.T) {
 	lease, action := e.claim(contracts.KindPlan)
 	assert.Contains(t, action.Plan.Prompt, "Reason: Sub needs a parser\nProposal: add a parser unit before the CLI")
 	assert.Contains(t, action.Plan.Prompt, "Note of the user: a small parser")
-	assert.Contains(t, action.Plan.Prompt, "## Units already implemented")
+	assert.Contains(t, action.Plan.Prompt, "## Tasks already implemented")
 	assert.Contains(t, action.Plan.Prompt, "1. **Add Sub** (`sub`), commit `abc123def456`")
 	out := planOutput("s1", contracts.PlanReady)
 	out.Result.Tasks = []contracts.PlanTask{planTask("sub", "Add Sub"), planTask("parser", "Add a parser"), planTask("cli", "Add the CLI")}
@@ -143,7 +143,7 @@ func TestRedesignRestartSupersedesTheExecution(t *testing.T) {
 	assert.Equal(t, contracts.DecisionRestart, got.RedesignMode)
 
 	lease, action := e.claim(contracts.KindPlan)
-	assert.Contains(t, action.Plan.Prompt, "## Units already implemented", "the round started to continue")
+	assert.Contains(t, action.Plan.Prompt, "## Tasks already implemented", "the round started to continue")
 	out := planOutput("s1", contracts.PlanReady)
 	out.Result.Tasks = []contracts.PlanTask{planTask("parser", "Add a parser"), planTask("sub", "Add Sub"), planTask("cli", "Add the CLI")}
 	e.publish(lease, out)

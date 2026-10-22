@@ -155,7 +155,7 @@ func (s *Service) executionPlan(ctx context.Context, q *db.Queries, storyID, exe
 	if len(pv.Tasks) > 0 {
 		_ = json.Unmarshal(pv.Tasks, &tasks)
 	}
-	for _, u := range tasks {
+	for _, u := range contracts.PlanLeaves(tasks) {
 		if !taskIDs[u.ID] {
 			continue
 		}

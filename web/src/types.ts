@@ -235,6 +235,9 @@ export interface PlanTask {
   // Scores of the planner; the server assigns model and effort from them
   // with the selection policy. Absent in plans that predate the policy.
   assessment?: Record<string, unknown> | null
+  // Ordered subtasks (one level): the leaves that run, one commit each in the
+  // branch of the task. A task that has them carries no assessment of its own.
+  subtasks?: PlanTask[] | null
 }
 
 // A part of the story unrelated to the rest, proposed as a separate story.
@@ -1357,6 +1360,8 @@ export interface ProposedSelection {
 // A unit of a plan version with the selection the active policy gives it.
 export interface TaskSelectionView {
   unit_id: string
+  // The task a subtask belongs to; absent for a task.
+  parent_task_id?: string
   plan_version: number
   position: number
   assessment?: TaskAssessment

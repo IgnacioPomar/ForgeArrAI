@@ -391,11 +391,14 @@ type FlowStepView struct {
 // whole plan stays in CreateExecutionRequest.Spec). An empty Model is the model
 // of the task; an empty Effort the default of the CLI.
 type ExecutionTask struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Spec   string `json:"spec,omitempty"`
-	Model  string `json:"model,omitempty"`
-	Effort string `json:"effort,omitempty"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Spec  string `json:"spec,omitempty"`
+	// ParentTaskID is the task of the plan this one is a subtask of (its
+	// title and goal are in the spec); empty for a task without a parent.
+	ParentTaskID string `json:"parent_task_id,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 	// Complexity (low|medium|high) drives "complexity:" conditions and
 	// model_by_complexity.
 	Complexity string `json:"complexity,omitempty"`

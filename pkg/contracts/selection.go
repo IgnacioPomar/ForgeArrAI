@@ -251,6 +251,8 @@ type TaskSelectionView struct {
 	TaskID      string `json:"unit_id"`
 	PlanVersion int    `json:"plan_version"`
 	Position    int    `json:"position"`
+	// ParentTaskID is the task a subtask belongs to; empty for a task.
+	ParentTaskID string `json:"parent_task_id,omitempty"`
 	// Assessment is the one delivered by the planner; nil when it delivered
 	// none.
 	Assessment *TaskAssessment `json:"assessment,omitempty"`

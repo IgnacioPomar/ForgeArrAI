@@ -4,7 +4,7 @@ import { api, selectionApi } from '../api'
 import { dateTime } from '../format'
 import { forPlanVersion } from '../trace'
 import type { StoryTraceView, StoryView, SplitSuggestion, TaskSelectionView } from '../types'
-import { STATUS_CLASS, STATUS_LABEL } from '../taskSelection'
+import { STATUS_CLASS, STATUS_LABEL, foldRows, planRows } from '../taskSelection'
 import DiffView from './DiffView.vue'
 import Markdown from './Markdown.vue'
 import TaskSelectionPanel from './TaskSelectionPanel.vue'
@@ -34,12 +34,15 @@ const canAdoptTitle = computed(() =>
 const adopting = ref(false)
 const error = ref('')
 
-// Units of development: a compact table, folded beyond UNITS_FOLD rows.
+// Tasks and their subtasks: a compact table, folded beyond UNITS_FOLD rows
+// (a task is never cut from its subtasks). The leaves are the rows that run.
 const UNITS_FOLD = 10
 const units = computed(() => plan.value?.units ?? [])
+const rows = computed(() => planRows(units.value))
+const leafCount = computed(() => rows.value.filter((r) => r.leaf).length)
 const showAllTasks = ref(false)
 watch(selected, () => { showAllTasks.value = false })
-const visibleTasks = computed(() => (showAllTasks.value ? units.value : units.value.slice(0, UNITS_FOLD)))
+const visibleRows = computed(() => (showAllTasks.value ? rows.value : foldRows(rows.value, UNITS_FOLD)))
 const complexityLabel: Record<string, string> = { low: 'baja', medium: 'media', high: 'alta' }
 const complexityClass: Record<string, string> = { low: 'ok', medium: 'warn', high: 'bad' }
 
@@ -155,7 +158,7 @@ async function adoptTitle() {
     <div v-if="plan && units.length" class="card stack" style="padding: 0">
       <div class="row spread units-head">
         <strong>Tasks ({{ units.length }})</strong>
-        <span class="small muted">un commit por task, en orden</span>
+        <span class="small muted">un commit por task o subtask, en orden<template v-if="leafCount !== units.length"> · {{ leafCount }} commits</template></span>
       </div>
       <div class="table-wrap">
         <table class="units">
@@ -163,33 +166,36 @@ async function adoptTitle() {
             <tr><th>N.º</th><th>Task</th><th>Complejidad</th><th>Modelo</th><th>Esfuerzo</th></tr>
           </thead>
           <tbody>
-            <tr v-for="(u, i) in visibleTasks" :key="u.id">
-              <td class="small muted">{{ i + 1 }}</td>
+            <tr v-for="r in visibleRows" :key="r.task.id" :class="{ subtask: r.depth === 1 }">
+              <td class="small muted">{{ r.number }}</td>
               <td>
                 <details>
-                  <summary>{{ u.title }}</summary>
-                  <p v-if="u.goal" class="small">{{ u.goal }}</p>
-                  <Markdown v-if="u.scope_md" :source="u.scope_md" />
-                  <TaskSelectionPanel v-if="selections[u.id]" :story-id="story.id" :version="selected" :view="selections[u.id]" @updated="selectionUpdated" />
+                  <summary>{{ r.task.title }}<span v-if="!r.leaf" class="small muted"> · {{ r.task.subtasks?.length }} subtasks</span></summary>
+                  <p v-if="r.task.goal" class="small">{{ r.task.goal }}</p>
+                  <Markdown v-if="r.task.scope_md" :source="r.task.scope_md" />
+                  <TaskSelectionPanel v-if="selections[r.task.id]" :story-id="story.id" :version="selected" :view="selections[r.task.id]" @updated="selectionUpdated" />
                 </details>
               </td>
-              <td>
-                <span v-if="u.complexity" class="badge" :class="complexityClass[u.complexity]" :title="u.complexity_reason">{{ complexityLabel[u.complexity] }}</span>
-                <span v-else class="muted">—</span>
-                <div v-if="u.complexity_reason" class="small muted">{{ u.complexity_reason }}</div>
-              </td>
-              <td class="small mono">
-                {{ selections[u.id]?.selection.model || u.model || (u.assessment ? 'sin asignar (bloqueada por la política)' : 'el de la ejecución') }}
-                <div v-if="selections[u.id]" class="badge" :class="STATUS_CLASS[selections[u.id].selection.status]">{{ STATUS_LABEL[selections[u.id].selection.status] ?? selections[u.id].selection.status }}</div>
-              </td>
-              <td class="small">{{ selections[u.id]?.selection.effort || u.effort || (u.assessment ? 'sin asignar' : 'por defecto') }}</td>
+              <template v-if="r.leaf">
+                <td>
+                  <span v-if="r.task.complexity" class="badge" :class="complexityClass[r.task.complexity]" :title="r.task.complexity_reason">{{ complexityLabel[r.task.complexity] }}</span>
+                  <span v-else class="muted">—</span>
+                  <div v-if="r.task.complexity_reason" class="small muted">{{ r.task.complexity_reason }}</div>
+                </td>
+                <td class="small mono">
+                  {{ selections[r.task.id]?.selection.model || r.task.model || (r.task.assessment ? 'sin asignar (bloqueada por la política)' : 'el de la ejecución') }}
+                  <div v-if="selections[r.task.id]" class="badge" :class="STATUS_CLASS[selections[r.task.id].selection.status]">{{ STATUS_LABEL[selections[r.task.id].selection.status] ?? selections[r.task.id].selection.status }}</div>
+                </td>
+                <td class="small">{{ selections[r.task.id]?.selection.effort || r.task.effort || (r.task.assessment ? 'sin asignar' : 'por defecto') }}</td>
+              </template>
+              <td v-else colspan="3" class="small muted">agrupa sus subtasks</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <div v-if="units.length > UNITS_FOLD" class="units-head">
+      <div v-if="rows.length > UNITS_FOLD" class="units-head">
         <button class="small" @click="showAllTasks = !showAllTasks">
-          {{ showAllTasks ? 'Mostrar menos' : `Mostrar las ${units.length} tasks` }}
+          {{ showAllTasks ? 'Mostrar menos' : `Mostrar las ${rows.length} filas` }}
         </button>
       </div>
     </div>
@@ -221,5 +227,6 @@ async function adoptTitle() {
 .units-head { padding: 10px 14px; }
 .units td { vertical-align: top; }
 .units summary { cursor: pointer; }
+.units .subtask td:nth-child(2) { padding-left: 24px; }
 .split { border-top: 1px solid var(--border, #ddd); padding-top: 8px; }
 </style>

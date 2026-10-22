@@ -134,7 +134,7 @@ func (s *Service) storeSelections(ctx context.Context, q *db.Queries, story db.S
 			s.log.Warn("model proposed by the planner ignored", "idea_id", story.ID, "round", r.Round, "unit", us.task.ID, "model", us.proposed.Model, "effort", us.proposed.Effort)
 		}
 		if err := q.InsertTaskSelection(ctx, db.InsertTaskSelectionParams{
-			StoryID: story.ID, PlanVersion: r.Round, TaskID: us.task.ID, Position: int32(i),
+			StoryID: story.ID, PlanVersion: r.Round, TaskID: us.task.ID, ParentTaskID: parentTaskID(us.task), Position: int32(i),
 			Assessment: assessRaw, Selection: selRaw, Status: us.selection.Status,
 			PolicyVersion: int32(us.selection.PolicyVersion), ProposedIgnored: proposedRaw, CreatedAt: now,
 		}); err != nil {
@@ -226,6 +226,9 @@ func (s *Service) TaskSelections(ctx context.Context, storyID string, planVersio
 	out := []contracts.TaskSelectionView{}
 	for _, row := range rows {
 		v := contracts.TaskSelectionView{TaskID: row.TaskID, PlanVersion: int(row.PlanVersion), Position: int(row.Position), UpdatedAt: row.UpdatedAt}
+		if row.ParentTaskID != nil {
+			v.ParentTaskID = *row.ParentTaskID
+		}
 		if v.Selection, v.AssessedPolicyVersion, err = rowSelection(row, pol, version, ok); err != nil {
 			return nil, err
 		}
@@ -376,7 +379,7 @@ func (s *Service) planExecutionTasks(ctx context.Context, q *db.Queries, plan db
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	original := planTasks(plan.Tasks)
+	original := contracts.PlanLeaves(planTasks(plan.Tasks))
 	planned := original
 	var legacyWarnings []string
 	if runAsPlanned {
@@ -580,4 +583,12 @@ func reselect(stored contracts.TaskSelection, pol contracts.SelectionPolicy, ver
 	next.PolicyVersion = version
 	next.Edits = slices.Clone(stored.Edits)
 	return next
+}
+
+// parentTaskID is the task a leaf of the plan is a subtask of; nil for a task.
+func parentTaskID(leaf contracts.PlanTask) *string {
+	if leaf.Parent == nil {
+		return nil
+	}
+	return &leaf.Parent.ID
 }

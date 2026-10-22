@@ -1,5 +1,5 @@
 // Pure helpers of the per-unit selection UI (plan tab, task steps, budget).
-import type { BudgetPause, ExecutionTask, TaskBudgetEvent, TaskBudgetView, TaskScores, TaskSelection } from './types'
+import type { BudgetPause, ExecutionTask, PlanTask, TaskBudgetEvent, TaskBudgetView, TaskScores, TaskSelection } from './types'
 
 export const FACTORS = ['uncertainty', 'coupling', 'coordination', 'verification'] as const
 export type Factor = (typeof FACTORS)[number]
@@ -154,4 +154,32 @@ export function snapshotSummary(u: Pick<ExecutionTask, 'selection' | 'legacy'> |
   if (s.risk?.level) parts.push(`riesgo ${s.risk.level}`)
   if (s.exception?.decision?.approved) parts.push(`excepción aprobada por ${s.exception.decision.approver}`)
   return parts.join(' · ')
+}
+
+// A row of the table of the plan: a task or one of its subtasks, numbered
+// "2" and "2.1". The leaves are the rows that run and carry a selection; a
+// task with subtasks is only the heading of its subtasks.
+export interface PlanRow {
+  task: PlanTask
+  number: string
+  depth: 0 | 1
+  leaf: boolean
+}
+
+export function planRows(tasks: PlanTask[] | null | undefined): PlanRow[] {
+  const out: PlanRow[] = []
+  ;(tasks ?? []).forEach((t, i) => {
+    const subtasks = t.subtasks ?? []
+    out.push({ task: t, number: String(i + 1), depth: 0, leaf: subtasks.length === 0 })
+    subtasks.forEach((s, j) => out.push({ task: s, number: `${i + 1}.${j + 1}`, depth: 1, leaf: true }))
+  })
+  return out
+}
+
+// Tasks to show with the first `limit` rows: a task is never cut from its subtasks.
+export function foldRows(rows: PlanRow[], limit: number): PlanRow[] {
+  if (rows.length <= limit) return rows
+  let end = limit
+  while (end < rows.length && rows[end].depth === 1) end++
+  return rows.slice(0, end)
 }

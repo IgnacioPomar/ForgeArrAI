@@ -75,6 +75,19 @@ type PlanSpec struct {
 	DisallowedTools []string        `json:"disallowed_tools,omitempty"`
 	MaxBudgetUSD    float64         `json:"max_budget_usd,omitempty"`
 	TimeoutSeconds  int             `json:"timeout_seconds,omitempty"`
+	// Legacy are the prompts for a runner without CapabilityAgileV1 (see
+	// LegacyRunnerAction); the server drops them for the others.
+	Legacy *LegacyPlanPrompts `json:"legacy,omitempty"`
+}
+
+// LegacyPlanPrompts are the prompts of a planner round in the shape the
+// output schema of a runner without CapabilityAgileV1 has: the key "units" and
+// no subtasks. They are built by the server from the same material as the
+// prompts of PlanSpec, so that nothing the user wrote is rewritten.
+type LegacyPlanPrompts struct {
+	Prompt          string `json:"prompt"`
+	StatelessPrompt string `json:"stateless_prompt"`
+	SystemPrompt    string `json:"system_prompt"`
 }
 
 // ReviewSpec is an adversarial review of one plan version by another
@@ -124,9 +137,11 @@ type PlanResult struct {
 	// ProposedRisk (low|medium|high) is the risk of the change as the planner
 	// sees it; it is fixed in the task when the plan is approved.
 	ProposedRisk string `json:"proposed_risk,omitempty"`
-	// Units split the plan into ordered units of development, one commit
-	// each; SplitSuggestions are unrelated parts that should be ideas of
-	// their own. Both are empty in results of planners that predate them.
+	// Tasks split the plan into ordered tasks, each optionally split into
+	// subtasks, one commit per task or subtask; SplitSuggestions are
+	// unrelated parts that should be stories of their own. Both are empty in
+	// results of planners that predate them. A result with the old key
+	// "units" reads as tasks without subtasks.
 	Tasks            []PlanTask        `json:"tasks,omitempty"`
 	SplitSuggestions []SplitSuggestion `json:"split_suggestions,omitempty"`
 }
@@ -141,8 +156,11 @@ var TaskComplexities = []string{"low", "medium", "high"}
 // EffortLevels of the implementation agent (Claude Code effort).
 var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
-// PlanTask is a unit of development of a plan: a small, ordered part that
-// leaves the tree building and the tests green, delivered as one commit.
+// PlanTask is a task of a plan: a small, ordered part that leaves the tree
+// building and the tests green, delivered as one commit. A task may be split
+// into Subtasks (one level only): the subtasks are then the leaves that run,
+// one commit each in the branch of the task, and the task itself carries no
+// assessment, selection, model or effort.
 // Assessment is what the planner scored; the server computes the model, the
 // effort and the budget from it with the selection policy (TaskSelection)
 // and derives Complexity from the total. The server never reads a Model or
@@ -160,6 +178,69 @@ type PlanTask struct {
 	Model            string          `json:"model"`
 	Effort           string          `json:"effort"`
 	Assessment       *TaskAssessment `json:"assessment,omitempty"`
+	// Subtasks split the task into ordered leaves; empty for a task that is
+	// a leaf itself. A subtask has none.
+	Subtasks []PlanTask `json:"subtasks,omitempty"`
+	// Parent is set only on the leaves PlanLeaves returns that are subtasks;
+	// it is never stored (the tree says it).
+	Parent *PlanParent `json:"-"`
+}
+
+// PlanParent is the part of a task that its subtasks carry for the agent.
+type PlanParent struct {
+	ID    string
+	Title string
+	Goal  string
+}
+
+// PlanLeaves flattens the tree of a plan into the tasks that run, in order:
+// a task without subtasks is a leaf; a task with them is replaced by its
+// subtasks, which carry their Parent. The leaves are copies.
+func PlanLeaves(tasks []PlanTask) []PlanTask {
+	out := make([]PlanTask, 0, len(tasks))
+	for _, t := range tasks {
+		if len(t.Subtasks) == 0 {
+			t.Parent = nil
+			out = append(out, t)
+			continue
+		}
+		parent := &PlanParent{ID: t.ID, Title: t.Title, Goal: t.Goal}
+		for _, st := range t.Subtasks {
+			st.Subtasks, st.Parent = nil, parent
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+// WithLeaves returns the tree with its leaves replaced, in order, by the
+// given ones (as many as PlanLeaves returned, typically with the model,
+// effort and complexity of their selection). The structure and the data of
+// the tasks that have subtasks are kept.
+func WithLeaves(tasks, leaves []PlanTask) []PlanTask {
+	out := make([]PlanTask, len(tasks))
+	n := 0
+	next := func(old PlanTask) PlanTask {
+		if n >= len(leaves) {
+			return old
+		}
+		l := leaves[n]
+		n++
+		l.Subtasks, l.Parent = nil, nil
+		return l
+	}
+	for i, t := range tasks {
+		if len(t.Subtasks) == 0 {
+			out[i] = next(t)
+			continue
+		}
+		t.Subtasks = slices.Clone(t.Subtasks)
+		for j := range t.Subtasks {
+			t.Subtasks[j] = next(t.Subtasks[j])
+		}
+		out[i] = t
+	}
+	return out
 }
 
 // SplitSuggestion is a part of the idea unrelated to the rest, proposed as

@@ -424,3 +424,41 @@ func TestNextActionSpeaksTheFormatOfTheRunner(t *testing.T) {
 		}
 	}
 }
+
+// A plan action stored with the legacy prompts: the runner with agile-v1 gets
+// the prompts as they are and no "legacy" field; one without it gets the
+// legacy prompts in place of them, the old schema and no "legacy" field.
+func TestNextActionPlanPromptsFollowTheRunner(t *testing.T) {
+	payload, err := json.Marshal(contracts.RunnerAction{StoryID: "I-1", Round: 1, Plan: &contracts.PlanSpec{
+		RunID: "R-1", Prompt: "new prompt with `tasks`", StatelessPrompt: "new stateless with `tasks`", SystemPrompt: "new system with subtasks",
+		OutputSchema: json.RawMessage(`{"required":["tasks"],"properties":{"tasks":{"items":{"properties":{"subtasks":{},"id":{}},"required":["subtasks"]}}}}`),
+		Legacy:       &contracts.LegacyPlanPrompts{Prompt: "old prompt with `units`", StatelessPrompt: "old stateless", SystemPrompt: "old system"},
+	}})
+	require.NoError(t, err)
+	q := &fakeQueue{claim: func(runnerID string) (*work.Lease, error) {
+		return &work.Lease{WorkItemID: "W-1", RunnerID: runnerID, Kind: contracts.KindPlan, ExpiresAt: leaseUntil, Attempt: 1, Payload: payload}, nil
+	}}
+	h := handler(q)
+	plan := func(caps string) (map[string]any, string) {
+		rec := do(t, h, http.MethodPost, "/runner/v1/next-action", `{"runner_id":"r1","capabilities":`+caps+`}`, nil)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		return got["plan"].(map[string]any), rec.Body.String()
+	}
+
+	current, body := plan(`["plan:claude","agile-v1"]`)
+	assert.Equal(t, "new prompt with `tasks`", current["prompt"])
+	assert.Equal(t, "new stateless with `tasks`", current["stateless_prompt"])
+	assert.Equal(t, "new system with subtasks", current["system_prompt"])
+	assert.NotContains(t, current, "legacy")
+	assert.Contains(t, body, `"tasks"`)
+
+	old, body := plan(`["plan:claude"]`)
+	assert.Equal(t, "old prompt with `units`", old["prompt"])
+	assert.Equal(t, "old stateless", old["stateless_prompt"])
+	assert.Equal(t, "old system", old["system_prompt"])
+	assert.NotContains(t, old, "legacy")
+	assert.Contains(t, old["output_schema"].(map[string]any)["required"], "units")
+	assert.NotContains(t, body, "subtasks")
+}

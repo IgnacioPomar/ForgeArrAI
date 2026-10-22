@@ -254,20 +254,12 @@ func (s *Service) startRound(ctx context.Context, q *db.Queries, story db.Story,
 	// resumed round continues the session of the previous plan.
 	resume := mode == contracts.RoundModeResume && prev != nil && story.SessionID != ""
 	sessionID := newUUID()
-	prompt := statelessPrompt(rc)
 	if resume {
 		sessionID = story.SessionID
-		prompt = resumePrompt(rc)
 	}
 	runID := newID("R")
-	spec := &contracts.PlanSpec{
-		RunID: runID, Model: model, Mode: mode, SessionID: sessionID, Resume: resume,
-		Prompt: prompt, StatelessPrompt: statelessPrompt(rc),
-		SystemPrompt: planPromptBlob.content, SystemPromptRef: planPromptBlob.ref(),
-		OutputSchema: json.RawMessage(planSchemaBlob.content), OutputSchemaRef: planSchemaBlob.ref(),
-		PermissionMode: "plan", DisallowedTools: s.cfg.DisallowedTools,
-		MaxBudgetUSD: s.cfg.MaxBudgetUSD, TimeoutSeconds: int(s.cfg.PlanTimeout.Seconds()),
-	}
+	spec := s.newPlanSpec(rc, resume, runID, model, mode, sessionID)
+	prompt := spec.Prompt
 	action := contracts.RunnerAction{StoryID: storyID, Round: round, MaxCorrections: int(story.MaxRounds), Plan: spec, Workspace: workspaceAt("", src)}
 	input := map[string]any{"context": rc, "resume": resume, "session_id": sessionID, "prompt": prompt, "stateless_prompt": spec.StatelessPrompt, "prompt_ref": planPromptBlob.refString()}
 	run, err := s.enqueueRun(ctx, q, story, action, db.InsertRunParams{

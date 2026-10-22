@@ -46,7 +46,7 @@ func (q *Queries) GetPlanSelectionPolicyVersion(ctx context.Context, arg GetPlan
 }
 
 const getTaskSelection = `-- name: GetTaskSelection :one
-SELECT story_id, plan_version, task_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at FROM task_selections WHERE story_id = $1 AND plan_version = $2 AND task_id = $3
+SELECT story_id, plan_version, task_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at, parent_task_id FROM task_selections WHERE story_id = $1 AND plan_version = $2 AND task_id = $3
 `
 
 type GetTaskSelectionParams struct {
@@ -70,19 +70,21 @@ func (q *Queries) GetTaskSelection(ctx context.Context, arg GetTaskSelectionPara
 		&i.ProposedIgnored,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ParentTaskID,
 	)
 	return i, err
 }
 
 const insertTaskSelection = `-- name: InsertTaskSelection :exec
-INSERT INTO task_selections (story_id, plan_version, task_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+INSERT INTO task_selections (story_id, plan_version, task_id, parent_task_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
 `
 
 type InsertTaskSelectionParams struct {
 	StoryID         string
 	PlanVersion     int32
 	TaskID          string
+	ParentTaskID    *string
 	Position        int32
 	Assessment      json.RawMessage
 	Selection       json.RawMessage
@@ -97,6 +99,7 @@ func (q *Queries) InsertTaskSelection(ctx context.Context, arg InsertTaskSelecti
 		arg.StoryID,
 		arg.PlanVersion,
 		arg.TaskID,
+		arg.ParentTaskID,
 		arg.Position,
 		arg.Assessment,
 		arg.Selection,
@@ -178,7 +181,7 @@ func (q *Queries) ListTaskSelectionEvents(ctx context.Context, arg ListTaskSelec
 }
 
 const listTaskSelections = `-- name: ListTaskSelections :many
-SELECT story_id, plan_version, task_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at FROM task_selections WHERE story_id = $1 AND plan_version = $2 ORDER BY position, task_id
+SELECT story_id, plan_version, task_id, position, assessment, selection, status, policy_version, proposed_ignored, created_at, updated_at, parent_task_id FROM task_selections WHERE story_id = $1 AND plan_version = $2 ORDER BY position, task_id
 `
 
 type ListTaskSelectionsParams struct {
@@ -207,6 +210,7 @@ func (q *Queries) ListTaskSelections(ctx context.Context, arg ListTaskSelections
 			&i.ProposedIgnored,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ParentTaskID,
 		); err != nil {
 			return nil, err
 		}

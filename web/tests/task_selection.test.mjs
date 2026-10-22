@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { selectionRoutes } from '../src/selectionRoutes.ts'
-import { isLegacyTask, minExtension, retryResponse, snapshotSummary, violationEvents, budgetBars, budgetFraction, canDecide, extensionBody, extensionProblems, runnable, scoreChanges, scoreProblems } from '../src/taskSelection.ts'
+import { foldRows, isLegacyTask, minExtension, planRows, retryResponse, snapshotSummary, violationEvents, budgetBars, budgetFraction, canDecide, extensionBody, extensionProblems, runnable, scoreChanges, scoreProblems } from '../src/taskSelection.ts'
 
 const sc = (a, b, c, d) => ({ uncertainty: { points: a, reason: '' }, coupling: { points: b, reason: '' }, coordination: { points: c, reason: '' }, verification: { points: d, reason: '' } })
 
@@ -91,4 +91,25 @@ test('every exhausted limit needs an extension', () => {
   const q = { dimension: 'cost', spent_usd: 3, limit_usd: 3, elapsed_ms: 10 * 60000, limit_minutes: 60 }
   assert.deepEqual(extensionProblems(q, 1, 0), [])
   assert.deepEqual(extensionProblems({ dimension: 'cost', spent_usd: 3, limit_usd: 3, elapsed_ms: 0 }, 1, 0), [])
+})
+
+const leafOf = (id, subtasks) => ({ id, title: id, goal: '', scope_md: '', complexity: '', complexity_reason: '', model: '', effort: '', subtasks })
+
+test('the rows of the plan number tasks and subtasks; only leaves run', () => {
+  const rows = planRows([leafOf('a'), leafOf('b', [leafOf('b1'), leafOf('b2')]), leafOf('c', [])])
+  assert.deepEqual(rows.map((r) => [r.number, r.task.id, r.depth, r.leaf]), [
+    ['1', 'a', 0, true],
+    ['2', 'b', 0, false],
+    ['2.1', 'b1', 1, true],
+    ['2.2', 'b2', 1, true],
+    ['3', 'c', 0, true],
+  ])
+  assert.deepEqual(planRows(null), [])
+})
+
+test('folding the rows never cuts a task from its subtasks', () => {
+  const rows = planRows([leafOf('a'), leafOf('b', [leafOf('b1'), leafOf('b2')]), leafOf('c')])
+  assert.deepEqual(foldRows(rows, 2).map((r) => r.number), ['1', '2', '2.1', '2.2'])
+  assert.deepEqual(foldRows(rows, 1).map((r) => r.number), ['1'])
+  assert.equal(foldRows(rows, 10).length, 5)
 })

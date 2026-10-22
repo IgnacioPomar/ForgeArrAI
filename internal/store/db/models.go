@@ -716,6 +716,7 @@ type TaskSelection struct {
 	ProposedIgnored json.RawMessage
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	ParentTaskID    *string
 }
 
 type TaskSelectionEvent struct {

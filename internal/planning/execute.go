@@ -317,22 +317,67 @@ func (s *Service) executionTasks(plan []contracts.PlanTask, model string, snaps 
 		if !slices.Contains(models, m) {
 			models = append(models, m)
 		}
-		tasks = append(tasks, contracts.ExecutionTask{ID: u.ID, Title: u.Title, Spec: taskSpec(u), Model: m, Effort: effort, Complexity: u.Complexity, Selection: snap})
+		et := contracts.ExecutionTask{ID: u.ID, Title: u.Title, Spec: taskSpec(u), Model: m, Effort: effort, Complexity: u.Complexity, Selection: snap}
+		if u.Parent != nil {
+			et.ParentTaskID = u.Parent.ID
+		}
+		tasks = append(tasks, et)
 	}
 	return tasks, models, warnings, nil
 }
 
-// taskSpec is the scope of a unit given to the agent.
+// taskSpec is the .md the agent of a leaf of the plan (a task without
+// subtasks, or a subtask) works from: its title, goal, scope, acceptance
+// criteria, what is in and out of scope, entry points and the decisions
+// already taken, and for a subtask the title and goal of its task. The agent
+// gets nothing else of the plan.
 func taskSpec(u contracts.PlanTask) string {
 	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n", u.Title)
+	if p := u.Parent; p != nil {
+		fmt.Fprintf(&b, "Subtask of the task %q", p.Title)
+		if p.Goal != "" {
+			fmt.Fprintf(&b, ", whose goal is: %s", p.Goal)
+		}
+		b.WriteString("\n\n")
+	}
 	if u.Goal != "" {
 		fmt.Fprintf(&b, "Goal: %s\n\n", u.Goal)
 	}
 	if u.ScopeMarkdown != "" {
-		b.WriteString(u.ScopeMarkdown)
-		b.WriteString("\n")
+		fmt.Fprintf(&b, "## Scope\n\n%s\n\n", u.ScopeMarkdown)
+	}
+	if a := u.Assessment; a != nil {
+		if o := strings.TrimSpace(a.Outcome); o != "" {
+			fmt.Fprintf(&b, "## Expected outcome\n\n%s\n\n", o)
+		}
+		for _, sec := range []struct {
+			title string
+			items []string
+		}{
+			{"Acceptance criteria", a.AcceptanceCriteria},
+			{"In scope", a.InScope},
+			{"Out of scope", a.OutOfScope},
+			{"Entry points", a.EntryPoints},
+			{"Decisions already taken", a.FixedDecisions},
+		} {
+			writeList(&b, sec.title, sec.items)
+		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// writeList renders a section of bullets; nothing when there are none.
+func writeList(b *strings.Builder, title string, items []string) {
+	var lines []string
+	for _, it := range items {
+		if it = strings.TrimSpace(it); it != "" {
+			lines = append(lines, "- "+strings.ReplaceAll(it, "\n", "\n  "))
+		}
+	}
+	if len(lines) > 0 {
+		fmt.Fprintf(b, "## %s\n\n%s\n\n", title, strings.Join(lines, "\n"))
+	}
 }
 
 // conflictResolver fixes the conflict resolver of a task with a branch per

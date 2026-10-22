@@ -85,13 +85,17 @@ func (s *Service) legacyViews(ctx context.Context, plan db.GetPlanVersionRow) ([
 	if err != nil {
 		return nil, err
 	}
-	tasks := planTasks(plan.Tasks)
+	tasks := contracts.PlanLeaves(planTasks(plan.Tasks))
 	out := make([]contracts.TaskSelectionView, 0, len(tasks))
 	for i, u := range tasks {
 		sel, _, proposed := s.legacyTask(u, pol, version, ok)
-		out = append(out, contracts.TaskSelectionView{
+		v := contracts.TaskSelectionView{
 			TaskID: u.ID, PlanVersion: int(plan.Version), Position: i, Selection: sel, ProposedIgnored: proposed,
-		})
+		}
+		if u.Parent != nil {
+			v.ParentTaskID = u.Parent.ID
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -388,7 +392,7 @@ func (s *Service) lockSelection(ctx context.Context, q *db.Queries, storyID stri
 		return fail(conflictf("plan v%d predates the selection policy: score the unit first", version))
 	}
 	if materialize && latest.SelectionPolicyVersion == nil {
-		if !slices.ContainsFunc(planTasks(latest.Tasks), func(u contracts.PlanTask) bool { return u.ID == taskID }) {
+		if !slices.ContainsFunc(contracts.PlanLeaves(planTasks(latest.Tasks)), func(u contracts.PlanTask) bool { return u.ID == taskID }) {
 			return fail(ErrNotFound)
 		}
 		if approved && ok && pol.Legacy == contracts.LegacyRunAsPlanned {
@@ -496,17 +500,27 @@ func (s *Service) saveSelection(ctx context.Context, q *db.Queries, plan db.GetP
 	}); err != nil {
 		return contracts.TaskSelectionView{}, err
 	}
+	// The leaf of the tree (a task without subtasks, or a subtask) mirrors
+	// its selection.
 	tasks := planTasks(plan.Tasks)
-	for i := range tasks {
-		if tasks[i].ID != row.TaskID {
-			continue
+	mirror := func(u *contracts.PlanTask) {
+		if u.ID != row.TaskID {
+			return
 		}
-		tasks[i].Model, tasks[i].Effort, tasks[i].Complexity = "", "", ""
+		u.Model, u.Effort, u.Complexity = "", "", ""
 		if scored(next.Status) {
-			tasks[i].Complexity = policy.DeriveComplexity(next.Total)
+			u.Complexity = policy.DeriveComplexity(next.Total)
 		}
 		if next.Status == contracts.SelectionReady {
-			tasks[i].Model, tasks[i].Effort = next.Model, next.Effort
+			u.Model, u.Effort = next.Model, next.Effort
+		}
+	}
+	for i := range tasks {
+		if len(tasks[i].Subtasks) == 0 {
+			mirror(&tasks[i])
+		}
+		for j := range tasks[i].Subtasks {
+			mirror(&tasks[i].Subtasks[j])
 		}
 	}
 	rawTasks, err := json.Marshal(tasks)
@@ -549,7 +563,8 @@ func (s *Service) materializeLegacy(ctx context.Context, q *db.Queries, plan db.
 		return conflictf("there is no published selection policy")
 	}
 	now := s.now()
-	planned := planTasks(plan.Tasks)
+	tree := planTasks(plan.Tasks)
+	planned := contracts.PlanLeaves(tree)
 	sels := make([]taskSelection, 0, len(planned))
 	for _, u := range planned {
 		us := taskSelection{}
@@ -559,9 +574,10 @@ func (s *Service) materializeLegacy(ctx context.Context, q *db.Queries, plan db.
 		} else {
 			us.selection, us.task, us.proposed = s.legacyTask(u, pol, version, true)
 		}
+		us.task.Parent = u.Parent
 		sels = append(sels, us)
 	}
-	tasks := make([]contracts.PlanTask, 0, len(sels))
+	leaves := make([]contracts.PlanTask, 0, len(sels))
 	for i, us := range sels {
 		selRaw, err := json.Marshal(us.selection)
 		if err != nil {
@@ -574,7 +590,7 @@ func (s *Service) materializeLegacy(ctx context.Context, q *db.Queries, plan db.
 			}
 		}
 		if err := q.InsertTaskSelection(ctx, db.InsertTaskSelectionParams{
-			StoryID: plan.StoryID, PlanVersion: plan.Version, TaskID: us.task.ID, Position: int32(i),
+			StoryID: plan.StoryID, PlanVersion: plan.Version, TaskID: us.task.ID, ParentTaskID: parentTaskID(us.task), Position: int32(i),
 			Selection: selRaw, Status: us.selection.Status, PolicyVersion: int32(version), ProposedIgnored: proposedRaw, CreatedAt: now,
 		}); err != nil {
 			return err
@@ -586,9 +602,9 @@ func (s *Service) materializeLegacy(ctx context.Context, q *db.Queries, plan db.
 		}); err != nil {
 			return err
 		}
-		tasks = append(tasks, us.task)
+		leaves = append(leaves, us.task)
 	}
-	raw, err := json.Marshal(tasks)
+	raw, err := json.Marshal(contracts.WithLeaves(tree, leaves))
 	if err != nil {
 		return err
 	}

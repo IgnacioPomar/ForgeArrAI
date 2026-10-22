@@ -125,7 +125,68 @@ func LegacyRunnerAction(a RunnerAction) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if plan, ok := top["plan"]; ok {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(plan, &fields) == nil && fields["output_schema"] != nil {
+			fields["output_schema"] = legacyPlanSchema(fields["output_schema"])
+			if raw, ok := fields["legacy"]; ok {
+				var prompts LegacyPlanPrompts
+				if json.Unmarshal(raw, &prompts) == nil {
+					for key, text := range map[string]string{"prompt": prompts.Prompt, "stateless_prompt": prompts.StatelessPrompt, "system_prompt": prompts.SystemPrompt} {
+						fields[key], _ = json.Marshal(text)
+					}
+				}
+				delete(fields, "legacy")
+			}
+			if top["plan"], err = json.Marshal(fields); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return json.Marshal(top)
+}
+
+// legacyPlanSchema is the output schema of the planner as a runner without
+// CapabilityAgileV1 can deliver it: its PlanResult has the key "units" and no
+// subtasks, so the tasks go under "units", each one a leaf with its
+// assessment. A schema that is not the plan schema is returned as it is.
+func legacyPlanSchema(raw json.RawMessage) json.RawMessage {
+	var schema map[string]any
+	if json.Unmarshal(raw, &schema) != nil {
+		return raw
+	}
+	props, _ := schema["properties"].(map[string]any)
+	tasks, ok := props["tasks"].(map[string]any)
+	if !ok {
+		return raw
+	}
+	if items, ok := tasks["items"].(map[string]any); ok {
+		if p, ok := items["properties"].(map[string]any); ok {
+			delete(p, "subtasks")
+			if id, ok := p["id"].(map[string]any); ok {
+				id["description"] = "Stable slug of the task, unique in the plan."
+			}
+			p["assessment"] = map[string]any{"$ref": "#/$defs/assessment"}
+		}
+		if req, ok := items["required"].([]any); ok {
+			items["required"] = slices.DeleteFunc(req, func(k any) bool { return k == "subtasks" })
+		}
+	}
+	tasks["description"] = "Ordered tasks that split the plan, as many as the work needs (no maximum). Each one leaves the tree building and the tests green and is delivered as one commit. You score each task; the server assigns its model, effort and budget with the selection policy."
+	delete(props, "tasks")
+	props["units"] = tasks
+	if req, ok := schema["required"].([]any); ok {
+		for i, k := range req {
+			if k == "tasks" {
+				req[i] = "units"
+			}
+		}
+	}
+	out, err := json.Marshal(schema)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // LegacyPrivateRef returns the reference refs/forge/ideas/<idea>/units/<op>
