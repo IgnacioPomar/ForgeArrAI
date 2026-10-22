@@ -21,7 +21,7 @@ function onDragStart(e: DragEvent) {
 
 function onDrop(e: DragEvent) {
   over.value = false
-  const storyId = e.dataTransfer?.getData('application/x-forgearr-idea')
+  const storyId = e.dataTransfer?.getData('application/x-forgearr-story')
   if (storyId) return emit('dropStory', storyId, props.space)
   const id = e.dataTransfer?.getData('application/x-forgearr-space')
   if (id && id !== props.space.id) emit('drop', id, props.space)

@@ -188,10 +188,13 @@ func TestPromptLifecycleAndRender(t *testing.T) {
 
 	seed, err := e.svc.GetSkill(ctx, "implementer")
 	require.NoError(t, err)
-	require.Len(t, seed.Versions, 1)
-	assert.Equal(t, 1, seed.PublishedVersion)
-	assert.Equal(t, workflows.Hash(seed.Versions[0].Content), seed.Versions[0].Sha256)
+	require.Len(t, seed.Versions, 2, "v1 and the one in the agile vocabulary")
+	assert.Equal(t, 2, seed.PublishedVersion)
+	assert.Contains(t, seed.Versions[0].Content, "{{unit.index}}")
+	assert.Contains(t, seed.Versions[1].Content, "{{task.index}}")
+	assert.Equal(t, workflows.Hash(seed.Versions[1].Content), seed.Versions[1].Sha256)
 	assert.Empty(t, workflows.UnknownVariables(seed.Versions[0].Content), "the seeded prompts only use known variables")
+	assert.Empty(t, workflows.UnknownVariables(seed.Versions[1].Content), "the seeded prompts only use known variables")
 
 	_, err = e.svc.CreateSkill(ctx, contracts.CreatePromptRequest{Key: "Bad Key", Name: "x", Role: "x", Content: "x"})
 	assert.ErrorIs(t, err, workflows.ErrInvalid)

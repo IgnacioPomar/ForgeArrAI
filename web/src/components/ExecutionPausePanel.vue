@@ -31,8 +31,8 @@ watch(
 const titles: Record<string, string> = {
   questions: 'El agente necesita respuestas',
   redesign: 'El agente propone un rediseño',
-  limit: 'Se agotó un tope del flujo',
-  gate: 'Puerta humana del flujo',
+  limit: 'Se agotó un tope del workflow',
+  gate: 'Puerta humana del workflow',
 }
 const canAnswer = computed(() => answers.value.length > 0 && answers.value.every((a) => a.trim()))
 

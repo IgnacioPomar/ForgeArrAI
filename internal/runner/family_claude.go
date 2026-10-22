@@ -12,7 +12,7 @@ import (
 // claudeFamily is Claude Code in one of two modes. Read-only (planner and
 // elaboration) takes its argv from args and answers with a structured
 // output. Agent (executor, adversary and conflict resolver) works in a
-// worktree: its argv, FORGE_HANDOFF_PATH and the limits of the unit come
+// worktree: its argv, FORGE_HANDOFF_PATH and the limits of the task come
 // from agentMode, and its output is the delivery the runner checks after it.
 type claudeFamily struct {
 	args  func(sessionID string, resume bool) []string
@@ -114,7 +114,7 @@ func (f *claudeFamily) Env() []string {
 	return []string{"FORGE_HANDOFF_PATH=" + f.agent.handoffPath}
 }
 
-// Limit applies the time limit of the unit to one invocation.
+// Limit applies the time limit of the task to one invocation.
 func (f *claudeFamily) Limit(ctx context.Context) (context.Context, context.CancelFunc) {
 	if f.agent != nil && f.agent.enf != nil && f.agent.enf.TimeoutSeconds > 0 {
 		return context.WithTimeout(ctx, time.Duration(f.agent.enf.TimeoutSeconds)*time.Second)
@@ -133,7 +133,7 @@ func (f *claudeFamily) Finish(parent, runCtx context.Context, err error, elapsed
 	enf := f.agent.enf
 	if err != nil && parent.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 		s.killed = true
-		return &deliveryError{"time_limit", fmt.Sprintf("the agent reached the time limit of the unit (%ds) and was stopped%s", enf.TimeoutSeconds, s.spent())}
+		return &deliveryError{"time_limit", fmt.Sprintf("the agent reached the time limit of the task (%ds) and was stopped%s", enf.TimeoutSeconds, s.spent())}
 	}
 	if enf != nil && enf.MaxBudgetUSD > 0 && s.budgetExhausted() {
 		return &deliveryError{"budget_exhausted", fmt.Sprintf("the agent reached the cost cap of the invocation ($%g, an estimate of the CLI) and stopped%s", enf.MaxBudgetUSD, s.spent())}

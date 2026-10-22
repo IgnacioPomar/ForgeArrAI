@@ -39,7 +39,7 @@ function stepClass(s: ExecutionExecution): string {
       <span v-if="isLegacyTask(g.unit)" class="badge accent" title="Se ejecuta fuera de la política: solo se registra el consumo">{{ STATUS_LABEL.legacy }}</span>
       <div v-if="snapshotSummary(g.unit)" class="small snapshot">
         {{ snapshotSummary(g.unit) }}
-        <div v-for="o in g.unit?.selection?.step_overrides ?? []" :key="o.step" class="muted">el paso {{ o.step }} sobrescribe el modelo con {{ o.model }} (flujo publicado)</div>
+        <div v-for="o in g.unit?.selection?.step_overrides ?? []" :key="o.step" class="muted">el paso {{ o.step }} sobrescribe el modelo con {{ o.model }} (workflow publicado)</div>
       </div>
       <BudgetBar v-if="g.unit?.budget" :budget="g.unit.budget" />
     </div>

@@ -92,7 +92,7 @@ func TestChatPinsTheGlobalPromptAndTurnsRunReadOnly(t *testing.T) {
 	assert.Equal(t, "claude", chat.Tool)
 	assert.Equal(t, "claude-opus-5-5", chat.Model, "the first allowed model when Sonnet is not")
 	assert.Equal(t, contracts.ElaborationPromptKey, chat.Prompt.Key)
-	assert.Equal(t, 1, chat.Prompt.Version)
+	assert.Equal(t, 2, chat.Prompt.Version)
 	assert.Equal(t, contracts.ElaborationPromptGlobal, chat.Prompt.Source)
 	assert.Contains(t, chat.Prompt.Content, "story elaboration assistant")
 	assert.False(t, chat.HasCode)

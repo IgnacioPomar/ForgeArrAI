@@ -8,7 +8,7 @@
       "additionalProperties": false,
       "required": ["points", "reason"],
       "properties": {
-        "points": {"anyOf": [{"type": "integer", "enum": [0, 1, 2]}, {"type": "null"}], "description": "0, 1 or 2; null only when you cannot score it (the unit stays blocked until someone does)."},
+        "points": {"anyOf": [{"type": "integer", "enum": [0, 1, 2]}, {"type": "null"}], "description": "0, 1 or 2; null only when you cannot score it (the task stays blocked until someone does)."},
         "reason": {"type": "string", "description": "Why the factor has those points."}
       }
     }
@@ -57,29 +57,29 @@
       "items": {"type": "string"},
       "description": "Decisions taken without asking, including defaults assumed for unanswered questions."
     },
-    "proposed_title": {"type": "string", "description": "Short, clear title for the idea, in its language, at most 60 characters; empty string when the current title is already good."},
+    "proposed_title": {"type": "string", "description": "Short, clear title for the story, in its language, at most 60 characters; empty string when the current title is already good."},
     "proposed_branch": {"type": "string", "description": "Branch slug: lowercase ascii words joined by underscores, at most 40 characters, without prefix or date."},
     "proposed_risk": {"type": "string", "enum": ["", "low", "medium", "high"], "description": "Optional. Risk of the change as a whole: low, medium or high; empty when you cannot tell. Flows may require stricter checks for higher risk."},
     "units": {
       "type": "array",
       "minItems": 1,
-      "description": "Ordered units of development that split the plan, as many as the work needs (no maximum). Each one leaves the tree building and the tests green and is delivered as one commit. You score each unit; the server assigns its model, effort and budget with the selection policy.",
+      "description": "Ordered tasks that split the plan, as many as the work needs (no maximum). Each one leaves the tree building and the tests green and is delivered as one commit. You score each task; the server assigns its model, effort and budget with the selection policy.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["id", "title", "goal", "scope_md", "assessment"],
         "properties": {
-          "id": {"type": "string", "description": "Stable slug of the unit, unique in the plan."},
+          "id": {"type": "string", "description": "Stable slug of the task, unique in the plan."},
           "title": {"type": "string"},
-          "goal": {"type": "string", "description": "What the unit achieves, in one or two sentences."},
-          "scope_md": {"type": "string", "description": "Files, components and tests the unit touches, in Markdown."},
+          "goal": {"type": "string", "description": "What the task achieves, in one or two sentences."},
+          "scope_md": {"type": "string", "description": "Files, components and tests the task touches, in Markdown."},
           "assessment": {
             "type": "object",
             "additionalProperties": false,
             "required": ["outcome", "acceptance_criteria", "in_scope", "out_of_scope", "entry_points", "fixed_decisions", "open_questions", "scores", "risk", "exception_request"],
             "properties": {
-              "outcome": {"type": "string", "description": "The observable result of the unit when it is done."},
-              "acceptance_criteria": {"type": "array", "items": {"type": "string"}, "description": "Verifiable conditions that make the unit done."},
+              "outcome": {"type": "string", "description": "The observable result of the task when it is done."},
+              "acceptance_criteria": {"type": "array", "items": {"type": "string"}, "description": "Verifiable conditions that make the task done."},
               "in_scope": {"type": "array", "items": {"type": "string"}},
               "out_of_scope": {"type": "array", "items": {"type": "string"}},
               "entry_points": {"type": "array", "items": {"type": "string"}, "description": "Files, functions or endpoints where the work starts."},
@@ -100,7 +100,7 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["level", "reason", "environment", "permissions", "data_class", "reversibility", "impact_scope"],
-                "description": "Risk of the unit, evaluated apart from the scores: it adds safeguards, never changes the model or the effort.",
+                "description": "Risk of the task, evaluated apart from the scores: it adds safeguards, never changes the model or the effort.",
                 "properties": {
                   "level": {"type": "string", "enum": ["R0", "R1", "R2", "R3"]},
                   "reason": {"type": "string"},
@@ -112,7 +112,7 @@
                 }
               },
               "exception_request": {
-                "description": "null unless the band of the policy cannot do the unit. A person must approve it; the unit is blocked until then.",
+                "description": "null unless the band of the policy cannot do the task. A person must approve it; the task is blocked until then.",
                 "anyOf": [
                   {"type": "null"},
                   {
@@ -137,14 +137,14 @@
     },
     "split_suggestions": {
       "type": "array",
-      "description": "Parts of the idea unrelated to the rest, proposed as separate ideas. Empty when everything is related.",
+      "description": "Parts of the story unrelated to the rest, proposed as separate stories. Empty when everything is related.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["title", "body_md", "reason"],
         "properties": {
           "title": {"type": "string"},
-          "body_md": {"type": "string", "description": "The text of the new idea."},
+          "body_md": {"type": "string", "description": "The text of the new story."},
           "reason": {"type": "string", "description": "Why it is unrelated to the rest of the plan."}
         }
       }

@@ -13,7 +13,7 @@ import StepList from './StepList.vue'
 import ExecutionCallList from './ExecutionCallList.vue'
 
 // focus opens a task (by its unit) when the user arrives from a call that waits there.
-const props = defineProps<{ idea: StoryView; trace?: StoryTraceView | null; task?: ExecutionView | null; focus?: { taskId?: string; executionId?: string; nonce: number } }>()
+const props = defineProps<{ story: StoryView; trace?: StoryTraceView | null; task?: ExecutionView | null; focus?: { taskId?: string; executionId?: string; nonce: number } }>()
 const emit = defineEmits<{ 'go-plan': []; 'task-changed': [task: ExecutionView]; 'hosts-pause': [hosted: boolean] }>()
 
 const progress = ref<StoryProgressView | null>(null)
@@ -22,25 +22,25 @@ const error = ref('')
 const openExecutions = reactive<Record<string, boolean>>({})
 const openSteps = reactive<Record<string, Record<string, boolean>>>({})
 const openAttempts = reactive<Record<number, boolean>>({})
-const following = ref(followOnEntry(props.idea.status))
+const following = ref(followOnEntry(props.story.status))
 let timer: number | undefined
 
 async function load() {
   try {
-    progress.value = await api.storyProgress(props.idea.id)
+    progress.value = await api.storyProgress(props.story.id)
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
   }
   window.clearTimeout(timer)
-  if (props.idea.status === 'IMPLEMENTING') timer = window.setTimeout(load, 3000)
+  if (props.story.status === 'IMPLEMENTING') timer = window.setTimeout(load, 3000)
 }
 onMounted(load)
 onUnmounted(() => window.clearTimeout(timer))
-watch(() => [props.idea.id, props.idea.status, props.idea.updated_at], load)
+watch(() => [props.story.id, props.story.status, props.story.updated_at], load)
 // A story that gets integrated cannot be followed any more.
-watch(() => props.idea.status, (st) => { if (!canFollow(st)) manual() })
-watch(() => props.idea.id, () => { clearManual(); following.value = followOnEntry(props.idea.status) })
+watch(() => props.story.status, (st) => { if (!canFollow(st)) manual() })
+watch(() => props.story.id, () => { clearManual(); following.value = followOnEntry(props.story.status) })
 
 let focused = 0
 function applyFocus() {
@@ -65,7 +65,7 @@ function manual() {
 }
 function backToCurrent() {
   clearManual()
-  following.value = turnOn(props.idea.status)
+  following.value = turnOn(props.story.status)
 }
 
 // A task that waits for a person is pinned open: its call holds the actions.
@@ -108,7 +108,7 @@ onUnmounted(() => emit('hosts-pause', false))
   <div v-if="error" class="alert bad">{{ error }}</div>
   <p v-else-if="!progress" class="muted">Cargando…</p>
   <template v-else>
-    <p v-if="!progress.flow.pinned" class="small muted">Flujo previsto; se fijará al ejecutar</p>
+    <p v-if="!progress.flow.pinned" class="small muted">Workflow previsto; se fijará al ejecutar</p>
     <p v-if="!hasExecutions" class="muted">
       Esta historia no tiene tasks definidas. <a href="#" @click.prevent="$emit('go-plan')">Ver el plan</a>
     </p>
@@ -116,7 +116,7 @@ onUnmounted(() => emit('hosts-pause', false))
       <div class="row spread">
         <strong>{{ progress.summary.done }} de {{ progress.summary.total }} tasks completadas</strong>
         <span v-if="following" class="badge accent">Siguiendo la ejecución</span>
-        <button v-else-if="canFollow(idea.status)" class="small" @click="backToCurrent">Volver al punto actual</button>
+        <button v-else-if="canFollow(story.status)" class="small" @click="backToCurrent">Volver al punto actual</button>
       </div>
       <div class="card stack" style="padding: 0">
         <div v-for="(t, i) in progress.tasks" :id="`task-${t.id}`" :key="t.id" class="task">

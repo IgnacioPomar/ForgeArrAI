@@ -60,7 +60,7 @@ func checkAdoptSpec(spec *contracts.IntegrationAdoptSpec, ws *contracts.Workspac
 	case gitname.IntegrationRef(spec.OperationID) == "" || spec.CandidateRef != gitname.IntegrationRef(spec.OperationID):
 		return unsupported("the candidate ref %q is not the one of the operation %q", spec.CandidateRef, spec.OperationID)
 	case !gitname.Valid(spec.StoryBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
-		return unsupported("integration_adopt with an invalid idea branch %q or target %q", spec.StoryBranch, spec.Target)
+		return unsupported("integration_adopt with an invalid story branch %q or target %q", spec.StoryBranch, spec.Target)
 	}
 	return nil
 }
@@ -118,7 +118,7 @@ func (a adoption) adopt(ctx context.Context) (contracts.IntegrationAdoptOutput, 
 		return out, err
 	}
 	if want := strings.Join([]string{commit, targetTip, storyTip}, " "); parents != want {
-		return a.reject(out, fmt.Sprintf("el commit %s no es el merge de %s (%s) y la idea (%s): sus padres son %q; haz `git merge --no-ff` de la idea sobre el destino y resuelve ahí los conflictos",
+		return a.reject(out, fmt.Sprintf("el commit %s no es el merge de %s (%s) y la historia (%s): sus padres son %q; haz `git merge --no-ff` de la historia sobre el destino y resuelve ahí los conflictos",
 			short(commit), spec.Target, short(targetTip), short(storyTip), strings.TrimSpace(strings.TrimPrefix(parents, commit))), ""), nil
 	}
 	tree, err := treeOf(ctx, a.repo, commit)
@@ -126,7 +126,7 @@ func (a adoption) adopt(ctx context.Context) (contracts.IntegrationAdoptOutput, 
 		return out, err
 	}
 	if targetTree, err := treeOf(ctx, a.repo, targetTip); err == nil && targetTree == tree {
-		return a.reject(out, fmt.Sprintf("la resolución deja el árbol de %s como estaba: descarta todo lo que añade la idea", spec.Target), ""), nil
+		return a.reject(out, fmt.Sprintf("la resolución deja el árbol de %s como estaba: descarta todo lo que añade la historia", spec.Target), ""), nil
 	}
 	if out.AutoMergeTree, err = autoMergeTree(ctx, a.repo, targetTip, storyTip); err != nil {
 		return out, err

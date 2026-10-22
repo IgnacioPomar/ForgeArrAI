@@ -4,7 +4,7 @@ import { api } from '../api'
 import type { RunEvent } from '../types'
 import { matchesOrigin, originOf, stepHeader, type Origin } from '../transcript'
 
-// The transcript of a run, of one attempt of a step, or (legacy integration) the one of an integration operation of an idea.
+// The transcript of a run, of one attempt of a step, or (legacy integration) the one of an integration operation of a story.
 const props = defineProps<{ runId?: string; attempt?: { executionId: string; attemptId: number }; integration?: { storyId: string; operationId: string } }>()
 // activity carries the time of the newest line, e.g. for "última actividad".
 const emit = defineEmits<{ done: []; activity: [ts: string] }>()

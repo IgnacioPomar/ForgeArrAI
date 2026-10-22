@@ -193,7 +193,7 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		} else if action.SyncTarget != nil {
 			s.State = "trayendo " + action.SyncTarget.Target + " a " + action.SyncTarget.StoryBranch
 		} else if action.PublishTask != nil {
-			s.State = "publicando la unidad en " + action.PublishTask.StoryBranch
+			s.State = "publicando la Task en " + action.PublishTask.StoryBranch
 		} else if action.IntegrationPrepare != nil {
 			s.State = "preparando la integración de " + action.IntegrationPrepare.StoryBranch + " en " + action.IntegrationPrepare.Target
 		} else if action.IntegrationPublish != nil {
@@ -205,7 +205,7 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			s.State = "resolviendo los conflictos de " + action.ResolveConflicts.StoryBranch + " en " + action.ResolveConflicts.Target
 			s.AgentState = "trabajando"
 		} else if action.CleanupStory != nil {
-			s.State = "limpiando la copia local de la idea " + action.CleanupStory.StoryID
+			s.State = "limpiando la copia local de la historia " + action.CleanupStory.StoryID
 		} else {
 			s.State = "ejecutando herramienta"
 			s.ToolState = "ejecutando"
@@ -305,9 +305,9 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		output = out
 		w.hub.UpdateStatus(func(s *Status) {
 			if err != nil {
-				s.State = "publicación de la unidad fallida"
+				s.State = "publicación de la Task fallida"
 			} else {
-				s.State = "unidad: " + out.Outcome
+				s.State = "Task: " + out.Outcome
 			}
 		})
 	case action.Kind == contracts.KindSyncTarget && action.SyncTarget != nil:
@@ -361,9 +361,9 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		output = out
 		w.hub.UpdateStatus(func(s *Status) {
 			if err != nil {
-				s.State = "limpieza de la idea fallida"
+				s.State = "limpieza de la historia fallida"
 			} else {
-				s.State = "idea limpiada"
+				s.State = "historia limpiada"
 			}
 		})
 	case action.Kind == contracts.KindIntegrationCancel && action.IntegrationCancel != nil:
@@ -581,7 +581,7 @@ func (w *Worker) Activity() (busy bool, execution string) {
 	return w.current != "", w.current
 }
 
-// actionLabel names an action for the registry: its task, idea or item.
+// actionLabel names an action for the registry: its task, story or item.
 func actionLabel(a *contracts.RunnerAction) string {
 	switch {
 	case a.ExecutionID != "":

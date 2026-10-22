@@ -61,7 +61,7 @@ func TestPinIdeaFlow(t *testing.T) {
 	assert.Empty(t, ref.Prompts[0].ResumeOf)
 	assert.Equal(t, workflows.Hash(ref.Prompts[0].Content), ref.Prompts[0].Sha256)
 	assert.Contains(t, ref.Prompts[0].Content, "{{handoff_path}}")
-	assert.Equal(t, contracts.PinnedPrompt{Ref: "implementer-fix@1", ResumeOf: "implementer@1", Sha256: ref.Prompts[1].Sha256, Content: ref.Prompts[1].Content}, ref.Prompts[1])
+	assert.Equal(t, contracts.PinnedPrompt{Ref: "implementer-fix@2", ResumeOf: "implementer@1", Sha256: ref.Prompts[1].Sha256, Content: ref.Prompts[1].Content}, ref.Prompts[1])
 	assert.Equal(t, "adversary@1", ref.Prompts[2].Ref, "the reviewer is pinned too")
 	assert.Empty(t, ref.Prompts[2].ResumeOf)
 
@@ -69,11 +69,11 @@ func TestPinIdeaFlow(t *testing.T) {
 	_, err = e.svc.SaveSkillDraft(ctx, "implementer-fix", contracts.SavePromptDraftRequest{Content: "Fix it: {{diagnostics}}"})
 	require.NoError(t, err)
 	ref, _ = e.svc.PinStoryWorkflow(ctx, idea)
-	assert.Equal(t, "implementer-fix@1", ref.Prompts[1].Ref)
+	assert.Equal(t, "implementer-fix@2", ref.Prompts[1].Ref)
 	_, err = e.svc.PublishSkill(ctx, "implementer-fix")
 	require.NoError(t, err)
 	ref, _ = e.svc.PinStoryWorkflow(ctx, idea)
-	assert.Equal(t, "implementer-fix@2", ref.Prompts[1].Ref)
+	assert.Equal(t, "implementer-fix@3", ref.Prompts[1].Ref)
 	assert.Equal(t, "Fix it: {{diagnostics}}", ref.Prompts[1].Content)
 
 	// A prompt without a "-fix" companion is pinned alone.

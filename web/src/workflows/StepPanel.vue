@@ -247,7 +247,7 @@ function setOutput(e: Event) {
       </datalist>
     </label>
     <label v-if="!closing" class="check">
-      <input v-model="step.optional" type="checkbox" @change="changed" /> Opcional (si falla no detiene el flujo)
+      <input v-model="step.optional" type="checkbox" @change="changed" /> Opcional (si falla no detiene el workflow)
     </label>
     <p v-if="step.after?.length" class="small muted">
       Después de: <code v-for="a in step.after" :key="a">{{ a }} </code>

@@ -238,12 +238,12 @@ interface AskStory {
 // needsLooseQuestions says whether the questions and notes of the planner
 // come apart from the list: there are open questions no call carries, or the
 // latest plan has no call and the story still takes notes.
-export function needsLooseQuestions(calls: TraceCall[], idea: AskStory): boolean {
-  const latest = idea.plans.at(-1)?.version ?? 0
-  const hasOpen = idea.questions.some(q => q.round === latest && q.status === 'open')
+export function needsLooseQuestions(calls: TraceCall[], story: AskStory): boolean {
+  const latest = story.plans.at(-1)?.version ?? 0
+  const hasOpen = story.questions.some(q => q.round === latest && q.status === 'open')
   const hosted = calls.some(c => c.pending?.kind === 'questions')
   const planHosted = calls.some(c => c.result?.kind === 'plan' && c.result.version === latest)
-  return (hasOpen && !hosted) || (!planHosted && canAddNote(idea.status, idea.plans.length))
+  return (hasOpen && !hosted) || (!planHosted && canAddNote(story.status, story.plans.length))
 }
 
 // askFlags splits what a planner call allows: the answers freeze with the call
@@ -350,7 +350,7 @@ const PENDING_TEXT: Record<string, string> = {
   questions: 'preguntas sin responder',
   findings: 'hallazgos sin triar',
   chat: 'espera tu mensaje',
-  task_pause: 'tarea en pausa',
+  task_pause: 'ejecución en pausa',
   integration: 'integración espera una decisión',
 }
 

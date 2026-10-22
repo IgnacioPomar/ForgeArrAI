@@ -285,7 +285,7 @@ function discard() {
   }, 'Borrador descartado.')
 }
 async function renameWorkflow() {
-  const name = window.prompt('Nuevo nombre del flujo', detail.value?.name ?? '')
+  const name = window.prompt('Nuevo nombre del workflow', detail.value?.name ?? '')
   if (!name?.trim() || name.trim() === detail.value?.name) return
   act(async () => {
     await workflowsApi.rename(props.id, name.trim())
@@ -353,10 +353,10 @@ const diffAfter = computed(() => stableJSON(defOf(diffTo.value) ?? {}))
       <span v-if="validation" class="badge" :class="validation.valid ? 'ok' : 'bad'">
         {{ validation.valid ? 'válido' : `${validation.issues.length} problema${validation.issues.length === 1 ? '' : 's'}` }}
       </span>
-      <span v-if="validation?.policy" class="badge" title="Perfil de entrega del flujo">perfil: {{ policyLabel[validation.policy] ?? validation.policy }}</span>
+      <span v-if="validation?.policy" class="badge" title="Perfil de entrega del workflow">perfil: {{ policyLabel[validation.policy] ?? validation.policy }}</span>
       <span v-if="validation?.policy === 'untested'" class="badge bad" title="Ninguna comprobación obligatoria: la entrega no se prueba">entrega sin pruebas</span>
       <span v-if="schemaVersion === 3" class="badge warn" title="Las ejecuciones nuevas lo ejecutan con la integración automática heredada; duplícalo como v4 para trabajar con rama por historia">v3: integración heredada</span>
-      <span v-else-if="schemaVersion !== undefined && schemaVersion !== SCHEMA_VERSION" class="badge bad" title="Las ejecuciones nuevas rechazan los flujos v1/v2 y no se pueden publicar">v{{ schemaVersion }}: no ejecutable, migrar a v4</span>
+      <span v-else-if="schemaVersion !== undefined && schemaVersion !== SCHEMA_VERSION" class="badge bad" title="Las ejecuciones nuevas rechazan los workflows v1/v2 y no se pueden publicar">v{{ schemaVersion }}: no ejecutable, migrar a v4</span>
     </div>
     <div v-if="notice" class="alert ok small">{{ notice }}</div>
     <ul v-if="checkIssues.length" class="alert bad small issues">

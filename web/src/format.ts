@@ -69,7 +69,7 @@ export const storyStatusLabel: Record<string, string> = {
   IMPLEMENTATION_FAILED: 'Fallido',
 }
 
-// Statuses offered in the status filter of the idea list.
+// Statuses offered in the status filter of the story list.
 export const storyStatusFilter = [
   'DRAFT', 'PLANNING', 'AWAITING_ANSWERS', 'PLAN_READY', 'ROUND_LIMIT', 'FAILED', 'APPROVED',
   'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'READY_TO_INTEGRATE', 'IMPLEMENTATION_FAILED', 'CANCELLED',

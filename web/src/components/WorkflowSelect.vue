@@ -4,7 +4,7 @@ import { workflowsApi } from '../api'
 import { policyLabel } from '../format'
 import type { WorkflowView, ResolvedWorkflow } from '../types'
 
-// Flow of a notebook (its default, inherited by the children) or of an idea
+// Flow of a notebook (its default, inherited by the children) or of a story
 // (an override). Empty means: inherit.
 const props = defineProps<{ scope: 'space' | 'idea'; id: string }>()
 const resolved = ref<ResolvedWorkflow | null>(null)
@@ -12,7 +12,7 @@ const options = ref<WorkflowView[]>([])
 const choice = ref('')
 const error = ref('')
 
-const sourceLabel: Record<string, string> = { idea: 'la historia', space: 'un cuaderno', global: 'el global por defecto' }
+const sourceLabel: Record<string, string> = { story: 'la historia', space: 'un cuaderno', global: 'el global por defecto' }
 
 async function load() {
   try {
@@ -44,7 +44,7 @@ async function change() {
 <template>
   <div class="row small">
     <label class="row">
-      <span class="muted">Flujo{{ scope === 'space' ? ' por defecto' : '' }}</span>
+      <span class="muted">Workflow{{ scope === 'space' ? ' por defecto' : '' }}</span>
       <select v-model="choice" @change="change">
         <option value="">{{ scope === 'space' ? 'Heredar' : 'El del cuaderno' }}</option>
         <option v-for="f in options" :key="f.id" :value="f.id">{{ f.name }}</option>

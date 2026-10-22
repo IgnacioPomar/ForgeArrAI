@@ -7,27 +7,27 @@ import DiffView from './DiffView.vue'
 import Markdown from './Markdown.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 
-const props = defineProps<{ idea: StoryView }>()
+const props = defineProps<{ story: StoryView }>()
 const emit = defineEmits<{ changed: [] }>()
-const selected = ref(props.idea.current_version)
+const selected = ref(props.story.current_version)
 const editing = ref(false)
 const draft = ref('')
 const error = ref('')
 const compare = ref(false)
 
-watch(() => props.idea.current_version, (v) => (selected.value = v))
-const version = computed(() => props.idea.versions.find((v) => v.version === selected.value))
-const previous = computed(() => props.idea.versions.find((v) => v.version === selected.value - 1))
+watch(() => props.story.current_version, (v) => (selected.value = v))
+const version = computed(() => props.story.versions.find((v) => v.version === selected.value))
+const previous = computed(() => props.story.versions.find((v) => v.version === selected.value - 1))
 
 function edit() {
-  draft.value = props.idea.versions.at(-1)?.body_md ?? ''
+  draft.value = props.story.versions.at(-1)?.body_md ?? ''
   editing.value = true
 }
 
 async function save() {
   error.value = ''
   try {
-    await api.addVersion(props.idea.id, draft.value)
+    await api.addVersion(props.story.id, draft.value)
     editing.value = false
     emit('changed')
   } catch (e) {
@@ -39,7 +39,7 @@ async function save() {
 <template>
   <div class="stack">
     <template v-if="editing">
-      <p class="small muted">Guardar crea la versión {{ idea.current_version + 1 }}; las versiones anteriores no cambian. La siguiente ronda planifica desde la nueva.</p>
+      <p class="small muted">Guardar crea la versión {{ story.current_version + 1 }}; las versiones anteriores no cambian. La siguiente ronda planifica desde la nueva.</p>
       <MarkdownEditor v-model="draft" :rows="20" />
       <div v-if="error" class="alert bad">{{ error }}</div>
       <div class="row">
@@ -51,11 +51,11 @@ async function save() {
       <div class="row spread">
         <div class="row" style="gap: 4px">
           <span class="small muted">Versión</span>
-          <button v-for="v in idea.versions" :key="v.version" class="small" :class="{ primary: v.version === selected }" @click="selected = v.version">v{{ v.version }}</button>
+          <button v-for="v in story.versions" :key="v.version" class="small" :class="{ primary: v.version === selected }" @click="selected = v.version">v{{ v.version }}</button>
         </div>
         <div class="row">
           <label v-if="previous" class="row small"><input v-model="compare" type="checkbox" /> comparar con v{{ previous.version }}</label>
-          <button v-if="idea.status !== 'APPROVED'" class="small" @click="edit">Editar (nueva versión)</button>
+          <button v-if="story.status !== 'APPROVED'" class="small" @click="edit">Editar (nueva versión)</button>
         </div>
       </div>
       <div v-if="version" class="card">

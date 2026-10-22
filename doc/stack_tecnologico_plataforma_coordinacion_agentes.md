@@ -28,7 +28,7 @@
 | Backend / Control Plane | **Go** | API, dominio, estados, políticas, dependencias, autenticación y persistencia |
 | Runner | **Go** | Ejecución activa de agentes, Git, worktrees, devcontainers, gates y procesos |
 | CLI | **Go** | Operación humana y automatizada |
-| Base de datos | **PostgreSQL** | Estado, relaciones, tareas, ejecuciones, reviews, findings, eventos y auditoría |
+| Base de datos | **PostgreSQL** | Estado, relaciones, ejecuciones, ejecuciones, reviews, findings, eventos y auditoría |
 | Búsqueda vectorial | **pgvector**, opcional | Embeddings y recuperación semántica |
 | SCM principal | **Forgejo** | Repositorios, branches, PRs, CI y webhooks |
 | SCM externo opcional | **GitHub como mirror/backup** | Redundancia y visibilidad externa |
@@ -37,7 +37,7 @@
 | API principal | **REST sobre HTTPS** | Comunicación servidor, frontend, CLI y runners |
 | Actualización UI | **SSE** | Eventos de progreso, bloqueos y decisiones |
 | Runner-servidor | **Pull + long polling** | El runner solicita trabajo; el servidor no necesita alcanzar al runner |
-| API para agentes | **REST inicialmente** | Tareas, handoffs, notas, reviews y decisiones |
+| API para agentes | **REST inicialmente** | Ejecuciones, handoffs, notas, reviews y decisiones |
 | Adapter para agentes | **MCP posteriormente** | Exposición de capacidades como herramientas |
 | Autenticación de agentes | **JWT efímero por Execution** | Identidad, scopes y trazabilidad |
 | Acceso PostgreSQL | **pgx + sqlc** | SQL explícito con código Go tipado |
@@ -59,7 +59,7 @@ Responsabilidades:
 - persistencia;
 - máquinas de estados;
 - dependencias;
-- selección de tareas `READY`;
+- selección de ejecuciones `READY`;
 - handoffs;
 - reviews y findings;
 - Human Decisions;

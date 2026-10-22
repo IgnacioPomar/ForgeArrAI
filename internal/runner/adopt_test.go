@@ -174,7 +174,7 @@ func TestTheRunnerRejectsAManualResolutionThatDoesNotHold(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(p.dir, "a.txt"), []byte("both\n"), 0o644))
 			return p.commits("ana/merge"), "ana/merge"
 		}},
-		{"drops what the idea adds", "descarta todo lo que añade la idea", func(t *testing.T, i readyStory, prep contracts.IntegrationPrepareOutput) (string, string) {
+		{"drops what the idea adds", "descarta todo lo que añade la historia", func(t *testing.T, i readyStory, prep contracts.IntegrationPrepareOutput) (string, string) {
 			p := newPerson(t, i, prep)
 			p.merges("ana/merge")
 			require.NoError(t, os.WriteFile(filepath.Join(p.dir, "a.txt"), []byte("main\n"), 0o644))

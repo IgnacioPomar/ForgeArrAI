@@ -1,6 +1,6 @@
 import type { TraceCall, TraceCommand, TraceTokens } from './types'
 
-// Pure helpers over the trace of an idea or a task: grouping of the calls by
+// Pure helpers over the trace of a story or a task: grouping of the calls by
 // round, turn, attempt and task, and the text of the figures. Tokens that are
 // an estimate (chars4-v1: the content that goes in and out, not the billed
 // tokens) carry "≈".
@@ -123,7 +123,7 @@ export function groupByAttempt<T extends { step_attempt_id?: number; started_at:
 }
 
 export function groupByExecution(calls: TraceCall[]): CallGroup<TraceCall>[] {
-  return group(sortedCalls(calls), c => c.task_id, k => (k === '' ? 'sin tarea' : k))
+  return group(sortedCalls(calls), c => c.task_id, k => (k === '' ? 'sin ejecución' : k))
 }
 
 // forAttempt returns the calls or commands of one step attempt, in order.

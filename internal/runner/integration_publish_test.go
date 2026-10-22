@@ -157,7 +157,7 @@ func TestPublishOfACandidateThatNoLongerHolds(t *testing.T) {
 
 		out := publishStory(t, i, i.publishSpec("IO-1", prep))
 		assert.Equal(t, contracts.OutcomeStale, out.Outcome)
-		assert.Contains(t, out.Reason, "la rama de la idea forge/idea está en "+short(later))
+		assert.Contains(t, out.Reason, "la rama de la historia forge/idea está en "+short(later))
 		assert.Equal(t, i.base, mustGit(t, r.clone, "rev-parse", "main"))
 		assert.Equal(t, later, mustGit(t, r.clone, "rev-parse", "forge/idea"), "the idea is untouched")
 	})
@@ -180,7 +180,7 @@ func TestPublishOfACandidateThatNoLongerHolds(t *testing.T) {
 
 		out := publishStory(t, i, i.publishSpec("IO-1", prep))
 		assert.Equal(t, contracts.OutcomeNoChanges, out.Outcome, out.Reason)
-		assert.Contains(t, out.Reason, "ya contiene la idea")
+		assert.Contains(t, out.Reason, "ya contiene la historia")
 		assert.Equal(t, i.tip, mustGit(t, r.clone, "rev-parse", "main"), "the target is untouched")
 		assert.False(t, hasRef(r, "refs/heads/forge/integrations/IO-1"))
 	})

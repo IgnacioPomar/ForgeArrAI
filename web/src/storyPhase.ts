@@ -1,7 +1,7 @@
 // Tabs of the story detail and the one shown by default for each phase.
 import type { StoryStatus } from './types'
 
-export type StoryTab = 'idea' | 'calls' | 'plan' | 'tasks' | 'impl_report' | 'integration_report'
+export type StoryTab = 'story' | 'calls' | 'plan' | 'tasks' | 'impl_report' | 'integration_report'
 
 export interface PhaseInput {
   status: StoryStatus
@@ -17,9 +17,9 @@ export function defaultTab(p: PhaseInput): StoryTab {
   switch (p.status) {
     case 'DRAFT':
       if (p.plans > 0) return 'plan'
-      return p.hasChat ? 'calls' : 'idea'
+      return p.hasChat ? 'calls' : 'story'
     case 'CANCELLED':
-      return p.plans === 0 ? 'idea' : 'plan'
+      return p.plans === 0 ? 'story' : 'plan'
     case 'APPROVED':
     case 'IMPLEMENTING':
     case 'PAUSED':

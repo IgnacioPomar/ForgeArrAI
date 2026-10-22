@@ -12,12 +12,12 @@ import (
 	"dor/pkg/contracts"
 )
 
-// runSyncTarget brings the target branch into the branch of the idea before a
-// correction unit starts, without AI and without pushing (see
+// runSyncTarget brings the target branch into the branch of the story before a
+// correction task starts, without AI and without pushing (see
 // SyncTargetSpec). The merge is computed with git merge-tree and committed
-// with commit-tree, so it needs no worktree; the idea moves with
+// with commit-tree, so it needs no worktree; the story moves with
 // compare-and-swap (advanceBranch) from the expected tip, and the target
-// never moves. A merge that stops on conflicts, an idea that moved and a
+// never moves. A merge that stops on conflicts, a story that moved and a
 // branch that cannot move are outcomes; only an action that cannot be run as
 // it was asked is a failure.
 func (w *Worker) runSyncTarget(ctx context.Context, action *contracts.RunnerAction, log *slog.Logger) (contracts.SyncTargetOutput, error) {
@@ -52,7 +52,7 @@ func checkSyncSpec(spec *contracts.SyncTargetSpec, ws *contracts.Workspace) erro
 	case spec.OperationID == "" || spec.ExpectedTip == "":
 		return unsupported("sync_target without operation or expected tip")
 	case !gitname.Valid(spec.StoryBranch) || !gitname.Valid(spec.Target):
-		return unsupported("sync_target with an invalid idea branch %q or target %q", spec.StoryBranch, spec.Target)
+		return unsupported("sync_target with an invalid story branch %q or target %q", spec.StoryBranch, spec.Target)
 	case spec.StoryBranch == spec.Target:
 		return unsupported("sync_target of the branch %q into itself", spec.Target)
 	}
@@ -69,7 +69,7 @@ func (s syncOp) run(ctx context.Context) (contracts.SyncTargetOutput, error) {
 	var out contracts.SyncTargetOutput
 	tip, err := git(ctx, s.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+s.spec.StoryBranch)
 	if err != nil {
-		return out, invalidPublication("the branch of the idea %s is not in %s", s.spec.StoryBranch, s.repo)
+		return out, invalidPublication("the branch of the historia %s is not in %s", s.spec.StoryBranch, s.repo)
 	}
 	targetTip, err := git(ctx, s.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+s.spec.Target)
 	if err != nil {
@@ -78,7 +78,7 @@ func (s syncOp) run(ctx context.Context) (contracts.SyncTargetOutput, error) {
 	out.StoryTip, out.TargetTip = tip, targetTip
 	expected, err := git(ctx, s.repo, "rev-parse", "--verify", s.spec.ExpectedTip+"^{commit}")
 	if err != nil {
-		return out, invalidPublication("the published tip of the idea %s is not in %s", s.spec.ExpectedTip, s.repo)
+		return out, invalidPublication("the published tip of the historia %s is not in %s", s.spec.ExpectedTip, s.repo)
 	}
 	if tip != expected {
 		if s.syncedBy(ctx, tip, expected) {
@@ -86,7 +86,7 @@ func (s syncOp) run(ctx context.Context) (contracts.SyncTargetOutput, error) {
 			return s.synced(ctx, out, tip)
 		}
 		out.Outcome = contracts.OutcomeStoryMoved
-		out.Reason = fmt.Sprintf("la rama de la idea %s está en %s, no en su punta publicada %s: no se toca", s.spec.StoryBranch, short(tip), short(expected))
+		out.Reason = fmt.Sprintf("la rama de la historia %s está en %s, no en su punta publicada %s: no se toca", s.spec.StoryBranch, short(tip), short(expected))
 		return out, nil
 	}
 	if _, err := git(ctx, s.repo, "merge-base", "--is-ancestor", targetTip, tip); err == nil {
@@ -94,7 +94,7 @@ func (s syncOp) run(ctx context.Context) (contracts.SyncTargetOutput, error) {
 			return out, err
 		}
 		out.Outcome = contracts.OutcomeNoChanges
-		out.Reason = fmt.Sprintf("la rama de la idea ya contiene %s en %s: no hay nada que traer", s.spec.Target, short(targetTip))
+		out.Reason = fmt.Sprintf("la rama de la historia ya contiene %s en %s: no hay nada que traer", s.spec.Target, short(targetTip))
 		return out, nil
 	}
 	tree, conflicts, err := mergeTree(ctx, s.repo, tip, targetTip)
@@ -128,7 +128,7 @@ func (s syncOp) run(ctx context.Context) (contracts.SyncTargetOutput, error) {
 	return s.synced(ctx, out, candidate)
 }
 
-// synced completes the output of an idea that is at the merge commit.
+// synced completes the output of a story that is at the merge commit.
 func (s syncOp) synced(ctx context.Context, out contracts.SyncTargetOutput, candidate string) (contracts.SyncTargetOutput, error) {
 	tree, err := treeOf(ctx, s.repo, candidate)
 	if err != nil {
@@ -158,9 +158,9 @@ func (s syncOp) syncedBy(ctx context.Context, tip, expected string) bool {
 	return err == nil && strings.Contains(body, "Forge-Operation: "+s.spec.OperationID+"\n")
 }
 
-// commit creates the merge commit: tree, parents (the idea, then the target)
+// commit creates the merge commit: tree, parents (the story, then the target)
 // and the message. The author and the dates are those of the tip of the
-// idea, and it is never signed, so the same tips give the same commit.
+// story, and it is never signed, so the same tips give the same commit.
 func (s syncOp) commit(ctx context.Context, tip, targetTip, tree string) (string, error) {
 	who, err := git(ctx, s.repo, "log", "-1", "--date=raw", "--format=%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd", tip)
 	if err != nil {

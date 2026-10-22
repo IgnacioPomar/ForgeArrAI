@@ -6,7 +6,7 @@ import StoryTable from '../components/StoryTable.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import type { StoryPage, StorySummary, SpaceDetail, SpaceView } from '../types'
 
-// Every archived idea of a notebook, most recently archived first. ?page=
+// Every archived story of a notebook, most recently archived first. ?page=
 // (from 1) and ?descendants=1 live in the URL so the view can be shared.
 const PAGE_SIZE = 20
 
@@ -80,7 +80,7 @@ onUnmounted(() => window.removeEventListener('forgearr:story-moved', reload))
   <template v-if="result">
     <p v-if="result.total === 0" class="muted">No hay historias archivadas en este cuaderno{{ descendants ? ' ni en sus subcuadernos' : '' }}.</p>
     <template v-else>
-      <StoryTable :ideas="result.items" columns="full" :space-names="spaceNames" date-field="archived_at" show-archive-toggle @toggle-archived="unarchive" />
+      <StoryTable :stories="result.items" columns="full" :space-names="spaceNames" date-field="archived_at" show-archive-toggle @toggle-archived="unarchive" />
       <div class="row pager">
         <button :disabled="page <= 1" @click="setQuery(page - 1, descendants)">← Anterior</button>
         <span class="small muted">Página {{ page }} de {{ pages }}</span>

@@ -92,7 +92,7 @@ func TestTaskWorktreeRepeatsTheReportsUntilRecorded(t *testing.T) {
 
 	mustGit(t, lost.dir, "checkout", "-q", "-b", "elsewhere")
 	_, err = prepareExecutionWorkspace(ctx, r.workdir, "", "T-1", ws)
-	assert.ErrorContains(t, err, "not on the branch of the unit")
+	assert.ErrorContains(t, err, "not on the branch of the task")
 }
 
 // A unit is not created on a branch of the idea that moved away from the
@@ -176,7 +176,7 @@ func TestGuardRefsRestoresWhatTheTaskMustNotTouch(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "refs/heads/main moved")
 	assert.Contains(t, err.Error(), "left as it is: it is checked out in")
-	assert.Contains(t, err.Error(), "not on the branch of the unit")
+	assert.Contains(t, err.Error(), "not on the branch of the task")
 	assert.Equal(t, moved, mustGit(t, r.clone, "rev-parse", "main"), "the checkout of a person is not changed under them")
 }
 

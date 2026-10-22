@@ -16,7 +16,7 @@ import CallRow from './CallRow.vue'
 // integration. The calls that execute a task come as one block per task that
 // leads to Tasks, where they are listed.
 const props = defineProps<{
-  idea: StoryView
+  story: StoryView
   trace: StoryTraceView | null
   chat: StoryChatView | null
   busy: boolean
@@ -56,12 +56,12 @@ const pendingCount = computed(() => props.trace?.pending_summary?.count ?? 0)
 
 // A story without a call for what it asks (it predates the traceability)
 // still has to be answered: the questions and findings come apart.
-const latestPlan = computed(() => props.idea.plans.at(-1)?.version ?? 0)
+const latestPlan = computed(() => props.story.plans.at(-1)?.version ?? 0)
 // Also when the latest plan has no call, so that its notes have a place.
-const looseQuestions = computed(() => !!props.trace && needsLooseQuestions(calls.value, props.idea))
+const looseQuestions = computed(() => !!props.trace && needsLooseQuestions(calls.value, props.story))
 const looseReviews = computed(() =>
   props.trace
-    ? props.idea.reviews.filter((r) => r.findings.some((f) => f.triage === 'pending') && !calls.value.some((c) => c.run_id === r.run_id))
+    ? props.story.reviews.filter((r) => r.findings.some((f) => f.triage === 'pending') && !calls.value.some((c) => c.run_id === r.run_id))
     : [],
 )
 
@@ -69,15 +69,15 @@ const looseReviews = computed(() =>
 // call yet, a failed turn, a finished story) its box stays at the end.
 const chatHosted = computed(() => shown.value.some((e) => e.kind === 'call' && e.call.pending?.kind === 'chat'))
 const showChat = ref(false)
-watch(() => props.chat?.id ?? props.idea.id, () => { showChat.value = props.idea.status === 'DRAFT' }, { immediate: true })
+watch(() => props.chat?.id ?? props.story.id, () => { showChat.value = props.story.status === 'DRAFT' }, { immediate: true })
 
 // The actions of the integration live in the row of its operation. Without a
 // row (no operation yet, or the trace has not got it) they come in a box of their own.
 const integrationHost = computed(() => integrationHostKey(calls.value, props.task?.story_integration?.operation_id))
-const integrationBox = computed(() => integrationBoxVisible(calls.value, filtered.value, props.task, props.idea.status))
-const integrationOpen = computed(() => integrationNeedsAttention(props.task, props.idea.status))
+const integrationBox = computed(() => integrationBoxVisible(calls.value, filtered.value, props.task, props.story.status))
+const integrationOpen = computed(() => integrationNeedsAttention(props.task, props.story.status))
 
-const blockTitle = (b: ExecutionBlock) => `Tarea ${b.taskId ?? b.executionId}`
+const blockTitle = (b: ExecutionBlock) => `Ejecución ${b.taskId ?? b.executionId}`
 // The focus is applied once (see focusUnhandled): the row or the box that acts on it says so.
 let handledFocus = 0
 const focusOf = (key: string) => (focusRowKey(props.focus?.key, integrationHost.value) === key ? focusUnhandled(props.focus?.nonce, handledFocus) : 0)
@@ -104,7 +104,7 @@ watch(boxFocus, async (n) => {
       <label>Rol
         <select v-model="filter.role"><option value="">todos</option><option v-for="r in roles" :key="r" :value="r">{{ roleLabel(r) }}</option></select>
       </label>
-      <label>Tarea
+      <label>Ejecución
         <select v-model="filter.executionId"><option value="">todas</option><option v-for="t in tasks" :key="t" :value="t">{{ t }}</option></select>
       </label>
       <label class="row" style="gap: 4px"><input v-model="filter.pending" type="checkbox" /> Pendientes</label>
@@ -114,11 +114,11 @@ watch(boxFocus, async (n) => {
 
     <div v-if="looseQuestions" class="card stack">
       <strong>Preguntas del planificador</strong>
-      <CallQuestions :idea="idea" :busy="busy" :round="latestPlan" :editable="true" :current="true" @changed="emit('changed')" />
+      <CallQuestions :story="story" :busy="busy" :round="latestPlan" :editable="true" :current="true" @changed="emit('changed')" />
     </div>
     <div v-for="r in looseReviews" :key="r.run_id" class="card stack">
       <strong>Revisión del plan v{{ r.plan_version }}</strong>
-      <CallFindings :idea="idea" :review="r" :busy="busy" :editable="true" @changed="emit('changed')" />
+      <CallFindings :story="story" :review="r" :busy="busy" :editable="true" @changed="emit('changed')" />
     </div>
 
     <p v-if="!trace" class="muted">Cargando…</p>
@@ -128,7 +128,7 @@ watch(boxFocus, async (n) => {
         <CallRow
           v-if="e.kind === 'call'"
           :call="e.call"
-          :idea="idea"
+          :story="story"
           :chat="chat"
           :busy="busy"
           :focus-nonce="focusOf(callKey(e.call))"
@@ -156,12 +156,12 @@ watch(boxFocus, async (n) => {
 
     <div v-if="task && integrationBox" ref="boxEl" class="card stack">
       <strong>Integración en {{ task.base_ref || 'el destino' }}</strong>
-      <CallIntegrationActions :idea="idea" :task="task" @changed="emit('changed')" />
+      <CallIntegrationActions :story="story" :task="task" @changed="emit('changed')" />
     </div>
 
     <div v-if="chat && !chatHosted" class="card stack">
       <button class="link" @click="showChat = !showChat">{{ showChat ? '▾' : '▸' }} Conversación de elaboración</button>
-      <CallChatComposer v-if="showChat" :idea="idea" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @finished="emit('finished')" />
+      <CallChatComposer v-if="showChat" :story="story" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @finished="emit('finished')" />
     </div>
   </div>
 </template>

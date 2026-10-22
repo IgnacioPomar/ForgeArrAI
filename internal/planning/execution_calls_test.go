@@ -137,7 +137,7 @@ func TestExecutionExecutionsWriteTheirCalls(t *testing.T) {
 	assert.Equal(t, "unit_tests", refs["feedback_from"])
 	assert.Equal(t, tool.WorkItemID, refs["feedback_work_item_id"])
 	assert.Equal(t, true, refs["resume"])
-	assert.Equal(t, "implementer-fix@1", refs["prompt_ref"])
+	assert.Equal(t, "implementer-fix@2", refs["prompt_ref"])
 
 	tool, action = e.claimTool()
 	e.complete(tool, contracts.ToolOutput{Outcome: contracts.OutcomeTestsPassed, ExitCode: 0, TargetCommit: "def456abc123", Command: action.Tool.Command, StartedAt: e.now, EndedAt: e.now})
@@ -591,7 +591,7 @@ func TestExecutionCorrectionCallLinksToTheCallItContinues(t *testing.T) {
 	assert.Equal(t, "sess", running.AgentSessionID)
 	require.NotNil(t, running.PreviousCallID, "a correction continues the call of its session")
 	assert.Equal(t, calls[0].ID, *running.PreviousCallID)
-	assert.Equal(t, "implementer-fix@1", running.PromptRef)
+	assert.Equal(t, "implementer-fix@2", running.PromptRef)
 	assert.Equal(t, "", running.SkillRef)
 
 	e.complete(fix, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "def456abc123", SessionID: "sess", Handoff: h,

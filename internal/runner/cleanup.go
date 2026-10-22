@@ -14,14 +14,14 @@ import (
 	"dor/pkg/contracts"
 )
 
-// runCleanupStory removes from the local copy what an archived idea no
+// runCleanupStory removes from the local copy what an archived story no
 // longer needs (see CleanupStorySpec), without AI and without touching any
 // target: the worktrees of its tasks and its planning checkout (what they
 // held uncommitted is listed first), the candidate branches of its
 // integrations that hold only what the operation made, the agent_ branches
-// of its units, its hidden refs, and its branches (and those of its legacy
-// tasks) once they are contained in their target; a branch of the idea that
-// is not is kept. What is not the idea's is left, with a warning, and so is
+// of its tasks, its hidden refs, and its branches (and those of its legacy
+// tasks) once they are contained in their target; a branch of the story that
+// is not is kept. What is not the story's is left, with a warning, and so is
 // a branch checked out somewhere else. Repeating it finds nothing left to
 // remove. Only an action that cannot be run as it was asked is a failure:
 // a removal that fails is reported in Errors.
@@ -41,17 +41,17 @@ func (w *Worker) runCleanupStory(ctx context.Context, action *contracts.RunnerAc
 	c.hiddenRefs(ctx)
 	c.branches(ctx)
 	for _, warning := range c.out.Warnings {
-		log.Warn("the cleanup of the idea left something behind", "idea", spec.StoryID, "warning", warning)
+		log.Warn("the cleanup of the story left something behind", "story", spec.StoryID, "warning", warning)
 	}
 	for _, e := range c.out.Errors {
-		log.Error("the cleanup of the idea could not remove something", "idea", spec.StoryID, "error", e)
+		log.Error("the cleanup of the story could not remove something", "story", spec.StoryID, "error", e)
 	}
 	w.hub.Line(PanelTools, cleanupLine(spec, c.out))
 	return c.out, nil
 }
 
 // checkCleanupSpec rejects a cleanup_story action that lacks what it needs,
-// or names something that cannot be the idea's.
+// or names something that cannot be the story's.
 func checkCleanupSpec(spec *contracts.CleanupStorySpec, ws *contracts.Workspace) error {
 	unsupported := func(format string, args ...any) error {
 		return &deliveryError{"unsupported_action", fmt.Sprintf(format, args...)}
@@ -76,7 +76,7 @@ func checkCleanupSpec(spec *contracts.CleanupStorySpec, ws *contracts.Workspace)
 	}
 	for _, b := range spec.TaskBranches {
 		if !gitname.Valid(b) || !strings.HasPrefix(b, "agent_") {
-			return unsupported("cleanup_story with %q, which is not the branch of a unit", b)
+			return unsupported("cleanup_story with %q, which is not the branch of a task", b)
 		}
 	}
 	for _, k := range spec.Candidates {
@@ -87,7 +87,7 @@ func checkCleanupSpec(spec *contracts.CleanupStorySpec, ws *contracts.Workspace)
 	return nil
 }
 
-// storyCleanup is one run of the cleanup of an idea in repo.
+// storyCleanup is one run of the cleanup of a story in repo.
 type storyCleanup struct {
 	repo, workdir string
 	spec          *contracts.CleanupStorySpec
@@ -110,7 +110,7 @@ func (c *storyCleanup) fail(format string, args ...any) {
 	c.out.Errors = append(c.out.Errors, fmt.Sprintf(format, args...))
 }
 
-// roots are the directories of the runner that only the idea uses: those of
+// roots are the directories of the runner that only the story uses: those of
 // its tasks and its planning directory.
 func (c *storyCleanup) roots() []string {
 	roots := storyDirs(c.workdir, c.spec.StoryID)
@@ -121,7 +121,7 @@ func (c *storyCleanup) roots() []string {
 }
 
 // worktrees removes the worktrees of repo that live under the roots of the
-// idea, listing first what they held uncommitted, then prunes what git
+// story, listing first what they held uncommitted, then prunes what git
 // still records of worktrees gone and the directories left empty. A
 // checkout found there that repo does not know (of another repository) is
 // left.
@@ -163,7 +163,7 @@ func (c *storyCleanup) worktrees(ctx context.Context) {
 }
 
 // foreignCheckouts warns of the checkouts left under root: they are not
-// worktrees of the repository, so they are not the idea's to remove.
+// worktrees of the repository, so they are not the story's to remove.
 func (c *storyCleanup) foreignCheckouts(root string) {
 	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -223,7 +223,7 @@ func removeEmptyDirs(root string) {
 }
 
 // candidates removes the candidate branches of the integration operations
-// of the idea when what they hold is the operation's (dropCandidateBranch).
+// of the story when what they hold is the operation's (dropCandidateBranch).
 func (c *storyCleanup) candidates(ctx context.Context) {
 	for _, k := range c.spec.Candidates {
 		tip, err := git(ctx, c.repo, "rev-parse", "--verify", "--quiet", k.Ref)
@@ -246,9 +246,9 @@ func (c *storyCleanup) candidates(ctx context.Context) {
 	}
 }
 
-// taskBranches removes the agent_ branches of the units of the idea: those
+// taskBranches removes the agent_ branches of the tasks of the story: those
 // the platform recorded and those the runner created for its tasks (marked
-// with the task and the unit). A branch marked as another task's, or
+// with the execution and the task). A branch marked as another task's, or
 // checked out somewhere, is left. Its tip stays in the report.
 func (c *storyCleanup) taskBranches(ctx context.Context) {
 	names := slices.Clone(c.spec.TaskBranches)
@@ -262,7 +262,7 @@ func (c *storyCleanup) taskBranches(ctx context.Context) {
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
 		if owner, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeExecutionKey); owner != "" && !slices.Contains(c.spec.Executions, owner) {
-			c.warn("la rama %s es de la tarea %s, no de esta idea: se deja", name, owner)
+			c.warn("la rama %s es de la ejecución %s, no de esta historia: se deja", name, owner)
 			continue
 		}
 		c.dropBranch(ctx, name, "")
@@ -291,8 +291,8 @@ func (c *storyCleanup) dropBranch(ctx context.Context, name, why string) {
 	c.out.RemovedBranches = append(c.out.RemovedBranches, name)
 }
 
-// hiddenRefs removes the refs the platform kept for the idea
-// (refs/forge/stories/<story>/, and refs/forge/ideas/<idea>/ from before) and its executions (refs/forge/abandoned/<task>/).
+// hiddenRefs removes the refs the platform kept for the story
+// (refs/forge/stories/<story>/, and refs/forge/ideas/<story>/ from before) and its executions (refs/forge/abandoned/<task>/).
 // Their commits stay named in the report.
 func (c *storyCleanup) hiddenRefs(ctx context.Context) {
 	prefixes := gitname.StoryRefPrefixes(c.spec.StoryID)
@@ -319,9 +319,9 @@ func (c *storyCleanup) hiddenRefs(ctx context.Context) {
 	}
 }
 
-// branches removes each branch of the idea, and of its legacy tasks, that
-// is contained in its target; one that is not keeps the work of the idea
-// and is kept. Also the branch of the idea the runner created for a task
+// branches removes each branch of the story, and of its legacy tasks, that
+// is contained in its target; one that is not keeps the work of the story
+// and is kept. Also the branch of the story the runner created for a task
 // and the platform never recorded. A branch that is a target, that is
 // marked as another task's, or that is checked out somewhere is left.
 func (c *storyCleanup) branches(ctx context.Context) {
@@ -347,11 +347,11 @@ func (c *storyCleanup) branches(ctx context.Context) {
 			continue // already gone
 		}
 		if targets[b.Name] {
-			c.warn("la rama %s es el destino de una rama de la idea: no se toca", b.Name)
+			c.warn("la rama %s es el destino de una rama de la historia: no se toca", b.Name)
 			continue
 		}
 		if owner, _ := git(ctx, c.repo, "config", "--get", "branch."+b.Name+"."+forgeExecutionKey); owner != "" && !slices.Contains(c.spec.Executions, owner) {
-			c.warn("la rama %s es de la tarea %s, no de esta idea: se deja", b.Name, owner)
+			c.warn("la rama %s es de la ejecución %s, no de esta historia: se deja", b.Name, owner)
 			continue
 		}
 		target := c.resolveTarget(ctx, b.Target)
@@ -366,7 +366,7 @@ func (c *storyCleanup) branches(ctx context.Context) {
 	}
 }
 
-// resolveTarget is the ref of the target branch of a branch of the idea: the
+// resolveTarget is the ref of the target branch of a branch of the story: the
 // local branch (HEAD: the one checked out in repo), or the remote one of a
 // clone; "" when there is none.
 func (c *storyCleanup) resolveTarget(ctx context.Context, target string) string {
@@ -387,7 +387,7 @@ func (c *storyCleanup) resolveTarget(ctx context.Context, target string) string 
 
 // cleanupLine is the panel line of a cleanup_story action.
 func cleanupLine(spec *contracts.CleanupStorySpec, out contracts.CleanupStoryOutput) string {
-	line := fmt.Sprintf("✔ limpieza de la idea %s: %d elementos eliminados, %d conservados", spec.StoryID, len(out.Cleaned), len(out.Kept))
+	line := fmt.Sprintf("✔ limpieza de la historia %s: %d elementos eliminados, %d conservados", spec.StoryID, len(out.Cleaned), len(out.Kept))
 	if len(out.Warnings) > 0 {
 		line += fmt.Sprintf(", %d avisos", len(out.Warnings))
 	}

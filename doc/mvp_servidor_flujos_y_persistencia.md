@@ -1,9 +1,9 @@
-# MVP del servidor: flujos por fase, persistencia, API e interfaz
+# MVP del servidor: workflows por fase, persistencia, API e interfaz
 
 **Estado:** propuesta revisada  
 **Referencias:** [especificación general](especificacion_plataforma_coordinacion_agentes.md) y [stack tecnológico](stack_tecnologico_plataforma_coordinacion_agentes.md)
 
-> **Nota (2026-10-14):** el modelo de feature, fases, `progress_json` y workflows de este documento quedó **sustituido** por el de ideas, units y flows (ver [fase de idea → plan](handoffs/fase_idea_plan_revision.md) y `internal/workflow`). Los paquetes `feature`, `plan` y `progress` y las rutas `/api/v1/features/*` se retiraron; no hay tablas `features`, `phases` ni `phase_steps`. Lo que sigue es la propuesta original, conservada como referencia. Ver [auditoría de pendientes](auditoria_pendientes.md).
+> **Nota (2026-10-14):** el modelo de feature, fases, `progress_json` y workflows de este documento quedó **sustituido** por el de historias, units y flows (ver [fase de historia → plan](handoffs/fase_idea_plan_revision.md) y `internal/workflow`). Los paquetes `feature`, `plan` y `progress` y las rutas `/api/v1/features/*` se retiraron; no hay tablas `features`, `phases` ni `phase_steps`. Lo que sigue es la propuesta original, conservada como referencia. Ver [auditoría de pendientes](auditoria_pendientes.md).
 
 ## 1. Principio
 
@@ -112,9 +112,9 @@ La base de datos contiene lo necesario para buscar, coordinar, autorizar y mostr
 
 Los steps restantes se consultan en `phase_steps`; no se duplican como lista mutable en el JSON de progreso. `has_open_questions` permite filtrar la bandeja sin leer expedientes, mientras que pregunta, respuesta y contexto completos permanecen en Git/JSON. Step, fase, proyección y evento cambian juntos en una transacción. Índices esenciales: `features(project_id, status)`, `features(project_id, has_open_questions)`, `work_items(status, available_at)` y `events(feature_id, created_at)`. La reclamación usa `FOR UPDATE SKIP LOCKED`; un lease vencido no autoriza publicar resultados.
 
-## 5. Flujo de escritura y recuperación
+## 5. Workflow de escritura y recuperación
 
-1. El usuario envía una idea. El servidor crea el expediente Git, publica `request/v1.json`, guarda path/commit y materializa `design` con el workflow elegido.
+1. El usuario envía una historia. El servidor crea el expediente Git, publica `request/v1.json`, guarda path/commit y materializa `design` con el workflow elegido.
 2. El runner pide trabajo. El servidor asigna un step listo, fija versiones de entradas, agent type, prompt y contrato, y concede un lease.
 3. El runner ejecuta el agente o herramienta y publica JSON según el esquema de salida. El servidor verifica lease, entradas, idempotencia y estructura, guarda una versión documental y avanza el estado.
 4. Las preguntas bloqueantes quedan en JSON y activan `has_open_questions`. El usuario responde por API; el servidor versiona la respuesta y habilita el siguiente step.

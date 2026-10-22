@@ -3,17 +3,17 @@ import { computed } from 'vue'
 import { integrationStatusLabel, shortSha } from '../format'
 import type { StoryView, ExecutionView } from '../types'
 
-// State of the integration of an idea into its target branch: what was
+// State of the integration of a story into its target branch: what was
 // merged, the candidate, the result and what went wrong. It only reports; the
 // actions (prepare, answer, override, publish, cancel, correct, comment) are in
 // the call or the operation of the integration, in Llamadas.
-const props = defineProps<{ idea: StoryView; task: ExecutionView }>()
+const props = defineProps<{ story: StoryView; task: ExecutionView }>()
 
 const op = computed(() => props.task.story_integration)
 const target = computed(() => op.value?.target || props.task.base_ref || 'el destino')
 // A publication that could not be done leaves the operation ready, with the reason it was held.
 const publishBlocked = computed(() => op.value?.status === 'ready' && !!op.value.reason)
-const visible = computed(() => props.task.lifecycle === 'story_branch_v1' && (props.idea.status === 'READY_TO_INTEGRATE' || !!op.value || ['INTEGRATING', 'INTEGRATED'].includes(props.idea.status)))
+const visible = computed(() => props.task.lifecycle === 'story_branch_v1' && (props.story.status === 'READY_TO_INTEGRATE' || !!op.value || ['INTEGRATING', 'INTEGRATED'].includes(props.story.status)))
 </script>
 
 <template>

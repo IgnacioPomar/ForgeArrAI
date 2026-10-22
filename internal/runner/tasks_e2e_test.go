@@ -127,11 +127,11 @@ func TestTasksOfAnStoryEndToEnd(t *testing.T) {
 	prompts := strings.Split(strings.TrimSpace(string(raw)), "\n=====\n")
 	require.Len(t, prompts, 3)
 	assert.Contains(t, prompts[0], "on branch "+first.TaskBranch+".")
-	assert.Contains(t, prompts[0], "publishes the unit as one commit on the branch of the idea")
+	assert.Contains(t, prompts[0], "publishes the task as one commit on the branch of the story")
 	assert.Contains(t, prompts[0], "## Branches")
 	assert.Contains(t, prompts[1], "## Branches", "the correction is told too")
 	assert.Contains(t, prompts[2], "on branch "+second.TaskBranch+".")
-	assert.Contains(t, prompts[2], "already published on the branch of the idea")
+	assert.Contains(t, prompts[2], "already published on the branch of the story")
 }
 
 // An agent that moves the branch of the idea makes an invalid delivery: the
@@ -191,7 +191,7 @@ func TestLegacyTasksEndToEnd(t *testing.T) {
 	require.NotNil(t, view.Integration)
 	assert.Equal(t, contracts.IntegrateModeBranch, view.Integration.Mode)
 	assert.Equal(t, 2, view.Integration.Commits, "one commit per unit")
-	assert.Contains(t, view.Integration.Reason, "2 unidades")
+	assert.Contains(t, view.Integration.Reason, "2 Tasks")
 
 	branch := "refs/heads/" + view.Branch
 	assert.Equal(t, view.GreenCommit, gitOut(t, clone, "rev-parse", branch))

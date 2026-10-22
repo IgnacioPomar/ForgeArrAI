@@ -29,7 +29,7 @@ const reviewKey = useIdempotencyKey()
 const session = useSession()
 const cfg = session.config!
 
-const idea = ref<StoryView | null>(null)
+const story = ref<StoryView | null>(null)
 const error = ref('')
 const actionError = ref('')
 const acting = ref(false)
@@ -51,10 +51,10 @@ const setChat = (c: StoryChatView | null) => { chatGen++; chat.value = c }
 const showSettings = ref(false)
 const settings = ref({ title: '', model: '', review_model: '', round_mode: 'resume' as RoundMode, max_rounds: 5 })
 let timer: number | undefined
-// The notebook of the idea, for the breadcrumb.
+// The notebook of the story, for the breadcrumb.
 const spacePath = ref<SpaceRef[]>([])
 watch(
-  () => idea.value?.space_id,
+  () => story.value?.space_id,
   async (id) => {
     spacePath.value = id ? await spacesApi.ancestors(id).catch(() => []) : []
   },
@@ -71,7 +71,7 @@ async function loadTrace() {
 async function load() {
   try {
     // Both are assigned together so the phase is never computed from a half-loaded pair.
-    const loaded = await api.idea(props.id)
+    const loaded = await api.story(props.id)
     const executionId = loaded.execution_task_id
     const loadedExecution = executionId ? await api.task(executionId).catch(() => null) : null
     task.value = loadedExecution
@@ -79,7 +79,7 @@ async function load() {
     const gen = chatGen
     const loadedChat = await api.chat(props.id).catch(() => chat.value)
     chat.value = chatAfterRead(chat.value, loadedChat, gen, chatGen)
-    idea.value = loaded
+    story.value = loaded
     void loadTrace()
     error.value = ''
   } catch (e) {
@@ -87,7 +87,7 @@ async function load() {
   }
   window.clearTimeout(timer)
   // Poll fast while a run is active, slowly otherwise.
-  timer = window.setTimeout(load, pollInterval(chat.value, !!idea.value?.active_run || executionRunning.value))
+  timer = window.setTimeout(load, pollInterval(chat.value, !!story.value?.active_run || executionRunning.value))
 }
 onMounted(load)
 onUnmounted(() => window.clearTimeout(timer))
@@ -98,7 +98,7 @@ watch(() => props.id, () => {
 })
 
 let firstLoad = true
-watch(idea, (v) => {
+watch(story, (v) => {
   if (!v || !firstLoad) return
   firstLoad = false
   roundModel.value = v.model
@@ -107,7 +107,7 @@ watch(idea, (v) => {
   reviewModel.value = v.review_model ?? ''
 })
 
-const phaseInput = computed(() => ({ status: idea.value?.status ?? 'DRAFT', plans: idea.value?.plans.length ?? 0, hasIntegration: !!task.value?.story_integration, hasChat: !!chat.value }))
+const phaseInput = computed(() => ({ status: story.value?.status ?? 'DRAFT', plans: story.value?.plans.length ?? 0, hasIntegration: !!task.value?.story_integration, hasChat: !!chat.value }))
 // The choice is scoped to the story too: the component is reused across ids.
 const phase = computed(() => `${props.id}:${phaseKey(phaseInput.value)}`)
 const tab = computed(() => effectiveTab(phase.value, defaultTab(phaseInput.value), choice.value))
@@ -145,25 +145,25 @@ function goPlanCalls(version: number) {
   selectTab('calls')
 }
 
-const latest = computed(() => idea.value?.plans.at(-1))
+const latest = computed(() => story.value?.plans.at(-1))
 const nextRound = computed(() => (latest.value?.version ?? 0) + 1)
-const active = computed(() => idea.value?.active_run)
+const active = computed(() => story.value?.active_run)
 // Calls that wait for a person, as the server counts them.
 const pendingCalls = computed(() => trace.value?.pending_summary?.count ?? 0)
 const executionRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', 'CORRECTING', 'PUBLISHING'].includes(task.value.status))
 // The plan loop is closed once the plan is approved, also while and after it
 // is implemented.
-const approved = computed(() => ['APPROVED', 'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'READY_TO_INTEGRATE', 'INTEGRATING', 'INTEGRATED', 'IMPLEMENTATION_FAILED'].includes(idea.value?.status ?? ''))
+const approved = computed(() => ['APPROVED', 'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'READY_TO_INTEGRATE', 'INTEGRATING', 'INTEGRATED', 'IMPLEMENTATION_FAILED'].includes(story.value?.status ?? ''))
 const canResume = computed(() => task.value?.status === 'BLOCKED_FAILURE' && task.value?.attempts?.at(-1)?.kind === 'agent')
-const implFailed = computed(() => idea.value?.status === 'IMPLEMENTATION_FAILED')
+const implFailed = computed(() => story.value?.status === 'IMPLEMENTATION_FAILED')
 // An approved plan runs once; a failed implementation may be launched again.
-const executable = computed(() => implFailed.value || (idea.value?.status === 'APPROVED' && !executionRunning.value && (!task.value || task.value.status.startsWith('BLOCKED'))))
+const executable = computed(() => implFailed.value || (story.value?.status === 'APPROVED' && !executionRunning.value && (!task.value || task.value.status.startsWith('BLOCKED'))))
 const canExecute = computed(() => executable.value && cfg.implement_models_available.includes(execModel.value))
-const statusAlert = computed(() => (idea.value?.status === 'FAILED' || implFailed.value ? 'bad' : 'warn'))
-const cancelled = computed(() => idea.value?.status === 'CANCELLED')
-const canCancelStory = computed(() => !!idea.value && !active.value && !approved.value && !cancelled.value)
-const canDelete = computed(() => !!idea.value && !active.value && (idea.value.status === 'DRAFT' || cancelled.value))
-const canRound = computed(() => !!idea.value && !active.value && !approved.value && nextRound.value <= idea.value.max_rounds && cfg.plan_models_available.includes(roundModel.value))
+const statusAlert = computed(() => (story.value?.status === 'FAILED' || implFailed.value ? 'bad' : 'warn'))
+const cancelled = computed(() => story.value?.status === 'CANCELLED')
+const canCancelStory = computed(() => !!story.value && !active.value && !approved.value && !cancelled.value)
+const canDelete = computed(() => !!story.value && !active.value && (story.value.status === 'DRAFT' || cancelled.value))
+const canRound = computed(() => !!story.value && !active.value && !approved.value && nextRound.value <= story.value.max_rounds && cfg.plan_models_available.includes(roundModel.value))
 const canForce = computed(() => !!latest.value && !active.value && !approved.value && latest.value.status === 'needs_answers' && !latest.value.forced_ready)
 const isReady = computed(() => !!latest.value && (latest.value.status === 'plan_ready' || latest.value.forced_ready))
 const canApprove = computed(() => isReady.value && !active.value && !approved.value)
@@ -196,15 +196,15 @@ const resume = () => {
   act(() => api.execute(props.id, '', false, failed.work_item_id))
 }
 const execute = () => {
-  if (confirm(`¿Ejecutar ahora el plan v${idea.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value, execUrgent.value, undefined, execAcceptBase.value))
+  if (confirm(`¿Ejecutar ahora el plan v${story.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value, execUrgent.value, undefined, execAcceptBase.value))
 }
 // A draft without conversation can open one; the tab then becomes the default.
-const canElaborate = computed(() => idea.value?.status === 'DRAFT' && !chat.value)
+const canElaborate = computed(() => story.value?.status === 'DRAFT' && !chat.value)
 const startChat = () => act(async () => {
   setChat(await api.startChat(props.id))
   selectTab('calls')
 })
-const toggleArchived = () => act(() => (idea.value!.archived ? api.unarchiveStory(props.id) : api.archiveStory(props.id)))
+const toggleArchived = () => act(() => (story.value!.archived ? api.unarchiveStory(props.id) : api.archiveStory(props.id)))
 const review = () => act(async () => {
   await api.startReview(props.id, await reviewKey.ensure(), latest.value!.version, reviewModel.value)
   await reviewKey.refresh()
@@ -224,7 +224,7 @@ const deleteStory = () => {
 }
 
 function openSettings() {
-  const v = idea.value!
+  const v = story.value!
   settings.value = { title: v.title, model: v.model, review_model: v.review_model ?? '', round_mode: v.round_mode, max_rounds: v.max_rounds }
   showSettings.value = true
 }
@@ -237,8 +237,8 @@ const saveSettings = () => act(async () => {
 </script>
 
 <template>
-  <div v-if="error && !idea" class="alert bad">{{ error }}</div>
-  <p v-else-if="!idea" class="muted">Cargando…</p>
+  <div v-if="error && !story" class="alert bad">{{ error }}</div>
+  <p v-else-if="!story" class="muted">Cargando…</p>
   <template v-else>
     <div class="row small">
       <router-link to="/">← Historias</router-link>
@@ -246,29 +246,29 @@ const saveSettings = () => act(async () => {
     </div>
     <div class="row spread" style="align-items: flex-start">
       <div class="grow">
-        <h1>{{ idea.title }}</h1>
+        <h1>{{ story.title }}</h1>
         <div class="row small muted">
-          <StatusBadge :status="idea.status" />
-          <span v-if="idea.archived" class="badge" :title="`Archivada ${since(idea.archived_at)}`">Archivada</span>
-          <span class="mono">{{ idea.id }}</span>
-          <span>ronda {{ latest?.version ?? 0 }} de {{ idea.max_rounds }}</span>
-          <span>{{ idea.model }} · {{ idea.round_mode }}</span>
-          <span>coste {{ money(idea.total_cost_usd) }}</span>
+          <StatusBadge :status="story.status" />
+          <span v-if="story.archived" class="badge" :title="`Archivada ${since(story.archived_at)}`">Archivada</span>
+          <span class="mono">{{ story.id }}</span>
+          <span>ronda {{ latest?.version ?? 0 }} de {{ story.max_rounds }}</span>
+          <span>{{ story.model }} · {{ story.round_mode }}</span>
+          <span>coste {{ money(story.total_cost_usd) }}</span>
           <button class="link small" @click="openSettings">Ajustes</button>
-          <button class="link small" :disabled="acting" @click="toggleArchived">{{ idea.archived ? 'Desarchivar' : 'Archivar' }}</button>
+          <button class="link small" :disabled="acting" @click="toggleArchived">{{ story.archived ? 'Desarchivar' : 'Archivar' }}</button>
         </div>
-        <div v-if="idea.repo_path" class="small muted mono" style="margin-top: 4px">
-          {{ idea.repo_path }}<template v-if="idea.branch"> · {{ idea.branch }}</template> · base {{ shortSha(idea.base_commit) }}
+        <div v-if="story.repo_path" class="small muted mono" style="margin-top: 4px">
+          {{ story.repo_path }}<template v-if="story.branch"> · {{ story.branch }}</template> · base {{ shortSha(story.base_commit) }}
         </div>
-        <div v-else class="small muted" style="margin-top: 4px">Código: el repositorio source principal del cuaderno<template v-if="idea.branch"> (rama {{ idea.branch }})</template>, si lo tiene · base {{ shortSha(idea.base_commit) }}</div>
+        <div v-else class="small muted" style="margin-top: 4px">Código: el repositorio source principal del cuaderno<template v-if="story.branch"> (rama {{ story.branch }})</template>, si lo tiene · base {{ shortSha(story.base_commit) }}</div>
       </div>
     </div>
 
     <WorkflowSelect scope="idea" :id="props.id" style="margin-top: 12px" />
 
-    <div v-if="idea.status_reason" class="alert" :class="statusAlert" style="margin-top: 12px">{{ idea.status_reason }}</div>
-    <div v-if="idea.stale" class="alert warn" style="margin-top: 12px">
-      La rama avanzó desde el commit base ({{ shortSha(idea.base_commit) }} → {{ shortSha(idea.branch_head) }}): el plan se hizo sobre código anterior.
+    <div v-if="story.status_reason" class="alert" :class="statusAlert" style="margin-top: 12px">{{ story.status_reason }}</div>
+    <div v-if="story.stale" class="alert warn" style="margin-top: 12px">
+      La rama avanzó desde el commit base ({{ shortSha(story.base_commit) }} → {{ shortSha(story.branch_head) }}): el plan se hizo sobre código anterior.
     </div>
     <div v-if="error" class="alert bad" style="margin-top: 12px">Actualización fallida: {{ error }}</div>
 
@@ -325,7 +325,7 @@ const saveSettings = () => act(async () => {
         <button v-if="canCancelStory" class="danger" :disabled="acting" @click="cancelStory">Cancelar historia</button>
         <button v-if="canDelete" class="danger" :disabled="acting" @click="deleteStory">Borrar</button>
       </div>
-      <p v-if="!canRound && !active && latest && nextRound > idea.max_rounds" class="small muted">Límite de rondas alcanzado: da el plan por bueno o sube el límite en Ajustes.</p>
+      <p v-if="!canRound && !active && latest && nextRound > story.max_rounds" class="small muted">Límite de rondas alcanzado: da el plan por bueno o sube el límite en Ajustes.</p>
       <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
     </div>
     <div v-else-if="cancelled" class="alert warn row spread" style="margin-top: 12px">
@@ -333,7 +333,7 @@ const saveSettings = () => act(async () => {
       <button v-if="canDelete" class="danger" :disabled="acting" @click="deleteStory">Borrar</button>
     </div>
     <div v-else class="alert ok" style="margin-top: 12px">
-      <div>Plan v{{ idea.approved_plan_version }} aprobado {{ since(idea.approved_at) }}.</div>
+      <div>Plan v{{ story.approved_plan_version }} aprobado {{ since(story.approved_at) }}.</div>
       <div class="row action" style="margin-top: 8px">
         <template v-if="implFailed && canResume">
           <button class="primary" :disabled="acting" @click="resume">Reanudar desde la task fallida</button>
@@ -363,13 +363,13 @@ const saveSettings = () => act(async () => {
       <UrgentSwitch v-if="task" :task="task" style="margin-top: 8px" @changed="(t) => { task = t; load() }" />
       <ExecutionPausePanel v-if="task && pauseHeaderVisible(tab, executionsHostPause)" :task="task" @changed="(t) => { task = t; load() }" />
       <div v-if="task?.blocked_reason" class="small" style="margin-top: 4px">{{ task.blocked_reason }}</div>
-      <div v-if="idea.last_run_id" class="small" style="margin-top: 4px">
-        <router-link :to="`/runs/${idea.last_run_id}`">Ver la última ejecución de implementación</router-link>
+      <div v-if="story.last_run_id" class="small" style="margin-top: 4px">
+        <router-link :to="`/runs/${story.last_run_id}`">Ver la última ejecución de implementación</router-link>
       </div>
       <div v-if="actionError" class="alert bad" style="margin-top: 8px">{{ actionError }}</div>
     </div>
-    <div v-if="idea.archived && idea.cleanup" class="small muted" style="margin-top: 8px">
-      Limpieza de la copia local: {{ cleanupLabel[idea.cleanup.state] ?? idea.cleanup.state }}<template v-if="idea.cleanup.error"> — {{ idea.cleanup.error }}</template>
+    <div v-if="story.archived && story.cleanup" class="small muted" style="margin-top: 8px">
+      Limpieza de la copia local: {{ cleanupLabel[story.cleanup.state] ?? story.cleanup.state }}<template v-if="story.cleanup.error"> — {{ story.cleanup.error }}</template>
     </div>
     <div v-if="pendingCalls" class="alert bad row spread" style="margin-top: 12px">
       <span>{{ pendingNoticeText(pendingCalls) }}.</span>
@@ -379,7 +379,7 @@ const saveSettings = () => act(async () => {
       <span v-for="g in trace.by_phase" :key="g.key" style="margin-right: 16px">{{ phaseTotalsText(g) }}</span>
     </div>
     <nav class="tabs" style="margin-top: 20px">
-      <button :class="{ active: tab === 'idea' }" @click="selectTab('idea')">Historia (v{{ idea.current_version }})</button>
+      <button :class="{ active: tab === 'story' }" @click="selectTab('story')">Historia (v{{ story.current_version }})</button>
       <button :class="{ active: tab === 'calls', pending: pendingCalls }" :title="pendingCalls ? pendingNoticeText(pendingCalls) : ''" @click="selectTab('calls')">Llamadas<template v-if="pendingCalls"> ({{ pendingCalls }})</template></button>
       <button :class="{ active: tab === 'plan' }" @click="selectTab('plan')">Plan</button>
       <button :class="{ active: tab === 'tasks' }" @click="selectTab('tasks')">Tasks</button>
@@ -388,7 +388,7 @@ const saveSettings = () => act(async () => {
     </nav>
     <CallList
       v-if="tab === 'calls'"
-      :idea="idea"
+      :story="story"
       :trace="trace"
       :chat="chat"
       :busy="!!active"
@@ -397,23 +397,23 @@ const saveSettings = () => act(async () => {
       :task="task"
       @chat="setChat"
       @changed="load"
-      @finished="selectTab('idea')"
+      @finished="selectTab('story')"
       @open-execution="openExecution"
     />
-    <PlanTab v-else-if="tab === 'plan'" :idea="idea" :trace="trace" @changed="load" @go-calls="goPlanCalls" />
-    <template v-else-if="tab === 'idea'">
+    <PlanTab v-else-if="tab === 'plan'" :story="story" :trace="trace" @changed="load" @go-calls="goPlanCalls" />
+    <template v-else-if="tab === 'story'">
       <div v-if="canElaborate" class="row" style="margin-bottom: 12px">
         <button :disabled="acting" @click="startChat">Desarrollar con IA</button>
         <span class="small muted">Conversa con la IA para aclarar la historia y contrastarla con el código, sin planificar.</span>
       </div>
-      <StoryTextTab :idea="idea" @changed="load" />
+      <StoryTextTab :story="story" @changed="load" />
     </template>
-    <ExecutionsTab v-else-if="tab === 'tasks'" :idea="idea" :trace="trace" :task="task" @hosts-pause="executionsHostPause = $event" @task-changed="(t) => { task = t; load() }" :focus="executionFocus" @go-plan="selectTab('plan')" />
+    <ExecutionsTab v-else-if="tab === 'tasks'" :story="story" :trace="trace" :task="task" @hosts-pause="executionsHostPause = $event" @task-changed="(t) => { task = t; load() }" :focus="executionFocus" @go-plan="selectTab('plan')" />
     <template v-else-if="tab === 'impl_report'">
-      <ReportSection v-if="approved" :story-id="idea.id" :reload-key="`${idea.status}:${idea.last_run_id ?? ''}`" />
+      <ReportSection v-if="approved" :story-id="story.id" :reload-key="`${story.status}:${story.last_run_id ?? ''}`" />
       <p v-else class="muted">Todavía no hay informe de implementación.</p>
     </template>
-    <IntegrationReportTab v-else :idea="idea" :task="task" @go-actions="goIntegrationActions" />
+    <IntegrationReportTab v-else :story="story" :task="task" @go-actions="goIntegrationActions" />
   </template>
 </template>
 

@@ -30,7 +30,7 @@ async function create() {
 
 <template>
   <h1>Prompts</h1>
-  <p class="muted">Plantillas versionadas que usan los pasos de agente de los flujos (<code>clave@versión</code>). Lo publicado no cambia.</p>
+  <p class="muted">Plantillas versionadas que usan los pasos de agente de los workflows (<code>clave@versión</code>). Lo publicado no cambia.</p>
   <div v-if="error" class="alert bad">{{ error }}</div>
   <div class="card table-wrap" style="margin-bottom: 16px">
     <p v-if="!list" class="muted">Cargando…</p>

@@ -1,4 +1,4 @@
-// Mirrors pkg/contracts/ideas.go and planning.go (JSON names).
+// Mirrors pkg/contracts/stories.go and planning.go (JSON names).
 
 export type StoryStatus =
   | 'DRAFT'
@@ -185,7 +185,7 @@ export interface StorySummary {
   updated_at: string
 }
 
-// One page of a list of ideas; total counts every match.
+// One page of a list of stories; total counts every match.
 export interface StoryPage {
   items: StorySummary[]
   total: number
@@ -212,7 +212,7 @@ export interface PlanVersion {
   proposed_title: string
   proposed_branch: string // slug, without the forge/ prefix
   proposed_risk?: string
-  // Units of development (one commit each) and parts proposed as separate ideas.
+  // Units of development (one commit each) and parts proposed as separate stories.
   units?: PlanTask[] | null
   split_suggestions?: SplitSuggestion[] | null
   created_at: string
@@ -237,7 +237,7 @@ export interface PlanTask {
   assessment?: Record<string, unknown> | null
 }
 
-// A part of the idea unrelated to the rest, proposed as a separate idea.
+// A part of the story unrelated to the rest, proposed as a separate story.
 export interface SplitSuggestion {
   title: string
   body_md: string
@@ -329,7 +329,7 @@ export interface StoryView extends StorySummary {
   notes: Note[]
   runs: RunSummary[]
   reviews: Review[]
-  // How the cleanup of the local copy stands, once the idea was archived.
+  // How the cleanup of the local copy stands, once the story was archived.
   cleanup?: CleanupState
 }
 
@@ -520,12 +520,12 @@ export interface ExecutionView {
   last_commit?: string
   integration?: IntegrateOutput
   integration_state?: ExecutionIntegration
-  // legacy_integrate when absent (tasks that predate the branch per idea).
+  // legacy_integrate when absent (tasks that predate the branch per story).
   lifecycle?: Lifecycle
   story_branch_id?: string
   story_base_sha?: string
   story_tip_sha?: string
-  // Latest integration of the idea into its target branch (story_branch_v1).
+  // Latest integration of the story into its target branch (story_branch_v1).
   story_integration?: ExecutionStoryIntegration
   // Urgent skip of the publish_unit checks, with who switched it and when.
   urgent_skip_publish_checks?: boolean
@@ -535,7 +535,7 @@ export interface ExecutionView {
   checks_version?: string
   policy?: string
   checks?: CheckEvidence[] | null
-  // Sync of the target into the branch of the idea that a correction unit asked for.
+  // Sync of the target into the branch of the story that a correction unit asked for.
   sync?: ExecutionSync
   check_attempts?: CheckAttempt[] | null
   events?: ExecutionEvent[] | null
@@ -607,7 +607,7 @@ export interface ExecutionIntegration {
 }
 
 export type PauseReason = 'questions' | 'redesign' | 'limit' | 'gate'
-// continue and restart accept a redesign: the idea gets a new plan first.
+// continue and restart accept a redesign: the story gets a new plan first.
 export type PauseDecision = 'approve' | 'reject' | 'retry' | 'stop' | 'continue' | 'restart'
 
 // A new plan a task continued with after a redesign (pkg/contracts/tasks.go ExecutionReplan).
@@ -661,8 +661,8 @@ export interface ExecutionTask {
   commit?: string
   session_id?: string
   round: number
-  // With a branch per idea: the branch of the unit until it is published and
-  // its single commit on the branch of the idea once it is.
+  // With a branch per story: the branch of the unit until it is published and
+  // its single commit on the branch of the story once it is.
   task_branch?: string
   squash_commit?: string
   merge_report_id?: string
@@ -1448,7 +1448,7 @@ export interface BudgetExtension {
   extra_minutes?: number
 }
 
-// Trace of an idea or a task (GET /api/v1/{stories,executions}/{id}/trace).
+// Trace of a story or a task (GET /api/v1/{stories,executions}/{id}/trace).
 export interface TraceTokens {
   cli_input_tokens: number
   cli_output_tokens: number

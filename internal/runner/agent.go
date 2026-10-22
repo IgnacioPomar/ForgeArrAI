@@ -153,7 +153,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 	dir := tw.dir
 	if tw.task() {
-		// The prompt names the branch of the unit, which the server may
+		// The prompt names the branch of the task, which the server may
 		// not know yet.
 		ws, u := *action.Workspace, *action.Workspace.Task
 		u.Branch, ws.Task = tw.branch, &u
@@ -162,7 +162,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 		action = &a
 	}
 	if !spec.Recovery && spec.ResetTo != "" && !spec.Resume && action.Attempt == 1 {
-		// A unit replanned after a redesign starts over on the last
+		// A task replanned after a redesign starts over on the last
 		// green commit.
 		if err := resetWorktree(ctx, dir, action.ExecutionID, spec.ResetTo); err != nil {
 			return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
@@ -189,17 +189,17 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, &deliveryError{"workspace", "recovery HEAD diverged from the saved progress; changes preserved"}
 		}
 	}
-	// A unit starts where the previous one ended green (or, for the first
+	// A task starts where the previous one ended green (or, for the first
 	// one, at HEAD before the agent runs); its commits are squashed on it.
 	taskBase := spec.TaskBase
 	if spec.Task != nil && taskBase == "" {
 		taskBase = before
 	}
-	// Only the step that starts the unit runs on its base; later steps of the
+	// Only the step that starts the task runs on its base; later steps of the
 	// flow (a style agent, an adversary) run on the latest commit.
 	startsTask := action.InputGitCommit == "" || action.InputGitCommit == spec.TaskBase
 	if !spec.Recovery && spec.Task != nil && !spec.Resume && action.Attempt == 1 && spec.TaskBase != "" && startsTask && !sameCommit(before, spec.TaskBase) {
-		return contracts.AgentOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the base of the unit %s", before, spec.TaskBase)}
+		return contracts.AgentOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the base of the task %s", before, spec.TaskBase)}
 	}
 
 	name := fmt.Sprintf("handoff-r%d-a%d.json", action.Round, action.Attempt)
@@ -241,8 +241,8 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, workspaceError(statusErr)
 		}
 		recovery := implementPrompt(action, handoffPath) + "\n\nOriginal pinned step prompt:\n" + delta +
-			"\n\nRECOVERY of failed execution. Continue ONLY the current step/unit. Completed units and their tests remain valid. Inspect staged, unstaged and untracked work and partial commits before editing. Preserve that work; do not reset, clean, discard or redo completed units. Finish and validate the partial implementation.\nCurrent HEAD: " + before + "\nWorktree status:\n" + status
-		recovery += "\nIf the preserved commits already complete this step/unit, validate them and write a fresh handoff at the requested path naming the current HEAD. In recovery a new commit is not required when HEAD already advances the saved step/unit base; do not create an empty commit merely to deliver."
+			"\n\nRECOVERY of failed execution. Continue ONLY the current step/task. Completed tasks and their tests remain valid. Inspect staged, unstaged and untracked work and partial commits before editing. Preserve that work; do not reset, clean, discard or redo completed tasks. Finish and validate the partial implementation.\nCurrent HEAD: " + before + "\nWorktree status:\n" + status
+		recovery += "\nIf the preserved commits already complete this step/task, validate them and write a fresh handoff at the requested path naming the current HEAD. In recovery a new commit is not required when HEAD already advances the saved step/task base; do not create an empty commit merely to deliver."
 		// The recovery prompt already carries the whole context.
 		full, delta = recovery, recovery
 		runnerEvent(sink, map[string]any{"msg": "Recuperación: se conserva el trabajo parcial en " + before, "recovery": true, "head": before, "worktree_status": status, "session_id": spec.SessionID})
@@ -350,7 +350,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	// A step that outputs findings (an adversary) may find nothing to commit.
 	reviewer := spec.Output == outputFindings
 	// Recovery can deliver work committed before this invocation. Compare it
-	// with the saved step/unit base, never with the invocation's starting HEAD.
+	// with the saved step/task base, never with the invocation's starting HEAD.
 	recoveryBase := action.InputGitCommit
 	if spec.Task != nil {
 		recoveryBase = spec.TaskBase
@@ -377,8 +377,8 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", err.Error()}
 		}
 	}
-	// One commit per unit: the commits of the unit are squashed into one on
-	// top of its base, and the handoff names the new commit. A unit on a
+	// One commit per task: the commits of the task are squashed into one on
+	// top of its base, and the handoff names the new commit. A task on a
 	// branch of its own keeps its commits: it is published as one commit.
 	if spec.Task != nil && (after != before || (!reviewer && recoveredCommit)) && !tw.task() {
 		squashed, err := squashTask(ctx, dir, taskBase)
@@ -426,7 +426,7 @@ type agentCall struct {
 // invokeAgent runs the call through Invoke. The stream it returns holds the
 // session id and the metrics of the CLI, added up over the invocations; it
 // is never nil. A non-nil error is a delivery error (a limit, a CLI that
-// cannot impose the controls of the unit) or the failure of the CLI.
+// cannot impose the controls of the task) or the failure of the CLI.
 func (w *Worker) invokeAgent(ctx context.Context, c agentCall) (*claudeStream, Outcome, error) {
 	fam, err := w.newClaudeAgentFamily(ctx, c.effort, c.handoffPath, c.enforcement)
 	if err != nil {
@@ -462,7 +462,7 @@ type claudeStream struct {
 	usage      json.RawMessage
 	models     []string
 	// wipCommit is where the worktree was left after a run cut at a limit
-	// (see commitWIP) and taskBase the base of its unit.
+	// (see commitWIP) and taskBase the base of its task.
 	wipCommit string
 	taskBase  string
 	// delegations counts the calls to the tools that launch subagents.
@@ -627,7 +627,7 @@ func fixPrompt(action *contracts.RunnerAction, handoffPath string) string {
 	}
 	b.WriteString("Fix the cause of the failure without weakening or deleting the tests, unless the specification requires it.\n\n")
 	if u := action.Agent.Task; u != nil {
-		fmt.Fprintf(&b, "You are still on unit %d/%d (%s): fix it without starting later units.\n\n", u.Index, u.Total, u.Title)
+		fmt.Fprintf(&b, "You are still on task %d/%d (%s): fix it without starting later tasks.\n\n", u.Index, u.Total, u.Title)
 	}
 	b.WriteString(deliveryRules(action, handoffPath))
 	return b.String()
@@ -641,7 +641,7 @@ func replyPrompt(action *contracts.RunnerAction, handoffPath string) string {
 	b.WriteString(strings.TrimSpace(action.Agent.HumanReply))
 	b.WriteString("\n\nGo on from where you stopped, taking it into account.")
 	if u := action.Agent.Task; u != nil {
-		fmt.Fprintf(&b, " You are still on unit %d/%d (%s): finish it without starting later units.", u.Index, u.Total, u.Title)
+		fmt.Fprintf(&b, " You are still on task %d/%d (%s): finish it without starting later tasks.", u.Index, u.Total, u.Title)
 	}
 	b.WriteString("\n\n")
 	b.WriteString(deliveryRules(action, handoffPath))
@@ -691,11 +691,11 @@ func writeContextRepos(b *strings.Builder, repos []contracts.ContextRepo) {
 	b.WriteString("\n")
 }
 
-// taskBranchRules tell an agent on the branch of a unit what the runner
+// taskBranchRules tell an agent on the branch of a task what the runner
 // checks after it (see refGuard).
 const taskBranchRules = `## Branches
 
-You work on the branch of this unit only. Do not create, move or delete any other branch (the branch of the idea and the target branch least of all), do not fetch or push, and do not change the remotes: the platform checks it after you, puts them back and rejects the delivery.
+You work on the branch of this task only. Do not create, move or delete any other branch (the branch of the story and the target branch least of all), do not fetch or push, and do not change the remotes: the platform checks it after you, puts them back and rejects the delivery.
 `
 
 // outputFindings is AgentSpec.Output of an adversary.
@@ -797,13 +797,13 @@ func (s *claudeStream) failureMetrics() *contracts.FailureMetrics {
 
 // commitWIP commits what an agent cut at a limit of its budget left in the
 // worktree, as work in progress on its branch, and returns the commit the
-// worktree is left at ("" if git fails). The squash of the unit, or its
+// worktree is left at ("" if git fails). The squash of the task, or its
 // publication, folds the WIP commit into the delivery.
 func (w *Worker) commitWIP(ctx context.Context, dir, stepID, kind string) string {
 	if dirty, err := dirtyFiles(ctx, dir); err == nil && dirty != "" {
 		_, err = git(ctx, dir, "add", "-A")
 		if err == nil {
-			_, err = git(ctx, dir, "commit", "--quiet", "--no-verify", "-m", fmt.Sprintf("wip(%s): stopped by the budget of the unit (%s)", stepID, kind))
+			_, err = git(ctx, dir, "commit", "--quiet", "--no-verify", "-m", fmt.Sprintf("wip(%s): stopped by the budget of the task (%s)", stepID, kind))
 		}
 		if err != nil {
 			w.hub.Line(PanelAgent, "✖ commit WIP: "+err.Error())

@@ -48,15 +48,15 @@ async function act(fn: () => Promise<unknown>) {
 }
 
 // --- work ---------------------------------------------------------------
-const ideas = ref<StorySummary[] | null>(null)
+const stories = ref<StorySummary[] | null>(null)
 const includeDescendants = ref(false)
 const recent = ref<InstanceType<typeof RecentArchived> | null>(null)
 async function loadStories() {
-  ideas.value = await api.ideas(false, props.id, includeDescendants.value, false)
+  stories.value = await api.stories(false, props.id, includeDescendants.value, false)
 }
 watch(includeDescendants, () => act(loadStories))
 
-// The sidebar fires this once an idea has been dropped on a notebook.
+// The sidebar fires this once a story has been dropped on a notebook.
 const reloadStories = () => {
   loadStories().catch(() => {})
   recent.value?.reload()
@@ -209,8 +209,8 @@ const isActive = computed(() => spaces.activeId === props.id)
         <router-link :to="`/stories/new?space=${space.id}`" class="button primary">Nueva historia aquí</router-link>
       </div>
       <RecentArchived ref="recent" :space-id="space.id" :include-descendants="includeDescendants" columns="compact" @changed="act(loadStories)" />
-      <StoryTable v-if="ideas && ideas.length" :ideas="ideas" columns="compact" date-field="updated_at" />
-      <p v-else-if="ideas" class="muted">No hay historias en este cuaderno{{ includeDescendants ? ' ni en sus subcuadernos' : '' }}.</p>
+      <StoryTable v-if="stories && stories.length" :stories="stories" columns="compact" date-field="updated_at" />
+      <p v-else-if="stories" class="muted">No hay historias en este cuaderno{{ includeDescendants ? ' ni en sus subcuadernos' : '' }}.</p>
     </section>
 
     <section v-if="tab === 'children'">

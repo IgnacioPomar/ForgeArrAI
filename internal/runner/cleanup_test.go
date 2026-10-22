@@ -203,8 +203,8 @@ func TestCleanupLeavesWhatIsNotTheStories(t *testing.T) {
 		lines(mustGit(t, r.clone, "for-each-ref", "--format=%(refname)", "refs/forge")))
 	assert.DirExists(t, foreign)
 	assert.Empty(t, out.RemovedBranches)
-	assert.Contains(t, out.Warnings, "la rama agent_20260101T000000 es de la tarea T-9, no de esta idea: se deja")
-	assert.Contains(t, out.Warnings, "la rama main es el destino de una rama de la idea: no se toca")
+	assert.Contains(t, out.Warnings, "la rama agent_20260101T000000 es de la ejecución T-9, no de esta historia: se deja")
+	assert.Contains(t, out.Warnings, "la rama main es el destino de una rama de la historia: no se toca")
 	assert.Contains(t, out.Warnings, foreign+" no es un worktree de "+r.clone+": se deja como está")
 	assert.Contains(t, strings.Join(out.Kept, "\n"), "rama forge/idea (en "+short(tip)+"): no está integrada en main")
 }

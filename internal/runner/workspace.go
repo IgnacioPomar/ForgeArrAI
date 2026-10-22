@@ -49,7 +49,7 @@ func ensureWorktree(ctx context.Context, workdir, repoRoot, executionID string, 
 }
 
 // ensureExecutionWorktree is ensureWorktree that also returns the branch of the
-// idea the runner created for the task, for as long as the server has not
+// story the runner created for the task, for as long as the server has not
 // recorded it (Workspace.StoryBaseSHA): see createStoryBranch.
 func ensureExecutionWorktree(ctx context.Context, workdir, repoRoot, executionID string, ws *contracts.Workspace) (string, *contracts.StoryBranchCreated, error) {
 	if ws == nil {
@@ -103,7 +103,7 @@ func ensureExecutionWorktree(ctx context.Context, workdir, repoRoot, executionID
 	return dir, nil, err
 }
 
-// createStoryBranch creates the branch of an idea at the exact commit base
+// createStoryBranch creates the branch of a story at the exact commit base
 // resolves to, atomically and without touching base or the branch checked
 // out in repo, and puts its worktree in dir. What the server needs to
 // record (effective name, target, base commit) is kept in the configuration
@@ -123,16 +123,16 @@ func createStoryBranch(ctx context.Context, repo, dir, executionID, branch, base
 }
 
 // createStoryRef is createStoryBranch without a worktree: the branch of an
-// idea whose units work on branches of their own is never checked out. The
+// story whose tasks work on branches of their own is never checked out. The
 // branch is also marked with the task, so that a runner that lost the
 // report finds it again (findIdeaBranch). expected, when not empty, is the
-// commit the plan the idea implements was written against: if the base is
+// commit the plan the story implements was written against: if the base is
 // no longer there the branch is not created, so that a person decides
 // whether to plan again or to go on from the new base.
 func createStoryRef(ctx context.Context, repo, executionID, branch, base, target, expected string) (*contracts.StoryBranchCreated, error) {
 	sha, err := git(ctx, repo, "rev-parse", "--verify", base+"^{commit}")
 	if err != nil {
-		return nil, fmt.Errorf("the base %s of the idea branch does not resolve to a commit: %w", base, err)
+		return nil, fmt.Errorf("the base %s of the story branch does not resolve to a commit: %w", base, err)
 	}
 	if expected != "" && !sameCommit(sha, expected) {
 		return nil, &deliveryError{"base_moved", fmt.Sprintf("the base %s moved from %s, the commit the plan was written against, to %s: plan again, or execute accepting the change", target, short(expected), short(sha))}
@@ -173,9 +173,9 @@ func dropBranch(ctx context.Context, repo, name, sha string) {
 }
 
 // Keys, under branch.<name>., where the runner keeps what it reports of the
-// branches it creates: the commit and target an idea branch started from,
-// the commit a unit branch started from (forge-base too), the task and the
-// unit they belong to.
+// branches it creates: the commit and target a story branch started from,
+// the commit a task branch started from (forge-base too), the task and the
+// task they belong to.
 const (
 	storyBaseKey      = "forge-base"
 	storyTargetKey    = "forge-target"
@@ -184,7 +184,7 @@ const (
 )
 
 // recordedStoryBranch reads back what createStoryBranch kept for the branch
-// checked out in dir; nil if it is not a branch of an idea.
+// checked out in dir; nil if it is not a branch of a story.
 func recordedStoryBranch(ctx context.Context, dir string) *contracts.StoryBranchCreated {
 	name, err := git(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD")
 	if err != nil || name == "" {
@@ -194,7 +194,7 @@ func recordedStoryBranch(ctx context.Context, dir string) *contracts.StoryBranch
 }
 
 // recordedStoryRef reads back what createStoryRef kept for the branch name of
-// repo; nil if it is not a branch of an idea.
+// repo; nil if it is not a branch of a story.
 func recordedStoryRef(ctx context.Context, repo, name string) *contracts.StoryBranchCreated {
 	sha, err := git(ctx, repo, "config", "--get", "branch."+name+"."+storyBaseKey)
 	if err != nil || sha == "" {
@@ -241,7 +241,7 @@ func sameCommit(full, other string) bool {
 
 // prepareReadOnly returns the checkout for a planning action: a detached
 // worktree of BaseRef resolved to a commit or, without repository, an empty
-// scratch directory. The directory is stable per idea because Claude Code
+// scratch directory. The directory is stable per story because Claude Code
 // keys resumable sessions by working directory. base is the commit checked
 // out; head is the current tip of the workspace branch, to detect a base
 // that became stale. A clean checkout of another repository (the clone of
@@ -467,7 +467,7 @@ func remoteRef(ctx context.Context, repo, ref string) string {
 // and the local branch was not updated), in which case the remote branch.
 // A local branch that is ahead of or has diverged from the remote one wins:
 // the integrations of Forge live there, and starting from origin would make
-// every new idea miss them. ok is false when neither exists.
+// every new story miss them. ok is false when neither exists.
 func branchTip(ctx context.Context, repo, name string) (ref string, ok bool) {
 	local, remote := "refs/heads/"+name, "refs/remotes/origin/"+name
 	_, errLocal := git(ctx, repo, "rev-parse", "--verify", "--quiet", local)
@@ -486,11 +486,11 @@ func branchTip(ctx context.Context, repo, name string) (ref string, ok bool) {
 	return local, true
 }
 
-// resetWorktree takes the task worktree back to commit before a unit
+// resetWorktree takes the task worktree back to commit before a task
 // replanned after a redesign starts over: the commits past it stay under
 // refs/forge/abandoned/<task>/<head>, uncommitted changes are dropped. With a
-// branch per idea it is the worktree of the unit, on its own branch, that
-// goes back to the published tip of the idea; the branch of the idea is
+// branch per story it is the worktree of the task, on its own branch, that
+// goes back to the published tip of the story; the branch of the story is
 // never touched.
 func resetWorktree(ctx context.Context, dir, executionID, commit string) error {
 	head, err := headCommit(ctx, dir)

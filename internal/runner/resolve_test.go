@@ -187,7 +187,7 @@ func TestAResolutionThatDropsTheStoryIsRejected(t *testing.T) {
 	require.Equal(t, contracts.OutcomeConflicts, prep.Outcome)
 	out := runResolve(t, i, resolveSpec(i, prep, 1), "ours")
 	assert.Equal(t, contracts.OutcomeResolutionRejected, out.Outcome)
-	assert.Contains(t, out.Reason, "drops everything the idea adds")
+	assert.Contains(t, out.Reason, "drops everything the story adds")
 }
 
 // A question of the resolver stops the attempt: the merge is left as it is

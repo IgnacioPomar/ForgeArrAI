@@ -19,7 +19,7 @@ func transcribePrepare(sink *eventSink, spec *contracts.IntegrationPrepareSpec, 
 		sink.Add("runner", integrationPrepareLine(spec, out))
 	}
 	details := []struct{ name, value string }{
-		{"destino", out.TargetTip}, {"idea", out.StoryTip}, {"base común", out.MergeBase},
+		{"destino", out.TargetTip}, {"historia", out.StoryTip}, {"base común", out.MergeBase},
 		{"candidata", out.Candidate}, {"árbol de la candidata", out.CandidateTree},
 	}
 	for _, d := range details {
@@ -28,7 +28,7 @@ func transcribePrepare(sink *eventSink, spec *contracts.IntegrationPrepareSpec, 
 		}
 	}
 	if out.FastForward {
-		sink.Add("runner", "  el destino es ancestro de la idea: avance rápido, sin commit de merge propio")
+		sink.Add("runner", "  el destino es ancestro de la historia: avance rápido, sin commit de merge propio")
 	}
 	for _, c := range out.Conflicts {
 		sink.Add("runner", fmt.Sprintf("  conflicto: %s (%s)", c.Path, c.Kind))
@@ -80,7 +80,7 @@ func transcribeSync(sink *eventSink, spec *contracts.SyncTargetSpec, out contrac
 	} else {
 		sink.Add("runner", syncLine(spec, out))
 	}
-	for _, d := range []struct{ name, value string }{{"idea", out.StoryTip}, {"destino", out.TargetTip}, {"árbol", out.CandidateTree}} {
+	for _, d := range []struct{ name, value string }{{"historia", out.StoryTip}, {"destino", out.TargetTip}, {"árbol", out.CandidateTree}} {
 		if d.value != "" {
 			sink.Add("runner", fmt.Sprintf("  %s: %s", d.name, short(d.value)))
 		}

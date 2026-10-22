@@ -69,12 +69,12 @@ func TestImplementPromptOfATask(t *testing.T) {
 	}}
 	p := implementPrompt(action, "/tmp/h.json")
 	assert.Contains(t, p, "## Full plan (for context)\n\n# Whole plan")
-	assert.Contains(t, p, "## Current unit 2/3: Add the CLI\n\nScope of the CLI")
-	assert.Contains(t, p, "## Units already done")
+	assert.Contains(t, p, "## Current task 2/3: Add the CLI\n\nScope of the CLI")
+	assert.Contains(t, p, "## Tasks already done")
 	assert.Contains(t, p, "1. Add Sub (0123456789) — Sub added")
-	assert.Contains(t, p, "Implement ONLY this unit")
+	assert.Contains(t, p, "Implement ONLY this task")
 	assert.NotContains(t, implementPrompt(&contracts.RunnerAction{Workspace: action.Workspace, Agent: &contracts.AgentSpec{Spec: "x"}}, "/h"), "unit")
-	assert.Equal(t, "━━ implementación · unidad 2/3 · por defecto/por defecto · ronda 0 · sesión  — Add the CLI", agentHeader("implementación", action))
+	assert.Equal(t, "━━ implementación · Task 2/3 · por defecto/por defecto · ronda 0 · sesión  — Add the CLI", agentHeader("implementación", action))
 }
 
 // A prompt rendered by the server only lacks the handoff path; the rest of it
@@ -103,14 +103,14 @@ func TestIntegrateTasks(t *testing.T) {
 	out := integrateTasks(t, r, "T-1", head, 2)
 	assert.Equal(t, contracts.IntegrateModeBranch, out.Mode)
 	assert.Equal(t, 2, out.Commits)
-	assert.Contains(t, out.Reason, "2 unidades de desarrollo")
+	assert.Contains(t, out.Reason, "2 Tasks")
 	assert.NotContains(t, out.Reason, "aviso")
 	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "main"))
 	assert.Contains(t, integrationLine(out), "pendiente de integrar a mano")
 
 	_, head = deliver(t, r, "T-2", "three.txt", "four.txt", "five.txt")
 	out = integrateTasks(t, r, "T-2", head, 2)
-	assert.Contains(t, out.Reason, "aviso: 3 commits para 2 unidades")
+	assert.Contains(t, out.Reason, "aviso: 3 commits para 2 Tasks")
 
 	_, head = deliver(t, r, "T-3", "six.txt")
 	out = integrateTasks(t, r, "T-3", head, 1)

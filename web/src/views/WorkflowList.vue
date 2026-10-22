@@ -8,7 +8,7 @@ import { useSpaces } from '../stores/spaces'
 import type { WorkflowView } from '../types'
 
 // Flows: the global ones and those of the notebooks. A notebook (and its
-// children) run their default flow unless an idea picks another one.
+// children) run their default flow unless a story picks another one.
 const router = useRouter()
 const spaces = useSpaces()
 const list = ref<WorkflowView[] | null>(null)
@@ -74,7 +74,7 @@ async function makeDefault(f: WorkflowView) {
     </label>
   </div>
   <p class="muted">
-    Un flujo define, sin LLM orquestador, qué pasos se ejecutan por cada task (agentes con prompt versionado,
+    Un workflow define, sin LLM orquestador, qué pasos se ejecutan por cada task (agentes con prompt versionado,
     herramientas deterministas, puertas humanas) y en la fase final. Cada historia usa el suyo, el de su cuaderno más cercano
     o el global por defecto.
   </p>
@@ -82,7 +82,7 @@ async function makeDefault(f: WorkflowView) {
 
   <div class="card table-wrap" style="margin-bottom: 16px">
     <p v-if="!list" class="muted">Cargando…</p>
-    <p v-else-if="!list.length" class="muted">No hay flujos.</p>
+    <p v-else-if="!list.length" class="muted">No hay workflows.</p>
     <table v-else>
       <thead>
         <tr><th>Nombre</th><th>Ámbito</th><th>Publicada</th><th>Perfil</th><th>Actualizado</th><th></th></tr>
@@ -104,7 +104,7 @@ async function makeDefault(f: WorkflowView) {
           </td>
           <td>
             <span v-if="!f.published_version" class="muted">—</span>
-            <span v-else-if="f.policy === 'legacy'" class="badge bad" title="Flujo v2: las ejecuciones de la historia nuevas no pueden usarlo. Duplíquelo como borrador y publique una v3.">v2 no ejecutable</span>
+            <span v-else-if="f.policy === 'legacy'" class="badge bad" title="Workflow v2: las ejecuciones de la historia nuevas no pueden usarlo. Duplíquelo como borrador y publique una v3.">v2 no ejecutable</span>
             <span v-else-if="f.policy === 'untested' || !f.has_tests" class="badge bad">entrega sin pruebas</span>
             <span v-else class="badge ok">{{ policyLabel[f.policy ?? ''] ?? f.policy ?? 'con pruebas' }}</span>
           </td>
@@ -122,7 +122,7 @@ async function makeDefault(f: WorkflowView) {
   </div>
 
   <form class="card row" @submit.prevent="create">
-    <label class="field grow">Nuevo flujo
+    <label class="field grow">Nuevo workflow
       <input v-model="name" placeholder="Nombre (p. ej. Go con adversario)" />
     </label>
     <label class="field">Ámbito

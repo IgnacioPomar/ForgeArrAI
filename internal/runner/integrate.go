@@ -90,7 +90,7 @@ func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerActio
 	}
 	out.Reason = tasksReason(out, spec.Tasks)
 	if spec.Tasks > 0 && out.Commits != spec.Tasks {
-		log.Warn("the task branch does not have one commit per unit", "branch", ws.Branch, "commits", out.Commits, "units", spec.Tasks)
+		log.Warn("the task branch does not have one commit per task", "branch", ws.Branch, "commits", out.Commits, "tasks", spec.Tasks)
 	}
 	if out.Outcome == contracts.OutcomeIntegrated {
 		// The task branch stays (branch mode) or is already on the base
@@ -109,18 +109,18 @@ func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerActio
 	return out, nil
 }
 
-// tasksReason explains the branch mode of a task with several units of
-// development, and a number of commits that is not one per unit.
+// tasksReason explains the branch mode of a task with several tasks of
+// development, and a number of commits that is not one per task.
 func tasksReason(out contracts.IntegrateOutput, tasks int) string {
 	reason := out.Reason
 	if tasks > 1 && out.Mode == contracts.IntegrateModeBranch && reason == "" {
-		reason = fmt.Sprintf("%d unidades de desarrollo, un commit por unidad: la rama queda pendiente de integrar a mano", tasks)
+		reason = fmt.Sprintf("%d Tasks, un commit por Task: la rama queda pendiente de integrar a mano", tasks)
 	}
 	if tasks > 0 && out.Commits != tasks {
 		if reason != "" {
 			reason += "; "
 		}
-		reason += fmt.Sprintf("aviso: %d commits para %d unidades", out.Commits, tasks)
+		reason += fmt.Sprintf("aviso: %d commits para %d Tasks", out.Commits, tasks)
 	}
 	return reason
 }

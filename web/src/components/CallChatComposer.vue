@@ -22,7 +22,7 @@ import ModelPicker from './ModelPicker.vue'
 
 // The next message of the conversation: the prompt in force, the draft of the
 // story and the box that sends the next call.
-const props = defineProps<{ idea: StoryView; chat: StoryChatView }>()
+const props = defineProps<{ story: StoryView; chat: StoryChatView }>()
 // Every call answers with the whole conversation.
 const emit = defineEmits<{ chat: [StoryChatView]; changed: []; finished: [] }>()
 
@@ -48,7 +48,7 @@ const turn = computed(() => activeTurn(props.chat))
 const failed = computed(() => retryable(props.chat))
 const switching = computed(() => tool.value !== props.chat.tool || model.value !== props.chat.model)
 // A plan or review run shares the checkout; the turn itself is not one.
-const otherRun = computed(() => !!props.idea.active_run && props.idea.active_run.kind !== 'elaborate')
+const otherRun = computed(() => !!props.story.active_run && props.story.active_run.kind !== 'elaborate')
 const block = computed(() =>
   sendBlock({ chat: props.chat, text: text.value, runnable: canRunWith(cfg, tool.value, model.value), otherRunActive: otherRun.value }),
 )
@@ -68,21 +68,21 @@ async function act(fn: () => Promise<StoryChatView>) {
 
 const send = () => act(async () => {
   await draftEditor.value?.ensureDraft()
-  const v = await api.postChatMessage(props.idea.id, await sendKey.ensure(), { content_md: elaborationMessage(text.value, mode.value), tool: tool.value, model: model.value })
+  const v = await api.postChatMessage(props.story.id, await sendKey.ensure(), { content_md: elaborationMessage(text.value, mode.value), tool: tool.value, model: model.value })
   text.value = ''
   await sendKey.refresh()
   return v
 })
 const retry = () => act(async () => {
-  const v = await api.retryChatMessage(props.idea.id, failed.value!.id, await retryKey.ensure(), { tool: tool.value, model: model.value })
+  const v = await api.retryChatMessage(props.story.id, failed.value!.id, await retryKey.ensure(), { tool: tool.value, model: model.value })
   await retryKey.refresh()
   return v
 })
-const cancel = () => act(() => api.cancelChatMessage(props.idea.id, turn.value!.id))
-const updateSkill = () => act(() => api.setChatSkill(props.idea.id, { update_to_version: props.chat.prompt.latest_version }))
-const clearOverride = () => act(() => api.setChatSkill(props.idea.id, { clear_override: true }))
+const cancel = () => act(() => api.cancelChatMessage(props.story.id, turn.value!.id))
+const updateSkill = () => act(() => api.setChatSkill(props.story.id, { update_to_version: props.chat.prompt.latest_version }))
+const clearOverride = () => act(() => api.setChatSkill(props.story.id, { clear_override: true }))
 const saveOverride = () => act(async () => {
-  const v = await api.setChatSkill(props.idea.id, { override_md: overrideText.value })
+  const v = await api.setChatSkill(props.story.id, { override_md: overrideText.value })
   editingOverride.value = false
   return v
 })
@@ -145,7 +145,7 @@ function startOverride() {
       <div v-for="m in systemMessages" :key="m.id">{{ m.content_md }} · {{ dateTime(m.created_at) }}</div>
     </details>
 
-    <ElaborationDraft ref="draftEditor" v-if="chat.draft || !chat.read_only" :idea="idea" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @adjust="askAdjust" @finished="emit('finished')" />
+    <ElaborationDraft ref="draftEditor" v-if="chat.draft || !chat.read_only" :story="story" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @adjust="askAdjust" @finished="emit('finished')" />
 
     <div v-if="error" class="alert bad">{{ error }}</div>
 

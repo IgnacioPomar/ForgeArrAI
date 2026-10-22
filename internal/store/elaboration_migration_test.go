@@ -70,7 +70,7 @@ func TestElaborationMigration(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, tableExists(t, ctx, pool, "story_chat_drafts"))
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM skill_versions WHERE key = 'idea-elaboration'`).Scan(&n))
-	assert.Equal(t, 1, n)
+	assert.Equal(t, 2, n)
 }
 
 // The elaboration prompt of a notebook is inherited from the closest ancestor

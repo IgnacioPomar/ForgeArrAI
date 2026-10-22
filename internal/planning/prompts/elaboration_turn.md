@@ -1,6 +1,6 @@
 # Story elaboration, next turn
 
-You are continuing the conversation of this session. Only what changed since your last answer follows. Answer the new message(s) following your instructions and the output schema.
+You are continuing the conversation of this session. Only what changed since your last answer follows. Answer the new message(s) following your instructions and the output schema. The story stays a complete one (context, goal, decisions, scope, out of scope, acceptance criteria), neither split into tasks nor planned.
 {{if .StoryChanged}}
 ## The story changed
 

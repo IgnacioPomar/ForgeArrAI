@@ -42,7 +42,7 @@ watch(() => props.id, () => { trace.value = null })
 async function load() {
   try {
     task.value = await api.task(props.id)
-    // Tasks without an idea have no run: the list is simply empty.
+    // Tasks without a story have no run: the list is simply empty.
     const runs = await api.runs('implementation', '', props.id)
     run.value = runs[0] ?? null
     void loadTrace()
@@ -140,7 +140,7 @@ async function transcriptDone() {
 
     <ExecutionChecks :task="task" />
 
-    <h2>Plan de la tarea</h2>
+    <h2>Plan de la ejecución</h2>
     <div v-if="planTask.untracked" class="small muted">{{ UNTRACKED_TEXT }}</div>
     <div v-else class="card">
       <p v-if="planTask.plan!.summary" class="small">{{ planTask.plan!.summary }}</p>

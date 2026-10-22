@@ -3,8 +3,8 @@ import { computed } from 'vue'
 import { checkTypeLabel, gateLabel } from '../format'
 import type { WorkflowGates, GateDef } from './graph'
 
-// Checkpoints of the idea-branch lifecycle: which types of check run again
-// when a unit is published, when the idea is finalized and when it is
+// Checkpoints of the story-branch lifecycle: which types of check run again
+// when a unit is published, when the story is finalized and when it is
 // integrated. An omitted gate takes its default (the server's), shown here
 // as a hint; the editor writes a gate only once it is touched.
 const props = defineProps<{
@@ -62,7 +62,7 @@ function reset(n: GateName) {
   <div class="stack">
     <p class="small muted">
       Puntos de control: qué tipos de prueba se repiten sobre el candidato en cada etapa. El merge con el destino es una
-      operación explícita; el flujo ya no la integra solo.
+      operación explícita; el workflow ya no la integra solo.
     </p>
     <div v-for="n in NAMES" :key="n" class="card stack gate">
       <div class="row spread">
@@ -82,7 +82,7 @@ function reset(n: GateName) {
           />
           {{ checkTypeLabel[t] ?? t }}
         </label>
-        <span v-if="!types.length" class="muted">El flujo no declara checks.</span>
+        <span v-if="!types.length" class="muted">El workflow no declara checks.</span>
       </div>
       <div class="row small">
         <label class="row" style="gap: 4px">

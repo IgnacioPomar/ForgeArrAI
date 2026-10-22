@@ -5,23 +5,23 @@ import { checkModeLabel, cleanupLabel, dateTime, mergeOperationLabel, mergeOutco
 import type { StoryView, MergeReport } from '../types'
 import Markdown from './Markdown.vue'
 
-// Merge reports of the idea: one per squash, repair, integration and
+// Merge reports of the story: one per squash, repair, integration and
 // cleanup, including failed, cancelled or empty ones. The content is built
 // by the platform; what an agent said is shown apart and marked as such.
-const props = defineProps<{ idea: StoryView; reloadKey: string }>()
+const props = defineProps<{ story: StoryView; reloadKey: string }>()
 const reports = ref<MergeReport[] | null>(null)
 const error = ref('')
 const open = ref('')
 
 async function load() {
   try {
-    reports.value = await api.mergeReports(props.idea.id)
+    reports.value = await api.mergeReports(props.story.id)
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
   }
 }
-watch(() => [props.idea.id, props.reloadKey], load, { immediate: true })
+watch(() => [props.story.id, props.reloadKey], load, { immediate: true })
 
 // A report with checks skipped by urgency is never green.
 const skipped = (r: MergeReport) => !!r.content.checks?.some((c) => c.mode === 'skipped_urgent')
@@ -47,10 +47,10 @@ async function download(r: MergeReport) {
   <section class="card stack" style="margin-top: 12px">
     <div class="row spread">
       <h3>Informes de mergeado</h3>
-      <span v-if="idea.cleanup" class="small">
+      <span v-if="story.cleanup" class="small">
         Limpieza de la copia local:
-        <span class="badge" :class="{ ok: idea.cleanup.state === 'done', bad: idea.cleanup.state === 'failed' }">{{ cleanupLabel[idea.cleanup.state] ?? idea.cleanup.state }}</span>
-        <span v-if="idea.cleanup.error" class="muted"> {{ idea.cleanup.error }}</span>
+        <span class="badge" :class="{ ok: story.cleanup.state === 'done', bad: story.cleanup.state === 'failed' }">{{ cleanupLabel[story.cleanup.state] ?? story.cleanup.state }}</span>
+        <span v-if="story.cleanup.error" class="muted"> {{ story.cleanup.error }}</span>
       </span>
     </div>
     <div v-if="error" class="alert bad">{{ error }}</div>

@@ -10,7 +10,7 @@ export type StepKind = 'agent' | 'tool' | 'human' | 'integrate' | 'publish_unit'
 export type Stage = 'unit' | 'final'
 
 // SCHEMA_VERSION is the schema new flows are written in: v4, a branch per
-// idea where each unit is published into it and the idea is finalized; the
+// story where each unit is published into it and the story is finalized; the
 // integration into the target branch is not a step.
 export const SCHEMA_VERSION = 4
 
@@ -85,7 +85,7 @@ export interface CheckDef {
   required_when?: string
 }
 
-// GateDef mirrors workflow.Gate: the checks a checkpoint of the idea branch
+// GateDef mirrors workflow.Gate: the checks a checkpoint of the story branch
 // lifecycle runs again on its candidate (v4).
 export interface GateDef {
   check_types: string[]
@@ -528,7 +528,7 @@ function stepNode(nodes: GraphNode[], id: string) {
 
 // SEED_DEFINITION starts a new flow (v4, development profile): implement,
 // unit tests and an adversarial review with feedback to the same session,
-// publish the unit into the idea branch, and finalize the idea. Integrating
+// publish the unit into the story branch, and finalize the story. Integrating
 // into the target branch is an explicit operation, not a step. Its gates are
 // the defaults written out (the seed 00015 of the default flow).
 export const SEED_DEFINITION: WorkflowDefinition = {

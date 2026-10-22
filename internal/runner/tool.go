@@ -161,7 +161,7 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 		if out.Outcome == contracts.OutcomeTestsPassed {
 			taskBase := spec.TaskBase
 			if tw.task() {
-				taskBase = "" // the unit keeps its commits: it is published as one
+				taskBase = "" // the task keeps its commits: it is published as one
 			}
 			commit, err := commitToolChanges(ctx, dir, action.StepID, spec.Command, taskBase)
 			if err != nil {
@@ -217,7 +217,7 @@ func toolPublisher(sink *eventSink, limit int) func(stream string) func(string) 
 
 // commitToolChanges commits what a modifying tool (a formatter, an autofix)
 // changed in the worktree, on top of the commit it ran on, squashed into the
-// commit of the unit when it has a base. It returns the new commit, or ""
+// commit of the task when it has a base. It returns the new commit, or ""
 // when the command changed nothing.
 func commitToolChanges(ctx context.Context, dir, stepID string, command []string, taskBase string) (string, error) {
 	dirty, err := dirtyFiles(ctx, dir)

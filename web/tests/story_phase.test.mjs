@@ -5,9 +5,9 @@ import { defaultTab, effectiveTab, phaseKey } from '../src/storyPhase.ts'
 const d = (status, plans = 1, hasIntegration = false) => defaultTab({ status, plans, hasIntegration })
 
 test('default tab per phase', () => {
-  assert.equal(d('DRAFT', 0), 'idea')
+  assert.equal(d('DRAFT', 0), 'story')
   assert.equal(d('DRAFT', 1), 'plan')
-  assert.equal(d('CANCELLED', 0), 'idea')
+  assert.equal(d('CANCELLED', 0), 'story')
   assert.equal(d('CANCELLED', 2), 'plan')
   for (const s of ['PLANNING', 'AWAITING_ANSWERS', 'PLAN_READY', 'ROUND_LIMIT', 'FAILED']) assert.equal(d(s), 'plan')
   for (const s of ['APPROVED', 'IMPLEMENTING', 'PAUSED', 'IMPLEMENTATION_FAILED']) assert.equal(d(s), 'tasks')
@@ -37,10 +37,10 @@ test('phase key changes with status even when the default tab does not', () => {
 test('a draft with a conversation and no plans opens the calls tab', () => {
   const t = (status, plans, hasChat) => defaultTab({ status, plans, hasIntegration: false, hasChat })
   assert.equal(t('DRAFT', 0, true), 'calls')
-  assert.equal(t('DRAFT', 0, false), 'idea')
+  assert.equal(t('DRAFT', 0, false), 'story')
   assert.equal(t('DRAFT', 1, true), 'plan')
   assert.equal(t('PLANNING', 1, true), 'plan')
-  assert.equal(t('CANCELLED', 0, true), 'idea')
+  assert.equal(t('CANCELLED', 0, true), 'story')
 })
 
 test('creating the conversation changes the phase of an empty draft', () => {

@@ -144,12 +144,12 @@ export const api = {
   idempotencyKey: () => request<{ key: string }>('GET', '/api/v1/idempotency-key').then((r) => r.key),
   config: () => request<PlanningConfig>('GET', '/api/v1/config'),
   runners: () => request<RunnerView[]>('GET', '/api/v1/runners'),
-  ideas: (includeCancelled = false, spaceId = '', includeDescendants = false, includeArchived = false, status = '') =>
+  stories: (includeCancelled = false, spaceId = '', includeDescendants = false, includeArchived = false, status = '') =>
     request<StorySummary[]>(
       'GET',
       `/api/v1/stories${query({ include_cancelled: includeCancelled, space_id: spaceId, include_descendants: includeDescendants, include_archived: includeArchived, status })}`,
     ),
-  // One page of the archived ideas of a notebook, most recently archived first.
+  // One page of the archived stories of a notebook, most recently archived first.
   archivedStories: (spaceId: string, includeDescendants = false, limit = 20, offset = 0) =>
     request<StoryPage>(
       'GET',
@@ -160,7 +160,7 @@ export const api = {
   reports: (storyId: string) => request<ImplementationReport[]>('GET', `/api/v1/stories/${storyId}/reports`),
   report: (id: string) => request<ImplementationReport>('GET', `/api/v1/reports/${id}`),
   runs: (type = '', storyId = '', executionId = '') => request<RunListItem[]>('GET', `/api/v1/runs${query({ type, idea_id: storyId, task_id: executionId })}`),
-  idea: (id: string) => request<StoryView>('GET', `/api/v1/stories/${id}`),
+  story: (id: string) => request<StoryView>('GET', `/api/v1/stories/${id}`),
   createStory: (req: {
     title: string
     body_md: string
@@ -221,7 +221,7 @@ export const api = {
       { candidate_sha: op.candidate, expected_revision: revision, reason, acknowledge_failing_tests: acknowledgeFailingTests || undefined },
       idem(key),
     ),
-  // Appends a correction unit to the idea once the target has been merged into its branch.
+  // Appends a correction unit to the story once the target has been merged into its branch.
   createCorrection: (storyId: string, opId: string, req: CorrectionRequest) =>
     request<ExecutionSync>('POST', `/api/v1/stories/${storyId}/integrations/${opId}/correction`, req),
   cancelIntegration: (storyId: string, opId: string) =>
@@ -351,7 +351,7 @@ export const workflowsApi = {
     request<SkillVersionView>('POST', `/api/v1/skills/${key}/versions/${version}/duplicate`),
   renderSkill: (key: string, version: number, variables: Record<string, string>) =>
     request<RenderSkillResponse>('POST', `/api/v1/skills/${key}/versions/${version}/render`, { variables }),
-  // Flow assignment: a notebook's default and an idea's override (null clears).
+  // Flow assignment: a notebook's default and a story's override (null clears).
   spaceWorkflow: (id: string) => request<ResolvedWorkflow>('GET', `/api/v1/spaces/${id}/flow`),
   setSpaceWorkflow: (id: string, workflowId: string | null) => request<ResolvedWorkflow>('PUT', `/api/v1/spaces/${id}/flow`, { flow_id: workflowId }),
   storyWorkflow: (id: string) => request<ResolvedWorkflow>('GET', `/api/v1/stories/${id}/flow`),

@@ -33,7 +33,7 @@ const issuesOf = (name: string) => props.issues.filter((i) => i.tool === name)
 <template>
   <fieldset class="tools stack" :disabled="readonly">
     <p class="small muted">
-      Comandos deterministas del flujo. Se ejecutan sin shell, en el worktree de la ejecución de la historia. Un evaluador
+      Comandos deterministas del workflow. Se ejecutan sin shell, en el worktree de la ejecución de la historia. Un evaluador
       <code>go-test-json</code> cuenta como «entrega con tests».
     </p>
     <div v-for="name in Object.keys(tools).sort()" :key="name" class="card tool" :class="{ invalid: issuesOf(name).length }">

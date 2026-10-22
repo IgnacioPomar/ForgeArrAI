@@ -112,7 +112,7 @@ func TestExecutePinsTheFlowOfTheStory(t *testing.T) {
 	lease = e.claimAgent()
 	require.NoError(t, json.Unmarshal(lease.Payload, &action))
 	assert.True(t, action.Agent.Resume)
-	assert.Equal(t, "implementer-fix@1", action.Agent.PromptRef)
+	assert.Equal(t, "implementer-fix@2", action.Agent.PromptRef)
 	assert.Contains(t, action.Agent.Prompt, "This is correction round 1 of 3.")
 	assert.Contains(t, action.Agent.Prompt, "--- FAIL: TestSub")
 	assert.Equal(t, contracts.StoryImplementing, e.get(story.ID).Status)

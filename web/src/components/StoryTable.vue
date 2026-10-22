@@ -4,21 +4,21 @@ import StatusBadge from './StatusBadge.vue'
 import { money, since } from '../format'
 import type { StorySummary } from '../types'
 
-// A table of ideas. compact: idea, status and date (notebook page); full:
+// A table of stories. compact: story, status and date (notebook page); full:
 // every column of the home page. Rows can be dragged onto a notebook.
 const props = withDefaults(defineProps<{
-  ideas: StorySummary[]
+  stories: StorySummary[]
   columns: 'compact' | 'full'
   spaceNames?: Record<string, string>
   dateField: 'updated_at' | 'archived_at'
   showArchiveToggle?: boolean
 }>(), { spaceNames: () => ({}), showArchiveToggle: false })
-defineEmits<{ 'toggle-archived': [idea: StorySummary] }>()
+defineEmits<{ 'toggle-archived': [story: StorySummary] }>()
 
 const router = useRouter()
 
 function onStoryDragStart(e: DragEvent, i: StorySummary) {
-  e.dataTransfer?.setData('application/x-forgearr-idea', i.id)
+  e.dataTransfer?.setData('application/x-forgearr-story', i.id)
   e.dataTransfer?.setData('text/plain', i.title)
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
 }
@@ -48,7 +48,7 @@ const dateLabel = props.dateField === 'archived_at' ? 'Archivada' : 'Actualizada
         </tr>
       </thead>
       <tbody>
-        <tr v-for="i in ideas" :key="i.id" class="clickable" :class="{ archived: i.archived }" draggable="true" title="Arrastra a un cuaderno para moverla" @dragstart="onStoryDragStart($event, i)" @click="router.push(`/stories/${i.id}`)">
+        <tr v-for="i in stories" :key="i.id" class="clickable" :class="{ archived: i.archived }" draggable="true" title="Arrastra a un cuaderno para moverla" @dragstart="onStoryDragStart($event, i)" @click="router.push(`/stories/${i.id}`)">
           <td>
             <router-link :to="`/stories/${i.id}`" draggable="false" @click.stop>{{ i.title }}</router-link>
             <div v-if="columns === 'full'" class="small muted mono">{{ i.id }}<template v-if="i.repo_path"> · {{ i.repo_path }}</template></div>

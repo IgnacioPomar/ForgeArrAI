@@ -14,7 +14,7 @@ import (
 )
 
 // executionWorkspace is where an agent or tool action of a task runs: the task
-// worktree or, with a branch per idea, the worktree of the unit. It carries
+// worktree or, with a branch per story, the worktree of the task. It carries
 // the branches the runner created and still has to report, and the guard of
 // the refs the action must not touch.
 type executionWorkspace struct {
@@ -23,20 +23,20 @@ type executionWorkspace struct {
 	branch      string
 	storyBranch *contracts.StoryBranchCreated
 	taskBranch  *contracts.TaskBranchCreated
-	// guard is set in the worktree of a unit: see guardRefs.
+	// guard is set in the worktree of a task: see guardRefs.
 	guard *refGuard
 	// integration is set in the worktree where the checks of the
-	// integration gate run on the candidate of an idea.
+	// integration gate run on the candidate of a story.
 	integration bool
 }
 
-// unit reports whether the action runs in the worktree of a unit, on a
+// task reports whether the action runs in the worktree of a task, on a
 // branch of its own whose commits are not squashed (or in the worktree of
 // its candidate, while it is published).
 func (tw *executionWorkspace) task() bool { return tw.guard != nil && !tw.integration }
 
 // prepareExecutionWorkspace returns the workspace of an agent or tool action: the
-// worktree of the unit with a branch per idea, the worktree of the candidate
+// worktree of the task with a branch per story, the worktree of the candidate
 // of an integration for the checks of its gate, the task worktree
 // otherwise.
 func prepareExecutionWorkspace(ctx context.Context, workdir, repoRoot, executionID string, ws *contracts.Workspace) (*executionWorkspace, error) {
@@ -60,13 +60,13 @@ func prepareExecutionWorkspace(ctx context.Context, workdir, repoRoot, execution
 	return &executionWorkspace{dir: dir, branch: branch, storyBranch: created}, nil
 }
 
-// ensureTaskWorktree returns the worktree of the unit ws.Unit of a task with
-// a branch per idea, <workdir>/tasks/<task>/units/<n>/worktree, on the branch
-// of the unit. The first action of the task creates the branch of the idea
+// ensureTaskWorktree returns the worktree of the task ws.Task of a task with
+// a branch per story, <workdir>/tasks/<task>/units/<n>/worktree, on the branch
+// of the task. The first action of the task creates the branch of the story
 // (without a worktree: it is never checked out) and the first action of each
-// unit creates its branch agent_<yyyymmddThhmmss> at the published tip of the
-// idea; both are reported until the server has recorded them. The refs the
-// unit must not touch are guarded from here on.
+// task creates its branch agent_<yyyymmddThhmmss> at the published tip of the
+// story; both are reported until the server has recorded them. The refs the
+// task must not touch are guarded from here on.
 func ensureTaskWorktree(ctx context.Context, workdir, repoRoot, executionID string, ws *contracts.Workspace) (*executionWorkspace, error) {
 	repo, err := executionRepo(ctx, repoRoot, ws)
 	if err != nil {
@@ -80,7 +80,7 @@ func ensureTaskWorktree(ctx context.Context, workdir, repoRoot, executionID stri
 		}
 		story = tw.storyBranch.Name
 	} else if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+story); err != nil {
-		return nil, fmt.Errorf("the branch of the idea %s is gone from %s", story, repo)
+		return nil, fmt.Errorf("the branch of the historia %s is gone from %s", story, repo)
 	}
 	if tw.branch, tw.taskBranch, err = ensureTaskBranch(ctx, repo, tw.dir, executionID, story, ws.Task); err != nil {
 		return nil, err
@@ -96,11 +96,11 @@ func ensureTaskWorktree(ctx context.Context, workdir, repoRoot, executionID stri
 }
 
 // ensureCandidateWorktree returns the worktree where the checks of the
-// publish_unit gate run on the squashed candidate of the unit ws.Unit:
+// publish_unit gate run on the squashed candidate of the task ws.Task:
 // <workdir>/tasks/<task>/units/<n>/publish, detached at the candidate, so
-// that neither the branch of the unit nor the one of the idea is checked out
+// that neither the branch of the task nor the one of the story is checked out
 // there. One left at another candidate by an earlier preparation is
-// replaced. The checks must not touch the branches of the idea, of the unit
+// replaced. The checks must not touch the branches of the story, of the task
 // or the target either.
 func ensureCandidateWorktree(ctx context.Context, workdir, repoRoot, executionID string, ws *contracts.Workspace) (*executionWorkspace, error) {
 	repo, err := executionRepo(ctx, repoRoot, ws)
@@ -109,7 +109,7 @@ func ensureCandidateWorktree(ctx context.Context, workdir, repoRoot, executionID
 	}
 	candidate, err := git(ctx, repo, "rev-parse", "--verify", ws.Task.Candidate+"^{commit}")
 	if err != nil {
-		return nil, fmt.Errorf("the candidate %s of unit %s is not in %s", ws.Task.Candidate, ws.Task.ID, repo)
+		return nil, fmt.Errorf("the candidate %s of task %s is not in %s", ws.Task.Candidate, ws.Task.ID, repo)
 	}
 	dir := filepath.Join(taskDir(workdir, executionID, ws.Task.Index), "publish")
 	if err := ensureDetachedWorktree(ctx, repo, dir, candidate, executionID); err != nil {
@@ -130,10 +130,10 @@ func ensureCandidateWorktree(ctx context.Context, workdir, repoRoot, executionID
 }
 
 // ensureIntegrationCheckWorktree returns the worktree where the checks of
-// the integration gate of an idea run on its candidate ws.Integration:
+// the integration gate of a story run on its candidate ws.Integration:
 // <workdir>/tasks/<task>/integrations/<op>/check, detached at the candidate,
 // which must still be the tip of the candidate branch. Neither the candidate
-// branch, nor the branch of the idea, nor the target may move.
+// branch, nor the branch of the story, nor the target may move.
 func ensureIntegrationCheckWorktree(ctx context.Context, workdir, repoRoot, executionID string, ws *contracts.Workspace) (*executionWorkspace, error) {
 	in := ws.Integration
 	if ref := gitname.IntegrationRef(in.OperationID); ref == "" || ref != "refs/heads/"+in.CandidateBranch {
@@ -192,7 +192,7 @@ func ensureDetachedWorktree(ctx context.Context, repo, dir, commit, executionID 
 	return nil
 }
 
-// ensureStoryRef returns the branch of the idea the runner created for the
+// ensureStoryRef returns the branch of the story the runner created for the
 // task, creating it from the exact tip of the target the first time (see
 // createStoryRef). The repository is fetched only then: it is the only time
 // the tip of the target matters.
@@ -222,7 +222,7 @@ func ensureStoryRef(ctx context.Context, repoRoot, executionID string, ws *contr
 	return createStoryRef(ctx, repo, executionID, ws.Branch, base, target, ws.StoryExpectedBase)
 }
 
-// findStoryRef returns what createStoryRef kept of the branch of the idea of
+// findStoryRef returns what createStoryRef kept of the branch of the story of
 // executionID that still exists in repo, nil if there is none.
 func findStoryRef(ctx context.Context, repo, executionID string) *contracts.StoryBranchCreated {
 	for _, name := range branchesWith(ctx, repo, forgeExecutionKey, executionID) {
@@ -254,25 +254,25 @@ func branchesWith(ctx context.Context, repo, key, value string) []string {
 	return names
 }
 
-// ensureTaskBranch puts the worktree of unit u in dir on the branch of the
-// unit and returns the branch, with what to report when the server has not
+// ensureTaskBranch puts the worktree of task u in dir on the branch of the
+// task and returns the branch, with what to report when the server has not
 // recorded it yet:
-//   - a worktree of the unit is reused; it must be on the branch recorded;
-//   - a worktree left by a unit replanned since is retired: what it held
+//   - a worktree of the task is reused; it must be on the branch recorded;
+//   - a worktree left by a task replanned since is retired: what it held
 //     stays on its branch and under refs/forge/abandoned/<task>/;
 //   - a recorded branch whose worktree was lost is checked out as it is;
 //   - otherwise the branch is created at u.Base, which must be the tip of
-//     the branch of the idea (its tip when u.Base is empty).
+//     the branch of the story (its tip when u.Base is empty).
 func ensureTaskBranch(ctx context.Context, repo, dir, executionID, story string, u *contracts.WorkspaceTask) (string, *contracts.TaskBranchCreated, error) {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		if same, err := sameRepo(ctx, dir, repo); err != nil || !same {
-			return "", nil, fmt.Errorf("unit worktree %s does not belong to %s: remove it by hand", dir, repo)
+			return "", nil, fmt.Errorf("task worktree %s does not belong to %s: remove it by hand", dir, repo)
 		}
 		head, _ := git(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD")
 		owner, _ := git(ctx, repo, "config", "--get", "branch."+head+"."+forgeTaskKey)
 		switch {
 		case u.Branch != "" && head != u.Branch:
-			return "", nil, fmt.Errorf("unit worktree %s is on %q, not on the branch of the unit %s: put it back by hand", dir, head, u.Branch)
+			return "", nil, fmt.Errorf("task worktree %s is on %q, not on the branch of the task %s: put it back by hand", dir, head, u.Branch)
 		case u.Branch != "":
 			return head, nil, nil
 		case head != "" && owner == u.ID:
@@ -284,7 +284,7 @@ func ensureTaskBranch(ctx context.Context, repo, dir, executionID, story string,
 		}
 	} else if u.Branch != "" {
 		if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+u.Branch); err != nil {
-			return "", nil, fmt.Errorf("the branch of the unit %s is gone from %s", u.Branch, repo)
+			return "", nil, fmt.Errorf("the branch of the task %s is gone from %s", u.Branch, repo)
 		}
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return "", nil, err
@@ -295,10 +295,10 @@ func ensureTaskBranch(ctx context.Context, repo, dir, executionID, story string,
 
 	tip, err := git(ctx, repo, "rev-parse", "--verify", "refs/heads/"+story)
 	if err != nil {
-		return "", nil, fmt.Errorf("the branch of the idea %s does not resolve: %w", story, err)
+		return "", nil, fmt.Errorf("the branch of the historia %s does not resolve: %w", story, err)
 	}
 	if u.Base != "" && !sameCommit(tip, u.Base) {
-		return "", nil, fmt.Errorf("the branch of the idea %s is at %s, not at its published tip %s", story, short(tip), short(u.Base))
+		return "", nil, fmt.Errorf("the branch of the historia %s is at %s, not at its published tip %s", story, short(tip), short(u.Base))
 	}
 	name, err := createRefAtomic(ctx, repo, gitname.AgentBranchName(time.Now()), tip)
 	if err != nil {
@@ -319,7 +319,7 @@ func ensureTaskBranch(ctx context.Context, repo, dir, executionID, story string,
 	return name, &contracts.TaskBranchCreated{Name: name, BaseSHA: tip}, nil
 }
 
-// retireWorktree removes the worktree dir of a unit that no longer runs, or
+// retireWorktree removes the worktree dir of a task that no longer runs, or
 // a worktree of checks left at another candidate. Its branch, if any, is
 // kept as it is, and what it held uncommitted is first saved
 // under refs/forge/abandoned/<task>/ (see discardAltered).
@@ -346,10 +346,10 @@ func targetBranch(ctx context.Context, repo, ref string) string {
 	return ""
 }
 
-// refGuard is what an action in the worktree of a unit must leave as it
-// found it: the branch of the idea and the target branch, every
+// refGuard is what an action in the worktree of a task must leave as it
+// found it: the branch of the story and the target branch, every
 // remote-tracking branch, the configuration of the remotes, and the branch
-// of the unit checked out in its worktree. The agents run without
+// of the task checked out in its worktree. The agents run without
 // restrictions, so it is checked after each of them (check).
 type refGuard struct {
 	repo, dir, branch, executionID string
@@ -416,7 +416,7 @@ func (g *refGuard) check() error {
 	}
 	var problems []string
 	if head, _ := git(ctx, g.dir, "symbolic-ref", "--short", "-q", "HEAD"); head != g.branch {
-		problems = append(problems, fmt.Sprintf("the worktree is on %q, not on the branch of the unit %s", head, g.branch))
+		problems = append(problems, fmt.Sprintf("the worktree is on %q, not on the branch of the task %s", head, g.branch))
 	}
 	refs := make([]string, 0, len(g.refs)+len(after))
 	for ref := range g.refs {
@@ -451,7 +451,7 @@ func (g *refGuard) check() error {
 	if len(problems) == 0 {
 		return nil
 	}
-	return fmt.Errorf("refs the unit must not touch changed:\n- %s", strings.Join(problems, "\n- "))
+	return fmt.Errorf("refs the task must not touch changed:\n- %s", strings.Join(problems, "\n- "))
 }
 
 // restore puts ref back from now to old (absent when empty), keeping a

@@ -12,8 +12,8 @@ import (
 	"dor/pkg/contracts"
 )
 
-// agentHeader is the panel line that opens an agent intervention: the unit,
-// model and effort when the task has units.
+// agentHeader is the panel line that opens an agent intervention: the task,
+// model and effort when the task has tasks.
 func agentHeader(verb string, action *contracts.RunnerAction) string {
 	spec := action.Agent
 	if spec.Task == nil {
@@ -26,7 +26,7 @@ func agentHeader(verb string, action *contracts.RunnerAction) string {
 	if effort == "" {
 		effort = "por defecto"
 	}
-	return fmt.Sprintf("━━ %s · unidad %d/%d · %s/%s · ronda %d · sesión %s — %s", verb, spec.Task.Index, spec.Task.Total, model, effort, action.Round, short(spec.SessionID), spec.Task.Title)
+	return fmt.Sprintf("━━ %s · Task %d/%d · %s/%s · ronda %d · sesión %s — %s", verb, spec.Task.Index, spec.Task.Total, model, effort, action.Round, short(spec.SessionID), spec.Task.Title)
 }
 
 func taskLabel(u *contracts.AgentTask) string {
@@ -60,23 +60,23 @@ func effortArgs(help, effort string) []string {
 	return []string{"--settings", string(settings)}
 }
 
-// squashTask leaves exactly one commit of the unit on top of base: several
+// squashTask leaves exactly one commit of the task on top of base: several
 // commits are squashed into one with the message of the first. A merge or
 // a HEAD that does not descend from base is an invalid delivery. It returns
-// the resulting HEAD. The branch of a unit with a branch per idea is never
-// squashed here: its commits stay private and the unit is published as one
+// the resulting HEAD. The branch of a task with a branch per story is never
+// squashed here: its commits stay private and the task is published as one
 // commit.
 func squashTask(ctx context.Context, dir, base string) (string, error) {
 	invalid := func(format string, args ...any) error {
 		return &deliveryError{"agent_delivery_invalid", fmt.Sprintf(format, args...)}
 	}
 	if _, err := git(ctx, dir, "merge-base", "--is-ancestor", base, "HEAD"); err != nil {
-		return "", invalid("HEAD does not descend from the base of the unit %s", base)
+		return "", invalid("HEAD does not descend from the base of the task %s", base)
 	}
 	if merges, err := git(ctx, dir, "rev-list", "--merges", base+"..HEAD"); err != nil {
 		return "", &deliveryError{"workspace", err.Error()}
 	} else if merges != "" {
-		return "", invalid("the unit contains merge commits: %s", strings.ReplaceAll(merges, "\n", ", "))
+		return "", invalid("the task contains merge commits: %s", strings.ReplaceAll(merges, "\n", ", "))
 	}
 	list, err := git(ctx, dir, "rev-list", "--reverse", base+"..HEAD")
 	if err != nil {
@@ -85,7 +85,7 @@ func squashTask(ctx context.Context, dir, base string) (string, error) {
 	commits := strings.Fields(list)
 	switch len(commits) {
 	case 0:
-		return "", invalid("the unit has no commit on top of %s", base)
+		return "", invalid("the task has no commit on top of %s", base)
 	case 1:
 		return commits[0], nil
 	}
@@ -95,31 +95,31 @@ func squashTask(ctx context.Context, dir, base string) (string, error) {
 	if _, err := git(ctx, dir, "commit", "--quiet", "--no-verify", "--allow-empty", "--reuse-message="+commits[0]); err != nil {
 		// Put the commits back: the delivery is still there to inspect.
 		_, _ = git(ctx, dir, "reset", "--soft", commits[len(commits)-1])
-		return "", &deliveryError{"workspace", "squashing the unit: " + err.Error()}
+		return "", &deliveryError{"workspace", "squashing the task: " + err.Error()}
 	}
 	return headCommit(ctx, dir)
 }
 
-// writeTaskPrompt is the specification part of the prompt of a unit: the
-// whole plan once, the current unit and the units already done. ownBranch is
-// a unit on a branch of its own, published as one commit on the branch of
-// the idea; otherwise the commits of the unit are squashed on the branch of
+// writeTaskPrompt is the specification part of the prompt of a task: the
+// whole plan once, the current task and the tasks already done. ownBranch is
+// a task on a branch of its own, published as one commit on the branch of
+// the story; otherwise the commits of the task are squashed on the branch of
 // the task.
 func writeTaskPrompt(b *strings.Builder, spec *contracts.AgentSpec, ownBranch bool) {
 	u := spec.Task
 	b.WriteString("## Full plan (for context)\n\n")
 	b.WriteString(spec.Spec)
 	b.WriteString("\n\n")
-	fmt.Fprintf(b, "## Current unit %d/%d: %s\n\n", u.Index, u.Total, u.Title)
+	fmt.Fprintf(b, "## Current task %d/%d: %s\n\n", u.Index, u.Total, u.Title)
 	if s := strings.TrimSpace(u.Spec); s != "" {
 		b.WriteString(s)
 		b.WriteString("\n\n")
 	}
 	if len(spec.PreviousTasks) > 0 {
 		if ownBranch {
-			b.WriteString("## Units already done\n\nThey are already published on the branch of the idea, where the branch of this unit starts; build on them.\n\n")
+			b.WriteString("## Tasks already done\n\nThey are already published on the branch of the story, where the branch of this task starts; build on them.\n\n")
 		} else {
-			b.WriteString("## Units already done\n\nThey are already committed on this branch; build on them.\n\n")
+			b.WriteString("## Tasks already done\n\nThey are already committed on this branch; build on them.\n\n")
 		}
 		for i, p := range spec.PreviousTasks {
 			fmt.Fprintf(b, "%d. %s", i+1, p.Title)
@@ -133,11 +133,11 @@ func writeTaskPrompt(b *strings.Builder, spec *contracts.AgentSpec, ownBranch bo
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("Implement ONLY this unit: do not start later units of the plan. Leave the tree building and the tests green. ")
+	b.WriteString("Implement ONLY this task: do not start later tasks of the plan. Leave the tree building and the tests green. ")
 	if ownBranch {
-		b.WriteString("Commit on the branch of the unit as often as you need: the platform publishes the unit as one commit on the branch of the idea; never merge.\n\n")
+		b.WriteString("Commit on the branch of the task as often as you need: the platform publishes the task as one commit on the branch of the story; never merge.\n\n")
 	} else {
-		b.WriteString("Deliver it as one commit (the platform squashes several commits of the unit into one); never merge.\n\n")
+		b.WriteString("Deliver it as one commit (the platform squashes several commits of the task into one); never merge.\n\n")
 	}
 }
 
@@ -196,7 +196,7 @@ func checkEnforcement(help string, enf *contracts.AgentEnforcement) error {
 		missing = append(missing, contracts.CapabilityDisallowTools)
 	}
 	if len(missing) > 0 {
-		return &deliveryError{"capability_missing", "the installed CLI cannot impose " + strings.Join(missing, ", ") + ", which the selection of the unit requires"}
+		return &deliveryError{"capability_missing", "the installed CLI cannot impose " + strings.Join(missing, ", ") + ", which the selection of the task requires"}
 	}
 	return nil
 }
