@@ -22,7 +22,7 @@ const acting = ref(false)
 const error = ref('')
 const note = ref('')
 
-const op = computed(() => props.task.idea_integration)
+const op = computed(() => props.task.story_integration)
 const target = computed(() => op.value?.target || props.task.base_ref || 'el destino')
 const inFlight = computed(() => ['preparing', 'resolving', 'ready', 'publishing'].includes(op.value?.status ?? ''))
 const ready = computed(() => props.idea.status === 'READY_TO_INTEGRATE')
@@ -85,7 +85,7 @@ const createCorrection = () =>
     showCorrection.value = false
   })
 const pause = computed(() => (op.value?.status === 'resolving' ? op.value.resolution?.pause : undefined))
-const visible = computed(() => props.task.lifecycle === 'idea_branch_v1' && (ready.value || !!op.value))
+const visible = computed(() => props.task.lifecycle === 'story_branch_v1' && (ready.value || !!op.value))
 
 // What people said about the operation (any status); they are also copied into its merge report.
 const comments = ref<IntegrationComment[]>([])
@@ -155,7 +155,7 @@ const acceptable = computed(() => acceptables.value.find((a) => a.n === chosenAt
 // Resolving by hand: the person merges the idea into the target in their own copy, pushes it and gives the sha and the branch.
 const manualCommit = ref('')
 const manualBranch = ref('')
-const manualCommand = computed(() => `git switch --detach ${shortSha(op.value?.target_tip)} && git merge --no-ff ${shortSha(op.value?.idea_tip)}`)
+const manualCommand = computed(() => `git switch --detach ${shortSha(op.value?.target_tip)} && git merge --no-ff ${shortSha(op.value?.story_tip)}`)
 const canAdopt = computed(() => !!manualCommit.value.trim() && !!manualBranch.value.trim())
 const adopt = () =>
   act(async () => {
@@ -274,7 +274,7 @@ const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
           <pre class="small mono">{{ manualCommand }}
 # resuelve, git add, git commit, git push origin &lt;rama&gt;</pre>
           <div class="small">
-            Padres esperados, en este orden: <span class="mono">{{ op?.target_tip }}</span> (destino) y <span class="mono">{{ op?.idea_tip }}</span> (historia).
+            Padres esperados, en este orden: <span class="mono">{{ op?.target_tip }}</span> (destino) y <span class="mono">{{ op?.story_tip }}</span> (historia).
             Se rechaza un commit con otros padres, con marcadores de conflicto o que descarte la historia.
           </div>
           <input v-model="manualBranch" placeholder="Rama que empujaste" />

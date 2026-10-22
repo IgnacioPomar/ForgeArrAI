@@ -505,7 +505,7 @@ export interface IdeaProgressView {
 
 export interface TaskView {
   id: string
-  idea_id?: string
+  story_id?: string
   model?: string
   status: string
   blocked_reason?: string
@@ -522,11 +522,11 @@ export interface TaskView {
   integration_state?: TaskIntegration
   // legacy_integrate when absent (tasks that predate the branch per idea).
   lifecycle?: Lifecycle
-  idea_branch_id?: string
-  idea_base_sha?: string
-  idea_tip_sha?: string
-  // Latest integration of the idea into its target branch (idea_branch_v1).
-  idea_integration?: TaskIdeaIntegration
+  story_branch_id?: string
+  story_base_sha?: string
+  story_tip_sha?: string
+  // Latest integration of the idea into its target branch (story_branch_v1).
+  story_integration?: TaskIdeaIntegration
   // Urgent skip of the publish_unit checks, with who switched it and when.
   urgent_skip_publish_checks?: boolean
   urgent_skip_by?: string
@@ -540,8 +540,8 @@ export interface TaskView {
   check_attempts?: CheckAttempt[] | null
   events?: TaskEvent[] | null
   // Units of development, when the task has them, and the current one.
-  units?: TaskUnit[] | null
-  current_unit?: number
+  tasks?: TaskUnit[] | null
+  current_task?: number
   // Set while the task is WAITING_HUMAN; earlier pauses with their responses.
   pause?: TaskPause
   pause_history?: TaskPause[] | null
@@ -554,7 +554,7 @@ export interface TaskView {
   superseded_by?: string
   created_at: string
   updated_at: string
-  executions?: TaskExecution[] | null
+  attempts?: TaskExecution[] | null
 }
 
 export type CheckStatus = 'pending' | 'running' | 'passed' | 'failed' | 'stale' | 'not_required' | 'skipped'
@@ -564,7 +564,7 @@ export interface CheckEvidence {
   check_id: string
   type: string
   scope: string
-  unit?: string
+  task?: string
   required: boolean
   status: CheckStatus
   commit?: string
@@ -585,7 +585,7 @@ export interface CheckAttempt extends CheckEvidence {
 export interface TaskEvent {
   at: string
   kind: 'transition' | 'invalidation' | 'result_rejected' | 'integration'
-  unit?: string
+  task?: string
   step_id?: string
   check_id?: string
   reason?: string
@@ -612,9 +612,9 @@ export type PauseDecision = 'approve' | 'reject' | 'retry' | 'stop' | 'continue'
 
 // A new plan a task continued with after a redesign (pkg/contracts/tasks.go TaskReplan).
 export interface TaskReplan {
-  from_unit?: string
+  from_task?: string
   kept: number
-  units: number
+  tasks: number
   base_commit: string
   warnings?: string[] | null
   at: string
@@ -625,7 +625,7 @@ export interface TaskPause {
   reason: PauseReason
   stage: string
   step_id: string
-  unit?: string
+  task?: string
   message: string
   questions?: string[]
   redesign_request?: { reason: string; proposal: string }
@@ -663,7 +663,7 @@ export interface TaskUnit {
   round: number
   // With a branch per idea: the branch of the unit until it is published and
   // its single commit on the branch of the idea once it is.
-  unit_branch?: string
+  task_branch?: string
   squash_commit?: string
   merge_report_id?: string
   // Selection pinned at creation; absent in tasks that predate the policy.
@@ -677,7 +677,7 @@ export interface TaskExecution {
   operation?: string
   work_item_id: string
   step_id: string
-  unit?: string // id of the unit of development
+  task?: string // id of the unit of development
   kind: string
   round: number
   status: string
@@ -980,7 +980,7 @@ export interface RenderPromptResponse {
   missing: string[]
 }
 
-export type Lifecycle = 'legacy_integrate' | 'idea_branch_v1'
+export type Lifecycle = 'legacy_integrate' | 'story_branch_v1'
 
 // Mirrors pkg/contracts/runner.go IntegrationConflict.
 export interface IntegrationConflict {
@@ -1038,7 +1038,7 @@ export interface TaskIdeaIntegration {
   status: IntegrationStatus
   checkpoint?: string
   target: string
-  idea_tip: string
+  story_tip: string
   target_tip?: string
   merge_base?: string
   fast_forward?: boolean
@@ -1117,9 +1117,9 @@ export interface MergeReportCheck {
 }
 
 export interface MergeReportSHAs {
-  idea_base?: string
-  idea_tip_before?: string
-  idea_tip_after?: string
+  story_base?: string
+  story_tip_before?: string
+  story_tip_after?: string
   source_tip?: string
   private_ref?: string
   target_tip_before?: string
@@ -1134,7 +1134,7 @@ export interface MergeReportSHAs {
 export interface TaskSync {
   operation_id: string
   integration?: string
-  unit: string
+  task: string
   target: string
   status: 'running' | 'done' | 'conflicts' | 'failed'
   reason?: string
@@ -1165,11 +1165,11 @@ export interface MergeReportContent {
   phase?: string
   reason?: string
   attempts?: number
-  idea_branch?: string
+  story_branch?: string
   target?: string
   target_modified: boolean
   local_only: boolean
-  unit?: { id: string; title: string; branch?: string }
+  task?: { id: string; title: string; branch?: string }
   shas: MergeReportSHAs
   checks?: MergeReportCheck[]
   urgency?: { enabled: boolean; by?: string; at?: string }
@@ -1418,7 +1418,7 @@ export interface UnitBudgetView {
 export interface UnitBudgetEvent {
   seq: number
   at: string
-  unit: string
+  task: string
   kind: 'threshold' | 'paused' | 'extended' | 'violation'
   dimension?: 'cost' | 'time'
   threshold?: number

@@ -59,7 +59,7 @@ async function download(r: MergeReport) {
       <div class="row spread">
         <div>
           <strong>{{ mergeOperationLabel[r.operation] ?? r.operation }}</strong>
-          <span v-if="r.content.unit"> · {{ r.content.unit.title }}</span>
+          <span v-if="r.content.task"> · {{ r.content.task.title }}</span>
           <span class="badge" :class="tone(r)" style="margin-left: 6px">{{ mergeOutcomeLabel[r.outcome ?? ''] ?? r.outcome }}</span>
           <span v-if="r.status === 'provisional'" class="badge">provisional</span>
           <span v-if="skipped(r)" class="badge warn">pruebas omitidas por urgencia</span>

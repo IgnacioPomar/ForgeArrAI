@@ -679,3 +679,54 @@ func TestDryRunWithATaskThatHasAttempts(t *testing.T) {
 	assert.Equal(t, dry, real)
 	assert.Zero(t, open())
 }
+
+// The integration of the view ends whichever name the view stored it with:
+// story_integration, idea_integration (stored before the agile vocabulary) or
+// both (the new one wins). The view is written back with the new name only.
+func TestCleanupFailsLegacyIntegrationsInEveryViewFormat(t *testing.T) {
+	for name, mutate := range map[string]func(m map[string]json.RawMessage){
+		"new key": func(m map[string]json.RawMessage) {},
+		"old key": func(m map[string]json.RawMessage) {
+			m["idea_integration"] = m["story_integration"]
+			delete(m, "story_integration")
+		},
+		"both keys": func(m map[string]json.RawMessage) {
+			m["idea_integration"] = json.RawMessage(`{"operation_id":"IO-0","status":"done","target":"main","idea_tip":"zzz"}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			old := e.now.Add(-time.Hour)
+			e.item("T-int-op1-prepare", "LEASED")
+			idea := e.idea(contracts.StoryIntegrating, "T-int", "")
+			view := contracts.ExecutionView{ID: "T-int", StoryID: idea, Status: contracts.ExecutionDelivered, CreatedAt: old, UpdatedAt: old,
+				Flow:             &contracts.ExecutionFlowView{Stage: "final", Steps: []contracts.FlowStepView{}},
+				StoryIntegration: &contracts.ExecutionStoryIntegration{OperationID: "IO-1", Status: contracts.IntegrationOpPreparing, Target: "main", StoryTip: "abc"}}
+			rawView, err := json.Marshal(view)
+			require.NoError(t, err)
+			var m map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(rawView, &m))
+			mutate(m)
+			rawView, err = json.Marshal(m)
+			require.NoError(t, err)
+			require.NoError(t, e.q.UpsertExecution(e.ctx, db.UpsertExecutionParams{ID: "T-int", StoryID: idea, Req: json.RawMessage(`{}`), View: rawView,
+				Attempts: json.RawMessage(`[{"item_id":"T-int-op1-prepare","step_id":"integration_prepare","operation":"IO-1","kind":"integration_prepare","created_at":"2026-01-01T00:00:00Z"}]`), CreatedAt: old, UpdatedAt: old}))
+			e.exec(`INSERT INTO story_branches (id, story_id, execution_id, generation, name, target, base_sha, tip_sha, status) VALUES ('IB-1', $1, 'T-int', 1, 'forge/story', 'main', 'a', 'b', 'ready')`, idea)
+			e.exec(`INSERT INTO integration_operations (id, story_id, story_branch_id, strategy, target, story_tip, target_tip, status) VALUES ('IO-1', $1, 'IB-1', 'merge_no_ff', 'main', 'b', 'a', 'preparing')`, idea)
+
+			_, err = e.cleaner().Run(e.ctx, legacycleanup.Options{})
+			require.NoError(t, err)
+			got, _, _ := e.taskDocs("T-int")
+			require.NotNil(t, got.StoryIntegration)
+			assert.Equal(t, "IO-1", got.StoryIntegration.OperationID)
+			assert.Equal(t, contracts.IntegrationOpFailed, got.StoryIntegration.Status)
+
+			var raw map[string]json.RawMessage
+			var stored string
+			require.NoError(t, e.pool.QueryRow(e.ctx, `SELECT view::text FROM executions WHERE id = 'T-int'`).Scan(&stored))
+			require.NoError(t, json.Unmarshal([]byte(stored), &raw))
+			assert.Contains(t, raw, "story_integration")
+			assert.NotContains(t, raw, "idea_integration")
+		})
+	}
+}

@@ -18,7 +18,7 @@ func twoSuites() workflowdef.Definition {
 	d := v3Def()
 	d.Checks["lint"] = workflowdef.CheckDef{Type: "architecture", Scope: "unit", Required: yes()}
 	d.Tools["lint"] = workflowdef.ToolDef{Command: "make lint"}
-	d.Unit = append(d.Unit, workflowdef.Step{ID: "lint", Kind: workflowdef.KindTool, Tool: "lint", After: []string{"implement"}, Check: "lint"})
+	d.Task = append(d.Task, workflowdef.Step{ID: "lint", Kind: workflowdef.KindTool, Tool: "lint", After: []string{"implement"}, Check: "lint"})
 	return d
 }
 
@@ -305,7 +305,7 @@ func TestIntegrationRequirements(t *testing.T) {
 	def.Checks["mutation"] = workflowdef.CheckDef{Type: "mutation", Scope: "unit", Required: yes(), RequiredWhen: "complexity:high"}
 	def.Tools["system"] = workflowdef.ToolDef{Command: "make system"}
 	def.Tools["mutation"] = workflowdef.ToolDef{Command: "make mutation"}
-	def.Unit = append(def.Unit, workflowdef.Step{ID: "mutation", Kind: workflowdef.KindTool, Tool: "mutation", After: []string{"review"},
+	def.Task = append(def.Task, workflowdef.Step{ID: "mutation", Kind: workflowdef.KindTool, Tool: "mutation", After: []string{"review"},
 		When: "complexity:high", Check: "mutation"})
 	def.Final = []workflowdef.Step{{ID: "system", Kind: workflowdef.KindTool, Tool: "system", Check: "system"},
 		{ID: "integrate", Kind: workflowdef.KindIntegrate, After: []string{"system"}}}

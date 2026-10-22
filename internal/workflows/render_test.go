@@ -30,3 +30,34 @@ func TestTemplateVariables(t *testing.T) {
 	assert.Equal(t, []string{"nope", "spec", "unit.spec"}, workflows.TemplateVariables(text))
 	assert.Equal(t, []string{"nope"}, workflows.UnknownVariables(text))
 }
+
+// A skill published with the old placeholders renders the value of the new
+// ones, and the other way round.
+func TestRenderAcceptsTheOldAndTheNewVariableNames(t *testing.T) {
+	text := "{{unit.title}} / {{task.title}} / {{previous_units}} / {{previous_tasks}} / {{idea_tip}} / {{story_tip}}"
+	want := "A / A / P / P / S / S"
+
+	out, missing := workflows.Render(text, map[string]string{"task.title": "A", "previous_tasks": "P", "story_tip": "S"})
+	assert.Equal(t, want, out)
+	assert.Empty(t, missing)
+
+	out, missing = workflows.Render(text, map[string]string{"unit.title": "A", "previous_units": "P", "idea_tip": "S"})
+	assert.Equal(t, want, out)
+	assert.Empty(t, missing)
+}
+
+func TestVariablesListTheOldNamesAsAliases(t *testing.T) {
+	byName := map[string]string{}
+	for _, v := range workflows.Variables {
+		byName[v.Name] = v.AliasOf
+	}
+	for _, name := range []string{"task.index", "task.total", "task.title", "task.spec", "previous_tasks", "story_tip"} {
+		alias, ok := byName[name]
+		assert.True(t, ok, name)
+		assert.Empty(t, alias, name)
+	}
+	assert.Equal(t, "task.title", byName["unit.title"])
+	assert.Equal(t, "previous_tasks", byName["previous_units"])
+	assert.Equal(t, "story_tip", byName["idea_tip"])
+	assert.Empty(t, workflows.UnknownVariables("{{unit.spec}} {{previous_units}} {{idea_tip}} {{task.spec}}"))
+}

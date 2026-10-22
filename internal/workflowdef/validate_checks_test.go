@@ -55,7 +55,7 @@ func TestPublishValidationOfChecks(t *testing.T) {
 			mutate: func(d *workflowdef.Definition) {
 				d.Checks["arch"] = workflowdef.CheckDef{Type: "architecture", Scope: "unit", Required: no(), RequiredWhen: "changed_files_match:*.go"}
 				d.Tools["arch"] = workflowdef.ToolDef{Command: "make arch"}
-				d.Unit = append(d.Unit, workflowdef.Step{ID: "arch", Kind: workflowdef.KindTool, Tool: "arch", After: []string{"implement"}, Check: "arch"})
+				d.Task = append(d.Task, workflowdef.Step{ID: "arch", Kind: workflowdef.KindTool, Tool: "arch", After: []string{"implement"}, Check: "arch"})
 			},
 			want: []issue{{Check: "arch", Code: workflowdef.IssueInvalidRequiredWhen}},
 		},
@@ -63,14 +63,14 @@ func TestPublishValidationOfChecks(t *testing.T) {
 			name: "a step names an undeclared check",
 			mutate: func(d *workflowdef.Definition) {
 				d.Tools["lint"] = workflowdef.ToolDef{Command: "make lint"}
-				d.Unit = append(d.Unit, workflowdef.Step{ID: "lint", Kind: workflowdef.KindTool, Tool: "lint", After: []string{"implement"}, Check: "ghost"})
+				d.Task = append(d.Task, workflowdef.Step{ID: "lint", Kind: workflowdef.KindTool, Tool: "lint", After: []string{"implement"}, Check: "ghost"})
 			},
 			want: []issue{{StepID: "lint", Check: "ghost", Code: workflowdef.IssueUnknownCheck}},
 		},
 		{
 			name: "two steps produce the same check",
 			mutate: func(d *workflowdef.Definition) {
-				d.Unit = append(d.Unit, workflowdef.Step{ID: "unit_tests_2", Kind: workflowdef.KindTool, Tool: "unit", After: []string{"review"}, Check: "unit-tests"})
+				d.Task = append(d.Task, workflowdef.Step{ID: "unit_tests_2", Kind: workflowdef.KindTool, Tool: "unit", After: []string{"review"}, Check: "unit-tests"})
 			},
 			want: []issue{{StepID: "unit_tests_2", Check: "unit-tests", Code: workflowdef.IssueCheckProducedTwice}},
 		},
@@ -102,29 +102,29 @@ func TestPublishValidationOfChecks(t *testing.T) {
 		},
 		{
 			name:   "a review comes from an agent with findings",
-			mutate: func(d *workflowdef.Definition) { d.Unit[2].Output = "" },
+			mutate: func(d *workflowdef.Definition) { d.Task[2].Output = "" },
 			want:   []issue{{StepID: "review", Check: "review", Code: workflowdef.IssueCheckWrongKind}},
 		},
 		{
 			name: "a tool cannot produce a review",
 			mutate: func(d *workflowdef.Definition) {
-				d.Unit[2] = workflowdef.Step{ID: "review", Kind: workflowdef.KindTool, Tool: "unit", After: []string{"unit_tests"}, Check: "review"}
+				d.Task[2] = workflowdef.Step{ID: "review", Kind: workflowdef.KindTool, Tool: "unit", After: []string{"unit_tests"}, Check: "review"}
 			},
 			want: []issue{{StepID: "review", Check: "review", Code: workflowdef.IssueCheckWrongKind}},
 		},
 		{
 			name:   "an optional producer of a required check",
-			mutate: func(d *workflowdef.Definition) { d.Unit[1].Optional = true },
+			mutate: func(d *workflowdef.Definition) { d.Task[1].Optional = true },
 			want:   []issue{{StepID: "unit_tests", Check: "unit-tests", Code: workflowdef.IssueCheckSkippable}},
 		},
 		{
 			name:   "an unconditional check produced by a conditional step",
-			mutate: func(d *workflowdef.Definition) { d.Unit[1].When = "risk:high" },
+			mutate: func(d *workflowdef.Definition) { d.Task[1].When = "risk:high" },
 			want:   []issue{{StepID: "unit_tests", Check: "unit-tests", Code: workflowdef.IssueCheckSkippable}},
 		},
 		{
 			name:   "a producer that only runs after a failure",
-			mutate: func(d *workflowdef.Definition) { d.Unit[2].When = workflowdef.PredPreviousFailed },
+			mutate: func(d *workflowdef.Definition) { d.Task[2].When = workflowdef.PredPreviousFailed },
 			want:   []issue{{StepID: "review", Check: "review", Code: workflowdef.IssueCheckSkippable}},
 		},
 		{
@@ -132,7 +132,7 @@ func TestPublishValidationOfChecks(t *testing.T) {
 			mutate: func(d *workflowdef.Definition) {
 				d.Checks["arch"] = workflowdef.CheckDef{Type: "architecture", Scope: "unit", Required: yes(), RequiredWhen: "risk:high"}
 				d.Tools["arch"] = workflowdef.ToolDef{Command: "make arch"}
-				d.Unit = append(d.Unit, workflowdef.Step{ID: "arch", Kind: workflowdef.KindTool, Tool: "arch", After: []string{"implement"}, Check: "arch", When: "complexity:high"})
+				d.Task = append(d.Task, workflowdef.Step{ID: "arch", Kind: workflowdef.KindTool, Tool: "arch", After: []string{"implement"}, Check: "arch", When: "complexity:high"})
 			},
 			want: []issue{{StepID: "arch", Check: "arch", Code: workflowdef.IssueCheckSkippable}},
 		},
@@ -140,7 +140,7 @@ func TestPublishValidationOfChecks(t *testing.T) {
 			name: "the profile demands a review per unit",
 			mutate: func(d *workflowdef.Definition) {
 				delete(d.Checks, "review")
-				d.Unit = d.Unit[:2]
+				d.Task = d.Task[:2]
 			},
 			want: []issue{{Code: workflowdef.IssuePolicyRequirement}},
 		},
@@ -214,7 +214,7 @@ func TestPublishValidationAcceptsChecks(t *testing.T) {
 			mutate: func(d *workflowdef.Definition) {
 				d.Checks["arch"] = workflowdef.CheckDef{Type: "architecture", Scope: "unit", Required: yes(), RequiredWhen: "risk:high"}
 				d.Tools["arch"] = workflowdef.ToolDef{Command: "make arch"}
-				d.Unit = append(d.Unit, workflowdef.Step{ID: "arch", Kind: workflowdef.KindTool, Tool: "arch", After: []string{"implement"}, Check: "arch", When: "risk:high"})
+				d.Task = append(d.Task, workflowdef.Step{ID: "arch", Kind: workflowdef.KindTool, Tool: "arch", After: []string{"implement"}, Check: "arch", When: "risk:high"})
 			},
 		},
 		{
@@ -222,21 +222,21 @@ func TestPublishValidationAcceptsChecks(t *testing.T) {
 			mutate: func(d *workflowdef.Definition) {
 				d.Checks["mutation"] = workflowdef.CheckDef{Type: "mutation", Scope: "unit", Required: no()}
 				d.Tools["mutate"] = workflowdef.ToolDef{Command: "make mutate"}
-				d.Unit = append(d.Unit, workflowdef.Step{ID: "mutate", Kind: workflowdef.KindTool, Tool: "mutate", After: []string{"unit_tests"}, Check: "mutation", Optional: true})
+				d.Task = append(d.Task, workflowdef.Step{ID: "mutate", Kind: workflowdef.KindTool, Tool: "mutate", After: []string{"unit_tests"}, Check: "mutation", Optional: true})
 			},
 		},
 		{
 			name:   "dependencies_done always holds",
-			mutate: func(d *workflowdef.Definition) { d.Unit[1].When = workflowdef.PredDependenciesDone },
+			mutate: func(d *workflowdef.Definition) { d.Task[1].When = workflowdef.PredDependenciesDone },
 		},
 		{
 			name: "a formatter per unit, a review with feedback",
 			mutate: func(d *workflowdef.Definition) {
 				d.Tools["fmt"] = workflowdef.ToolDef{Command: "gofmt -w .", Commit: true}
-				d.Unit = append(d.Unit, workflowdef.Step{ID: "fmt", Kind: workflowdef.KindTool, Tool: "fmt", After: []string{"implement"},
+				d.Task = append(d.Task, workflowdef.Step{ID: "fmt", Kind: workflowdef.KindTool, Tool: "fmt", After: []string{"implement"},
 					OnFail: &workflowdef.OnFail{FeedbackTo: "implement", MaxAttempts: 1}})
-				d.Unit[1].After = []string{"fmt"}
-				d.Unit[2].OnFindings = &workflowdef.OnFindings{FeedbackTo: "implement", MaxAttempts: 2}
+				d.Task[1].After = []string{"fmt"}
+				d.Task[2].OnFindings = &workflowdef.OnFindings{FeedbackTo: "implement", MaxAttempts: 2}
 			},
 		},
 		{
@@ -258,7 +258,7 @@ func TestPublishValidationAcceptsChecks(t *testing.T) {
 			mutate: func(d *workflowdef.Definition) {
 				d.Policy = workflowdef.PolicyUntested
 				d.Checks = map[string]workflowdef.CheckDef{}
-				d.Unit = d.Unit[:1]
+				d.Task = d.Task[:1]
 				d.Final = []workflowdef.Step{
 					{ID: "docs", Kind: workflowdef.KindAgent, Prompt: "docs@1"},
 					{ID: "integrate", Kind: workflowdef.KindIntegrate, After: []string{"docs"}},

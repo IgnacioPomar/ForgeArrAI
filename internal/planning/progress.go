@@ -266,7 +266,7 @@ func stateOf(steps []contracts.FlowStepView, stage workflowdef.Stage) map[string
 }
 
 func (b progressBuilder) liveTask(execution *contracts.ExecutionView, i int) bool {
-	return execution != nil && execution.Flow != nil && execution.Flow.Stage == string(workflowdef.StageUnit) && i == execution.CurrentTask
+	return execution != nil && execution.Flow != nil && execution.Flow.Stage == string(workflowdef.StageTask) && i == execution.CurrentTask
 }
 
 // task builds one task of the view: live steps for the current one, the
@@ -282,12 +282,12 @@ func (b progressBuilder) execution(execution *contracts.ExecutionView, i int, u 
 	closed := u.status == contracts.TaskDone || u.status == contracts.TaskFailed
 	switch {
 	case live:
-		states = stateOf(execution.Flow.Steps, workflowdef.StageUnit)
+		states = stateOf(execution.Flow.Steps, workflowdef.StageTask)
 	case execution != nil && i < len(execution.Tasks) && len(execution.Tasks[i].Steps) > 0:
-		states = stateOf(execution.Tasks[i].Steps, workflowdef.StageUnit)
+		states = stateOf(execution.Tasks[i].Steps, workflowdef.StageTask)
 	}
 	var preview map[string]bool
-	for _, st := range b.def.StageSteps(workflowdef.StageUnit) {
+	for _, st := range b.def.StageSteps(workflowdef.StageTask) {
 		list := attemptsOf(b.own, u.id, st.ID)
 		status, ok := states[st.ID]
 		if !ok {
@@ -485,8 +485,8 @@ func integrationCurrent(in *contracts.ProgressIntegration) *contracts.ProgressCu
 func (b progressBuilder) preview(u progressTask) map[string]bool {
 	skipped := map[string]bool{}
 	steps := map[string]workflowdef.StepState{}
-	st := workflowdef.State{Steps: steps, Stage: workflowdef.StageUnit, Risk: b.risk, Complexity: u.complexity, Facts: map[workflowdef.Predicate]bool{}}
-	for range b.def.StageSteps(workflowdef.StageUnit) {
+	st := workflowdef.State{Steps: steps, Stage: workflowdef.StageTask, Risk: b.risk, Complexity: u.complexity, Facts: map[workflowdef.Predicate]bool{}}
+	for range b.def.StageSteps(workflowdef.StageTask) {
 		ev := workflowdef.Evaluate(*b.def, st)
 		if len(ev.Satisfied) == 0 && len(ev.Ready) == 0 {
 			break

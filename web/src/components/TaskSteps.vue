@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { dateTime, shortSha } from '../format'
 import type { TaskExecution, TaskPause, TaskView } from '../types'
+import { stepGroups } from '../tasksView'
 import { STATUS_LABEL, isLegacyUnit, snapshotSummary, violationEvents } from '../unitSelection'
 import BudgetBar from './BudgetBar.vue'
 
@@ -9,28 +10,7 @@ const props = defineProps<{ task: TaskView }>()
 
 // Steps of the flow grouped by unit (final stage and unit-less steps last),
 // with the attempts each step took and the latest outcome.
-const groups = computed(() => {
-  const order: string[] = []
-  const byUnit = new Map<string, TaskExecution[]>()
-  for (const ex of props.task.executions ?? []) {
-    const key = ex.unit ?? ''
-    if (!byUnit.has(key)) {
-      byUnit.set(key, [])
-      order.push(key)
-    }
-    byUnit.get(key)!.push(ex)
-  }
-  return order.map((key) => {
-    const steps = new Map<string, { id: string; attempts: number; last: TaskExecution }>()
-    for (const ex of byUnit.get(key)!) {
-      const s = steps.get(ex.step_id)
-      steps.set(ex.step_id, { id: ex.step_id, attempts: (s?.attempts ?? 0) + 1, last: ex })
-    }
-    const unit = props.task.units?.find((u) => u.id === key)
-    const title = key ? (props.task.units?.find((u) => u.id === key)?.title ?? key) : 'Etapa final'
-    return { key, title, unit, steps: [...steps.values()] }
-  })
-})
+const groups = computed(() => stepGroups(props.task))
 
 const history = computed<TaskPause[]>(() => (props.task.pause_history ?? []).filter((p) => p.responded_at))
 const violations = computed(() => violationEvents(props.task.budget_events))
@@ -48,12 +28,12 @@ function stepClass(s: TaskExecution): string {
 </script>
 
 <template>
-  <p v-if="task.idea_id" class="small">El seguimiento de las tasks y de sus pasos está en la pestaña Tasks de la <router-link :to="`/ideas/${task.idea_id}`">historia</router-link>.</p>
+  <p v-if="task.story_id" class="small">El seguimiento de las tasks y de sus pasos está en la pestaña Tasks de la <router-link :to="`/ideas/${task.story_id}`">historia</router-link>.</p>
   <p v-if="!groups.length" class="muted">Ningún paso todavía.</p>
   <div v-for="g in groups" :key="g.key" class="card stack" style="padding: 0; margin-bottom: 12px">
     <div class="steps-head">
       <strong>{{ g.title }}</strong>
-      <span v-if="g.unit?.unit_branch" class="small muted mono"> · rama {{ g.unit.unit_branch }}</span>
+      <span v-if="g.unit?.task_branch" class="small muted mono"> · rama {{ g.unit.task_branch }}</span>
       <span v-if="g.unit?.squash_commit" class="small muted mono"> · squash {{ shortSha(g.unit.squash_commit) }}</span>
       <span v-if="g.unit?.merge_report_id" class="small muted mono"> · informe {{ g.unit.merge_report_id }}</span>
       <span v-if="isLegacyUnit(g.unit)" class="badge accent" title="Se ejecuta fuera de la política: solo se registra el consumo">{{ STATUS_LABEL.legacy }}</span>
@@ -83,7 +63,7 @@ function stepClass(s: TaskExecution): string {
     <h3>Violaciones detectadas</h3>
     <ul class="small">
       <li v-for="v in violations" :key="v.seq">
-        {{ dateTime(v.at) }} · task {{ v.unit }}<template v-if="v.step_id"> · paso {{ v.step_id }}</template>:
+        {{ dateTime(v.at) }} · task {{ v.task }}<template v-if="v.step_id"> · paso {{ v.step_id }}</template>:
         modelos no permitidos {{ (v.models ?? []).join(', ') || '—' }} (permitidos: {{ (v.allowed ?? []).join(', ') || 'ninguno' }}).
         Detectado después de la ejecución.
       </li>
@@ -101,7 +81,7 @@ function stepClass(s: TaskExecution): string {
     <p v-if="task.superseded_by" class="small">Sustituida por <router-link :to="`/tasks/${task.superseded_by}`">{{ task.superseded_by }}</router-link></p>
     <ul class="small">
       <li v-for="r in task.replans ?? []" :key="r.at">
-        {{ dateTime(r.at) }} · desde {{ r.from_unit || 'inicio' }}: {{ r.kept }} conservadas, {{ r.units }} tasks en el plan nuevo
+        {{ dateTime(r.at) }} · desde {{ r.from_task || 'inicio' }}: {{ r.kept }} conservadas, {{ r.tasks }} tasks en el plan nuevo
         <span v-for="w in r.warnings ?? []" :key="w" class="badge warn">{{ w }}</span>
       </li>
     </ul>

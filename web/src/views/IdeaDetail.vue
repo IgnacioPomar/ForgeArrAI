@@ -107,7 +107,7 @@ watch(idea, (v) => {
   reviewModel.value = v.review_model ?? ''
 })
 
-const phaseInput = computed(() => ({ status: idea.value?.status ?? 'DRAFT', plans: idea.value?.plans.length ?? 0, hasIntegration: !!task.value?.idea_integration, hasChat: !!chat.value }))
+const phaseInput = computed(() => ({ status: idea.value?.status ?? 'DRAFT', plans: idea.value?.plans.length ?? 0, hasIntegration: !!task.value?.story_integration, hasChat: !!chat.value }))
 // The choice is scoped to the story too: the component is reused across ids.
 const phase = computed(() => `${props.id}:${phaseKey(phaseInput.value)}`)
 const tab = computed(() => effectiveTab(phase.value, defaultTab(phaseInput.value), choice.value))
@@ -154,7 +154,7 @@ const taskRunning = computed(() => !!task.value && ['IMPLEMENTING', 'TESTING', '
 // The plan loop is closed once the plan is approved, also while and after it
 // is implemented.
 const approved = computed(() => ['APPROVED', 'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'READY_TO_INTEGRATE', 'INTEGRATING', 'INTEGRATED', 'IMPLEMENTATION_FAILED'].includes(idea.value?.status ?? ''))
-const canResume = computed(() => task.value?.status === 'BLOCKED_FAILURE' && task.value?.executions?.at(-1)?.kind === 'agent')
+const canResume = computed(() => task.value?.status === 'BLOCKED_FAILURE' && task.value?.attempts?.at(-1)?.kind === 'agent')
 const implFailed = computed(() => idea.value?.status === 'IMPLEMENTATION_FAILED')
 // An approved plan runs once; a failed implementation may be launched again.
 const executable = computed(() => implFailed.value || (idea.value?.status === 'APPROVED' && !taskRunning.value && (!task.value || task.value.status.startsWith('BLOCKED'))))
@@ -191,7 +191,7 @@ const approve = () => {
   if (confirm(`¿Aprobar la versión ${latest.value!.version} del plan? Después no se pueden lanzar más rondas.`)) act(() => api.approve(props.id, latest.value!.version))
 }
 const resume = () => {
-  const failed = task.value?.executions?.at(-1)
+  const failed = task.value?.attempts?.at(-1)
   if (!failed || acting.value) return
   act(() => api.execute(props.id, '', false, failed.work_item_id))
 }
@@ -358,7 +358,7 @@ const saveSettings = () => act(async () => {
         <span class="mono">{{ task.branch }}</span>
         <span v-if="task.last_commit" class="mono">{{ shortSha(task.last_commit) }}</span>
         <span v-if="task.model">{{ task.model }}</span>
-        <span v-if="task.lifecycle !== 'idea_branch_v1'" class="badge" title="Esta ejecución de la historia integra sola, sin rama por historia">{{ lifecycleLabel.legacy_integrate }}</span>
+        <span v-if="task.lifecycle !== 'story_branch_v1'" class="badge" title="Esta ejecución de la historia integra sola, sin rama por historia">{{ lifecycleLabel.legacy_integrate }}</span>
       </div>
       <UrgentSwitch v-if="task" :task="task" style="margin-top: 8px" @changed="(t) => { task = t; load() }" />
       <TaskPausePanel v-if="task && pauseHeaderVisible(tab, tasksHostPause)" :task="task" @changed="(t) => { task = t; load() }" />

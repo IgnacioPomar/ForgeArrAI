@@ -16,7 +16,7 @@ import (
 func TestHoldForBudgetOnlyHoldsSelectionSteps(t *testing.T) {
 	steps := agentStep("impl", "") + "," + agentStep("rev", `, "model": "opus", "after": ["impl"]`)
 	tk := flowExecutionOf(t, steps, "", contracts.ExecutionTask{ID: "a", Selection: budgetSel(true, false)})
-	tk.view.Flow = &contracts.ExecutionFlowView{Stage: string(workflowdef.StageUnit)}
+	tk.view.Flow = &contracts.ExecutionFlowView{Stage: string(workflowdef.StageTask)}
 	step := func(id string) workflowdef.Step {
 		s, _, ok := tk.flow.def.Step(id)
 		require.True(t, ok)

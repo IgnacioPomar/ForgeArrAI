@@ -61,7 +61,7 @@ func TestCorrectionSyncsTheTargetThenStartsTheTask(t *testing.T) {
 	require.Len(t, view.Tasks, 2)
 	assert.Equal(t, "fix-1", view.Tasks[1].ID)
 	assert.Equal(t, 1, view.CurrentTask)
-	assert.Equal(t, string(workflowdef.StageUnit), view.Flow.Stage)
+	assert.Equal(t, string(workflowdef.StageTask), view.Flow.Stage)
 	assert.Nil(t, view.Finalization)
 	require.NotNil(t, view.Sync)
 	assert.Equal(t, contracts.SyncDone, view.Sync.Status)

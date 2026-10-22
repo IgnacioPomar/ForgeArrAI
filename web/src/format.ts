@@ -196,7 +196,7 @@ export const cleanupLabel: Record<string, string> = {
 
 export const lifecycleLabel: Record<string, string> = {
   legacy_integrate: 'Integración heredada',
-  idea_branch_v1: 'Rama por historia',
+  story_branch_v1: 'Rama por historia',
 }
 
 export const gateLabel: Record<string, string> = {

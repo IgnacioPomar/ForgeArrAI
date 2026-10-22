@@ -27,7 +27,7 @@ var directExecutionEfforts = []string{"", "low", "medium", "high"}
 func checkDirectExecution(req contracts.CreateExecutionRequest, models []string) error {
 	check := func(field, m string) error {
 		switch {
-		case m == "" || m == workflowdef.ModelUnit:
+		case m == "" || m == workflowdef.ModelTask || m == "unit":
 			return nil
 		case m == policy.FableModel:
 			return fmt.Errorf("%s: %s is only allowed as an approved exception of the selection policy", field, m)
@@ -41,13 +41,13 @@ func checkDirectExecution(req contracts.CreateExecutionRequest, models []string)
 	}
 	for i, u := range req.Tasks {
 		if u.Selection != nil {
-			return fmt.Errorf("units[%d].selection is pinned by the server from the selection policy and cannot be supplied", i)
+			return fmt.Errorf("tasks[%d].selection is pinned by the server from the selection policy and cannot be supplied", i)
 		}
-		if err := check(fmt.Sprintf("units[%d].model", i), u.Model); err != nil {
+		if err := check(fmt.Sprintf("tasks[%d].model", i), u.Model); err != nil {
 			return err
 		}
 		if !slices.Contains(directExecutionEfforts, u.Effort) {
-			return fmt.Errorf("units[%d].effort: %q is only allowed as an approved exception of the selection policy (one of low, medium, high)", i, u.Effort)
+			return fmt.Errorf("tasks[%d].effort: %q is only allowed as an approved exception of the selection policy (one of low, medium, high)", i, u.Effort)
 		}
 	}
 	if r := req.ConflictResolver; r != nil {
@@ -60,7 +60,7 @@ func checkDirectExecution(req contracts.CreateExecutionRequest, models []string)
 		if err != nil {
 			return nil // the circuit refuses it with its reason
 		}
-		for _, s := range slices.Concat(def.Unit, def.Final) {
+		for _, s := range slices.Concat(def.Task, def.Final) {
 			if s.Kind != workflowdef.KindAgent {
 				continue
 			}

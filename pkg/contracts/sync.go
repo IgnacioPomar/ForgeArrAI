@@ -22,7 +22,7 @@ const (
 type ExecutionSync struct {
 	OperationID   string                `json:"operation_id"`
 	Integration   string                `json:"integration,omitempty"`
-	Task          string                `json:"unit"`
+	Task          string                `json:"task"`
 	Target        string                `json:"target"`
 	Status        string                `json:"status"`
 	Reason        string                `json:"reason,omitempty"`
@@ -31,7 +31,7 @@ type ExecutionSync struct {
 	TipTree       string                `json:"tip_tree,omitempty"`
 	TargetTip     string                `json:"target_tip,omitempty"`
 	Conflicts     []IntegrationConflict `json:"conflicts,omitempty"`
-	PendingTask   *ExecutionTask        `json:"pending_unit,omitempty"`
+	PendingTask   *ExecutionTask        `json:"pending_task,omitempty"`
 	Reopened      bool                  `json:"reopened,omitempty"`
 	MergeReportID string                `json:"merge_report_id,omitempty"`
 	CreatedAt     time.Time             `json:"created_at"`

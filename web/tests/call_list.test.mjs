@@ -255,7 +255,7 @@ test('integrationHostKey takes the greatest id whatever the order of the list', 
   assert.equal(integrationHostKey([call(0, { kind: 'operation', operation_id: 'OP-1' }), call(2, { operation_id: 'OP-1' })], 'OP-1'), 'c2')
 })
 
-const itask = (status, extra = {}) => ({ lifecycle: 'idea_branch_v1', idea_integration: status ? { operation_id: 'OP-1', status } : undefined, ...extra })
+const itask = (status, extra = {}) => ({ lifecycle: 'story_branch_v1', story_integration: status ? { operation_id: 'OP-1', status } : undefined, ...extra })
 
 test('integrationBoxVisible shows the actions in a box only when no row of the list holds them', () => {
   const withCall = [call(4, { phase: 'integration', role: 'resolver', operation_id: 'OP-1' })]

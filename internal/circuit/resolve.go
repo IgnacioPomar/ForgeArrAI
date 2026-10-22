@@ -225,7 +225,7 @@ func (t *execution) resolverVars(spec contracts.ResolveConflictsSpec) map[string
 		"branch":          spec.StoryBranch,
 		"target":          spec.Target,
 		"target_tip":      spec.TargetTip,
-		"idea_tip":        spec.StoryTip,
+		"story_tip":       spec.StoryTip,
 		"merge_base":      spec.MergeBase,
 		"strategy":        spec.Strategy,
 		"conflicts":       conflictList(spec.Conflicts),

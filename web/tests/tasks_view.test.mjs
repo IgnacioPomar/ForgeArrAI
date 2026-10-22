@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { orphanCalls, attemptBody, attemptOpen, stepOpen, defaultAttempt, stepEmptyText, summarizeCalls, splitByRole, taskPlanView } from '../src/tasksView.ts'
+import { stepGroups, orphanCalls, attemptBody, attemptOpen, stepOpen, defaultAttempt, stepEmptyText, summarizeCalls, splitByRole, taskPlanView } from '../src/tasksView.ts'
 
 const at = (id, ended) => ({ id, ended_at: ended })
 
@@ -164,4 +164,33 @@ test('orphan calls of a task without attempts are scoped by the task id', () => 
   const foreign = { ...call(5, undefined, 'executor', 5, 7), unit_id: 'U1', task_id: 'T2' }
   assert.deepEqual(orphanCalls([mine, foreign], none, 'U1', 'T1').map((c) => c.id), [4])
   assert.equal(summarizeCalls([mine, foreign], none, 'U1', 'T1').cost_usd, 1)
+})
+
+// An execution as the API writes it after the agile vocabulary: attempts,
+// tasks, task, task_branch (no units, executions or unit).
+const newView = {
+  id: 'T-1',
+  story_id: 'I-1',
+  lifecycle: 'story_branch_v1',
+  story_branch_id: 'IB-1',
+  story_tip_sha: 'abc',
+  tasks: [{ id: 'U1', title: 'Primera', status: 'done', round: 1, task_branch: 'agent_1', squash_commit: 'c1' }],
+  current_task: 0,
+  attempts: [
+    { work_item_id: 'W1', step_id: 'implement', task: 'U1', kind: 'agent', round: 1, status: 'done', attempt: 1 },
+    { work_item_id: 'W2', step_id: 'implement', task: 'U1', kind: 'agent', round: 2, status: 'done', attempt: 1 },
+    { work_item_id: 'W3', step_id: 'finalize', kind: 'tool', round: 1, status: 'done', attempt: 1 },
+  ],
+}
+
+test('the steps of an execution are grouped by task with the names the API writes', () => {
+  const groups = stepGroups(newView)
+  assert.deepEqual(groups.map((g) => [g.key, g.title]), [['U1', 'Primera'], ['', 'Etapa final']])
+  assert.equal(groups[0].unit.task_branch, 'agent_1')
+  assert.deepEqual(groups[0].steps.map((s) => [s.id, s.attempts, s.last.work_item_id]), [['implement', 2, 'W2']])
+  assert.equal(groups[1].steps[0].id, 'finalize')
+})
+
+test('an execution with the old names has no steps to group', () => {
+  assert.deepEqual(stepGroups({ units: [{ id: 'U1', title: 'x' }], executions: [{ step_id: 'a', unit: 'U1' }] }), [])
 })

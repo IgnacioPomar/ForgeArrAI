@@ -57,7 +57,7 @@ async function send(resp: TaskHumanResponse, confirmText?: string) {
 <template>
   <div v-if="pause" class="alert warn" style="margin: 8px 0">
     <strong>{{ titles[pause.reason] ?? 'Ejecución de la historia en pausa' }}</strong>
-    <span class="small muted"> · paso {{ pause.step_id }}<template v-if="pause.unit"> · task {{ pause.unit }}</template></span>
+    <span class="small muted"> · paso {{ pause.step_id }}<template v-if="pause.task"> · task {{ pause.task }}</template></span>
     <p v-if="pause.message" style="white-space: pre-wrap">{{ pause.message }}</p>
 
     <template v-if="pause.reason === 'questions'">

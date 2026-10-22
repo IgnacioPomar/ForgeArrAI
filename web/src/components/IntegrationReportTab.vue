@@ -50,11 +50,11 @@ onUnmounted(() => {
   disposed = true
   window.clearTimeout(timer)
 })
-watch(() => [props.idea.id, props.idea.status, props.idea.updated_at, props.task?.idea_integration?.status], load)
+watch(() => [props.idea.id, props.idea.status, props.idea.updated_at, props.task?.story_integration?.status], load)
 
 const integration = computed(() => progress.value?.integration)
 const steps = computed(() => integration.value?.steps ?? [])
-const legacy = computed(() => showLegacyTranscript(!!props.task?.idea_integration, steps.value))
+const legacy = computed(() => showLegacyTranscript(!!props.task?.story_integration, steps.value))
 
 </script>
 
@@ -68,9 +68,9 @@ const legacy = computed(() => showLegacyTranscript(!!props.task?.idea_integratio
     <StepList v-else :steps="steps" scope="" :following="false" :open-steps="openSteps" :open-attempts="openAttempts" @manual="() => {}" />
   </section>
   <!-- Operations from before the attempts were recorded only have the legacy transcript. -->
-  <details v-if="task?.idea_integration && legacy" class="card" style="margin-top: 12px" :open="task.idea_integration.status === 'failed'">
+  <details v-if="task?.story_integration && legacy" class="card" style="margin-top: 12px" :open="task.story_integration.status === 'failed'">
     <summary class="small">Transcripción de la integración</summary>
-    <Transcript :key="task.idea_integration.operation_id" :integration="{ ideaId: idea.id, operationId: task.idea_integration.operation_id }" />
+    <Transcript :key="task.story_integration.operation_id" :integration="{ ideaId: idea.id, operationId: task.story_integration.operation_id }" />
   </details>
-  <MergeReports v-if="task?.lifecycle === 'idea_branch_v1'" :idea="idea" :reload-key="`${idea.status}:${idea.updated_at}:${idea.cleanup?.state ?? ''}`" />
+  <MergeReports v-if="task?.lifecycle === 'story_branch_v1'" :idea="idea" :reload-key="`${idea.status}:${idea.updated_at}:${idea.cleanup?.state ?? ''}`" />
 </template>

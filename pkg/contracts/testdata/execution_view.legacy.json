@@ -1,0 +1,23 @@
+{
+  "id": "T-1", "idea_id": "I-1", "status": "WAITING_HUMAN", "repo_path": "/repo", "branch": "forge/x",
+  "base_ref": "main", "round": 1, "max_corrections": 3,
+  "units": [
+    {"id": "U1", "title": "First", "status": "DONE", "round": 1, "unit_branch": "agent_1", "squash_commit": "abc"},
+    {"id": "U2", "title": "Second", "status": "PENDING", "round": 0}
+  ],
+  "current_unit": 1,
+  "flow": {"stage": "unit", "has_tests": true, "steps": [
+    {"id": "implement", "stage": "unit", "kind": "agent", "status": "DONE", "runs": 1},
+    {"id": "publish", "stage": "unit", "kind": "publish_unit", "status": "PENDING", "runs": 0},
+    {"id": "finalize", "stage": "final", "kind": "finalize_idea", "status": "PENDING", "runs": 0}
+  ]},
+  "pause": {"reason": "question", "stage": "unit", "step_id": "implement", "unit": "U2", "message": "?"},
+  "lifecycle": "idea_branch_v1",
+  "idea_branch_id": "IB-1", "idea_base_sha": "b1", "idea_tip_sha": "t1", "idea_tip_tree": "tr1",
+  "final_unit": {"id": "F", "title": "Final", "status": "PENDING", "round": 0},
+  "idea_integration": {"operation_id": "op1", "idea_tip": "t1", "idea_tree": "tr1"},
+  "replans": [{"from_unit": "U2", "kept": 1, "units": 2, "base_commit": "b", "at": "2026-01-01T00:00:00Z"}],
+  "events": [{"unit": "U1", "kind": "x", "at": "2026-01-01T00:00:00Z"}],
+  "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+  "executions": [{"work_item_id": "W1", "step_id": "implement", "unit": "U1", "kind": "agent", "round": 1, "status": "done", "attempt": 1, "created_at": "2026-01-01T00:00:00Z"}]
+}

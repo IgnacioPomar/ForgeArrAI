@@ -34,11 +34,11 @@ func TestProgressOfClosedAndFutureExecutions(t *testing.T) {
 		{ID: 2, ExecutionID: "T", TaskID: "b", StepID: "implement"},
 		{ID: 3, ExecutionID: "T", TaskID: "b", StepID: "unit_tests"},
 	}}
-	execution := &contracts.ExecutionView{ID: "T", CurrentTask: 2, Flow: &contracts.ExecutionFlowView{Stage: "unit", Steps: []contracts.FlowStepView{
-		{ID: "implement", Stage: "unit", Status: "RUNNING"}, {ID: "unit_tests", Stage: "unit", Status: "PENDING"}, {ID: "cleanup", Stage: "unit", Status: "PENDING"},
+	execution := &contracts.ExecutionView{ID: "T", CurrentTask: 2, Flow: &contracts.ExecutionFlowView{Stage: "task", Steps: []contracts.FlowStepView{
+		{ID: "implement", Stage: "task", Status: "RUNNING"}, {ID: "unit_tests", Stage: "task", Status: "PENDING"}, {ID: "cleanup", Stage: "task", Status: "PENDING"},
 	}}, Tasks: []contracts.ExecutionTaskView{
 		{ID: "a", Status: contracts.TaskDone, Steps: []contracts.FlowStepView{
-			{ID: "implement", Stage: "unit", Status: "DONE"}, {ID: "unit_tests", Stage: "unit", Status: "SKIPPED"}, {ID: "cleanup", Stage: "unit", Status: "DONE"},
+			{ID: "implement", Stage: "task", Status: "DONE"}, {ID: "unit_tests", Stage: "task", Status: "SKIPPED"}, {ID: "cleanup", Stage: "task", Status: "DONE"},
 		}},
 		{ID: "b", Status: contracts.TaskDone}, // closed before the steps were kept
 		{ID: "c", Status: contracts.TaskImplementing},
@@ -80,8 +80,8 @@ func attemptView(id int64, ended bool) contracts.StepAttemptView {
 // without kept steps shows what ran as done and the rest as pending.
 func TestProgressSkippedStepAndFailedExecutionFallback(t *testing.T) {
 	b := progressBuilder{def: progressDef(t), withLines: map[int64]bool{}, own: []db.StepAttempt{{ID: 1, TaskID: "a", StepID: "implement"}}}
-	execution := &contracts.ExecutionView{CurrentTask: 0, Flow: &contracts.ExecutionFlowView{Stage: "unit", Steps: []contracts.FlowStepView{
-		{ID: "implement", Stage: "unit", Status: "DONE"}, {ID: "unit_tests", Stage: "unit", Status: "SKIPPED"}, {ID: "cleanup", Stage: "unit", Status: "RUNNING"},
+	execution := &contracts.ExecutionView{CurrentTask: 0, Flow: &contracts.ExecutionFlowView{Stage: "task", Steps: []contracts.FlowStepView{
+		{ID: "implement", Stage: "task", Status: "DONE"}, {ID: "unit_tests", Stage: "task", Status: "SKIPPED"}, {ID: "cleanup", Stage: "task", Status: "RUNNING"},
 	}}, Tasks: []contracts.ExecutionTaskView{{ID: "a", Status: contracts.TaskImplementing}, {ID: "z", Status: contracts.TaskFailed}}}
 	v := b.execution(execution, 0, progressTask{id: "a", status: contracts.TaskImplementing})
 	assert.Equal(t, map[string]string{"implement": "done", "unit_tests": "skipped", "cleanup": "running"}, stepStatuses(v.Steps))
@@ -99,7 +99,7 @@ func TestProgressPauseInTheFinalStage(t *testing.T) {
 	execution := &contracts.ExecutionView{Status: contracts.ExecutionWaitingHuman, CurrentTask: 0,
 		Pause: &contracts.ExecutionPause{Stage: "final", StepID: "integrate"},
 		Flow: &contracts.ExecutionFlowView{Stage: "final", Steps: []contracts.FlowStepView{
-			{ID: "implement", Stage: "unit", Status: "DONE"}, {ID: "integrate", Stage: "final", Status: "RUNNING"},
+			{ID: "implement", Stage: "task", Status: "DONE"}, {ID: "integrate", Stage: "final", Status: "RUNNING"},
 		}}, Tasks: []contracts.ExecutionTaskView{{ID: "a", Status: contracts.TaskDone}}}
 	final := b.final(execution)
 	require.NotNil(t, final)

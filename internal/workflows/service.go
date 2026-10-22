@@ -390,7 +390,7 @@ func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (
 	}
 	if def.SchemaVersion >= workflowdef.SchemaVersionWorkflow {
 		err := s.read(ctx, func(q *db.Queries) error {
-			for _, group := range [][]workflowdef.Step{def.Unit, def.Final} {
+			for _, group := range [][]workflowdef.Step{def.Task, def.Final} {
 				for _, st := range group {
 					if st.Kind != workflowdef.KindAgent || st.Prompt == "" {
 						continue

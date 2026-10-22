@@ -31,11 +31,16 @@ const (
 	// SchemaVersionChecks (v3) adds the policy and the explicit checks. Its
 	// final stage may integrate automatically (KindIntegrate).
 	SchemaVersionChecks = 3
-	// SchemaVersion (v4) keeps the policy and the checks of v3 for the
+	// SchemaVersionStoryBranch (v4) keeps the policy and the checks of v3 for the
 	// branch-per-idea lifecycle: it replaces integrate with publish_unit and
 	// finalize_idea, and the integration into the target branch is an
 	// explicit operation outside the flow.
-	SchemaVersion = 4
+	SchemaVersionStoryBranch = 4
+	// SchemaVersion (v5) is v4 with the agile vocabulary: the repeating stage
+	// is "task" and the closing steps and gates are publish_task and
+	// finalize_story. Schemas 1 to 4 are still read (see Parse), and v4 is
+	// still published.
+	SchemaVersion = 5
 )
 
 type Kind string
@@ -47,21 +52,21 @@ const (
 	// KindIntegrate (v2 and v3, final stage only) integrates the delivered
 	// commits. Schema v4 rejects it.
 	KindIntegrate Kind = "integrate"
-	// KindPublishUnit (v4, unit stage only) publishes the approved unit into
+	// KindPublishTask (v4, unit stage only) publishes the approved unit into
 	// the idea branch as one squashed commit. Without it, the unit is
 	// published after the last step of its stage.
-	KindPublishUnit Kind = "publish_unit"
-	// KindFinalizeIdea (v4, final stage only) leaves the idea ready to
+	KindPublishTask Kind = "publish_task"
+	// KindFinalizeStory (v4, final stage only) leaves the idea ready to
 	// integrate once the final evidence is current; it never touches the
 	// target branch. Without it, the idea is finalized after the last step
 	// of the final stage.
-	KindFinalizeIdea Kind = "finalize_idea"
+	KindFinalizeStory Kind = "finalize_story"
 )
 
 // terminalKinds maps the stage of each step that closes it in a v4
 // definition: at most one per stage, nothing follows it, and it waits for
 // every producer of a required check of the stage.
-var terminalKinds = map[Kind]Stage{KindPublishUnit: StageUnit, KindFinalizeIdea: StageFinal}
+var terminalKinds = map[Kind]Stage{KindPublishTask: StageTask, KindFinalizeStory: StageFinal}
 
 type PhaseType string
 
@@ -81,14 +86,14 @@ var PhaseTypes = []PhaseType{PhaseDesign, PhasePlanning, PhaseSpecification, Pha
 type Stage string
 
 const (
-	StageUnit  Stage = "unit"
+	StageTask  Stage = "task"
 	StageFinal Stage = "final"
 )
 
 // Session policies of an agent step.
 const (
-	// SessionUnit shares the single session of the unit.
-	SessionUnit = "unit"
+	// SessionTask shares the single session of the unit.
+	SessionTask = "task"
 	// SessionNew starts a fresh session (the default).
 	SessionNew = "new"
 )
@@ -116,7 +121,7 @@ type Definition struct {
 	PhaseType     PhaseType `json:"phase_type,omitempty"`
 	Steps         []Step    `json:"steps,omitempty"`
 
-	Unit  []Step             `json:"unit,omitempty"`
+	Task  []Step             `json:"task,omitempty"`
 	Final []Step             `json:"final,omitempty"`
 	Tools map[string]ToolDef `json:"tools,omitempty"`
 
@@ -144,7 +149,7 @@ type Step struct {
 
 	// Prompt is "key@version" of a published prompt (agent).
 	Prompt string `json:"prompt,omitempty"`
-	// Session is SessionUnit or SessionNew (agent; default new).
+	// Session is SessionTask or SessionNew (agent; default new).
 	Session string `json:"session,omitempty"`
 	// Output is OutputFindings for an adversary (agent).
 	Output string `json:"output,omitempty"`
@@ -307,6 +312,7 @@ func (e *ValidationError) Error() string {
 // are rejected so no executable or unreviewed content can hide in a
 // definition. Decoding errors wrap ErrInvalidDefinition.
 func Parse(data []byte) (Definition, error) {
+	data = legacyDefinition(data)
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var def Definition
@@ -328,7 +334,7 @@ func (d Definition) StageSteps(stage Stage) []Step {
 	if stage == StageFinal {
 		return d.Final
 	}
-	return d.Unit
+	return d.Task
 }
 
 // Step looks a step up by id across all stages.
@@ -353,11 +359,28 @@ func (d Definition) stages() []stageSteps {
 	if d.SchemaVersion == SchemaVersionPhases {
 		return []stageSteps{{"", d.Steps}}
 	}
-	return []stageSteps{{StageUnit, d.Unit}, {StageFinal, d.Final}}
+	return []stageSteps{{StageTask, d.Task}, {StageFinal, d.Final}}
 }
 
 // declaresChecks reports whether the definition declares its policy and
 // checks (v3 and v4) instead of deriving them (v2).
 func (d Definition) declaresChecks() bool {
-	return d.SchemaVersion == SchemaVersionChecks || d.SchemaVersion == SchemaVersion
+	return d.SchemaVersion >= SchemaVersionChecks
+}
+
+// StoryBranchLifecycle reports whether the definition is for the branch-per-story
+// lifecycle (v4, and v5 that renames it): publish_task, finalize_story and
+// gates.
+func (d Definition) StoryBranchLifecycle() bool {
+	return d.SchemaVersion >= SchemaVersionStoryBranch
+}
+
+// Scope is the scope of the checks that run in the stage: "unit" for the
+// task stage (the scope keeps its name: it is written in the evidence) and
+// "final" for the final stage.
+func (s Stage) Scope() string {
+	if s == StageTask {
+		return ScopeUnit
+	}
+	return ScopeFinal
 }

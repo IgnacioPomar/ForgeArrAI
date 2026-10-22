@@ -399,7 +399,7 @@ func TestRedesignOverwritesTheStepsOfTheReplannedTasks(t *testing.T) {
 	assert.Equal(t, "final", view.Flow.Stage)
 	assert.Equal(t, done, statuses(view.Tasks[2]), "the last unit keeps its copy when the final stage starts")
 	for _, s := range view.Tasks[2].Steps {
-		assert.Equal(t, "unit", s.Stage)
+		assert.Equal(t, "task", s.Stage)
 	}
 }
 

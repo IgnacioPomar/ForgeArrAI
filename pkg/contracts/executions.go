@@ -22,7 +22,7 @@ type CreateExecutionRequest struct {
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	MaxCorrections *int     `json:"max_corrections,omitempty"` // default 3
 	Model          string   `json:"model,omitempty"`           // agent model; "" is the CLI default
-	StoryID        string   `json:"idea_id,omitempty"`         // idea whose approved plan is the Spec
+	StoryID        string   `json:"story_id,omitempty"`        // idea whose approved plan is the Spec
 	// ContextRepos are passed to the agent as additional context.
 	ContextRepos []ContextRepo `json:"context_repos,omitempty"`
 	// Integrate adds the integrate step before the final status.
@@ -32,7 +32,7 @@ type CreateExecutionRequest struct {
 	// Units split Spec into units of development, implemented in order on
 	// the same branch, one commit each, each with its own model and effort.
 	// Empty: a single implicit unit with Model (the behaviour before units).
-	Tasks []ExecutionTask `json:"units,omitempty"`
+	Tasks []ExecutionTask `json:"tasks,omitempty"`
 	// Flow is the flow the task runs, pinned when it is created. Without it
 	// the task runs the built-in flow of the request: implement, TestCommand
 	// with up to MaxCorrections corrections, and Integrate.
@@ -45,7 +45,7 @@ type CreateExecutionRequest struct {
 	Lifecycle string `json:"lifecycle,omitempty"`
 	// StoryExpectedBase is the commit the plan of the idea was written against
 	// (LifecycleStoryBranchV1): the branch of the idea is only created from it.
-	StoryExpectedBase string `json:"idea_expected_base,omitempty"`
+	StoryExpectedBase string `json:"story_expected_base,omitempty"`
 	// UrgentSkipPublishChecks starts the task with the checks of the
 	// publish_unit gate switched off by urgency (see ExecutionView).
 	UrgentSkipPublishChecks bool `json:"urgent_skip_publish_checks,omitempty"`
@@ -53,7 +53,7 @@ type CreateExecutionRequest struct {
 	UrgentSkipBy string `json:"urgent_skip_by,omitempty"`
 	// StoryBranchID is the id of the StoryBranch the server reserved for the
 	// task; Branch is the name reserved in it (LifecycleStoryBranchV1).
-	StoryBranchID string `json:"idea_branch_id,omitempty"`
+	StoryBranchID string `json:"story_branch_id,omitempty"`
 	// ConflictResolver is the agent that resolves the conflicts of the
 	// integration of the idea (RoleConflictResolver), with the model and
 	// prompt fixed when the task is created. nil: the default of the
@@ -73,16 +73,17 @@ const (
 	// LifecycleStoryBranchV1: every unit is squashed into one commit on
 	// forge/<idea>, and the idea is integrated into its target branch by
 	// an explicit merge --no-ff.
-	LifecycleStoryBranchV1 = "idea_branch_v1"
+	LifecycleStoryBranchV1 = "story_branch_v1"
 )
 
-// EffectiveLifecycle is the lifecycle of a task that records l: a task
+// EffectiveLifecycle is the lifecycle of a task that records l (under the name
+// it has now, whichever it was recorded with): a task
 // without one is a legacy task.
 func EffectiveLifecycle(l string) string {
 	if l == "" {
 		return LifecycleLegacyIntegrate
 	}
-	return l
+	return NormalizeLifecycle(l)
 }
 
 // FlowRef pins a published flow version in a task: its definition and the
@@ -168,7 +169,7 @@ type ExecutionPause struct {
 	Reason       string           `json:"reason"`
 	Stage        string           `json:"stage"`
 	StepID       string           `json:"step_id"`
-	Task         string           `json:"unit,omitempty"`
+	Task         string           `json:"task,omitempty"`
 	Message      string           `json:"message"`
 	Questions    []string         `json:"questions,omitempty"`
 	Redesign     *RedesignRequest `json:"redesign_request,omitempty"`
@@ -204,7 +205,7 @@ type ExecutionHumanResponse struct {
 
 type ExecutionView struct {
 	ID            string `json:"id"`
-	StoryID       string `json:"idea_id,omitempty"`
+	StoryID       string `json:"story_id,omitempty"`
 	Model         string `json:"model,omitempty"`
 	Status        string `json:"status"`
 	BlockedReason string `json:"blocked_reason,omitempty"`
@@ -228,8 +229,8 @@ type ExecutionView struct {
 	IntegrationState *ExecutionIntegration `json:"integration_state,omitempty"`
 	// Units of development, when the task has them, and the index of the
 	// current one.
-	Tasks       []ExecutionTaskView `json:"units,omitempty"`
-	CurrentTask int                 `json:"current_unit"`
+	Tasks       []ExecutionTaskView `json:"tasks,omitempty"`
+	CurrentTask int                 `json:"current_task"`
 	// Flow is the progress of the flow the task runs.
 	Flow *ExecutionFlowView `json:"flow,omitempty"`
 	// Pause is set while the task is WAITING_HUMAN; PauseHistory keeps the
@@ -256,29 +257,29 @@ type ExecutionView struct {
 	Lifecycle string `json:"lifecycle,omitempty"`
 	// StoryBranchID is the branch of the idea (StoryBranch) the units of the
 	// task are published on, in LifecycleStoryBranchV1.
-	StoryBranchID string `json:"idea_branch_id,omitempty"`
+	StoryBranchID string `json:"story_branch_id,omitempty"`
 	// StoryBaseSHA is the exact tip of the target branch the branch of the
 	// idea was created from; empty until the runner has created it.
-	StoryBaseSHA string `json:"idea_base_sha,omitempty"`
+	StoryBaseSHA string `json:"story_base_sha,omitempty"`
 	// StoryTipSHA is the published tip of the branch of the idea, where the
 	// branch of the next unit starts: StoryBaseSHA until a unit is published.
-	StoryTipSHA string `json:"idea_tip_sha,omitempty"`
+	StoryTipSHA string `json:"story_tip_sha,omitempty"`
 	// StoryTipTree is the git tree of StoryTipSHA when the platform knows it
 	// (from the publications); finalize_idea reuses by it the evidence of an
 	// identical tree. Empty is unknown.
-	StoryTipTree string `json:"idea_tip_tree,omitempty"`
+	StoryTipTree string `json:"story_tip_tree,omitempty"`
 	// FinalTask is where the final stage works with a branch per idea and
 	// units: like a unit, on a branch agent_<timestamp> of its own, whose
 	// changes (the repair of the idea) are published into the branch of the
 	// idea as one squash commit before the idea is finalized.
-	FinalTask *ExecutionTaskView `json:"final_unit,omitempty"`
+	FinalTask *ExecutionTaskView `json:"final_task,omitempty"`
 	// Finalization is the finalize_idea gate on the tip of the idea, while
 	// it runs and once it ended.
 	Finalization *ExecutionFinalization `json:"finalization,omitempty"`
 	// StoryIntegration is the latest integration operation of the idea into
 	// its target branch, once the idea is finalized. It runs apart from the
 	// development of the task, whose status it never changes.
-	StoryIntegration *ExecutionStoryIntegration `json:"idea_integration,omitempty"`
+	StoryIntegration *ExecutionStoryIntegration `json:"story_integration,omitempty"`
 	// Sync is the latest sync of the target into the branch of the idea that a
 	// correction unit asked for (see ExecutionSync).
 	Sync *ExecutionSync `json:"sync,omitempty"`
@@ -303,7 +304,7 @@ type ExecutionView struct {
 	Findings  []ExecutionFinding `json:"findings,omitempty"`
 	CreatedAt time.Time          `json:"created_at"`
 	UpdatedAt time.Time          `json:"updated_at"`
-	Attempts  []AttemptView      `json:"executions"`
+	Attempts  []AttemptView      `json:"attempts"`
 }
 
 // ExecutionReplan is a new plan a task continued with after a redesign: it kept
@@ -312,9 +313,9 @@ type ExecutionView struct {
 // completed units the new plan changes or drops: their commits stay as
 // they are.
 type ExecutionReplan struct {
-	FromTask   string    `json:"from_unit,omitempty"`
+	FromTask   string    `json:"from_task,omitempty"`
 	Kept       int       `json:"kept"`
-	Tasks      int       `json:"units"`
+	Tasks      int       `json:"tasks"`
 	BaseCommit string    `json:"base_commit"`
 	Warnings   []string  `json:"warnings,omitempty"`
 	At         time.Time `json:"at"`
@@ -325,7 +326,7 @@ type ExecutionReplan struct {
 type AttemptView struct {
 	WorkItemID string `json:"work_item_id"`
 	StepID     string `json:"step_id"`
-	Task       string `json:"unit,omitempty"` // id of the unit of development
+	Task       string `json:"task,omitempty"` // id of the unit of development
 	// Operation is the integration operation of the idea the execution
 	// belongs to (empty for the steps of the unit cycle).
 	Operation    string          `json:"operation,omitempty"`
@@ -433,7 +434,7 @@ type ExecutionTaskView struct {
 	// is published; SquashCommit is its single commit on the branch of the
 	// idea and MergeReportID the report of that publication
 	// (LifecycleStoryBranchV1).
-	TaskBranch    string `json:"unit_branch,omitempty"`
+	TaskBranch    string `json:"task_branch,omitempty"`
 	SquashCommit  string `json:"squash_commit,omitempty"`
 	MergeReportID string `json:"merge_report_id,omitempty"`
 	// Publication is the publication of the unit into the branch of the
@@ -511,8 +512,8 @@ type ExecutionStoryIntegration struct {
 	Status        string                `json:"status"`
 	Checkpoint    string                `json:"checkpoint,omitempty"`
 	Target        string                `json:"target"`
-	StoryTip      string                `json:"idea_tip"`
-	StoryTree     string                `json:"idea_tree,omitempty"`
+	StoryTip      string                `json:"story_tip"`
+	StoryTree     string                `json:"story_tree,omitempty"`
 	TargetTip     string                `json:"target_tip,omitempty"`
 	MergeBase     string                `json:"merge_base,omitempty"`
 	FastForward   bool                  `json:"fast_forward,omitempty"`
@@ -733,7 +734,7 @@ type CheckEvidence struct {
 	CheckID  string `json:"check_id"`
 	Type     string `json:"type"`
 	Scope    string `json:"scope"`
-	Task     string `json:"unit,omitempty"`
+	Task     string `json:"task,omitempty"`
 	Required bool   `json:"required"`
 	Status   string `json:"status"`
 	Commit   string `json:"commit,omitempty"`
@@ -919,7 +920,7 @@ const MaxIntegrationMoves = 3
 type ExecutionEvent struct {
 	At        time.Time `json:"at"`
 	Kind      string    `json:"kind"`
-	Task      string    `json:"unit,omitempty"`
+	Task      string    `json:"task,omitempty"`
 	StepID    string    `json:"step_id,omitempty"`
 	CheckID   string    `json:"check_id,omitempty"`
 	Reason    string    `json:"reason,omitempty"`

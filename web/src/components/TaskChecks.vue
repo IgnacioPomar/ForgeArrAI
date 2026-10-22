@@ -16,7 +16,7 @@ function cls(c: CheckEvidence): string {
 function scopeTitle(c: CheckEvidence): string {
   if (c.scope === 'final') return 'Etapa final'
   if (c.scope === 'integration') return 'Integración'
-  return props.task.units?.find((u) => u.id === c.unit)?.title ?? c.unit ?? 'Task'
+  return props.task.tasks?.find((u) => u.id === c.task)?.title ?? c.task ?? 'Task'
 }
 const groups = computed(() => {
   const out = new Map<string, CheckEvidence[]>()
@@ -45,7 +45,7 @@ const integration = computed(() => props.task.integration_state)
         <table>
           <thead><tr><th>Comprobación</th><th>Tipo</th><th>Estado</th><th>Commit</th><th class="hide-sm">Actualizada</th></tr></thead>
           <tbody>
-            <tr v-for="c in list" :key="c.scope + c.unit + c.check_id">
+            <tr v-for="c in list" :key="c.scope + c.task + c.check_id">
               <td>{{ c.check_id }}<span v-if="!c.required" class="small muted"> · opcional</span></td>
               <td class="small">{{ c.type }}</td>
               <td>
@@ -90,7 +90,7 @@ const integration = computed(() => props.task.integration_state)
               <td class="small nowrap">{{ dateTime(e.at) }}</td>
               <td><span class="badge" :class="e.kind === 'invalidation' || e.kind === 'result_rejected' ? 'warn' : ''">{{ eventKindLabel[e.kind] ?? e.kind }}</span></td>
               <td class="small">
-                <template v-if="e.unit">{{ e.unit }} · </template><template v-if="e.step_id">{{ e.step_id }} · </template><template v-if="e.check_id">{{ e.check_id }} · </template>{{ e.reason || '' }}
+                <template v-if="e.task">{{ e.task }} · </template><template v-if="e.step_id">{{ e.step_id }} · </template><template v-if="e.check_id">{{ e.check_id }} · </template>{{ e.reason || '' }}
               </td>
               <td class="mono small">{{ shortSha(e.old_commit) }}<template v-if="e.new_commit"> → {{ shortSha(e.new_commit) }}</template></td>
             </tr>

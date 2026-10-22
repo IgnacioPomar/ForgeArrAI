@@ -276,13 +276,13 @@ export function integrationHostKey(calls: TraceCall[], operationId?: string): st
   return host ? callKey(host) : undefined
 }
 
-type IntegrationTask = { lifecycle?: string; idea_integration?: { operation_id: string; status: string } | null } | null | undefined
+type IntegrationTask = { lifecycle?: string; story_integration?: { operation_id: string; status: string } | null } | null | undefined
 
 // integrationHasActions says whether the integration of the story can be acted
 // on: it has an operation, or it is ready to integrate and none exists yet.
 // Mirrors what CallIntegrationActions shows.
 export function integrationHasActions(task: IntegrationTask, ideaStatus: string): boolean {
-  return !!task && task.lifecycle === 'idea_branch_v1' && (ideaStatus === 'READY_TO_INTEGRATE' || !!task.idea_integration)
+  return !!task && task.lifecycle === 'story_branch_v1' && (ideaStatus === 'READY_TO_INTEGRATE' || !!task.story_integration)
 }
 
 // integrationBoxVisible: the actions come in a box of their own when no row
@@ -291,7 +291,7 @@ export function integrationHasActions(task: IntegrationTask, ideaStatus: string)
 // the filters, `calls` all of them (the host is the latest call of the whole trace).
 export function integrationBoxVisible(calls: TraceCall[], shown: TraceCall[], task: IntegrationTask, ideaStatus: string): boolean {
   if (!integrationHasActions(task, ideaStatus)) return false
-  const host = integrationHostKey(calls, task?.idea_integration?.operation_id)
+  const host = integrationHostKey(calls, task?.story_integration?.operation_id)
   return host === undefined || !shown.some(c => callKey(c) === host)
 }
 
@@ -326,7 +326,7 @@ export function readOnlyBadge(c: TraceCall, hostsIntegration: boolean): boolean 
 // is in a state the person acts on. Its row comes open, as a pending one does,
 // even if the server does not mark it (a failed or stale operation is not pending).
 export function integrationNeedsAttention(task: IntegrationTask, ideaStatus: string): boolean {
-  return integrationHasActions(task, ideaStatus) && ideaStatus === 'READY_TO_INTEGRATE' && ['failed', 'stale', 'cancelled', 'ready', 'resolving'].includes(task?.idea_integration?.status ?? '')
+  return integrationHasActions(task, ideaStatus) && ideaStatus === 'READY_TO_INTEGRATE' && ['failed', 'stale', 'cancelled', 'ready', 'resolving'].includes(task?.story_integration?.status ?? '')
 }
 
 const PHASE_ICONS: Record<string, string> = { elaboration: '✎', plan: '▤', review: '⚖', implementation: '⚙', integration: '⇄' }

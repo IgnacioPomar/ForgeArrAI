@@ -44,24 +44,24 @@ const finalTaskTitle = "Reparación final de la idea"
 // after every other step of the stage.
 func implicitFinalize(req contracts.CreateExecutionRequest, def *workflowdef.Definition) {
 	if contracts.EffectiveLifecycle(req.Lifecycle) != contracts.LifecycleStoryBranchV1 ||
-		slices.ContainsFunc(def.Final, func(s workflowdef.Step) bool { return s.Kind == workflowdef.KindFinalizeIdea }) {
+		slices.ContainsFunc(def.Final, func(s workflowdef.Step) bool { return s.Kind == workflowdef.KindFinalizeStory }) {
 		return
 	}
 	id := StepFinalize
-	for n := 2; slices.ContainsFunc(slices.Concat(def.Unit, def.Final), func(s workflowdef.Step) bool { return s.ID == id }); n++ {
+	for n := 2; slices.ContainsFunc(slices.Concat(def.Task, def.Final), func(s workflowdef.Step) bool { return s.ID == id }); n++ {
 		id = fmt.Sprintf("%s_%d", StepFinalize, n)
 	}
 	after := make([]string, 0, len(def.Final))
 	for _, s := range def.Final {
 		after = append(after, s.ID)
 	}
-	def.Final = append(slices.Clone(def.Final), workflowdef.Step{ID: id, Kind: workflowdef.KindFinalizeIdea, After: after})
+	def.Final = append(slices.Clone(def.Final), workflowdef.Step{ID: id, Kind: workflowdef.KindFinalizeStory, After: after})
 }
 
 // finalizeStep is the finalize_idea step of the final stage, if any.
 func (f *flowRun) finalizeStep() (workflowdef.Step, bool) {
 	for _, s := range f.def.Final {
-		if s.Kind == workflowdef.KindFinalizeIdea {
+		if s.Kind == workflowdef.KindFinalizeStory {
 			return s, true
 		}
 	}
@@ -162,7 +162,7 @@ func (c *Circuit) finalizeGate(ctx context.Context, t *execution, step workflowd
 // idea. Like the requirements of the final stage, a check whose step was
 // skipped by its condition is not demanded.
 func (t *execution) finalizeDemand() workflowdef.GateDemand {
-	d := workflowdef.GateRequirements(t.flow.def, workflowdef.GateFinalizeIdea, t.req.Risk, t.taskComplexities(), false, t.taskSafeties()...)
+	d := workflowdef.GateRequirements(t.flow.def, workflowdef.GateFinalizeStory, t.req.Risk, t.taskComplexities(), false, t.taskSafeties()...)
 	d.Checks = slices.DeleteFunc(d.Checks, func(r workflowdef.CheckView) bool {
 		st := t.flowStep(r.StepID)
 		return st != nil && st.Status == string(workflowdef.StepSkipped)
@@ -191,7 +191,7 @@ func (c *Circuit) checkFinalization(ctx context.Context, t *execution, finalize 
 		return nil
 	}
 	t.view.Status = contracts.ExecutionTesting
-	return c.enqueueTool(ctx, t, step, attempt{gate: workflowdef.GateFinalizeIdea})
+	return c.enqueueTool(ctx, t, step, attempt{gate: workflowdef.GateFinalizeStory})
 }
 
 // finalizeChecked applies the result of a check of the gate run on the tip of

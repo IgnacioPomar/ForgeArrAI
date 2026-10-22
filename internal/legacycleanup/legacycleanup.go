@@ -584,7 +584,12 @@ func isEmpty(raw json.RawMessage) bool {
 // failTaskIntegration ends, in the view of the task, the integration the
 // operation ended.
 func failTaskIntegration(d *taskDoc, operation, reason string) error {
-	raw, ok := d.view["idea_integration"]
+	// The view is written with story_integration; one stored before the agile
+	// vocabulary has idea_integration. The new key wins when both are there.
+	raw, ok := d.view["story_integration"]
+	if !ok {
+		raw, ok = d.view["idea_integration"]
+	}
 	if !ok {
 		return nil
 	}
@@ -601,7 +606,8 @@ func failTaskIntegration(d *taskDoc, operation, reason string) error {
 		b, _ := json.Marshal(v)
 		in[k] = b
 	}
-	return d.set("idea_integration", in)
+	d.drop("idea_integration")
+	return d.set("story_integration", in)
 }
 
 // deleteEvents deletes the transcript lines of the implementation runs that

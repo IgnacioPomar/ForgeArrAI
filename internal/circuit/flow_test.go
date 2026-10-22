@@ -211,7 +211,7 @@ func TestFlowRunsThePinnedSteps(t *testing.T) {
 		return deliveredFiles("c3", session2, "cmd/cli.go")
 	})
 	assert.NotEqual(t, session, session2)
-	assert.Contains(t, action.Agent.Prompt, "## Units already done")
+	assert.Contains(t, action.Agent.Prompt, "## Tasks already done")
 	assert.Contains(t, action.Agent.Prompt, "1. Add Sub (c2) — done c2")
 	step(t, c, q, "fmt", func(contracts.RunnerAction) any { return passed("c3") })
 	step(t, c, q, "unit_tests", func(contracts.RunnerAction) any { return passed("c3") })
@@ -293,7 +293,7 @@ func TestFlowFeedbackLimitBlocks(t *testing.T) {
 	assert.Equal(t, "unit 1/2 (Add Sub): unit_tests still failing after 2 corrections; human intervention required", got.BlockedReason)
 	assert.Equal(t, contracts.TaskWaiting, got.Tasks[0].Status)
 	require.NotNil(t, got.Pause)
-	assert.Equal(t, contracts.ExecutionPause{Reason: contracts.PauseLimit, Stage: "unit", StepID: "unit_tests", Task: "sub", Message: "unit_tests still failing after 2 corrections; human intervention required",
+	assert.Equal(t, contracts.ExecutionPause{Reason: contracts.PauseLimit, Stage: "task", StepID: "unit_tests", Task: "sub", Message: "unit_tests still failing after 2 corrections; human intervention required",
 		FeedbackTo: "implement", TestedCommit: "c3", Diagnostics: got.Pause.Diagnostics, CreatedAt: got.Pause.CreatedAt}, *got.Pause)
 	assert.Contains(t, got.Pause.Diagnostics, "Exit code: 1")
 	assert.Equal(t, 2, got.Flow.Steps[2].Feedbacks)

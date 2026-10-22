@@ -127,7 +127,7 @@ type PlanResult struct {
 	// Units split the plan into ordered units of development, one commit
 	// each; SplitSuggestions are unrelated parts that should be ideas of
 	// their own. Both are empty in results of planners that predate them.
-	Tasks            []PlanTask        `json:"units,omitempty"`
+	Tasks            []PlanTask        `json:"tasks,omitempty"`
 	SplitSuggestions []SplitSuggestion `json:"split_suggestions,omitempty"`
 }
 

@@ -86,7 +86,7 @@ func TestFlowsPromptsMigration(t *testing.T) {
 		assert.True(t, def.HasTests())
 		assert.Nil(t, version.LayoutJson, "the seed has no layout: the editor lays it out")
 		// Every prompt the flow names is a published version of this store.
-		for _, s := range def.Unit {
+		for _, s := range def.Task {
 			if s.Prompt == "" {
 				continue
 			}
@@ -105,7 +105,7 @@ func TestFlowsPromptsMigration(t *testing.T) {
 		assert.EqualValues(t, 3, latest.Version)
 		def, err := workflowdef.Parse(latest.DefinitionJson)
 		require.NoError(t, err)
-		assert.Equal(t, workflowdef.SchemaVersion, def.SchemaVersion)
+		assert.Equal(t, workflowdef.SchemaVersionStoryBranch, def.SchemaVersion)
 		assert.Equal(t, workflowdef.PolicyDevelopment, def.PolicyOf())
 		require.NoError(t, workflowdef.ValidatePublishable(def))
 		require.NotNil(t, def.Gates, "the seed writes its gates out")

@@ -10,7 +10,7 @@ import (
 
 func evalUnit(t *testing.T, st workflowdef.State) workflowdef.Evaluation {
 	t.Helper()
-	st.Stage = workflowdef.StageUnit
+	st.Stage = workflowdef.StageTask
 	return workflowdef.Evaluate(loadFixture(t, "development.v2.json"), st)
 }
 
@@ -132,16 +132,16 @@ func TestEvaluateV2FinalStage(t *testing.T) {
 
 func TestEvaluateV2SeedFlow(t *testing.T) {
 	def := loadFixture(t, "seed.v2.json")
-	got := workflowdef.Evaluate(def, workflowdef.State{Stage: workflowdef.StageUnit})
+	got := workflowdef.Evaluate(def, workflowdef.State{Stage: workflowdef.StageTask})
 	assert.Equal(t, []string{"implement"}, got.Ready)
-	got = workflowdef.Evaluate(def, workflowdef.State{Stage: workflowdef.StageUnit, Steps: steps("implement", workflowdef.StepDone)})
+	got = workflowdef.Evaluate(def, workflowdef.State{Stage: workflowdef.StageTask, Steps: steps("implement", workflowdef.StepDone)})
 	assert.Equal(t, []string{"unit_tests"}, got.Ready)
 	got = workflowdef.Evaluate(def, workflowdef.State{Stage: workflowdef.StageFinal})
 	assert.Equal(t, []string{"integrate"}, got.Ready)
 }
 
 func TestEvaluateComplexityAndPreviousFailed(t *testing.T) {
-	def := workflowdef.Definition{SchemaVersion: 2, Unit: []workflowdef.Step{
+	def := workflowdef.Definition{SchemaVersion: 2, Task: []workflowdef.Step{
 		{ID: "impl", Kind: workflowdef.KindAgent, Prompt: "i@1"},
 		{ID: "lint", Kind: workflowdef.KindTool, Tool: "lint", After: []string{"impl"}, Optional: true},
 		{ID: "autofix", Kind: workflowdef.KindAgent, Prompt: "f@1", After: []string{"lint"}, When: "previous_failed"},
@@ -169,7 +169,7 @@ func TestEvaluateComplexityAndPreviousFailed(t *testing.T) {
 func TestEvaluateSatisfiedFollowsDeclarationOrderAcrossPasses(t *testing.T) {
 	// "b" is declared before the step it depends on, so it only becomes
 	// skippable in a second pass; the result must still be in declaration order.
-	def := workflowdef.Definition{SchemaVersion: 2, Unit: []workflowdef.Step{
+	def := workflowdef.Definition{SchemaVersion: 2, Task: []workflowdef.Step{
 		{ID: "b", Kind: workflowdef.KindHuman, After: []string{"c"}, When: "risk:high"},
 		{ID: "a", Kind: workflowdef.KindHuman, When: "risk:high"},
 		{ID: "c", Kind: workflowdef.KindHuman, After: []string{"a"}, When: "risk:high"},
@@ -182,7 +182,7 @@ func TestEvaluateSatisfiedFollowsDeclarationOrderAcrossPasses(t *testing.T) {
 
 func TestEvaluateChangedFilesGlobs(t *testing.T) {
 	mk := func(glob workflowdef.Predicate) workflowdef.Definition {
-		return workflowdef.Definition{SchemaVersion: 2, Unit: []workflowdef.Step{{ID: "s", Kind: workflowdef.KindHuman, When: glob}}}
+		return workflowdef.Definition{SchemaVersion: 2, Task: []workflowdef.Step{{ID: "s", Kind: workflowdef.KindHuman, When: glob}}}
 	}
 	cases := []struct {
 		glob  workflowdef.Predicate
@@ -216,7 +216,7 @@ func TestEvaluateIsPure(t *testing.T) {
 }
 
 func TestEvaluateUnitRisk(t *testing.T) {
-	def := workflowdef.Definition{SchemaVersion: 2, Unit: []workflowdef.Step{
+	def := workflowdef.Definition{SchemaVersion: 2, Task: []workflowdef.Step{
 		{ID: "impl", Kind: workflowdef.KindAgent, Prompt: "i@1"},
 		{ID: "audit", Kind: workflowdef.KindHuman, After: []string{"impl"}, When: "unit_risk:R3"},
 	}}

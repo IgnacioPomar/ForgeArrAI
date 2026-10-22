@@ -387,7 +387,7 @@ func flowModels(flow *contracts.FlowRef, tasks []contracts.ExecutionTask, model 
 	if len(tasks) == 0 {
 		tasks = []contracts.ExecutionTask{{Model: model}}
 	}
-	for _, s := range def.Unit {
+	for _, s := range def.Task {
 		if s.Kind != workflowdef.KindAgent {
 			continue
 		}

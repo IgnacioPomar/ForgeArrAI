@@ -19,10 +19,10 @@ func Validate(def Definition) error {
 	switch def.SchemaVersion {
 	case SchemaVersionPhases:
 		v.phases()
-	case SchemaVersionWorkflow, SchemaVersionChecks, SchemaVersion:
+	case SchemaVersionWorkflow, SchemaVersionChecks, SchemaVersionStoryBranch, SchemaVersion:
 		v.flow()
 	default:
-		v.add("", IssueUnsupportedSchema, fmt.Sprintf("schema_version %d is not supported (use 1, 2, 3 or 4)", def.SchemaVersion))
+		v.add("", IssueUnsupportedSchema, fmt.Sprintf("schema_version %d is not supported (use 1, 2, 3, 4 or 5)", def.SchemaVersion))
 	}
 	if len(v.issues) == 0 {
 		return nil
@@ -51,14 +51,14 @@ func (v *validator) addCheck(check string, code IssueCode, detail string) {
 // phases validates a v1 definition.
 func (v *validator) phases() {
 	d := v.def
-	if len(d.Unit) > 0 || len(d.Final) > 0 || len(d.Tools) > 0 {
-		v.add("", IssueFieldNotInSchema, "unit, final and tools belong to schema_version 2")
+	if len(d.Task) > 0 || len(d.Final) > 0 || len(d.Tools) > 0 {
+		v.add("", IssueFieldNotInSchema, "task, final and tools belong to schema_version 2")
 	}
 	if d.Policy != "" || len(d.Checks) > 0 {
-		v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3 and 4")
+		v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3, 4 and 5")
 	}
 	if d.Gates != nil {
-		v.add("", IssueFieldNotInSchema, "gates belong to schema_version 4")
+		v.add("", IssueFieldNotInSchema, "gates belong to schema_version 4 and 5")
 	}
 	if !slices.Contains(PhaseTypes, d.PhaseType) {
 		v.add("", IssueUnknownPhaseType, fmt.Sprintf("phase_type %q", d.PhaseType))
@@ -74,16 +74,16 @@ func (v *validator) phases() {
 func (v *validator) flow() {
 	d := v.def
 	if d.PhaseType != "" || len(d.Steps) > 0 {
-		v.add("", IssueFieldNotInSchema, "phase_type and steps belong to schema_version 1; use unit and final")
+		v.add("", IssueFieldNotInSchema, "phase_type and steps belong to schema_version 1; use task and final")
 	}
-	if len(d.Unit) == 0 {
-		v.add("", IssueNoSteps, "the unit stage has no steps")
+	if len(d.Task) == 0 {
+		v.add("", IssueNoSteps, "the task stage has no steps")
 	}
 	v.policyAndChecks()
-	v.declare(d.Unit, StageUnit)
+	v.declare(d.Task, StageTask)
 	v.declare(d.Final, StageFinal)
 	v.tools()
-	v.steps(d.Unit, StageUnit)
+	v.steps(d.Task, StageTask)
 	v.steps(d.Final, StageFinal)
 	if d.declaresChecks() {
 		v.checkProducers()
@@ -127,7 +127,7 @@ func (v *validator) steps(steps []Step, stage Stage) {
 	}
 	v.cycles(steps)
 	switch {
-	case v.def.SchemaVersion == SchemaVersion:
+	case v.def.StoryBranchLifecycle():
 		for kind, in := range terminalKinds {
 			if in == stage {
 				v.closesStage(steps, kind)
@@ -170,15 +170,15 @@ func (v *validator) step(s Step, stage Stage) {
 		switch {
 		case !v2:
 			v.add(s.ID, IssueUnknownKind, "integrate belongs to schema_version 2 and 3")
-		case v.def.SchemaVersion == SchemaVersion:
-			v.add(s.ID, IssueIntegrateRemoved, "schema_version 4 does not integrate in the flow: the integration into the target branch is an explicit operation; end the final stage with finalize_idea")
+		case v.def.StoryBranchLifecycle():
+			v.add(s.ID, IssueIntegrateRemoved, "schema_version 4 and 5 do not integrate in the flow: the integration into the target branch is an explicit operation; end the final stage with finalize_story")
 		case stage != StageFinal:
 			v.add(s.ID, IssueMisplacedStep, "integrate only runs in the final stage")
 		}
-	case KindPublishUnit, KindFinalizeIdea:
+	case KindPublishTask, KindFinalizeStory:
 		switch {
-		case v.def.SchemaVersion != SchemaVersion:
-			v.add(s.ID, IssueUnknownKind, fmt.Sprintf("%s belongs to schema_version 4", s.Kind))
+		case !v.def.StoryBranchLifecycle():
+			v.add(s.ID, IssueUnknownKind, fmt.Sprintf("%s belongs to schema_version 4 and 5", s.Kind))
 		case stage != terminalKinds[s.Kind]:
 			v.add(s.ID, IssueMisplacedStep, fmt.Sprintf("%s only runs in the %s stage", s.Kind, terminalKinds[s.Kind]))
 		}
@@ -199,9 +199,9 @@ func (v *validator) agent(s Step) {
 		v.add(s.ID, IssueInvalidPrompt, err.Error())
 	}
 	switch s.Session {
-	case "", SessionUnit, SessionNew:
+	case "", SessionTask, sessionTaskLegacy, SessionNew:
 	default:
-		v.add(s.ID, IssueInvalidSession, fmt.Sprintf("session %q is not unit or new", s.Session))
+		v.add(s.ID, IssueInvalidSession, fmt.Sprintf("session %q is not task or new", s.Session))
 	}
 	switch s.Output {
 	case "", OutputFindings:
@@ -211,7 +211,7 @@ func (v *validator) agent(s Step) {
 	if s.Model != "" && len(s.ModelByComplexity) > 0 {
 		v.add(s.ID, IssueInvalidModel, "model and model_by_complexity are mutually exclusive")
 	}
-	if s.Model != "" && s.Model != ModelUnit && !modelRE.MatchString(s.Model) {
+	if s.Model != "" && !isTaskModel(s.Model) && !modelRE.MatchString(s.Model) {
 		v.add(s.ID, IssueInvalidModel, fmt.Sprintf("model %q is not a valid model name", s.Model))
 	}
 	keys := make([]string, 0, len(s.ModelByComplexity))
@@ -224,7 +224,7 @@ func (v *validator) agent(s Step) {
 		if !slices.Contains(ComplexityLevels, k) {
 			v.add(s.ID, IssueInvalidModel, fmt.Sprintf("model_by_complexity key %q is not one of %v", k, ComplexityLevels))
 		}
-		if m != ModelUnit && !modelRE.MatchString(m) {
+		if !isTaskModel(m) && !modelRE.MatchString(m) {
 			v.add(s.ID, IssueInvalidModel, fmt.Sprintf("model_by_complexity[%s] %q is not a valid model name", k, m))
 		}
 	}
@@ -257,7 +257,7 @@ func (v *validator) fieldsForKind(s Step, v2 bool) {
 		{"optional", s.Optional, []Kind{KindAgent, KindTool, KindHuman}, false},
 	}
 	if s.Check != "" && !v.def.declaresChecks() {
-		v.add(s.ID, IssueFieldNotInSchema, "check belongs to schema_version 3 and 4")
+		v.add(s.ID, IssueFieldNotInSchema, "check belongs to schema_version 3, 4 and 5")
 	}
 	for _, f := range fields {
 		if !f.set {
@@ -395,7 +395,7 @@ func (v *validator) cycles(steps []Step) {
 }
 
 // closesStage checks that a stage has at most one step of a kind that closes
-// it (integrate, publish_unit, finalize_idea) and that nothing follows it. In
+// it (integrate, publish_task, finalize_story) and that nothing follows it. In
 // v4 the closing step must also run after every other step of its stage, so
 // no step works on a unit already published or an idea already finalized.
 func (v *validator) closesStage(steps []Step, kind Kind) {
@@ -431,9 +431,9 @@ func (v *validator) closesStage(steps []Step, kind Kind) {
 
 // kindAction names what each closing kind finishes, for the issues.
 var kindAction = map[Kind]string{
-	KindIntegrate:    "work by integrating it",
-	KindPublishUnit:  "unit by publishing it into the idea branch",
-	KindFinalizeIdea: "idea by finalizing it",
+	KindIntegrate:     "work by integrating it",
+	KindPublishTask:   "task by publishing it into the story branch",
+	KindFinalizeStory: "story by finalizing it",
 }
 
 func (v *validator) tools() {
@@ -465,7 +465,7 @@ func (v *validator) policyAndChecks() {
 	d := v.def
 	if !d.declaresChecks() {
 		if d.Policy != "" || len(d.Checks) > 0 {
-			v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3 and 4")
+			v.add("", IssueFieldNotInSchema, "policy and checks belong to schema_version 3, 4 and 5")
 		}
 		return
 	}
@@ -539,7 +539,7 @@ func (v *validator) checkProducers() {
 				continue
 			}
 			producer[s.Check] = s
-			if string(g.name) != c.Scope && slices.Contains(CheckScopes, c.Scope) {
+			if g.name.Scope() != c.Scope && slices.Contains(CheckScopes, c.Scope) {
 				v.issues = append(v.issues, Issue{StepID: s.ID, Check: s.Check, Code: IssueCheckWrongStage,
 					Detail: fmt.Sprintf("check %q has scope %s but %q runs in the %s stage", s.Check, c.Scope, s.ID, g.name)})
 			}
@@ -742,15 +742,15 @@ func (v *validator) addGate(gate string, code IssueCode, detail string) {
 
 // gates validates the gates of a v4 definition and rejects them in v2 and
 // v3. A declared gate lists its check_types, each a known type, once, with
-// a check of the flow produced by some step; publish_unit never runs a
-// review again, and only publish_unit may be skipped by urgency.
+// a check of the flow produced by some step; publish_task never runs a
+// review again, and only publish_task may be skipped by urgency.
 func (v *validator) gates() {
 	d := v.def
 	if d.Gates == nil {
 		return
 	}
-	if d.SchemaVersion != SchemaVersion {
-		v.add("", IssueFieldNotInSchema, "gates belong to schema_version 4")
+	if !d.StoryBranchLifecycle() {
+		v.add("", IssueFieldNotInSchema, "gates belong to schema_version 4 and 5")
 		return
 	}
 	produced := map[string]bool{}
@@ -774,15 +774,15 @@ func (v *validator) gates() {
 				v.addGate(name, IssueInvalidGate, fmt.Sprintf("check type %q is not one of %v", typ, CheckTypes))
 			case seen[typ]:
 				v.addGate(name, IssueInvalidGate, fmt.Sprintf("check type %q is listed more than once", typ))
-			case name == GatePublishUnit && typ == CheckReview:
+			case name == GatePublishTask && typ == CheckReview:
 				v.addGate(name, IssueInvalidGate, "a review is never run again when a unit is published: its review runs in the unit")
 			case !produced[typ]:
 				v.addGate(name, IssueGateTypeNotProduced, fmt.Sprintf("no step of the flow produces a check of type %q", typ))
 			}
 			seen[typ] = true
 		}
-		if g.AllowUrgentSkip && name != GatePublishUnit {
-			v.addGate(name, IssueInvalidGate, "only the publish_unit gate can be skipped by urgency")
+		if g.AllowUrgentSkip && name != GatePublishTask {
+			v.addGate(name, IssueInvalidGate, "only the publish_task gate can be skipped by urgency")
 		}
 	}
 }

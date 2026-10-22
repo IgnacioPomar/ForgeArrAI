@@ -29,7 +29,7 @@ async function toggle() {
 </script>
 
 <template>
-  <div v-if="task.lifecycle === 'idea_branch_v1'" class="row small">
+  <div v-if="task.lifecycle === 'story_branch_v1'" class="row small">
     <label class="row" style="gap: 4px">
       <input type="checkbox" :checked="!!task.urgent_skip_publish_checks" :disabled="busy" @change="toggle" />
       Urgente: omitir pruebas al publicar tasks

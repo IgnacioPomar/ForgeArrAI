@@ -19,7 +19,7 @@ func TestTaskSafetyWiring(t *testing.T) {
 		contracts.ExecutionTask{ID: "b"}, // legacy: no snapshot
 		contracts.ExecutionTask{ID: "c", Selection: sel("R0")})
 	tk.view.CurrentTask = 0
-	tk.view.Flow = &contracts.ExecutionFlowView{Stage: string(workflowdef.StageUnit)}
+	tk.view.Flow = &contracts.ExecutionFlowView{Stage: string(workflowdef.StageTask)}
 
 	assert.Equal(t, workflowdef.UnitSafety{Risk: "R3", Safeguards: []string{"negative_tests"}}, tk.taskSafety(0))
 	assert.Equal(t, workflowdef.UnitSafety{}, tk.taskSafety(1), "a legacy unit has an unknown risk")

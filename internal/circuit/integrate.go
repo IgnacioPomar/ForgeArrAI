@@ -290,7 +290,7 @@ func (t *execution) ownerStep(ex *attempt) string {
 			return s.ID
 		}
 	}
-	if ex.gate == workflowdef.GateFinalizeIdea {
+	if ex.gate == workflowdef.GateFinalizeStory {
 		if s, ok := t.flow.finalizeStep(); ok {
 			return s.ID
 		}

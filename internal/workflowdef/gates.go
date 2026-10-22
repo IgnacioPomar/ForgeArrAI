@@ -7,29 +7,29 @@ import (
 	"dor/pkg/contracts"
 )
 
-// Gates of the idea branch lifecycle (schema v4): the checkpoints where the
+// Gates of the story branch lifecycle (schema v4 and v5): the checkpoints where the
 // checks of a flow run again on a candidate commit.
 const (
-	// GatePublishUnit runs on the squashed candidate of a unit before it is
+	// GatePublishTask runs on the squashed candidate of a unit before it is
 	// published into the idea branch (ledger scope ScopePublish).
-	GatePublishUnit = "publish_unit"
-	// GateFinalizeIdea runs on the tip of the idea branch before the idea is
+	GatePublishTask = "publish_task"
+	// GateFinalizeStory runs on the tip of the idea branch before the idea is
 	// ready to integrate (ledger scope ScopeFinal).
-	GateFinalizeIdea = "finalize_idea"
+	GateFinalizeStory = "finalize_story"
 	// GateIntegration runs on the merge candidate of the idea into the
 	// target branch (ledger scope ScopeIntegration).
 	GateIntegration = "integration"
 )
 
 // GateNames lists the gates in the order a task meets them.
-var GateNames = []string{GatePublishUnit, GateFinalizeIdea, GateIntegration}
+var GateNames = []string{GatePublishTask, GateFinalizeStory, GateIntegration}
 
 // Gates is the "gates" section of a v4 definition. A gate left out takes
 // its default (GateOf).
 type Gates struct {
-	PublishUnit  *Gate `json:"publish_unit,omitempty"`
-	FinalizeIdea *Gate `json:"finalize_idea,omitempty"`
-	Integration  *Gate `json:"integration,omitempty"`
+	PublishTask   *Gate `json:"publish_task,omitempty"`
+	FinalizeStory *Gate `json:"finalize_story,omitempty"`
+	Integration   *Gate `json:"integration,omitempty"`
 }
 
 // Gate declares which checks a checkpoint runs on its candidate.
@@ -52,11 +52,11 @@ func (g *Gates) gate(name string) *Gate {
 	if g == nil {
 		return nil
 	}
-	switch name {
-	case GatePublishUnit:
-		return g.PublishUnit
-	case GateFinalizeIdea:
-		return g.FinalizeIdea
+	switch NormalizeGate(name) {
+	case GatePublishTask:
+		return g.PublishTask
+	case GateFinalizeStory:
+		return g.FinalizeStory
 	case GateIntegration:
 		return g.Integration
 	}
@@ -65,19 +65,20 @@ func (g *Gates) gate(name string) *Gate {
 
 // GateOf returns the gate named name and whether the definition declares
 // it. The defaults of a gate left out are:
-//   - publish_unit: the checks of type unit, reused by tree, and urgency
+//   - publish_task: the checks of type unit, reused by tree, and urgency
 //     may skip them;
-//   - finalize_idea: the required checks of the final scope, reused by tree;
+//   - finalize_story: the required checks of the final scope, reused by tree;
 //   - integration: every required check, reused by tree.
 //
-// The defaults of finalize_idea and integration select by scope, not by
+// The defaults of finalize_story and integration select by scope, not by
 // type: their CheckTypes is nil.
 func (d Definition) GateOf(name string) (Gate, bool) {
+	name = NormalizeGate(name)
 	if g := d.Gates.gate(name); g != nil {
 		return *g, true
 	}
-	switch name {
-	case GatePublishUnit:
+	switch NormalizeGate(name) {
+	case GatePublishTask:
 		return Gate{CheckTypes: []string{CheckUnit}, SkipIfTreeTested: true, AllowUrgentSkip: true}, false
 	}
 	return Gate{SkipIfTreeTested: true}, false
@@ -85,10 +86,10 @@ func (d Definition) GateOf(name string) (Gate, bool) {
 
 // GateScope is the ledger scope of the evidence of a gate.
 func GateScope(name string) string {
-	switch name {
-	case GatePublishUnit:
+	switch NormalizeGate(name) {
+	case GatePublishTask:
 		return ScopePublish
-	case GateFinalizeIdea:
+	case GateFinalizeStory:
 		return ScopeFinal
 	}
 	return ScopeIntegration
@@ -132,10 +133,10 @@ func GateRequirements(def Definition, gate, risk string, complexities []string, 
 	for id, c := range candidates {
 		var keep bool
 		switch {
-		case gate == GatePublishUnit && c.Type == CheckReview:
-		case declared || gate == GatePublishUnit:
+		case gate == GatePublishTask && c.Type == CheckReview:
+		case declared || gate == GatePublishTask:
 			keep = slices.Contains(g.CheckTypes, c.Type)
-		case gate == GateFinalizeIdea:
+		case gate == GateFinalizeStory:
 			keep = c.Scope == ScopeFinal
 		default:
 			keep = true
@@ -146,7 +147,7 @@ func GateRequirements(def Definition, gate, risk string, complexities []string, 
 		}
 	}
 	return GateDemand{Gate: gate, Checks: inStepOrder(def, selected), SkipIfTreeTested: g.SkipIfTreeTested,
-		UrgentSkip: urgent && g.AllowUrgentSkip && gate == GatePublishUnit}
+		UrgentSkip: urgent && g.AllowUrgentSkip && gate == GatePublishTask}
 }
 
 // WithReviews adds to d every review check of def that a step produces,
@@ -260,4 +261,16 @@ func reviewHeld(evidence []contracts.CheckEvidence, checkID, scope, hash string)
 		}
 	}
 	return held
+}
+
+// NormalizeGate returns the current name of a gate: records written before
+// schema 5 call the gates publish_unit and finalize_idea.
+func NormalizeGate(name string) string {
+	switch name {
+	case "publish_unit":
+		return GatePublishTask
+	case "finalize_idea":
+		return GateFinalizeStory
+	}
+	return name
 }

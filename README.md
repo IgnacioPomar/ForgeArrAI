@@ -88,6 +88,8 @@ main (destino) ─────────────────────�
 
 Un flujo v4 declara qué tipos de prueba se pasan al publicar una unidad, al finalizar la idea y al integrar. El schema 4 **rechaza** el paso `integrate` (`integrate_removed`) y añade los pasos de cierre `publish_unit` (etapa `unit`) y `finalize_idea` (etapa `final`); un `DuplicateFlowVersion` que aún contenga `integrate` no puede publicarse.
 
+**Schema 5** (vocabulario ágil): igual que el schema 4, pero la etapa que se repite se llama `task` (antes `unit`), los pasos de cierre `publish_task` y `finalize_story` (antes `publish_unit` y `finalize_idea`), las puertas del mismo nombre en `gates` y la sesión y el modelo `"task"` (antes `"unit"`). Los schemas 1 a 4 se siguen leyendo: las versiones publicadas no se tocan y se interpretan con los nombres nuevos al cargarlas; el schema 5 no acepta los antiguos. Los checks conservan el tipo y el ámbito `unit`.
+
 ```json
 "gates": {
   "publish_unit":  {"check_types": ["unit"], "skip_if_tree_tested": true, "allow_urgent_skip": true},

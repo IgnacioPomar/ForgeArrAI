@@ -1,0 +1,3 @@
+{"repo_path": "/repo", "spec": "s", "idea_id": "I-1", "lifecycle": "idea_branch_v1",
+ "idea_expected_base": "e1", "idea_branch_id": "IB-1",
+ "units": [{"id": "U1", "title": "First", "spec": "do it"}, {"id": "U2", "title": "Second"}]}

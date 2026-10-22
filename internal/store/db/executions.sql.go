@@ -55,7 +55,7 @@ func (q *Queries) InsertTaskBudgetEvent(ctx context.Context, arg InsertTaskBudge
 }
 
 const listExecutionTaskViews = `-- name: ListExecutionTaskViews :many
-SELECT id, story_id, jsonb_build_object('id', id, 'units', COALESCE(view->'units', '[]'::jsonb))::jsonb AS view
+SELECT id, story_id, jsonb_build_object('id', id, 'tasks', COALESCE(view->'tasks', view->'units', '[]'::jsonb))::jsonb AS view
 FROM executions
 WHERE ($1::text = '' OR story_id = $1::text)
   AND created_at >= $2::timestamptz
@@ -73,7 +73,8 @@ type ListExecutionTaskViewsRow struct {
 	View    json.RawMessage
 }
 
-// Only the units of the view (the calibration needs no more), optionally of
+// Only the tasks of the view (the calibration needs no more; the key "units"
+// of the views written before the agile vocabulary is read too), optionally of
 // one story and of the executions created since a date.
 func (q *Queries) ListExecutionTaskViews(ctx context.Context, arg ListExecutionTaskViewsParams) ([]ListExecutionTaskViewsRow, error) {
 	rows, err := q.db.Query(ctx, listExecutionTaskViews, arg.StoryID, arg.Since)

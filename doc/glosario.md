@@ -34,13 +34,17 @@ Los nombres en git y en disco usan el vocabulario nuevo para lo que se cree nuev
 
 ## Variables de plantilla
 
-Estado hoy: el motor solo sustituye las variables antiguas. Las nuevas se introducen en la unidad de plantillas; hasta entonces **no se deben usar en skills**.
+Las skills se escriben con las variables nuevas. Las antiguas siguen valiendo como alias: las versiones publicadas son inmutables y conservan los marcadores con los que se escribieron, y el motor da a ambos nombres el mismo valor (`workflowdef.VariableAliases`). `GET …/meta/prompt-variables` lista las antiguas con `alias_of`.
 
 | Nueva | Antigua (alias) | Estado |
 |---|---|---|
-| `{{task.*}}` | `{{unit.*}}` | Planificado (unidad de plantillas) |
-| `{{previous_tasks}}` | `{{previous_units}}` | Planificado (unidad de plantillas) |
-| `{{story_tip}}` | `{{idea_tip}}` | Planificado (unidad de plantillas) |
+| `{{task.*}}` | `{{unit.*}}` | Vigente |
+| `{{previous_tasks}}` | `{{previous_units}}` | Vigente |
+| `{{story_tip}}` | `{{idea_tip}}` | Vigente |
+
+## JSON persistido
+
+Los documentos que la plataforma guarda como JSON (`executions.req`, `executions.view`, `executions.attempts`, `merge_reports.content`, el resultado de una ronda de planificación y las definiciones de workflow publicadas) se escriben siempre con los nombres nuevos y se leen con los antiguos: `idea_*` es `story_*`, `units` y `unit` son `tasks` y `task`, `unit_branch` es `task_branch`, `current_unit` es `current_task`, `executions` (los intentos) es `attempts`, y en `merge_reports.content` el `task_id` antiguo (la ejecución) es `execution_id`. Los valores: la etapa `unit` es `task`, el ciclo de vida `idea_branch_v1` es `story_branch_v1` y los pasos `publish_unit` y `finalize_idea` son `publish_task` y `finalize_story`. El código está en `pkg/contracts/compat.go` (`DecodeCompat`) y `internal/workflowdef/legacy.go`. Lo que ya está escrito no se reescribe. Siguen con su nombre antiguo el enumerado `publish_unit` de `merge_reports.operation` (tiene un CHECK en la base de datos) y los nombres que el runner y el servidor intercambian (`publish_unit`, `idea_id`, …), que cambian con la capacidad `agile-v1`.
 
 ## Términos que no cambian
 

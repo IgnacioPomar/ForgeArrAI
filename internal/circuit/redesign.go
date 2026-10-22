@@ -210,9 +210,9 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, tasks []contracts
 		t.view.LastHandoff = t.view.Tasks[kept-1].Handoff
 	}
 	t.view.Status, t.view.BlockedReason = contracts.ExecutionImplementing, ""
-	t.resetStage(workflowdef.StageUnit)
+	t.resetStage(workflowdef.StageTask)
 	t.resetStage(workflowdef.StageFinal)
-	t.view.Flow.Stage = string(workflowdef.StageUnit)
+	t.view.Flow.Stage = string(workflowdef.StageTask)
 	t.view.FinalTask, t.view.Finalization = nil, nil
 	if u := t.task(); u != nil {
 		u.BaseCommit, u.SessionID = base, newUUID()

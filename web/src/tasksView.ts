@@ -1,4 +1,4 @@
-import type { ProgressCurrent, ProgressStepStatus, ProgressStepView, StepAttemptView, TraceCall, TracePlan, TracePlanUnit, TraceTokens } from './types'
+import type { TaskExecution, TaskUnit, TaskView, ProgressCurrent, ProgressStepStatus, ProgressStepView, StepAttemptView, TraceCall, TracePlan, TracePlanUnit, TraceTokens } from './types'
 
 export const stepStatusLabel: Record<ProgressStepStatus, string> = {
   pending: 'pendiente',
@@ -152,4 +152,30 @@ export function taskPlanView(trace: { plan?: TracePlan; calls: TraceCall[] } | n
   const units = p.units ?? []
   const unit = units.find((u) => u.id === unitId) ?? (units.length === 1 ? units[0] : undefined)
   return { plan: p, unit, untracked: !p.summary && !p.spec && !unit }
+}
+
+// Steps of the flow of an execution grouped by task (the final stage and the
+// steps without a task last), with the attempts each step took and the latest
+// outcome. It reads the view as the API writes it: attempts, tasks, task.
+export function stepGroups(view: Pick<TaskView, 'attempts' | 'tasks'>): { key: string; title: string; unit?: TaskUnit; steps: { id: string; attempts: number; last: TaskExecution }[] }[] {
+  const order: string[] = []
+  const byTask = new Map<string, TaskExecution[]>()
+  for (const ex of view.attempts ?? []) {
+    const key = ex.task ?? ''
+    if (!byTask.has(key)) {
+      byTask.set(key, [])
+      order.push(key)
+    }
+    byTask.get(key)!.push(ex)
+  }
+  return order.map((key) => {
+    const steps = new Map<string, { id: string; attempts: number; last: TaskExecution }>()
+    for (const ex of byTask.get(key)!) {
+      const s = steps.get(ex.step_id)
+      steps.set(ex.step_id, { id: ex.step_id, attempts: (s?.attempts ?? 0) + 1, last: ex })
+    }
+    const unit = view.tasks?.find((u) => u.id === key)
+    const title = key ? (unit?.title ?? key) : 'Etapa final'
+    return { key, title, unit, steps: [...steps.values()] }
+  })
 }

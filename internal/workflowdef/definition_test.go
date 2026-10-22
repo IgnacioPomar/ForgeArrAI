@@ -86,7 +86,7 @@ func TestValidateRejects(t *testing.T) {
 		def  workflowdef.Definition
 		want workflowdef.IssueCode
 	}{
-		{"schema version", workflowdef.Definition{SchemaVersion: 5, PhaseType: workflowdef.PhaseDesign, Steps: []workflowdef.Step{agent("a")}}, workflowdef.IssueUnsupportedSchema},
+		{"schema version", workflowdef.Definition{SchemaVersion: 6, PhaseType: workflowdef.PhaseDesign, Steps: []workflowdef.Step{agent("a")}}, workflowdef.IssueUnsupportedSchema},
 		{"phase type", workflowdef.Definition{SchemaVersion: 1, PhaseType: "deploy", Steps: []workflowdef.Step{agent("a")}}, workflowdef.IssueUnknownPhaseType},
 		{"no steps", base(), workflowdef.IssueNoSteps},
 		{"missing id", base(workflowdef.Step{Kind: workflowdef.KindHuman}), workflowdef.IssueMissingStepID},
@@ -130,7 +130,7 @@ func yes() *bool { b := true; return &b }
 
 func TestLegacyDerivation(t *testing.T) {
 	steps := func(tool workflowdef.ToolDef, optional bool) workflowdef.Definition {
-		return workflowdef.Definition{SchemaVersion: 2, Unit: []workflowdef.Step{
+		return workflowdef.Definition{SchemaVersion: 2, Task: []workflowdef.Step{
 			{ID: "implement", Kind: workflowdef.KindAgent, Prompt: "implementer@1"},
 			{ID: "fmt", Kind: workflowdef.KindTool, Tool: "fmt", After: []string{"implement"}, Optional: optional,
 				OnFail: &workflowdef.OnFail{FeedbackTo: "implement", MaxAttempts: 1}},
@@ -168,7 +168,7 @@ func v3Def() workflowdef.Definition {
 			"unit-tests": {Type: "unit", Scope: "unit", Required: yes()},
 			"review":     {Type: "review", Scope: "unit", Required: yes()},
 		},
-		Unit: []workflowdef.Step{
+		Task: []workflowdef.Step{
 			{ID: "implement", Kind: workflowdef.KindAgent, Prompt: "implementer@1"},
 			{ID: "unit_tests", Kind: workflowdef.KindTool, Tool: "unit", After: []string{"implement"}, Check: "unit-tests",
 				OnFail: &workflowdef.OnFail{FeedbackTo: "implement", MaxAttempts: 2}},
@@ -193,7 +193,7 @@ func TestV3ChecksView(t *testing.T) {
 	assert.False(t, onlyReview.HasTests(), "a review is not a test")
 
 	untested := workflowdef.Definition{SchemaVersion: 3, Policy: workflowdef.PolicyUntested, Checks: map[string]workflowdef.CheckDef{},
-		Unit: []workflowdef.Step{{ID: "implement", Kind: workflowdef.KindAgent, Prompt: "implementer@1"}}}
+		Task: []workflowdef.Step{{ID: "implement", Kind: workflowdef.KindAgent, Prompt: "implementer@1"}}}
 	require.NoError(t, workflowdef.Validate(untested))
 	assert.False(t, untested.HasTests())
 }

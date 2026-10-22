@@ -20,9 +20,10 @@ ON CONFLICT (execution_id, seq) DO NOTHING;
 SELECT * FROM task_budget_events WHERE execution_id = @execution_id ORDER BY seq;
 
 -- name: ListExecutionTaskViews :many
--- Only the units of the view (the calibration needs no more), optionally of
+-- Only the tasks of the view (the calibration needs no more; the key "units"
+-- of the views written before the agile vocabulary is read too), optionally of
 -- one story and of the executions created since a date.
-SELECT id, story_id, jsonb_build_object('id', id, 'units', COALESCE(view->'units', '[]'::jsonb))::jsonb AS view
+SELECT id, story_id, jsonb_build_object('id', id, 'tasks', COALESCE(view->'tasks', view->'units', '[]'::jsonb))::jsonb AS view
 FROM executions
 WHERE (@story_id::text = '' OR story_id = @story_id::text)
   AND created_at >= @since::timestamptz

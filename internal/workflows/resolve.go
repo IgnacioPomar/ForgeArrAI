@@ -74,7 +74,7 @@ func runnable(def json.RawMessage, name string, version int) (bool, string) {
 	if err != nil {
 		return false, fmt.Sprintf("the flow %s@%d does not parse: %v", name, version, err)
 	}
-	if d.SchemaVersion != workflowdef.SchemaVersionChecks && d.SchemaVersion != workflowdef.SchemaVersion {
+	if d.SchemaVersion != workflowdef.SchemaVersionChecks && !d.StoryBranchLifecycle() {
 		return false, fmt.Sprintf("the flow %s@%d is v%d; publish a v%d version", name, version, d.SchemaVersion, workflowdef.SchemaVersion)
 	}
 	return true, ""

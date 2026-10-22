@@ -441,8 +441,8 @@ func persistedV2(t *testing.T, req contracts.CreateExecutionRequest) (*circuit.C
 	require.NoError(t, err)
 	require.Equal(t, workflowdef.SchemaVersionWorkflow, def.SchemaVersion)
 	const id, session = "T-v2", "s-v2"
-	flow := &contracts.ExecutionFlowView{FlowID: req.Flow.FlowID, Name: req.Flow.Name, Version: req.Flow.Version, Stage: "unit", HasTests: true}
-	for _, stage := range []workflowdef.Stage{workflowdef.StageUnit, workflowdef.StageFinal} {
+	flow := &contracts.ExecutionFlowView{FlowID: req.Flow.FlowID, Name: req.Flow.Name, Version: req.Flow.Version, Stage: "task", HasTests: true}
+	for _, stage := range []workflowdef.Stage{workflowdef.StageTask, workflowdef.StageFinal} {
 		for _, s := range def.StageSteps(stage) {
 			fs := contracts.FlowStepView{ID: s.ID, Stage: string(stage), Kind: string(s.Kind), Status: "PENDING"}
 			switch {

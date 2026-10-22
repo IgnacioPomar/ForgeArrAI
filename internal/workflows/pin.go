@@ -46,7 +46,7 @@ func (s *Service) PinStoryWorkflow(ctx context.Context, ideaID string) (contract
 		}
 		ref = contracts.FlowRef{FlowID: res.FlowID, Name: res.Name, Version: res.Version, Definition: v.DefinitionJson}
 		pinned := map[string]bool{}
-		for _, st := range slices.Concat(def.StageSteps(workflowdef.StageUnit), def.StageSteps(workflowdef.StageFinal)) {
+		for _, st := range slices.Concat(def.StageSteps(workflowdef.StageTask), def.StageSteps(workflowdef.StageFinal)) {
 			if st.Kind != workflowdef.KindAgent || pinned[st.Prompt] {
 				continue
 			}

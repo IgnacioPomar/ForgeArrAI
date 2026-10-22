@@ -14,12 +14,12 @@ import (
 // circuit fills the ones that apply to the step; the others render empty.
 var Variables = []contracts.PromptVariable{
 	{Name: "branch", Description: "branch of the task"},
-	{Name: "spec", Description: "full specification (plan) of the idea"},
-	{Name: "unit.index", Description: "position of the unit, from 1"},
-	{Name: "unit.total", Description: "number of units of the plan"},
-	{Name: "unit.title", Description: "title of the unit"},
-	{Name: "unit.spec", Description: "specification of the unit"},
-	{Name: "previous_units", Description: "summary of the units already delivered"},
+	{Name: "spec", Description: "full specification (plan) of the story"},
+	{Name: "task.index", Description: "position of the task, from 1"},
+	{Name: "task.total", Description: "number of tasks of the plan"},
+	{Name: "task.title", Description: "title of the task"},
+	{Name: "task.spec", Description: "specification of the task"},
+	{Name: "previous_tasks", Description: "summary of the tasks already delivered"},
 	{Name: "context_repos", Description: "other repositories of the notebook, as context"},
 	{Name: "handoff_path", Description: "absolute path where the agent writes the handoff"},
 	{Name: "test_command", Description: "command the platform runs on the delivered commit"},
@@ -34,7 +34,7 @@ var Variables = []contracts.PromptVariable{
 	// The conflict resolver (conflict-resolver@N).
 	{Name: "target", Description: "target branch the idea is integrated into"},
 	{Name: "target_tip", Description: "tip of the target the merge starts from (ours)"},
-	{Name: "idea_tip", Description: "tip of the idea being merged (theirs)"},
+	{Name: "story_tip", Description: "tip of the story being merged (theirs)"},
 	{Name: "merge_base", Description: "merge base of the idea and the target"},
 	{Name: "strategy", Description: "integration strategy (merge_no_ff)"},
 	{Name: "conflicts", Description: "the conflicted paths, with their kind"},
@@ -42,6 +42,17 @@ var Variables = []contracts.PromptVariable{
 	{Name: "attempt", Description: "number of the attempt of the resolver"},
 	{Name: "max_attempts", Description: "limit of attempts of the resolver"},
 	{Name: "human_decisions", Description: "what people decided about the conflicts"},
+}
+
+// The names the variables had before the agile vocabulary are listed after the
+// current ones, as aliases: published skills keep using them and they render
+// the same value.
+func init() {
+	for _, v := range slices.Clone(Variables) {
+		if old, ok := workflowdef.VariableAliases[v.Name]; ok {
+			Variables = append(Variables, contracts.PromptVariable{Name: old, Description: v.Description, AliasOf: v.Name})
+		}
+	}
 }
 
 // TemplateVariables lists the distinct placeholders of a template, sorted.

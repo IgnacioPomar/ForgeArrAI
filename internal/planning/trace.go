@@ -127,7 +127,7 @@ func (s *Service) executionPlan(ctx context.Context, q *db.Queries, storyID, exe
 	plan := &contracts.TracePlan{StoryID: storyID}
 	var req contracts.CreateExecutionRequest
 	if raw, err := q.GetExecutionReq(ctx, executionID); err == nil {
-		_ = json.Unmarshal(raw, &req)
+		_ = contracts.DecodeStoredRequest(raw, &req)
 	} else if !store.IsNoRows(err) {
 		return nil, err
 	}

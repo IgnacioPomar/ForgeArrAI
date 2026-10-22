@@ -44,11 +44,11 @@ func (t *execution) promptVars(spec *contracts.AgentSpec, fb *feedback) map[stri
 	vars := map[string]string{
 		"branch":           t.view.Branch,
 		"spec":             t.req.Spec,
-		"unit.index":       "",
-		"unit.total":       strconv.Itoa(len(t.view.Tasks)),
-		"unit.title":       "",
-		"unit.spec":        "",
-		"previous_units":   "",
+		"task.index":       "",
+		"task.total":       strconv.Itoa(len(t.view.Tasks)),
+		"task.title":       "",
+		"task.spec":        "",
+		"previous_tasks":   "",
 		"context_repos":    contextRepos(t.req.ContextRepos),
 		"handoff_path":     handoffPlaceholder,
 		"test_command":     strings.Join(t.flow.testCommand, " "),
@@ -63,17 +63,17 @@ func (t *execution) promptVars(spec *contracts.AgentSpec, fb *feedback) map[stri
 	}
 	previous := spec.PreviousTasks
 	if u := spec.Task; u != nil {
-		vars["unit.index"] = strconv.Itoa(u.Index)
-		vars["unit.title"] = u.Title
-		vars["unit.spec"] = strings.TrimSpace(u.Spec)
+		vars["task.index"] = strconv.Itoa(u.Index)
+		vars["task.title"] = u.Title
+		vars["task.spec"] = strings.TrimSpace(u.Spec)
 	} else if t.stage() == workflowdef.StageFinal {
 		// The final stage looks back at every unit.
 		previous = previousTasks(t, len(t.view.Tasks))
 	} else {
 		// A task without units is a single unit with the whole spec.
-		vars["unit.index"], vars["unit.total"] = "1", "1"
+		vars["task.index"], vars["task.total"] = "1", "1"
 	}
-	vars["previous_units"] = previousTasksSection(previous)
+	vars["previous_tasks"] = previousTasksSection(previous)
 	if fb != nil {
 		vars["tested_commit"] = fb.testedCommit
 		vars["max_corrections"] = strconv.Itoa(fb.max)
@@ -88,14 +88,14 @@ func (t *execution) promptVars(spec *contracts.AgentSpec, fb *feedback) map[stri
 	return vars
 }
 
-// previousTasksSection lists the units already done, as the runner does in
+// previousTasksSection lists the tasks already done, as the runner does in
 // its built-in prompt.
 func previousTasksSection(tasks []contracts.TaskSummary) string {
 	if len(tasks) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("## Units already done\n\nThey are already committed on this branch; build on them.\n\n")
+	b.WriteString("## Tasks already done\n\nThey are already committed on this branch; build on them.\n\n")
 	for i, p := range tasks {
 		fmt.Fprintf(&b, "%d. %s", i+1, p.Title)
 		if p.Commit != "" {

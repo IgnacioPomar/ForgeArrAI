@@ -19,7 +19,7 @@ func TestEvaluatorNamesMatchTheRunner(t *testing.T) {
 	def := workflowdef.Definition{SchemaVersion: 2, Tools: map[string]workflowdef.ToolDef{
 		"a": {Command: "x", Evaluator: contracts.EvaluatorGoTestJSON},
 		"b": {Command: "x", Evaluator: contracts.EvaluatorExitCode},
-	}, Unit: []workflowdef.Step{{ID: "s", Kind: workflowdef.KindHuman}}}
+	}, Task: []workflowdef.Step{{ID: "s", Kind: workflowdef.KindHuman}}}
 	assert.NoError(t, workflowdef.Validate(def))
 	assert.Equal(t, contracts.EvaluatorExitCode, workflowdef.ToolDef{}.EvaluatorOrDefault())
 }
@@ -35,14 +35,14 @@ func TestValidateAcceptsV2Fixtures(t *testing.T) {
 func TestParseDevelopmentV2(t *testing.T) {
 	def := loadFixture(t, "development.v2.json")
 
-	require.Len(t, def.Unit, 5)
+	require.Len(t, def.Task, 5)
 	require.Len(t, def.Final, 3)
-	assert.Equal(t, 3, def.Unit[2].OnFail.MaxAttempts)
-	assert.Equal(t, "implement", def.Unit[2].OnFail.FeedbackTo)
-	adv := def.Unit[4]
+	assert.Equal(t, 3, def.Task[2].OnFail.MaxAttempts)
+	assert.Equal(t, "implement", def.Task[2].OnFail.FeedbackTo)
+	adv := def.Task[4]
 	assert.Equal(t, workflowdef.OutputFindings, adv.Output)
 	assert.Equal(t, []string{"blocker", "should"}, adv.OnFindings.Severity)
-	assert.True(t, def.Unit[3].Optional)
+	assert.True(t, def.Task[3].Optional)
 	assert.True(t, def.Tools["format"].Commit)
 	assert.Equal(t, 600, def.Tools["unit-tests"].TimeoutSeconds)
 
@@ -79,7 +79,7 @@ func TestParseRejectsMoreThanUnknownFields(t *testing.T) {
 }
 
 func TestHasTests(t *testing.T) {
-	assert.False(t, workflowdef.Definition{SchemaVersion: 2, Unit: []workflowdef.Step{
+	assert.False(t, workflowdef.Definition{SchemaVersion: 2, Task: []workflowdef.Step{
 		{ID: "implement", Kind: workflowdef.KindAgent, Prompt: "implementer@1"},
 		{ID: "fmt", Kind: workflowdef.KindTool, Tool: "fmt"},
 	}, Tools: map[string]workflowdef.ToolDef{"fmt": {Command: "gofmt -w ."}}}.HasTests())
@@ -90,8 +90,8 @@ func TestHasTests(t *testing.T) {
 func v2Base() workflowdef.Definition {
 	return workflowdef.Definition{
 		SchemaVersion: 2,
-		Unit: []workflowdef.Step{
-			{ID: "implement", Kind: workflowdef.KindAgent, Prompt: "implementer@1", Session: "unit"},
+		Task: []workflowdef.Step{
+			{ID: "implement", Kind: workflowdef.KindAgent, Prompt: "implementer@1", Session: "task"},
 			{ID: "tests", Kind: workflowdef.KindTool, Tool: "unit", After: []string{"implement"},
 				OnFail: &workflowdef.OnFail{FeedbackTo: "implement", MaxAttempts: 3}},
 			{ID: "adversary", Kind: workflowdef.KindAgent, Prompt: "adversary@1", After: []string{"tests"}, Output: "findings",
@@ -116,35 +116,35 @@ func TestValidateRejectsV2(t *testing.T) {
 		want   workflowdef.IssueCode
 		step   string
 	}{
-		{"no unit steps", func(d *workflowdef.Definition) { d.Unit = nil; d.Final = nil }, workflowdef.IssueNoSteps, ""},
+		{"no unit steps", func(d *workflowdef.Definition) { d.Task = nil; d.Final = nil }, workflowdef.IssueNoSteps, ""},
 		{"v1 steps in v2", func(d *workflowdef.Definition) { d.Steps = []workflowdef.Step{{ID: "x", Kind: workflowdef.KindHuman}} }, workflowdef.IssueFieldNotInSchema, ""},
 		{"phase type in v2", func(d *workflowdef.Definition) { d.PhaseType = workflowdef.PhaseDevelopment }, workflowdef.IssueFieldNotInSchema, ""},
-		{"agent_type in v2", func(d *workflowdef.Definition) { d.Unit[0].AgentType = "implementer" }, workflowdef.IssueFieldNotInSchema, "implement"},
+		{"agent_type in v2", func(d *workflowdef.Definition) { d.Task[0].AgentType = "implementer" }, workflowdef.IssueFieldNotInSchema, "implement"},
 		{"duplicate across stages", func(d *workflowdef.Definition) { d.Final[0].ID = "tests" }, workflowdef.IssueDuplicateStep, "tests"},
-		{"bad step id", func(d *workflowdef.Definition) { d.Unit[0].ID = "Implement Now" }, workflowdef.IssueInvalidStepID, "Implement Now"},
-		{"agent without prompt", func(d *workflowdef.Definition) { d.Unit[0].Prompt = "" }, workflowdef.IssueMissingPrompt, "implement"},
-		{"prompt without version", func(d *workflowdef.Definition) { d.Unit[0].Prompt = "implementer" }, workflowdef.IssueInvalidPrompt, "implement"},
-		{"prompt version zero", func(d *workflowdef.Definition) { d.Unit[0].Prompt = "implementer@0" }, workflowdef.IssueInvalidPrompt, "implement"},
-		{"bad session", func(d *workflowdef.Definition) { d.Unit[0].Session = "shared" }, workflowdef.IssueInvalidSession, "implement"},
-		{"bad output", func(d *workflowdef.Definition) { d.Unit[2].Output = "json" }, workflowdef.IssueInvalidOutput, "adversary"},
+		{"bad step id", func(d *workflowdef.Definition) { d.Task[0].ID = "Implement Now" }, workflowdef.IssueInvalidStepID, "Implement Now"},
+		{"agent without prompt", func(d *workflowdef.Definition) { d.Task[0].Prompt = "" }, workflowdef.IssueMissingPrompt, "implement"},
+		{"prompt without version", func(d *workflowdef.Definition) { d.Task[0].Prompt = "implementer" }, workflowdef.IssueInvalidPrompt, "implement"},
+		{"prompt version zero", func(d *workflowdef.Definition) { d.Task[0].Prompt = "implementer@0" }, workflowdef.IssueInvalidPrompt, "implement"},
+		{"bad session", func(d *workflowdef.Definition) { d.Task[0].Session = "shared" }, workflowdef.IssueInvalidSession, "implement"},
+		{"bad output", func(d *workflowdef.Definition) { d.Task[2].Output = "json" }, workflowdef.IssueInvalidOutput, "adversary"},
 		{"model and by complexity", func(d *workflowdef.Definition) {
-			d.Unit[0].Model = "claude-sonnet-5-5"
-			d.Unit[0].ModelByComplexity = map[string]string{"low": "unit"}
+			d.Task[0].Model = "claude-sonnet-5-5"
+			d.Task[0].ModelByComplexity = map[string]string{"low": "unit"}
 		}, workflowdef.IssueInvalidModel, "implement"},
-		{"model with option-like name", func(d *workflowdef.Definition) { d.Unit[0].Model = "--dangerous" }, workflowdef.IssueInvalidModel, "implement"},
-		{"model by unknown complexity", func(d *workflowdef.Definition) { d.Unit[0].ModelByComplexity = map[string]string{"huge": "unit"} }, workflowdef.IssueInvalidModel, "implement"},
-		{"prompt on a tool", func(d *workflowdef.Definition) { d.Unit[1].Prompt = "implementer@1" }, workflowdef.IssueFieldNotForKind, "tests"},
+		{"model with option-like name", func(d *workflowdef.Definition) { d.Task[0].Model = "--dangerous" }, workflowdef.IssueInvalidModel, "implement"},
+		{"model by unknown complexity", func(d *workflowdef.Definition) { d.Task[0].ModelByComplexity = map[string]string{"huge": "unit"} }, workflowdef.IssueInvalidModel, "implement"},
+		{"prompt on a tool", func(d *workflowdef.Definition) { d.Task[1].Prompt = "implementer@1" }, workflowdef.IssueFieldNotForKind, "tests"},
 		{"on_fail on an agent", func(d *workflowdef.Definition) {
-			d.Unit[0].OnFail = &workflowdef.OnFail{FeedbackTo: "implement", MaxAttempts: 1}
+			d.Task[0].OnFail = &workflowdef.OnFail{FeedbackTo: "implement", MaxAttempts: 1}
 		}, workflowdef.IssueFieldNotForKind, "implement"},
 		{"on_findings on a tool", func(d *workflowdef.Definition) {
-			d.Unit[1].OnFindings = &workflowdef.OnFindings{FeedbackTo: "implement", MaxAttempts: 1}
+			d.Task[1].OnFindings = &workflowdef.OnFindings{FeedbackTo: "implement", MaxAttempts: 1}
 		}, workflowdef.IssueFieldNotForKind, "tests"},
-		{"on_findings without findings output", func(d *workflowdef.Definition) { d.Unit[2].Output = "" }, workflowdef.IssueFeedbackWithoutOutput, "adversary"},
-		{"tool step with unknown tool", func(d *workflowdef.Definition) { d.Unit[1].Tool = "ghost" }, workflowdef.IssueUnknownTool, "tests"},
-		{"tool step without tool", func(d *workflowdef.Definition) { d.Unit[1].Tool = "" }, workflowdef.IssueMissingTool, "tests"},
+		{"on_findings without findings output", func(d *workflowdef.Definition) { d.Task[2].Output = "" }, workflowdef.IssueFeedbackWithoutOutput, "adversary"},
+		{"tool step with unknown tool", func(d *workflowdef.Definition) { d.Task[1].Tool = "ghost" }, workflowdef.IssueUnknownTool, "tests"},
+		{"tool step without tool", func(d *workflowdef.Definition) { d.Task[1].Tool = "" }, workflowdef.IssueMissingTool, "tests"},
 		{"integrate in the unit stage", func(d *workflowdef.Definition) {
-			d.Unit = append(d.Unit, workflowdef.Step{ID: "late", Kind: workflowdef.KindIntegrate})
+			d.Task = append(d.Task, workflowdef.Step{ID: "late", Kind: workflowdef.KindIntegrate})
 		}, workflowdef.IssueMisplacedStep, "late"},
 		{"two integrates", func(d *workflowdef.Definition) {
 			d.Final = append(d.Final, workflowdef.Step{ID: "again", Kind: workflowdef.KindIntegrate})
@@ -153,24 +153,24 @@ func TestValidateRejectsV2(t *testing.T) {
 			d.Final = append(d.Final, workflowdef.Step{ID: "docs", Kind: workflowdef.KindHuman, After: []string{"integrate"}})
 		}, workflowdef.IssueMisplacedStep, "docs"},
 		{"dependency in another stage", func(d *workflowdef.Definition) { d.Final[0].After = []string{"tests"} }, workflowdef.IssueCrossStageDependency, "integration"},
-		{"cycle", func(d *workflowdef.Definition) { d.Unit[0].After = []string{"adversary"} }, workflowdef.IssueCycle, ""},
-		{"self dependency", func(d *workflowdef.Definition) { d.Unit[1].After = []string{"tests"} }, workflowdef.IssueSelfDependency, "tests"},
-		{"unknown dependency", func(d *workflowdef.Definition) { d.Unit[1].After = []string{"ghost"} }, workflowdef.IssueUnknownDependency, "tests"},
-		{"feedback to unknown step", func(d *workflowdef.Definition) { d.Unit[1].OnFail.FeedbackTo = "ghost" }, workflowdef.IssueUnknownFeedbackTarget, "tests"},
-		{"feedback without target", func(d *workflowdef.Definition) { d.Unit[1].OnFail.FeedbackTo = "" }, workflowdef.IssueMissingFeedbackTarget, "tests"},
-		{"feedback to a tool", func(d *workflowdef.Definition) { d.Unit[2].OnFindings.FeedbackTo = "tests" }, workflowdef.IssueInvalidFeedbackTarget, "adversary"},
-		{"feedback to itself", func(d *workflowdef.Definition) { d.Unit[2].OnFindings.FeedbackTo = "adversary" }, workflowdef.IssueInvalidFeedbackTarget, "adversary"},
+		{"cycle", func(d *workflowdef.Definition) { d.Task[0].After = []string{"adversary"} }, workflowdef.IssueCycle, ""},
+		{"self dependency", func(d *workflowdef.Definition) { d.Task[1].After = []string{"tests"} }, workflowdef.IssueSelfDependency, "tests"},
+		{"unknown dependency", func(d *workflowdef.Definition) { d.Task[1].After = []string{"ghost"} }, workflowdef.IssueUnknownDependency, "tests"},
+		{"feedback to unknown step", func(d *workflowdef.Definition) { d.Task[1].OnFail.FeedbackTo = "ghost" }, workflowdef.IssueUnknownFeedbackTarget, "tests"},
+		{"feedback without target", func(d *workflowdef.Definition) { d.Task[1].OnFail.FeedbackTo = "" }, workflowdef.IssueMissingFeedbackTarget, "tests"},
+		{"feedback to a tool", func(d *workflowdef.Definition) { d.Task[2].OnFindings.FeedbackTo = "tests" }, workflowdef.IssueInvalidFeedbackTarget, "adversary"},
+		{"feedback to itself", func(d *workflowdef.Definition) { d.Task[2].OnFindings.FeedbackTo = "adversary" }, workflowdef.IssueInvalidFeedbackTarget, "adversary"},
 		{"feedback to a later agent", func(d *workflowdef.Definition) {
-			d.Unit[1].OnFail.FeedbackTo = "adversary"
+			d.Task[1].OnFail.FeedbackTo = "adversary"
 		}, workflowdef.IssueInvalidFeedbackTarget, "tests"},
-		{"feedback to an unrelated agent", func(d *workflowdef.Definition) { d.Unit[0].After = nil; d.Unit[1].After = nil }, workflowdef.IssueInvalidFeedbackTarget, "tests"},
+		{"feedback to an unrelated agent", func(d *workflowdef.Definition) { d.Task[0].After = nil; d.Task[1].After = nil }, workflowdef.IssueInvalidFeedbackTarget, "tests"},
 		{"feedback to another stage", func(d *workflowdef.Definition) {
 			d.Final[0].OnFail = &workflowdef.OnFail{FeedbackTo: "implement", MaxAttempts: 1}
 		}, workflowdef.IssueInvalidFeedbackTarget, "integration"},
-		{"on_fail limit zero", func(d *workflowdef.Definition) { d.Unit[1].OnFail.MaxAttempts = 0 }, workflowdef.IssueInvalidAttempts, "tests"},
-		{"on_findings negative limit", func(d *workflowdef.Definition) { d.Unit[2].OnFindings.MaxAttempts = -1 }, workflowdef.IssueInvalidAttempts, "adversary"},
-		{"unknown severity", func(d *workflowdef.Definition) { d.Unit[2].OnFindings.Severity = []string{"minor"} }, workflowdef.IssueInvalidSeverity, "adversary"},
-		{"unknown predicate", func(d *workflowdef.Definition) { d.Unit[0].When = "risk:extreme" }, workflowdef.IssueUnknownPredicate, "implement"},
+		{"on_fail limit zero", func(d *workflowdef.Definition) { d.Task[1].OnFail.MaxAttempts = 0 }, workflowdef.IssueInvalidAttempts, "tests"},
+		{"on_findings negative limit", func(d *workflowdef.Definition) { d.Task[2].OnFindings.MaxAttempts = -1 }, workflowdef.IssueInvalidAttempts, "adversary"},
+		{"unknown severity", func(d *workflowdef.Definition) { d.Task[2].OnFindings.Severity = []string{"minor"} }, workflowdef.IssueInvalidSeverity, "adversary"},
+		{"unknown predicate", func(d *workflowdef.Definition) { d.Task[0].When = "risk:extreme" }, workflowdef.IssueUnknownPredicate, "implement"},
 		{"empty command", func(d *workflowdef.Definition) { d.Tools["unit"] = workflowdef.ToolDef{Command: "  "} }, workflowdef.IssueInvalidTool, ""},
 		{"unterminated quote", func(d *workflowdef.Definition) { d.Tools["unit"] = workflowdef.ToolDef{Command: `go test "./...`} }, workflowdef.IssueInvalidTool, ""},
 		{"unknown evaluator", func(d *workflowdef.Definition) {
@@ -179,7 +179,7 @@ func TestValidateRejectsV2(t *testing.T) {
 		{"negative timeout", func(d *workflowdef.Definition) {
 			d.Tools["unit"] = workflowdef.ToolDef{Command: "x", TimeoutSeconds: -1}
 		}, workflowdef.IssueInvalidTool, ""},
-		{"unknown kind", func(d *workflowdef.Definition) { d.Unit[0].Kind = "script" }, workflowdef.IssueUnknownKind, "implement"},
+		{"unknown kind", func(d *workflowdef.Definition) { d.Task[0].Kind = "script" }, workflowdef.IssueUnknownKind, "implement"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,7 +203,7 @@ func TestValidateRejectsV2FieldsInV1(t *testing.T) {
 	def := workflowdef.Definition{SchemaVersion: 1, PhaseType: workflowdef.PhaseDevelopment, Steps: []workflowdef.Step{
 		{ID: "a", Kind: workflowdef.KindAgent, AgentType: "x", Prompt: "p@1"},
 		{ID: "b", Kind: workflowdef.KindIntegrate},
-	}, Unit: []workflowdef.Step{{ID: "u", Kind: workflowdef.KindHuman}}}
+	}, Task: []workflowdef.Step{{ID: "u", Kind: workflowdef.KindHuman}}}
 	codes := issueCodes(t, workflowdef.Validate(def))
 	assert.Contains(t, codes, workflowdef.IssueFieldNotInSchema)
 	assert.Contains(t, codes, workflowdef.IssueUnknownKind)
@@ -221,7 +221,7 @@ func TestValidateToolIssueNamesTheTool(t *testing.T) {
 
 func TestValidateAcceptsTransitiveFeedbackTarget(t *testing.T) {
 	def := v2Base() // adversary follows tests which follow implement
-	assert.Equal(t, "implement", def.Unit[2].OnFindings.FeedbackTo)
+	assert.Equal(t, "implement", def.Task[2].OnFindings.FeedbackTo)
 	assert.NoError(t, workflowdef.Validate(def))
 }
 
@@ -232,14 +232,14 @@ func TestValidateAcceptsEveryPredicate(t *testing.T) {
 		"changed_files_match:*.go", "changed_files_match:web/src/*.vue",
 	} {
 		def := v2Base()
-		def.Unit[0].When = when
+		def.Task[0].When = when
 		assert.NoError(t, workflowdef.Validate(def), string(when))
 	}
 	for _, when := range []workflowdef.Predicate{
 		"risk:", "risk:extreme", "complexity:huge", "unit_risk:", "unit_risk:R4", "unit_risk:low", "changed_files_match:", "changed_files_match:[", "os.exit(1)", "RISK:high", "risk",
 	} {
 		def := v2Base()
-		def.Unit[0].When = when
+		def.Task[0].When = when
 		assert.Contains(t, issueCodes(t, workflowdef.Validate(def)), workflowdef.IssueUnknownPredicate, string(when))
 	}
 }
@@ -292,7 +292,7 @@ func TestModelFor(t *testing.T) {
 		want       string
 	}{
 		{"default is the unit model", workflowdef.Step{}, "low", "plan-model"},
-		{"unit keyword", workflowdef.Step{Model: "unit"}, "low", "plan-model"},
+		{"unit keyword", workflowdef.Step{Model: "task"}, "low", "plan-model"},
 		{"fixed model", workflowdef.Step{Model: "claude-haiku-5-5"}, "high", "claude-haiku-5-5"},
 		{"by complexity", workflowdef.Step{ModelByComplexity: map[string]string{"low": "cheap", "high": "unit"}}, "low", "cheap"},
 		{"by complexity naming unit", workflowdef.Step{ModelByComplexity: map[string]string{"low": "cheap", "high": "unit"}}, "high", "plan-model"},
@@ -316,8 +316,8 @@ func TestModelFor(t *testing.T) {
 // selection of the unit; tool steps and the final stage do not count.
 func TestTaskModelOverrides(t *testing.T) {
 	def := workflowdef.Definition{
-		Unit: []workflowdef.Step{
-			{ID: "implement", Kind: workflowdef.KindAgent, Model: workflowdef.ModelUnit},
+		Task: []workflowdef.Step{
+			{ID: "implement", Kind: workflowdef.KindAgent, Model: workflowdef.ModelTask},
 			{ID: "tests", Kind: workflowdef.KindTool, Tool: "tests"},
 			{ID: "review", Kind: workflowdef.KindAgent, Model: "claude-opus-5-5"},
 			{ID: "style", Kind: workflowdef.KindAgent, ModelByComplexity: map[string]string{"low": "claude-haiku-5-5", "high": "unit"}},
@@ -326,12 +326,12 @@ func TestTaskModelOverrides(t *testing.T) {
 	}
 	assert.Equal(t, []contracts.StepModelOverride{{Step: "review", Model: "claude-opus-5-5"}, {Step: "style", Model: "claude-haiku-5-5"}}, def.TaskModelOverrides("low"))
 	assert.Equal(t, []contracts.StepModelOverride{{Step: "review", Model: "claude-opus-5-5"}}, def.TaskModelOverrides("high"))
-	assert.Nil(t, workflowdef.Definition{Unit: def.Unit[:2]}.TaskModelOverrides("low"))
+	assert.Nil(t, workflowdef.Definition{Task: def.Task[:2]}.TaskModelOverrides("low"))
 }
 
 func TestDefaults(t *testing.T) {
 	assert.Equal(t, workflowdef.SessionNew, workflowdef.Step{}.SessionOrDefault())
-	assert.Equal(t, workflowdef.SessionUnit, workflowdef.Step{Session: "unit"}.SessionOrDefault())
+	assert.Equal(t, workflowdef.SessionTask, workflowdef.Step{Session: "task"}.SessionOrDefault())
 	assert.Equal(t, []string{"blocker", "should"}, workflowdef.OnFindings{}.SeveritiesOrDefault())
 	assert.Equal(t, []string{"nit"}, workflowdef.OnFindings{Severity: []string{"nit"}}.SeveritiesOrDefault())
 }

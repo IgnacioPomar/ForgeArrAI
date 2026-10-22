@@ -267,9 +267,9 @@ func (c *Circuit) reopenWithCorrection(ctx context.Context, t *execution) error 
 	}
 	t.view.Status, t.view.BlockedReason = contracts.ExecutionImplementing, ""
 	t.view.Pause = nil
-	t.resetStage(workflowdef.StageUnit)
+	t.resetStage(workflowdef.StageTask)
 	t.resetStage(workflowdef.StageFinal)
-	t.view.Flow.Stage = string(workflowdef.StageUnit)
+	t.view.Flow.Stage = string(workflowdef.StageTask)
 	t.view.FinalTask, t.view.Finalization = nil, nil
 	u := t.task()
 	u.BaseCommit, u.SessionID = tip, newUUID()

@@ -111,25 +111,25 @@ func (c *Circuit) SetPublications(p Publications) {
 // publishes each unit after every other step of the stage. A task without
 // units works on the branch of the idea itself: it has nothing to publish.
 func implicitPublish(req contracts.CreateExecutionRequest, def *workflowdef.Definition) {
-	if contracts.EffectiveLifecycle(req.Lifecycle) != contracts.LifecycleStoryBranchV1 || len(req.Tasks) == 0 || len(def.Unit) == 0 ||
-		slices.ContainsFunc(def.Unit, func(s workflowdef.Step) bool { return s.Kind == workflowdef.KindPublishUnit }) {
+	if contracts.EffectiveLifecycle(req.Lifecycle) != contracts.LifecycleStoryBranchV1 || len(req.Tasks) == 0 || len(def.Task) == 0 ||
+		slices.ContainsFunc(def.Task, func(s workflowdef.Step) bool { return s.Kind == workflowdef.KindPublishTask }) {
 		return
 	}
 	id := StepPublish
-	for n := 2; slices.ContainsFunc(slices.Concat(def.Unit, def.Final), func(s workflowdef.Step) bool { return s.ID == id }); n++ {
+	for n := 2; slices.ContainsFunc(slices.Concat(def.Task, def.Final), func(s workflowdef.Step) bool { return s.ID == id }); n++ {
 		id = fmt.Sprintf("%s_%d", StepPublish, n)
 	}
-	after := make([]string, 0, len(def.Unit))
-	for _, s := range def.Unit {
+	after := make([]string, 0, len(def.Task))
+	for _, s := range def.Task {
 		after = append(after, s.ID)
 	}
-	def.Unit = append(slices.Clone(def.Unit), workflowdef.Step{ID: id, Kind: workflowdef.KindPublishUnit, After: after})
+	def.Task = append(slices.Clone(def.Task), workflowdef.Step{ID: id, Kind: workflowdef.KindPublishTask, After: after})
 }
 
 // publishStep is the publish_unit step of the unit stage, if any.
 func (f *flowRun) publishStep() (workflowdef.Step, bool) {
-	for _, s := range f.def.Unit {
-		if s.Kind == workflowdef.KindPublishUnit {
+	for _, s := range f.def.Task {
+		if s.Kind == workflowdef.KindPublishTask {
 			return s, true
 		}
 	}
@@ -358,7 +358,7 @@ func (t *execution) publishDemand() workflowdef.GateDemand {
 	if t.task() == nil {
 		complexities = t.taskComplexities() // the repair of the final stage
 	}
-	d := workflowdef.GateRequirements(t.flow.def, workflowdef.GatePublishUnit, t.req.Risk, complexities, t.view.UrgentSkipPublishChecks, t.publishSafeties()...)
+	d := workflowdef.GateRequirements(t.flow.def, workflowdef.GatePublishTask, t.req.Risk, complexities, t.view.UrgentSkipPublishChecks, t.publishSafeties()...)
 	d.Checks = slices.DeleteFunc(d.Checks, func(r workflowdef.CheckView) bool {
 		st := t.flowStep(r.StepID)
 		return st != nil && st.Status == string(workflowdef.StepSkipped)
@@ -486,7 +486,7 @@ func (c *Circuit) published(ctx context.Context, t *execution, step workflowdef.
 	}
 	t.view.Events = append(t.view.Events, contracts.ExecutionEvent{At: c.clock(), Kind: contracts.EventPublication, Task: u.ID, StepID: step.ID,
 		Reason: reason, OldCommit: p.ExpectedTip, NewCommit: tip})
-	if step.Kind == workflowdef.KindFinalizeIdea {
+	if step.Kind == workflowdef.KindFinalizeStory {
 		// The repair of the final stage is in the idea: finalize it.
 		t.view.LastCommit = tip
 		t.carryFinalEvidence(p.SourceTip, tip, t.view.StoryTipTree, c.clock())

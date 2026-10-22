@@ -213,13 +213,13 @@ type MergeReportContent struct {
 	Phase          string              `json:"phase,omitempty"`
 	Reason         string              `json:"reason,omitempty"`
 	Attempts       int                 `json:"attempts,omitempty"`
-	StoryID        string              `json:"idea_id,omitempty"`
-	ExecutionID    string              `json:"task_id,omitempty"`
-	StoryBranch    string              `json:"idea_branch,omitempty"`
+	StoryID        string              `json:"story_id,omitempty"`
+	ExecutionID    string              `json:"execution_id,omitempty"`
+	StoryBranch    string              `json:"story_branch,omitempty"`
 	Target         string              `json:"target,omitempty"`
 	TargetModified bool                `json:"target_modified"`
 	LocalOnly      bool                `json:"local_only"`
-	Task           *MergeReportTask    `json:"unit,omitempty"`
+	Task           *MergeReportTask    `json:"task,omitempty"`
 	SHAs           MergeReportSHAs     `json:"shas"`
 	Checks         []MergeReportCheck  `json:"checks,omitempty"`
 	Urgency        *MergeReportUrgency `json:"urgency,omitempty"`
@@ -312,9 +312,9 @@ type MergeReportTask struct {
 // it left once published (TargetTipAfter) and the merge base of the idea
 // and the target.
 type MergeReportSHAs struct {
-	StoryBase       string `json:"idea_base,omitempty"`
-	StoryTipBefore  string `json:"idea_tip_before,omitempty"`
-	StoryTipAfter   string `json:"idea_tip_after,omitempty"`
+	StoryBase       string `json:"story_base,omitempty"`
+	StoryTipBefore  string `json:"story_tip_before,omitempty"`
+	StoryTipAfter   string `json:"story_tip_after,omitempty"`
 	SourceTip       string `json:"source_tip,omitempty"` // private tip of the unit
 	PrivateRef      string `json:"private_ref,omitempty"`
 	TargetTipBefore string `json:"target_tip_before,omitempty"`

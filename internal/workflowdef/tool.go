@@ -109,8 +109,18 @@ func ParseSkillRef(ref string) (key string, version int, err error) {
 	return m[1], version, nil
 }
 
-// ModelUnit means "the model approved for the unit in the plan".
-const ModelUnit = "unit"
+// ModelTask means "the model approved for the unit in the plan".
+const ModelTask = "task"
+
+// The names of "the model of the task" and "the session of the task" in the
+// definitions of schema 4 and before. Parse rewrites them; a definition
+// built in code with them is read the same.
+const (
+	modelTaskLegacy   = "unit"
+	sessionTaskLegacy = "unit"
+)
+
+func isTaskModel(m string) bool { return m == ModelTask || m == modelTaskLegacy }
 
 var modelRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$`)
 
@@ -134,7 +144,7 @@ func (s Step) FixedModel(complexity string) (string, bool) {
 	if m, ok := s.ModelByComplexity[complexity]; ok {
 		choice = m
 	}
-	if choice == "" || choice == ModelUnit {
+	if choice == "" || isTaskModel(choice) {
 		return "", false
 	}
 	return choice, true
@@ -145,7 +155,7 @@ func (s Step) FixedModel(complexity string) (string, bool) {
 // the model of the unit selection does not apply.
 func (d Definition) TaskModelOverrides(complexity string) []contracts.StepModelOverride {
 	var out []contracts.StepModelOverride
-	for _, s := range d.Unit {
+	for _, s := range d.Task {
 		if s.Kind != KindAgent {
 			continue
 		}
@@ -160,6 +170,9 @@ func (d Definition) TaskModelOverrides(complexity string) []contracts.StepModelO
 func (s Step) SessionOrDefault() string {
 	if s.Session == "" {
 		return SessionNew
+	}
+	if s.Session == sessionTaskLegacy {
+		return SessionTask
 	}
 	return s.Session
 }

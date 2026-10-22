@@ -19,7 +19,7 @@ func v4System() workflowdef.Definition {
 	d.Tools["system"] = workflowdef.ToolDef{Command: "make system"}
 	d.Final = []workflowdef.Step{
 		{ID: "system", Kind: workflowdef.KindTool, Tool: "system", Check: "system-tests"},
-		{ID: "finalize", Kind: workflowdef.KindFinalizeIdea, After: []string{"system"}},
+		{ID: "finalize", Kind: workflowdef.KindFinalizeStory, After: []string{"system"}},
 	}
 	return d
 }
@@ -39,13 +39,13 @@ func TestGateDefaults(t *testing.T) {
 	def := v4System()
 	require.NoError(t, workflowdef.Validate(def))
 
-	publish := workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"low"}, false)
+	publish := workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"low"}, false)
 	assert.Equal(t, []string{"unit-tests"}, ids(publish.Checks), "no review, no system check")
 	assert.Equal(t, []string{workflowdef.ScopePublish}, scopes(publish.Checks))
 	assert.True(t, publish.SkipIfTreeTested)
 	assert.False(t, publish.UrgentSkip)
 
-	final := workflowdef.GateRequirements(def, workflowdef.GateFinalizeIdea, "low", []string{"low"}, false)
+	final := workflowdef.GateRequirements(def, workflowdef.GateFinalizeStory, "low", []string{"low"}, false)
 	assert.Equal(t, []string{"system-tests"}, ids(final.Checks))
 	assert.Equal(t, []string{workflowdef.ScopeFinal}, scopes(final.Checks))
 	assert.True(t, final.SkipIfTreeTested)
@@ -55,7 +55,7 @@ func TestGateDefaults(t *testing.T) {
 	assert.Equal(t, []string{workflowdef.ScopeIntegration, workflowdef.ScopeIntegration, workflowdef.ScopeIntegration}, scopes(integration.Checks))
 	assert.Equal(t, workflowdef.IntegrationRequirements(def, "low", []string{""}), integration.Checks)
 
-	none := workflowdef.GateRequirements(v4Def(), workflowdef.GateFinalizeIdea, "low", nil, false)
+	none := workflowdef.GateRequirements(v4Def(), workflowdef.GateFinalizeStory, "low", nil, false)
 	assert.Empty(t, none.Checks, "the development profile demands no final check")
 }
 
@@ -66,22 +66,22 @@ func TestGateDeclaredSelectsByType(t *testing.T) {
 	def := v4System()
 	def.Checks["lint"] = workflowdef.CheckDef{Type: "architecture", Scope: "unit", Required: yes(), RequiredWhen: "complexity:high"}
 	def.Tools["lint"] = workflowdef.ToolDef{Command: "make lint"}
-	def.Unit = append(def.Unit[:1], append([]workflowdef.Step{{ID: "lint", Kind: workflowdef.KindTool, Tool: "lint", After: []string{"implement"}, Check: "lint", When: "complexity:high"}}, def.Unit[1:]...)...)
-	def.Unit[len(def.Unit)-1].After = []string{"review", "lint"}
+	def.Task = append(def.Task[:1], append([]workflowdef.Step{{ID: "lint", Kind: workflowdef.KindTool, Tool: "lint", After: []string{"implement"}, Check: "lint", When: "complexity:high"}}, def.Task[1:]...)...)
+	def.Task[len(def.Task)-1].After = []string{"review", "lint"}
 	def.Gates = &workflowdef.Gates{
-		PublishUnit:  &workflowdef.Gate{CheckTypes: []string{"unit", "architecture", "system"}},
-		FinalizeIdea: &workflowdef.Gate{CheckTypes: []string{"unit", "system"}, SkipIfTreeTested: true},
-		Integration:  &workflowdef.Gate{CheckTypes: []string{}},
+		PublishTask:   &workflowdef.Gate{CheckTypes: []string{"unit", "architecture", "system"}},
+		FinalizeStory: &workflowdef.Gate{CheckTypes: []string{"unit", "system"}, SkipIfTreeTested: true},
+		Integration:   &workflowdef.Gate{CheckTypes: []string{}},
 	}
 	require.NoError(t, workflowdef.Validate(def))
 
-	low := workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"low"}, false)
+	low := workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"low"}, false)
 	assert.Equal(t, []string{"unit-tests", "system-tests"}, ids(low.Checks))
 	assert.False(t, low.SkipIfTreeTested)
-	high := workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"high"}, false)
+	high := workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"high"}, false)
 	assert.Equal(t, []string{"lint", "unit-tests", "system-tests"}, ids(high.Checks))
 
-	final := workflowdef.GateRequirements(def, workflowdef.GateFinalizeIdea, "low", []string{"low", "high"}, false)
+	final := workflowdef.GateRequirements(def, workflowdef.GateFinalizeStory, "low", []string{"low", "high"}, false)
 	assert.Equal(t, []string{"unit-tests", "system-tests"}, ids(final.Checks), "the unit tests run again on the tip of the idea")
 	assert.Equal(t, []string{workflowdef.ScopeFinal, workflowdef.ScopeFinal}, scopes(final.Checks))
 
@@ -91,14 +91,14 @@ func TestGateDeclaredSelectsByType(t *testing.T) {
 // Urgency only skips a gate that allows it, and only publish_unit can.
 func TestGateUrgency(t *testing.T) {
 	def := v4Def()
-	assert.True(t, workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", nil, true).UrgentSkip)
-	assert.False(t, workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", nil, false).UrgentSkip)
-	assert.False(t, workflowdef.GateRequirements(def, workflowdef.GateFinalizeIdea, "low", nil, true).UrgentSkip)
+	assert.True(t, workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", nil, true).UrgentSkip)
+	assert.False(t, workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", nil, false).UrgentSkip)
+	assert.False(t, workflowdef.GateRequirements(def, workflowdef.GateFinalizeStory, "low", nil, true).UrgentSkip)
 	assert.False(t, workflowdef.GateRequirements(def, workflowdef.GateIntegration, "low", nil, true).UrgentSkip)
 
-	def.Gates = &workflowdef.Gates{PublishUnit: &workflowdef.Gate{CheckTypes: []string{"unit"}, SkipIfTreeTested: true}}
+	def.Gates = &workflowdef.Gates{PublishTask: &workflowdef.Gate{CheckTypes: []string{"unit"}, SkipIfTreeTested: true}}
 	require.NoError(t, workflowdef.Validate(def))
-	assert.False(t, workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", nil, true).UrgentSkip, "the flow does not allow it")
+	assert.False(t, workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", nil, true).UrgentSkip, "the flow does not allow it")
 }
 
 // The seed writes the default gates out: it demands the same as a flow
@@ -130,8 +130,8 @@ func TestGateValidation(t *testing.T) {
 		},
 		{
 			name:  "unknown and repeated types",
-			gates: workflowdef.Gates{FinalizeIdea: &workflowdef.Gate{CheckTypes: []string{"unit", "smoke", "unit"}}},
-			want:  []issue{{Gate: "finalize_idea", Code: workflowdef.IssueInvalidGate}, {Gate: "finalize_idea", Code: workflowdef.IssueInvalidGate}},
+			gates: workflowdef.Gates{FinalizeStory: &workflowdef.Gate{CheckTypes: []string{"unit", "smoke", "unit"}}},
+			want:  []issue{{Gate: "finalize_story", Code: workflowdef.IssueInvalidGate}, {Gate: "finalize_story", Code: workflowdef.IssueInvalidGate}},
 		},
 		{
 			name:  "a type without producer",
@@ -140,16 +140,16 @@ func TestGateValidation(t *testing.T) {
 		},
 		{
 			name:  "publishing a unit never reviews again",
-			gates: workflowdef.Gates{PublishUnit: &workflowdef.Gate{CheckTypes: []string{"unit", "review"}}},
-			want:  []issue{{Gate: "publish_unit", Code: workflowdef.IssueInvalidGate}},
+			gates: workflowdef.Gates{PublishTask: &workflowdef.Gate{CheckTypes: []string{"unit", "review"}}},
+			want:  []issue{{Gate: "publish_task", Code: workflowdef.IssueInvalidGate}},
 		},
 		{
 			name: "only publish_unit is skipped by urgency",
 			gates: workflowdef.Gates{
-				FinalizeIdea: &workflowdef.Gate{CheckTypes: []string{}, AllowUrgentSkip: true},
-				Integration:  &workflowdef.Gate{CheckTypes: []string{"unit"}, AllowUrgentSkip: true},
+				FinalizeStory: &workflowdef.Gate{CheckTypes: []string{}, AllowUrgentSkip: true},
+				Integration:   &workflowdef.Gate{CheckTypes: []string{"unit"}, AllowUrgentSkip: true},
 			},
-			want: []issue{{Gate: "finalize_idea", Code: workflowdef.IssueInvalidGate}, {Gate: "integration", Code: workflowdef.IssueInvalidGate}},
+			want: []issue{{Gate: "finalize_story", Code: workflowdef.IssueInvalidGate}, {Gate: "integration", Code: workflowdef.IssueInvalidGate}},
 		},
 	}
 	for _, tc := range cases {
@@ -176,8 +176,8 @@ func TestGateValidation(t *testing.T) {
 
 	// A gate is located in the error and its unknown fields do not parse.
 	d := v4Def()
-	d.Gates = &workflowdef.Gates{PublishUnit: &workflowdef.Gate{}}
-	assert.ErrorContains(t, workflowdef.Validate(d), "invalid_gate(gate:publish_unit)")
+	d.Gates = &workflowdef.Gates{PublishTask: &workflowdef.Gate{}}
+	assert.ErrorContains(t, workflowdef.Validate(d), "invalid_gate(gate:publish_task)")
 	_, err := workflowdef.Parse([]byte(`{"schema_version": 4, "gates": {"deploy": {"check_types": []}}}`))
 	assert.ErrorIs(t, err, workflowdef.ErrInvalidDefinition)
 	_, err = workflowdef.Parse([]byte(`{"schema_version": 4, "gates": {"integration": {"check_types": [], "always": true}}}`))
@@ -211,7 +211,7 @@ func TestGateReusesAnIdenticalTree(t *testing.T) {
 	assert.Equal(t, "tip", got.Commit)
 	assert.Equal(t, "tree-1", got.TreeSHA, "the evidence keeps the tree tested")
 
-	demand := workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"low"}, false)
+	demand := workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"low"}, false)
 	squash := workflowdef.Candidate{Unit: "u1", Commit: "squash", Tree: "tree-1"}
 	l, run := workflowdef.ApplyGate(l, demand, squash, hashes, at)
 	assert.Empty(t, run, "nothing runs again")
@@ -246,7 +246,7 @@ func TestGateRunsWhenTheTreeOrTheConfigurationDiffer(t *testing.T) {
 	def := v4Def()
 	hashes := workflowdef.Hashes(def, gatePrompts)
 	base := passOn(t, workflowdef.Ledger{}, def, "unit-tests", "u1", "tip", "tree-1", hashes)
-	demand := workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"low"}, false)
+	demand := workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"low"}, false)
 
 	check := func(t *testing.T, d workflowdef.GateDemand, c workflowdef.Candidate, hashes map[string]string) {
 		t.Helper()
@@ -292,7 +292,7 @@ func TestGateRunsWhenTheTreeOrTheConfigurationDiffer(t *testing.T) {
 func TestGateKeepsARunInFlight(t *testing.T) {
 	def := v4Def()
 	hashes := workflowdef.Hashes(def, gatePrompts)
-	demand := workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"low"}, false)
+	demand := workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"low"}, false)
 	squash := workflowdef.Candidate{Unit: "u1", Commit: "squash", Tree: "tree-2"}
 	l, run := workflowdef.ApplyGate(workflowdef.Ledger{}, demand, squash, hashes, at)
 	require.Len(t, run, 1)
@@ -312,7 +312,7 @@ func TestGateKeepsARunInFlight(t *testing.T) {
 func TestGateUrgentSkip(t *testing.T) {
 	def := v4Def()
 	hashes := workflowdef.Hashes(def, gatePrompts)
-	demand := workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"low"}, true)
+	demand := workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"low"}, true)
 	require.True(t, demand.UrgentSkip)
 	squash := workflowdef.Candidate{Unit: "u1", Commit: "squash", Tree: "tree-1"}
 
@@ -338,7 +338,7 @@ func TestGateUrgentSkip(t *testing.T) {
 	assert.Equal(t, l, again)
 
 	// Switched off again, the skipped check runs.
-	calm := workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"low"}, false)
+	calm := workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"low"}, false)
 	assert.Equal(t, []string{"unit-tests"}, ids(workflowdef.GatePending(l, calm, squash, hashes)))
 	_, run = workflowdef.ApplyGate(l, calm, squash, hashes, at)
 	assert.Equal(t, []string{"unit-tests"}, ids(run))
@@ -429,9 +429,9 @@ func TestUnitRiskSafeguards(t *testing.T) {
 	def := v4System()
 	def.Checks["mut"] = workflowdef.CheckDef{Type: "mutation", Scope: "unit", Required: yes(), RequiredWhen: "unit_risk:R3"}
 	def.Tools["mut"] = workflowdef.ToolDef{Command: "make mut"}
-	def.Unit = append(def.Unit[:1], append([]workflowdef.Step{{ID: "mut", Kind: workflowdef.KindTool, Tool: "mut", After: []string{"implement"}, Check: "mut"}}, def.Unit[1:]...)...)
-	def.Unit[len(def.Unit)-1].After = []string{"review", "mut"}
-	def.Gates = &workflowdef.Gates{PublishUnit: &workflowdef.Gate{CheckTypes: []string{"unit", "mutation"}}}
+	def.Task = append(def.Task[:1], append([]workflowdef.Step{{ID: "mut", Kind: workflowdef.KindTool, Tool: "mut", After: []string{"implement"}, Check: "mut"}}, def.Task[1:]...)...)
+	def.Task[len(def.Task)-1].After = []string{"review", "mut"}
+	def.Gates = &workflowdef.Gates{PublishTask: &workflowdef.Gate{CheckTypes: []string{"unit", "mutation"}}}
 	require.NoError(t, workflowdef.Validate(def))
 
 	r0 := workflowdef.UnitSafety{Risk: "R0"}
@@ -444,11 +444,11 @@ func TestUnitRiskSafeguards(t *testing.T) {
 	assert.Equal(t, []string{"mut", "review", "unit-tests"}, ids(workflowdef.Requirements(def, workflowdef.ScopeUnit, "low", "low", safe)), "a safeguard names a check by type")
 	assert.Equal(t, []string{"review", "unit-tests"}, ids(workflowdef.Requirements(def, workflowdef.ScopeUnit, "low", "low", workflowdef.UnitSafety{Risk: "R0", Safeguards: []string{"nope"}})))
 
-	d := workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"low"}, false, safe)
+	d := workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"low"}, false, safe)
 	assert.Contains(t, ids(d.Checks), "mut")
-	d = workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"low", "low"}, false, r0, r3)
+	d = workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"low", "low"}, false, r0, r3)
 	assert.Contains(t, ids(d.Checks), "mut")
-	d = workflowdef.GateRequirements(def, workflowdef.GatePublishUnit, "low", []string{"low", "low"}, false, r0, r0)
+	d = workflowdef.GateRequirements(def, workflowdef.GatePublishTask, "low", []string{"low", "low"}, false, r0, r0)
 	assert.NotContains(t, ids(d.Checks), "mut")
 }
 
@@ -468,8 +468,8 @@ func TestSeedAndIntegrationWithSafeguards(t *testing.T) {
 	def := v4System()
 	def.Checks["mut"] = workflowdef.CheckDef{Type: "mutation", Scope: "unit", Required: yes(), RequiredWhen: "unit_risk:R3"}
 	def.Tools["mut"] = workflowdef.ToolDef{Command: "make mut"}
-	def.Unit = append(def.Unit[:1], append([]workflowdef.Step{{ID: "mut", Kind: workflowdef.KindTool, Tool: "mut", After: []string{"implement"}, Check: "mut"}}, def.Unit[1:]...)...)
-	def.Unit[len(def.Unit)-1].After = []string{"review", "mut"}
+	def.Task = append(def.Task[:1], append([]workflowdef.Step{{ID: "mut", Kind: workflowdef.KindTool, Tool: "mut", After: []string{"implement"}, Check: "mut"}}, def.Task[1:]...)...)
+	def.Task[len(def.Task)-1].After = []string{"review", "mut"}
 	require.NoError(t, workflowdef.Validate(def))
 
 	r3 := workflowdef.UnitSafety{Risk: "R3"}

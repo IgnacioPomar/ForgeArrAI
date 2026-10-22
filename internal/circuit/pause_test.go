@@ -51,7 +51,7 @@ func TestQuestionsPauseAndResumeTheSameSession(t *testing.T) {
 	assert.Equal(t, "RUNNING", flowStatus(t, got)["implement"])
 	require.NotNil(t, got.Pause)
 	assert.Equal(t, contracts.ExecutionPause{
-		Reason: contracts.PauseQuestions, Stage: "unit", StepID: "implement", Task: "sub", Message: "implement asks 2 question(s)",
+		Reason: contracts.PauseQuestions, Stage: "task", StepID: "implement", Task: "sub", Message: "implement asks 2 question(s)",
 		Questions: []string{"Which storage?", "Which port?"}, Commit: "base0", CreatedAt: t0,
 	}, *got.Pause)
 	_, err = q.Claim(ctx, "r1")

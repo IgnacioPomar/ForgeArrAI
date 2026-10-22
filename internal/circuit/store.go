@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -62,7 +63,7 @@ func (s *MemStore) List(context.Context) ([]Record, error) {
 type attemptDoc struct {
 	ItemID       string          `json:"item_id"`
 	StepID       string          `json:"step_id"`
-	Task         string          `json:"unit,omitempty"`
+	Task         string          `json:"task,omitempty"`
 	Kind         string          `json:"kind"`
 	Round        int             `json:"round"`
 	TargetCommit string          `json:"target_commit"`
@@ -134,7 +135,7 @@ func (c *Circuit) Restore(ctx context.Context, store Store) error {
 	for _, rec := range recs {
 		t := &execution{}
 		var docs []attemptDoc
-		if err := json.Unmarshal(rec.Req, &t.req); err != nil {
+		if err := contracts.DecodeStoredRequest(rec.Req, &t.req); err != nil {
 			return err
 		}
 		if err := json.Unmarshal(rec.View, &t.view); err != nil {
@@ -197,4 +198,15 @@ func (c *Circuit) restoreFlow(t *execution) {
 		flow.completeProgress(t.view.Flow)
 	}
 	c.restoreEvidence(t)
+}
+
+// UnmarshalJSON reads the attempts stored before the agile vocabulary (unit,
+// the gates publish_unit and finalize_idea).
+func (d *attemptDoc) UnmarshalJSON(data []byte) error {
+	type plain attemptDoc
+	if err := contracts.DecodeCompat(data, (*plain)(d), false); err != nil {
+		return err
+	}
+	d.Gate = workflowdef.NormalizeGate(d.Gate)
+	return nil
 }

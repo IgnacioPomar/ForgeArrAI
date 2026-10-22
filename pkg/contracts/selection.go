@@ -441,7 +441,7 @@ var DefaultBudgetThresholds = []float64{0.5, 0.8, 1.0}
 type TaskBudgetEvent struct {
 	Seq          int       `json:"seq"`
 	At           time.Time `json:"at"`
-	Task         string    `json:"unit"`
+	Task         string    `json:"task"`
 	Kind         string    `json:"kind"`
 	Dimension    string    `json:"dimension,omitempty"`
 	Threshold    float64   `json:"threshold,omitempty"`
@@ -519,7 +519,7 @@ const (
 type ExecutionFinding struct {
 	Finding
 	Source     string    `json:"source"`
-	Task       string    `json:"unit,omitempty"`
+	Task       string    `json:"task,omitempty"`
 	StepID     string    `json:"step_id,omitempty"`
 	WorkItemID string    `json:"work_item_id,omitempty"`
 	At         time.Time `json:"at"`

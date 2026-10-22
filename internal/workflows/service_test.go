@@ -430,6 +430,6 @@ func TestSchemaV4Gates(t *testing.T) {
 	def, err := e.svc.Definition(ctx, seedFlowID, 3)
 	require.NoError(t, err)
 	require.NotNil(t, def.Gates)
-	assert.Equal(t, []string{"unit"}, def.Gates.PublishUnit.CheckTypes)
-	assert.True(t, def.Gates.PublishUnit.AllowUrgentSkip)
+	assert.Equal(t, []string{"unit"}, def.Gates.PublishTask.CheckTypes)
+	assert.True(t, def.Gates.PublishTask.AllowUrgentSkip)
 }

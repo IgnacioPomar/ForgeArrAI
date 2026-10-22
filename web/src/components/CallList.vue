@@ -73,7 +73,7 @@ watch(() => props.chat?.id ?? props.idea.id, () => { showChat.value = props.idea
 
 // The actions of the integration live in the row of its operation. Without a
 // row (no operation yet, or the trace has not got it) they come in a box of their own.
-const integrationHost = computed(() => integrationHostKey(calls.value, props.task?.idea_integration?.operation_id))
+const integrationHost = computed(() => integrationHostKey(calls.value, props.task?.story_integration?.operation_id))
 const integrationBox = computed(() => integrationBoxVisible(calls.value, filtered.value, props.task, props.idea.status))
 const integrationOpen = computed(() => integrationNeedsAttention(props.task, props.idea.status))
 

@@ -114,7 +114,7 @@ func ConfigHash(def Definition, checkID string, prompts map[string]string) strin
 		Step          Step
 		Tool          *ToolDef `json:",omitempty"`
 		PromptSha     string   `json:",omitempty"`
-	}{PolicyVersion: PolicyVersion, Policy: def.PolicyOf(), Check: view, Step: step}
+	}{PolicyVersion: PolicyVersion, Policy: def.PolicyOf(), Check: view, Step: hashedStep(step)}
 	if step.Kind == KindTool {
 		if t, ok := def.Tools[step.Tool]; ok {
 			canon.Tool = &t
@@ -179,7 +179,7 @@ func (d Definition) CheckViews() []CheckView {
 				if t.Commit || (s.OnFail == nil && t.Evaluator != evaluatorGoTestJSON) {
 					continue
 				}
-				out = append(out, CheckView{ID: s.ID, Type: CheckUnit, Scope: string(g.name), Required: !s.Optional, StepID: s.ID})
+				out = append(out, CheckView{ID: s.ID, Type: CheckUnit, Scope: g.name.Scope(), Required: !s.Optional, StepID: s.ID})
 			}
 		}
 	}
@@ -236,4 +236,35 @@ func (d Definition) UsesRisk() bool {
 		}
 	}
 	return false
+}
+
+// hashedStep is the step as ConfigHash hashes it: with the names it had
+// before schema 5 (kind publish_unit or finalize_idea, session and model
+// "unit"). The evidence already recorded was produced under those hashes and
+// stays current as long as the configuration is the same, so reading a
+// definition with the new names must not change them.
+func hashedStep(s Step) Step {
+	switch s.Kind {
+	case KindPublishTask:
+		s.Kind = "publish_unit"
+	case KindFinalizeStory:
+		s.Kind = "finalize_idea"
+	}
+	if s.Session == SessionTask {
+		s.Session = sessionTaskLegacy
+	}
+	if s.Model == ModelTask {
+		s.Model = modelTaskLegacy
+	}
+	if len(s.ModelByComplexity) > 0 {
+		m := make(map[string]string, len(s.ModelByComplexity))
+		for k, v := range s.ModelByComplexity {
+			if v == ModelTask {
+				v = modelTaskLegacy
+			}
+			m[k] = v
+		}
+		s.ModelByComplexity = m
+	}
+	return s
 }

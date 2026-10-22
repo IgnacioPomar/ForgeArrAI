@@ -328,7 +328,7 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 	if ex.scope == workflowdef.ScopePublish {
 		return c.publishChecked(ctx, t, step, ex, output)
 	}
-	if ex.gate == workflowdef.GateFinalizeIdea {
+	if ex.gate == workflowdef.GateFinalizeStory {
 		return c.finalizeChecked(ctx, t, step, ex, output)
 	}
 
@@ -958,7 +958,7 @@ func (t *execution) models() []string {
 		if i < len(t.req.Tasks) {
 			complexity = t.req.Tasks[i].Complexity
 		}
-		for _, s := range t.flow.def.Unit {
+		for _, s := range t.flow.def.Task {
 			if s.Kind == workflowdef.KindAgent {
 				add(s.ModelFor(taskModel, complexity))
 			}
@@ -997,7 +997,7 @@ func implementCapability(models ...string) string {
 func (t *execution) enforcementCapabilities(stepID string, first bool) string {
 	var caps []string
 	if first {
-		for _, s := range t.flow.def.Unit {
+		for _, s := range t.flow.def.Task {
 			if s.Kind == workflowdef.KindAgent {
 				for i := range t.req.Tasks {
 					caps = append(caps, t.selectionCapabilities(s, i)...)
@@ -1006,7 +1006,7 @@ func (t *execution) enforcementCapabilities(stepID string, first bool) string {
 		}
 		return work.Capabilities(caps...)
 	}
-	if s, stage, ok := t.flow.def.Step(stepID); ok && stage == workflowdef.StageUnit && s.Kind == workflowdef.KindAgent {
+	if s, stage, ok := t.flow.def.Step(stepID); ok && stage == workflowdef.StageTask && s.Kind == workflowdef.KindAgent {
 		if i, ok := t.taskIndexFor(s); ok {
 			caps = t.selectionCapabilities(s, i)
 		}
