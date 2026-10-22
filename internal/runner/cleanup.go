@@ -50,7 +50,7 @@ func (w *Worker) runCleanupStory(ctx context.Context, action *contracts.RunnerAc
 	return c.out, nil
 }
 
-// checkCleanupSpec rejects a cleanup_idea action that lacks what it needs,
+// checkCleanupSpec rejects a cleanup_story action that lacks what it needs,
 // or names something that cannot be the idea's.
 func checkCleanupSpec(spec *contracts.CleanupStorySpec, ws *contracts.Workspace) error {
 	unsupported := func(format string, args ...any) error {
@@ -58,25 +58,25 @@ func checkCleanupSpec(spec *contracts.CleanupStorySpec, ws *contracts.Workspace)
 	}
 	switch {
 	case spec == nil:
-		return unsupported("cleanup_idea without its spec")
+		return unsupported("cleanup_story without its spec")
 	case ws == nil:
-		return unsupported("cleanup_idea without a workspace")
+		return unsupported("cleanup_story without a workspace")
 	case gitname.StoryTaskRef(spec.StoryID, "x") == "":
-		return unsupported("cleanup_idea with an invalid idea id %q", spec.StoryID)
+		return unsupported("cleanup_story with an invalid story id %q", spec.StoryID)
 	}
 	for _, t := range spec.Executions {
 		if gitname.AbandonedRef(t, "x") == "" {
-			return unsupported("cleanup_idea with an invalid task id %q", t)
+			return unsupported("cleanup_story with an invalid execution id %q", t)
 		}
 	}
 	for _, b := range spec.Branches {
 		if !gitname.Valid(b.Name) || (b.Target != "" && !gitname.Valid(b.Target)) {
-			return unsupported("cleanup_idea with an invalid branch %q or target %q", b.Name, b.Target)
+			return unsupported("cleanup_story with an invalid branch %q or target %q", b.Name, b.Target)
 		}
 	}
 	for _, b := range spec.TaskBranches {
 		if !gitname.Valid(b) || !strings.HasPrefix(b, "agent_") {
-			return unsupported("cleanup_idea with %q, which is not the branch of a unit", b)
+			return unsupported("cleanup_story with %q, which is not the branch of a unit", b)
 		}
 	}
 	for _, k := range spec.Candidates {
@@ -113,9 +113,9 @@ func (c *storyCleanup) fail(format string, args ...any) {
 // roots are the directories of the runner that only the idea uses: those of
 // its tasks and its planning directory.
 func (c *storyCleanup) roots() []string {
-	roots := []string{filepath.Join(c.workdir, "ideas", c.spec.StoryID)}
+	roots := storyDirs(c.workdir, c.spec.StoryID)
 	for _, t := range c.spec.Executions {
-		roots = append(roots, filepath.Join(c.workdir, "tasks", t))
+		roots = append(roots, executionDirs(c.workdir, t)...)
 	}
 	return roots
 }
@@ -292,10 +292,10 @@ func (c *storyCleanup) dropBranch(ctx context.Context, name, why string) {
 }
 
 // hiddenRefs removes the refs the platform kept for the idea
-// (refs/forge/ideas/<idea>/) and its tasks (refs/forge/abandoned/<task>/).
+// (refs/forge/stories/<story>/, and refs/forge/ideas/<idea>/ from before) and its executions (refs/forge/abandoned/<task>/).
 // Their commits stay named in the report.
 func (c *storyCleanup) hiddenRefs(ctx context.Context) {
-	prefixes := []string{gitname.HiddenPrefix + "ideas/" + c.spec.StoryID + "/"}
+	prefixes := gitname.StoryRefPrefixes(c.spec.StoryID)
 	for _, t := range c.spec.Executions {
 		prefixes = append(prefixes, gitname.HiddenPrefix+"abandoned/"+t+"/")
 	}
@@ -385,7 +385,7 @@ func (c *storyCleanup) resolveTarget(ctx context.Context, target string) string 
 	return ""
 }
 
-// cleanupLine is the panel line of a cleanup_idea action.
+// cleanupLine is the panel line of a cleanup_story action.
 func cleanupLine(spec *contracts.CleanupStorySpec, out contracts.CleanupStoryOutput) string {
 	line := fmt.Sprintf("✔ limpieza de la idea %s: %d elementos eliminados, %d conservados", spec.StoryID, len(out.Cleaned), len(out.Kept))
 	if len(out.Warnings) > 0 {

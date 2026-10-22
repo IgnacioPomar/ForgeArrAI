@@ -164,7 +164,7 @@ func TestTasksArePublishedReusingTheEvidenceOfTheirTree(t *testing.T) {
 	op := prepare.OperationID
 	assert.Regexp(t, `^PU-[0-9a-f]{16}$`, op)
 	assert.Equal(t, contracts.PublishTaskSpec{Phase: contracts.PublishPrepare, OperationID: op, StoryID: "I-1", TaskID: "sub", Title: "Add Sub",
-		StoryBranch: "forge/the_idea", ExpectedTip: "b4se", TaskBranch: "agent_1", SourceTip: "c1", PrivateRef: "refs/forge/ideas/I-1/units/" + op}, *prepare)
+		StoryBranch: "forge/the_idea", ExpectedTip: "b4se", TaskBranch: "agent_1", SourceTip: "c1", PrivateRef: "refs/forge/stories/I-1/tasks/" + op}, *prepare)
 	mid := get(t, c, execution.ID)
 	assert.Equal(t, contracts.ExecutionPublishing, mid.Status)
 	assert.Equal(t, contracts.TaskPublishing, mid.Tasks[0].Status)
@@ -186,7 +186,7 @@ func TestTasksArePublishedReusingTheEvidenceOfTheirTree(t *testing.T) {
 	assert.Equal(t, "c1", u.Commit, "the unit keeps its own commit")
 	assert.Equal(t, "s1", u.SquashCommit)
 	assert.Equal(t, &contracts.TaskPublication{OperationID: op, Phase: contracts.PublicationDone, Outcome: contracts.OutcomePublished, SourceBranch: "agent_1",
-		SourceTip: "c1", ExpectedTip: "b4se", Candidate: "s1", CandidateTree: "t1", PrivateRef: "refs/forge/ideas/I-1/units/" + op, Preparations: 1}, u.Publication)
+		SourceTip: "c1", ExpectedTip: "b4se", Candidate: "s1", CandidateTree: "t1", PrivateRef: "refs/forge/stories/I-1/tasks/" + op, Preparations: 1}, u.Publication)
 	assert.Equal(t, "s1", view.StoryTipSHA)
 	e := evidenceOf(t, view, circuit.StepTests, workflowdef.ScopePublish, "sub")
 	assert.Equal(t, contracts.CheckPassed, e.Status)
@@ -202,7 +202,7 @@ func TestTasksArePublishedReusingTheEvidenceOfTheirTree(t *testing.T) {
 	assert.Equal(t, contracts.ExecutionEvent{At: t0, Kind: contracts.EventPublication, Task: "sub", StepID: circuit.StepPublish, Reason: contracts.ReasonPublished,
 		OldCommit: "b4se", NewCommit: "s1"}, publications[0])
 	assert.Equal(t, []circuit.PublishedTask{{StoryBranchID: "IB-1", ExecutionID: execution.ID, TaskID: "sub", TaskBranch: "agent_1", OperationID: op,
-		Outcome: contracts.OutcomePublished, ExpectedTip: "b4se", Commit: "s1", SourceTip: "c1", PrivateRef: "refs/forge/ideas/I-1/units/" + op}}, pubs.records)
+		Outcome: contracts.OutcomePublished, ExpectedTip: "b4se", Commit: "s1", SourceTip: "c1", PrivateRef: "refs/forge/stories/I-1/tasks/" + op}}, pubs.records)
 	assert.Equal(t, []string{"IB-1/" + op, "IB-1/" + op}, pubs.acquired, "taken to prepare and renewed to advance")
 	assert.Equal(t, []string{"IB-1/" + op}, pubs.released)
 	var ran []string
@@ -532,4 +532,47 @@ func TestPublishOutputIsValidated(t *testing.T) {
 		InputGitCommit: lease.InputGitCommit, IdempotencyKey: "k", Output: raw})
 	require.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "outcome"), err.Error())
+}
+
+// A runner without agile-v1 answers with the old names (idea_branch,
+// unit_branch, unit_base, idea_tip): the circuit reads them as it reads the
+// new ones, and the schemas of the results check the type of either.
+func TestTaskIsPublishedFromTheResultsOfARunnerWithoutAgileV1(t *testing.T) {
+	c, q := setup(t)
+	pubs := &fakePublications{}
+	c.SetPublications(pubs)
+	ctx := context.Background()
+	execution, err := c.Create(ctx, publishExecution())
+	require.NoError(t, err)
+
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
+		return json.RawMessage(`{"outcome":"delivered","commit":"c1","session_id":"` + a.Agent.SessionID + `","handoff":{"summary":"done","commit":"c1"},
+			"unit_base":"b4se","idea_branch":{"name":"forge/the_idea","target":"main","base_sha":"b4se"},"unit_branch":{"name":"agent_1","base_sha":"b4se"}}`)
+	})
+	step(t, c, q, circuit.StepTests, func(contracts.RunnerAction) any { return passedTree("c1", "t1") })
+
+	lease, action := claimFor(t, q, "r1", caps("opus", "haiku"))
+	require.Equal(t, circuit.StepPublish, action.StepID)
+	bad, err := json.Marshal(map[string]any{"outcome": "prepared", "idea_tip": 7})
+	require.NoError(t, err)
+	_, err = q.Complete(ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
+		InputGitCommit: lease.InputGitCommit, IdempotencyKey: "bad", Output: bad})
+	require.ErrorIs(t, err, work.ErrInvalidResult, "idea_tip is a string")
+	bad, err = json.Marshal(map[string]any{"outcome": "prepared", "story_tip": 7})
+	require.NoError(t, err)
+	_, err = q.Complete(ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
+		InputGitCommit: lease.InputGitCommit, IdempotencyKey: "bad2", Output: bad})
+	require.ErrorIs(t, err, work.ErrInvalidResult, "and so is story_tip")
+	complete(t, c, q, lease, json.RawMessage(`{"outcome":"prepared","candidate":"s1","candidate_tree":"t1","source_tree":"t1","idea_tip":"b4se"}`))
+
+	lease, action = claimFor(t, q, "r1", caps("opus", "haiku"))
+	require.Equal(t, contracts.PublishAdvance, action.PublishTask.Phase)
+	complete(t, c, q, lease, json.RawMessage(`{"outcome":"published","candidate":"s1","candidate_tree":"t1","source_tree":"t1","idea_tip":"s1","cleaned":[]}`))
+
+	view := get(t, c, execution.ID)
+	assert.Equal(t, contracts.TaskDone, view.Tasks[0].Status)
+	assert.Equal(t, "s1", view.StoryTipSHA)
+	assert.Equal(t, "agent_1", view.Tasks[0].Publication.SourceBranch, "the branch of the unit was reported with the old name")
+	require.Len(t, pubs.records, 1)
+	assert.Equal(t, contracts.OutcomePublished, pubs.records[0].Outcome)
 }

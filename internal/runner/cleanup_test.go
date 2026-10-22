@@ -105,8 +105,8 @@ func TestCleanupAfterTheIntegrationLeavesNoTrace(t *testing.T) {
 	assert.Empty(t, worktrees(t, r))
 	assert.Empty(t, mustGit(t, r.clone, "for-each-ref", "refs/forge"))
 	assert.NoDirExists(t, checkout)
-	assert.NoDirExists(t, filepath.Join(r.workdir, "ideas", "I-1"))
-	assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", "T-1"), "only empty directories were left")
+	assert.NoDirExists(t, filepath.Join(r.workdir, "stories", "I-1"))
+	assert.NoDirExists(t, filepath.Join(r.workdir, "executions", "T-1"), "only empty directories were left")
 	assert.Equal(t, []string{"Merge branch 'forge/idea' into main", "Unidad dos", "Unidad uno"},
 		lines(mustGit(t, r.clone, "log", "--topo-order", "--format=%s", "main^1..main")), "the history stays in the target")
 	assert.Equal(t, prep.Candidate, mustGit(t, r.clone, "rev-parse", "main"), "the target is not touched")
@@ -116,7 +116,7 @@ func TestCleanupAfterTheIntegrationLeavesNoTrace(t *testing.T) {
 	assert.Contains(t, out.Cleaned, "rama forge/integrations/IO-1 (en "+short(stale.Candidate)+")")
 	assert.Contains(t, out.Cleaned, "worktree "+realPath(third.dir))
 	assert.Contains(t, out.Cleaned, "referencia refs/forge/abandoned/T-1/"+third.tip+" (en "+short(third.tip)+")")
-	assert.Contains(t, out.Cleaned, "referencia refs/forge/ideas/I-1/units/PU-U1 (en "+short(mustGitAt(t, out, "PU-U1"))+")")
+	assert.Contains(t, out.Cleaned, "referencia refs/forge/stories/I-1/tasks/PU-U1 (en "+short(mustGitAt(t, out, "PU-U1"))+")")
 	assert.ElementsMatch(t, []string{"forge/integrations/IO-1", third.ws.Task.Branch, "forge/idea"}, out.RemovedBranches)
 	assert.Empty(t, out.Kept)
 	require.Len(t, out.Warnings, 1, out.Warnings)
@@ -135,7 +135,7 @@ func TestCleanupAfterTheIntegrationLeavesNoTrace(t *testing.T) {
 func mustGitAt(t *testing.T, out contracts.CleanupStoryOutput, op string) string {
 	t.Helper()
 	for _, c := range out.Cleaned {
-		if rest, ok := strings.CutPrefix(c, "referencia refs/forge/ideas/I-1/units/"+op+" (en "); ok {
+		if rest, ok := strings.CutPrefix(c, "referencia refs/forge/stories/I-1/tasks/"+op+" (en "); ok {
 			return strings.TrimSuffix(rest, ")")
 		}
 	}
@@ -187,7 +187,7 @@ func TestCleanupLeavesWhatIsNotTheStories(t *testing.T) {
 	mustGit(t, r.clone, "update-ref", "refs/forge/ideas/I-2/units/PU-x", tip)
 	mustGit(t, r.clone, "update-ref", "refs/forge/abandoned/T-2/"+tip, tip)
 	other, _ := deliver(t, r, "T-2", "other.txt")
-	foreign := filepath.Join(r.workdir, "tasks", "T-1", "foreign")
+	foreign := filepath.Join(r.workdir, "executions", "T-1", "foreign")
 	mustGit(t, r.workdir, "init", "-q", foreign)
 	mine := filepath.Join(t.TempDir(), "mine")
 	mustGit(t, r.clone, "worktree", "add", "-q", mine, "forge/idea")
@@ -263,4 +263,30 @@ func TestCleanupRefusesAnInvalidSpec(t *testing.T) {
 		require.ErrorAs(t, err, &dErr, name)
 		assert.Equal(t, "unsupported_action", dErr.kind, name)
 	}
+}
+
+// What a runner of before the agile vocabulary left (ideas/<idea>,
+// tasks/<execution>/units/<n>, refs/forge/ideas/<idea>/units/<op>) is removed
+// together with what the current one creates.
+func TestCleanupRecognisesTheOldNames(t *testing.T) {
+	r := newRunnerRepo(t)
+	tip := mustGit(t, r.clone, "rev-parse", "main")
+	mustGit(t, r.clone, "update-ref", "refs/forge/ideas/I-1/units/PU-old", tip)
+	mustGit(t, r.clone, "update-ref", "refs/forge/stories/I-1/tasks/PU-new", tip)
+	mustGit(t, r.clone, "update-ref", "refs/forge/ideas/I-2/units/PU-other", tip)
+	for _, dir := range []string{
+		filepath.Join(r.workdir, "ideas", "I-1", "scratch"),
+		filepath.Join(r.workdir, "stories", "I-1", "instructions"),
+		filepath.Join(r.workdir, "tasks", "T-1", "units", "1"),
+		filepath.Join(r.workdir, "executions", "T-1", "tasks", "1"),
+	} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+
+	out := runCleanup(t, r, contracts.CleanupStorySpec{OperationID: "CL-1", StoryID: "I-1", Executions: []string{"T-1"}})
+	assert.Empty(t, out.Errors)
+	assert.Contains(t, out.Cleaned, "referencia refs/forge/ideas/I-1/units/PU-old (en "+short(tip)+")")
+	assert.Contains(t, out.Cleaned, "referencia refs/forge/stories/I-1/tasks/PU-new (en "+short(tip)+")")
+	assert.Equal(t, []string{"refs/forge/ideas/I-2/units/PU-other"}, lines(mustGit(t, r.clone, "for-each-ref", "--format=%(refname)", "refs/forge")),
+		"the references of another story stay")
 }

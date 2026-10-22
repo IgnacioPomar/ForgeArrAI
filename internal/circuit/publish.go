@@ -38,7 +38,7 @@ import (
 const StepPublish = "publish"
 
 var publishSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string", "candidate": "string",
-	"candidate_tree": "string", "source_tree": "string", "idea_tip": "string", "private_ref": "string", "reason": "string",
+	"candidate_tree": "string", "source_tree": "string", "story_tip": "string", "idea_tip": "string", "private_ref": "string", "reason": "string",
 	"cleaned": "array", "warnings": "array"}}
 
 // PublishedTask is a publication that ended, as the circuit records it: the

@@ -235,7 +235,7 @@ func TestStoryFromTasksToACleanLocalCopyEndToEnd(t *testing.T) {
 	tip := view.StoryTipSHA
 	assert.Equal(t, tip, gitOut(t, r.clone, "rev-parse", "forge/the_idea"))
 	assert.Equal(t, before, gitOut(t, r.clone, "rev-parse", "main"), "developing the idea does not touch the target")
-	assert.NotEmpty(t, gitOut(t, r.clone, "for-each-ref", "refs/forge/ideas/I-1/units/"), "the private tips of the units are kept until the idea is archived")
+	assert.NotEmpty(t, gitOut(t, r.clone, "for-each-ref", "refs/forge/stories/I-1/tasks/"), "the private tips of the units are kept until the idea is archived")
 
 	r.prepare(t, view.ID, "IO-1", "main")
 	in := r.waitIntegration(t, view.ID, contracts.IntegrationOpReady, contracts.IntegrationOpFailed, contracts.IntegrationOpNoChanges)
@@ -268,7 +268,7 @@ func TestStoryFromTasksToACleanLocalCopyEndToEnd(t *testing.T) {
 	assert.Equal(t, []string{"Merge branch 'forge/the_idea' into main", "Add Unit2", "Fix Sum"},
 		strings.Split(gitOut(t, r.clone, "log", "--topo-order", "--format=%s", before+"..main"), "\n"), "the history stays in git log")
 	assert.Empty(t, gitOut(t, r.clone, "status", "--porcelain"))
-	assert.NoDirExists(t, filepath.Join(r.work, "tasks", view.ID, "units"))
+	assert.NoDirExists(t, filepath.Join(r.work, "executions", view.ID, "tasks"))
 }
 
 // A target that moved while the idea was developed: the merge has a tree

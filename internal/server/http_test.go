@@ -374,3 +374,53 @@ func TestReadOnlyAPITokenWithoutLogger(t *testing.T) {
 	rec := do(t, h, http.MethodGet, "/api/v1/tasks", "", map[string]string{"Authorization": "Bearer ro"})
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
+
+// A runner that announces agile-v1 gets the new names; one that does not gets
+// the old format, whichever format the work item was stored in.
+func TestNextActionSpeaksTheFormatOfTheRunner(t *testing.T) {
+	const stored = `{"task_id":"T-1","idea_id":"I-1","step_id":"cleanup_idea","cleanup_idea":{"operation_id":"CL-1","idea_id":"I-1","tasks":["T-1"],"unit_branches":["agent_1"]}}`
+	current, err := json.Marshal(contracts.RunnerAction{ExecutionID: "T-1", StoryID: "I-1", StepID: contracts.KindCleanupStory,
+		CleanupStory: &contracts.CleanupStorySpec{OperationID: "CL-1", StoryID: "I-1", Executions: []string{"T-1"}, TaskBranches: []string{"agent_1"}}})
+	require.NoError(t, err)
+
+	for name, payload := range map[string]string{"stored in the old format": stored, "stored in the current one": string(current)} {
+		for _, kind := range []string{contracts.KindCleanupStoryLegacy, contracts.KindCleanupStory} {
+			q := &fakeQueue{claim: func(runnerID string) (*work.Lease, error) {
+				return &work.Lease{WorkItemID: "CL-1", RunnerID: runnerID, Kind: kind, ExpiresAt: leaseUntil, Attempt: 1, Payload: []byte(payload)}, nil
+			}}
+			h := handler(q)
+
+			rec := do(t, h, http.MethodPost, "/runner/v1/next-action", `{"runner_id":"r1","capabilities":["agent","idea-branches","agile-v1"]}`, nil)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+			assert.Equal(t, "cleanup_story", got["kind"], name)
+			assert.Equal(t, "cleanup_story", got["step_id"], name)
+			assert.Equal(t, "T-1", got["execution_id"], name)
+			assert.Equal(t, "I-1", got["story_id"], name)
+			spec := got["cleanup_story"].(map[string]any)
+			assert.Equal(t, []any{"T-1"}, spec["executions"], name)
+			assert.Equal(t, []any{"agent_1"}, spec["task_branches"], name)
+			assert.NotContains(t, got, "task_id")
+
+			for _, caps := range []string{`"capabilities":["agent","idea-branches"]`, `"capabilities":[]`, `"x":1`} {
+				body := `{"runner_id":"r1",` + caps + `}`
+				if strings.HasPrefix(caps, `"x"`) {
+					body = `{"runner_id":"r1"}`
+				}
+				rec = do(t, h, http.MethodPost, "/runner/v1/next-action", body, nil)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				got = nil
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+				assert.Equal(t, "cleanup_idea", got["kind"], name+caps)
+				assert.Equal(t, "cleanup_idea", got["step_id"], name+caps)
+				assert.Equal(t, "T-1", got["task_id"], name+caps)
+				assert.Equal(t, "I-1", got["idea_id"], name+caps)
+				spec = got["cleanup_idea"].(map[string]any)
+				assert.Equal(t, []any{"T-1"}, spec["tasks"], name+caps)
+				assert.Equal(t, []any{"agent_1"}, spec["unit_branches"], name+caps)
+				assert.NotContains(t, got, "execution_id")
+			}
+		}
+	}
+}

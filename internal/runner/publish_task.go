@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"dor/internal/gitname"
@@ -38,7 +37,7 @@ func (w *Worker) runPublishTask(ctx context.Context, action *contracts.RunnerAct
 	if repo, err = mainWorktree(ctx, repo); err != nil {
 		return contracts.PublishTaskOutput{}, workspaceError(err)
 	}
-	tasks := filepath.Join(w.cfg.Workdir, "tasks", action.ExecutionID, "units", strconv.Itoa(ws.Task.Index))
+	tasks := taskDir(w.cfg.Workdir, action.ExecutionID, ws.Task.Index)
 	p := publication{repo: repo, spec: spec, executionID: action.ExecutionID,
 		taskDir: filepath.Join(tasks, "worktree"), candidateDir: filepath.Join(tasks, "publish")}
 	var out contracts.PublishTaskOutput
@@ -161,7 +160,7 @@ func (p publication) prepare(ctx context.Context) (contracts.PublishTaskOutput, 
 		out.Reason = fmt.Sprintf("la unidad deja el árbol de la idea como estaba en %s (%s): no hay nada que publicar", short(s.expected), short(s.expectedTree))
 		return p.finish(ctx, out, s)
 	}
-	if out.Candidate, err = p.squash(ctx, s); err != nil {
+	if out.Candidate, err = p.squash(ctx, s, false); err != nil {
 		return out, err
 	}
 	out.CandidateTree = s.sourceTree
@@ -172,6 +171,12 @@ func (p publication) prepare(ctx context.Context) (contracts.PublishTaskOutput, 
 	case s.expected:
 		out.Outcome, out.StoryTip = contracts.OutcomePrepared, tip
 		return out, nil
+	}
+	// The idea may be at the squash an earlier runner published with the old
+	// trailers (Forge-Idea, Forge-Unit), whose result was lost.
+	if old, err := p.squash(ctx, s, true); err == nil && tip == old {
+		out.Candidate, out.Outcome, out.StoryTip = old, contracts.OutcomePublished, tip
+		return p.finish(ctx, out, s)
 	}
 	return p.moved(out, s, tip), nil
 }
@@ -187,8 +192,15 @@ func (p publication) advance(ctx context.Context) (contracts.PublishTaskOutput, 
 	if s.sourceTree == s.expectedTree {
 		return out, invalidPublication("the unit %s changes nothing on %s: there is no squash to advance to", short(s.source), short(s.expected))
 	}
-	if out.Candidate, err = p.squash(ctx, s); err != nil {
+	if out.Candidate, err = p.squash(ctx, s, false); err != nil {
 		return out, err
+	}
+	if !sameCommit(out.Candidate, p.spec.Candidate) {
+		// The candidate was prepared before the trailers were renamed: it is
+		// the same squash with the old ones, and it is published as it is.
+		if old, err := p.squash(ctx, s, true); err == nil && sameCommit(old, p.spec.Candidate) {
+			out.Candidate = old
+		}
 	}
 	if !sameCommit(out.Candidate, p.spec.Candidate) {
 		return out, invalidPublication("the candidate %s is not the squash %s of %s on %s", short(p.spec.Candidate), short(out.Candidate), short(s.source), short(s.expected))
@@ -234,8 +246,9 @@ func (p publication) moved(out contracts.PublishTaskOutput, s sources, tip strin
 // only parent is the expected tip, titled with the unit and with the
 // trailers of the publication. Its author and committer are those of the
 // tip of the unit, with their dates, so the same tip always gives the same
-// commit; it is never signed, for the same reason.
-func (p publication) squash(ctx context.Context, s sources) (string, error) {
+// commit; it is never signed, for the same reason. legacy gives it the
+// trailers a runner of before the agile vocabulary wrote.
+func (p publication) squash(ctx context.Context, s sources, legacy bool) (string, error) {
 	who, err := git(ctx, p.repo, "log", "-1", "--date=raw", "--format=%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd", s.source)
 	if err != nil {
 		return "", err
@@ -246,17 +259,24 @@ func (p publication) squash(ctx context.Context, s sources) (string, error) {
 	}
 	env := []string{"GIT_AUTHOR_NAME=" + f[0], "GIT_AUTHOR_EMAIL=" + f[1], "GIT_AUTHOR_DATE=" + f[2],
 		"GIT_COMMITTER_NAME=" + f[3], "GIT_COMMITTER_EMAIL=" + f[4], "GIT_COMMITTER_DATE=" + f[5]}
-	return gitInput(ctx, p.repo, env, publishMessage(p.spec, s.source), "commit-tree", "--no-gpg-sign", "-p", s.expected, "-F", "-", s.sourceTree)
+	return gitInput(ctx, p.repo, env, publishMessage(p.spec, s.source, legacy), "commit-tree", "--no-gpg-sign", "-p", s.expected, "-F", "-", s.sourceTree)
 }
 
 // publishMessage is the message of the squash of a unit: its title as it
 // is, one line without prefixes, and the trailers that tie it to the idea,
 // the unit, the publication and the private tip it comes from.
-func publishMessage(spec *contracts.PublishTaskSpec, source string) string {
+// With legacy, the trailers are Forge-Idea and Forge-Unit: a candidate or a
+// squash created before the rename keeps being recognised, as it is the same
+// commit only with them.
+func publishMessage(spec *contracts.PublishTaskSpec, source string, legacy bool) string {
+	story, task := "Forge-Story", "Forge-Task"
+	if legacy {
+		story, task = "Forge-Idea", "Forge-Unit"
+	}
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(spec.Title) + "\n\n")
 	for _, t := range [][2]string{
-		{"Forge-Idea", spec.StoryID}, {"Forge-Unit", spec.TaskID}, {"Forge-Operation", spec.OperationID},
+		{story, spec.StoryID}, {task, spec.TaskID}, {"Forge-Operation", spec.OperationID},
 		{"Forge-Source-Branch", spec.TaskBranch}, {"Forge-Source-Tip", source},
 	} {
 		if t[1] != "" {

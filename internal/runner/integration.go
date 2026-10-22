@@ -78,7 +78,7 @@ func checkIntegrationSpec(spec *contracts.IntegrationPrepareSpec, ws *contracts.
 // task live: candidate, on the candidate branch, and check, detached at the
 // candidate for the checks of its gate.
 func integrationDir(workdir, executionID, op string) string {
-	return filepath.Join(workdir, "tasks", executionID, "integrations", op)
+	return filepath.Join(executionDir(workdir, executionID), "integrations", op)
 }
 
 // candidateMerge is one integration_prepare action on repo: the worktree of
@@ -351,8 +351,8 @@ func (m candidateMerge) message(out contracts.IntegrationPrepareOutput) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(m.spec.Title) + "\n\n")
 	for _, t := range [][2]string{
-		{"Forge-Idea", m.spec.StoryID}, {"Forge-Operation", m.spec.OperationID}, {"Forge-Idea-Branch", m.spec.StoryBranch},
-		{"Forge-Idea-Tip", out.StoryTip}, {"Forge-Target", m.spec.Target}, {"Forge-Target-Tip", out.TargetTip},
+		{"Forge-Story", m.spec.StoryID}, {"Forge-Operation", m.spec.OperationID}, {"Forge-Story-Branch", m.spec.StoryBranch},
+		{"Forge-Story-Tip", out.StoryTip}, {"Forge-Target", m.spec.Target}, {"Forge-Target-Tip", out.TargetTip},
 	} {
 		if t[1] != "" {
 			fmt.Fprintf(&b, "%s: %s\n", t[0], t[1])

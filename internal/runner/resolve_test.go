@@ -72,8 +72,8 @@ func TestTheRunnerCommitsAResolutionThatHolds(t *testing.T) {
 	assert.Equal(t, mustGit(t, i.r.clone, "rev-parse", out.Candidate+"^{tree}"), out.CandidateTree)
 	assert.Equal(t, "idea", mustGit(t, i.r.clone, "show", out.Candidate+":a.txt"))
 	assert.Equal(t, "b", mustGit(t, i.r.clone, "show", out.Candidate+":b.txt"), "what merged on its own is kept")
-	assert.Equal(t, "Merge branch 'forge/idea' into main\n\nForge-Idea: I-1\nForge-Operation: IO-1\nForge-Idea-Branch: forge/idea\n"+
-		"Forge-Idea-Tip: "+prep.StoryTip+"\nForge-Target: main\nForge-Target-Tip: "+prep.TargetTip+"\nForge-Conflicts-Resolved-By: conflict-resolver\n"+
+	assert.Equal(t, "Merge branch 'forge/idea' into main\n\nForge-Story: I-1\nForge-Operation: IO-1\nForge-Story-Branch: forge/idea\n"+
+		"Forge-Story-Tip: "+prep.StoryTip+"\nForge-Target: main\nForge-Target-Tip: "+prep.TargetTip+"\nForge-Conflicts-Resolved-By: conflict-resolver\n"+
 		"Forge-Resolver-Model: sonnet\nForge-Resolver-Prompt: conflict-resolver@1", mustGit(t, i.r.clone, "log", "-1", "--format=%B", out.Candidate))
 	assert.Equal(t, []string{"a.txt"}, out.Conflicted)
 	assert.Equal(t, []string{"a.txt"}, out.ChangedPaths)
@@ -108,7 +108,7 @@ func TestTheRunnerCommitsAResolutionThatHolds(t *testing.T) {
 	assert.Contains(t, string(prompt), "- base (merge base), git show :1:a.txt:\n\n```\none\n```")
 	assert.Contains(t, string(prompt), "- ours (main), git show :2:a.txt:\n\n```\nmain\n```")
 	assert.Contains(t, string(prompt), "- theirs (forge/idea), git show :3:a.txt:\n\n```\nidea\n```")
-	assert.Contains(t, string(prompt), "Handoff: "+filepath.Join(i.r.workdir, "tasks", "T-1", "handoff-resolve-IO-1-1-a1.json"))
+	assert.Contains(t, string(prompt), "Handoff: "+filepath.Join(i.r.workdir, "executions", "T-1", "handoff-resolve-IO-1-1-a1.json"))
 }
 
 // What the runner cannot commit is rejected with the reason, the target and

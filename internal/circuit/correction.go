@@ -35,7 +35,7 @@ const (
 )
 
 var syncSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
-	"candidate": "string", "candidate_tree": "string", "idea_tip": "string", "idea_tree": "string", "target_tip": "string",
+	"candidate": "string", "candidate_tree": "string", "story_tip": "string", "story_tree": "string", "idea_tip": "string", "idea_tree": "string", "target_tip": "string",
 	"conflicts": "array", "reason": "string", "warnings": "array"}}
 
 // CorrectionRequest asks the circuit to append Unit, a correction, to the

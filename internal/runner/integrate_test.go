@@ -33,7 +33,7 @@ func integrate(t *testing.T, r runnerRepo, execution, commit string) contracts.I
 	}, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	assert.Equal(t, contracts.OutcomeIntegrated, out.Outcome)
-	assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", execution, "worktree"), "the task worktree is removed")
+	assert.NoDirExists(t, filepath.Join(r.workdir, "executions", execution, "worktree"), "the task worktree is removed")
 	return out
 }
 
@@ -176,7 +176,7 @@ func advance(t *testing.T, r runnerRepo, execution string, prepared contracts.In
 }
 
 func worktreeOf(r runnerRepo, execution string) string {
-	return filepath.Join(r.workdir, "tasks", execution, "worktree")
+	return filepath.Join(r.workdir, "executions", execution, "worktree")
 }
 
 func TestPrepareRebasesWithoutMovingTheBase(t *testing.T) {

@@ -175,7 +175,7 @@ func (s syncOp) commit(ctx context.Context, tip, targetTip, tree string) (string
 	var b strings.Builder
 	fmt.Fprintf(&b, "Merge branch '%s' into %s\n\n", s.spec.Target, s.spec.StoryBranch)
 	for _, t := range [][2]string{
-		{"Forge-Idea", s.spec.StoryID}, {"Forge-Operation", s.spec.OperationID},
+		{"Forge-Story", s.spec.StoryID}, {"Forge-Operation", s.spec.OperationID},
 		{"Forge-Sync-Target", s.spec.Target}, {"Forge-Target-Tip", targetTip},
 	} {
 		if t[1] != "" {

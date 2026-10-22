@@ -77,14 +77,14 @@ const (
 
 var (
 	integrationPrepareSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
-		"candidate_ref": "string", "candidate": "string", "candidate_tree": "string", "idea_tip": "string", "idea_tree": "string",
+		"candidate_ref": "string", "candidate": "string", "candidate_tree": "string", "story_tip": "string", "idea_tip": "string", "story_tree": "string", "idea_tree": "string",
 		"target_tip": "string", "target_tree": "string", "merge_base": "string", "fast_forward": "boolean", "worktree": "string",
 		"conflicts": "array", "reason": "string", "diagnostics": "string", "cleaned": "array", "warnings": "array"}}
 	integrationPublishSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
-		"candidate": "string", "target_tip": "string", "idea_tip": "string", "already_integrated": "boolean", "reason": "string",
+		"candidate": "string", "target_tip": "string", "story_tip": "string", "idea_tip": "string", "already_integrated": "boolean", "reason": "string",
 		"cleaned": "array", "warnings": "array"}}
 	integrationAdoptSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
-		"candidate": "string", "candidate_tree": "string", "target_tip": "string", "idea_tip": "string", "auto_merge_tree": "string",
+		"candidate": "string", "candidate_tree": "string", "target_tip": "string", "story_tip": "string", "idea_tip": "string", "auto_merge_tree": "string",
 		"conflicted": "array", "changed_paths": "array", "outside_paths": "array", "reason": "string", "diagnostics": "string",
 		"cleaned": "array", "warnings": "array"}}
 	integrationCancelSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",

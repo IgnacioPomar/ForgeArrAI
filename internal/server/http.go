@@ -222,14 +222,32 @@ func (a *api) nextAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	action.ID = lease.WorkItemID
-	action.Kind = lease.Kind
+	action.Kind = contracts.NormalizeRunnerKind(lease.Kind)
+	// The cleanup is a step of its own, named like its kind; a payload stored
+	// with the old name has the old step id.
+	if action.StepID != action.Kind && contracts.NormalizeRunnerKind(action.StepID) == action.Kind {
+		action.StepID = action.Kind
+	}
 	action.LeaseExpiresAt = lease.ExpiresAt
 	action.InputGitCommit = lease.InputGitCommit
 	action.Attempt = lease.Attempt
 	if a.deps.Planning != nil {
 		a.deps.Planning.Leased(r.Context(), lease)
 	}
-	writeJSON(w, http.StatusOK, action)
+	if contracts.SpeaksAgile(req.Capabilities) {
+		writeJSON(w, http.StatusOK, action)
+		return
+	}
+	// A runner without agile-v1 reads the old names (idea, unit).
+	body, err := contracts.LegacyRunnerAction(action)
+	if err != nil {
+		a.log.Error("legacy action", "work_item_id", lease.WorkItemID, "error", err)
+		a.fail(w, http.StatusInternalServerError, CodeInternal)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(append(body, '\n'))
 }
 
 func (a *api) heartbeat(w http.ResponseWriter, r *http.Request) {

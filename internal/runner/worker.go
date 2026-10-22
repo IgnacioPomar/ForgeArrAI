@@ -88,7 +88,7 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 	}
 	if cfg.Capabilities == nil {
 		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool, contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked,
-			contracts.CapabilityStoryBranches}
+			contracts.CapabilityStoryBranches, contracts.CapabilityAgileV1}
 		if _, err := exec.LookPath(cfg.ClaudeBin); err == nil {
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityPlanClaude)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)

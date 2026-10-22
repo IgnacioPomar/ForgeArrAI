@@ -49,7 +49,7 @@ func (i readyStory) cancelSpec(op, candidate string) contracts.IntegrationCancel
 }
 
 func (r runnerRepo) integrationDir(op string) string {
-	return filepath.Join(r.workdir, "tasks", "T-1", "integrations", op)
+	return filepath.Join(r.workdir, "executions", "T-1", "integrations", op)
 }
 
 // preparedStory prepares the integration of i as IO-1 and requires a candidate.

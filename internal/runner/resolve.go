@@ -72,7 +72,7 @@ func (w *Worker) runResolveConflicts(ctx context.Context, action *contracts.Runn
 		return out, workspaceError(err)
 	}
 
-	handoffPath := filepath.Join(w.cfg.Workdir, "tasks", action.ExecutionID, fmt.Sprintf("handoff-resolve-%s-%d-a%d.json", spec.OperationID, spec.Attempt, action.Attempt))
+	handoffPath := filepath.Join(executionDir(w.cfg.Workdir, action.ExecutionID), fmt.Sprintf("handoff-resolve-%s-%d-a%d.json", spec.OperationID, spec.Attempt, action.Attempt))
 	_ = os.Remove(handoffPath)
 	prompt := resolverPrompt(spec, r.mergeContext(ctx, conflicts), handoffPath)
 	logPath := filepath.Join(w.cfg.Workdir, "logs", fmt.Sprintf("%s-a%d.resolve.jsonl", action.ID, action.Attempt))

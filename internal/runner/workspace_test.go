@@ -81,7 +81,7 @@ func TestEnsureWorktreeDefaultsToTheRepositoryTheRunnerRunsIn(t *testing.T) {
 	workdir := t.TempDir()
 	dir, err := ensureWorktree(ctx, workdir, "", "T-1", &contracts.Workspace{Branch: "forge/T-1", BaseRef: "HEAD"})
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(workdir, "tasks", "T-1", "worktree"), dir)
+	assert.Equal(t, filepath.Join(workdir, "executions", "T-1", "worktree"), dir)
 	branch, err := git(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
 	require.NoError(t, err)
 	assert.Equal(t, "forge/T-1", branch)
@@ -109,7 +109,7 @@ func TestWorkspaceFromRepositoryURLUsesTheRunnerRepository(t *testing.T) {
 
 	dir, err := ensureWorktree(ctx, r.workdir, linked, "T-1", r.ws("T-1"))
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(r.workdir, "tasks", "T-1", "worktree"), dir)
+	assert.Equal(t, filepath.Join(r.workdir, "executions", "T-1", "worktree"), dir)
 	head, err := headCommit(ctx, dir)
 	require.NoError(t, err)
 	assert.Equal(t, pushed, head, "the task starts from the fetched remote branch")
@@ -150,7 +150,7 @@ func TestWorkspaceRejectsAnotherOrigin(t *testing.T) {
 	assert.Contains(t, dErr.msg, "git.example.com/org/other.git")
 	assert.NotContains(t, dErr.msg, "secret", "URLs are sanitized")
 	assert.Equal(t, dErr, workspaceError(err), "the kind survives, so the failure is not retried")
-	assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", "T-1"), "nothing is created")
+	assert.NoDirExists(t, filepath.Join(r.workdir, "executions", "T-1"), "nothing is created")
 
 	_, _, _, err = prepareReadOnly(ctx, r.workdir, r.clone, "I-1", ws)
 	require.True(t, errors.As(err, &dErr))
@@ -181,9 +181,9 @@ func TestWorkspaceLeftByAnOlderRunner(t *testing.T) {
 	// checkout in the workdir.
 	old := filepath.Join(r.workdir, "repos", "old.git")
 	mustGit(t, r.workdir, "clone", "-q", "--bare", r.origin, old)
-	execution := filepath.Join(r.workdir, "tasks", "T-1", "worktree")
+	execution := filepath.Join(r.workdir, "executions", "T-1", "worktree")
 	mustGit(t, old, "worktree", "add", "-q", "-b", "forge/T-1", execution, "main")
-	checkout := filepath.Join(r.workdir, "ideas", "I-1", "checkout")
+	checkout := filepath.Join(r.workdir, "stories", "I-1", "checkout")
 	mustGit(t, old, "worktree", "add", "-q", "--detach", checkout, "main")
 
 	// The task worktree may hold work: error, nothing removed.
@@ -202,7 +202,7 @@ func TestWorkspaceLeftByAnOlderRunner(t *testing.T) {
 	assert.NotContains(t, mustGit(t, old, "worktree", "list"), checkout, "pruned from the old clone")
 
 	// One with changes is an error.
-	storyCheckout := filepath.Join(r.workdir, "ideas", "I-2", "checkout")
+	storyCheckout := filepath.Join(r.workdir, "stories", "I-2", "checkout")
 	mustGit(t, old, "worktree", "add", "-q", "--detach", storyCheckout, "main")
 	require.NoError(t, os.WriteFile(filepath.Join(storyCheckout, "a.txt"), []byte("edited\n"), 0o644))
 	_, _, _, err = prepareReadOnly(ctx, r.workdir, r.clone, "I-2", &contracts.Workspace{RepoURL: r.url, BaseRef: "main", ReadOnly: true})

@@ -41,7 +41,7 @@ func TestSyncBringsTheTargetIntoTheStory(t *testing.T) {
 	assert.Equal(t, out.Candidate, out.StoryTip)
 	assert.Equal(t, targetTip, out.TargetTip)
 	assert.Equal(t, mustGit(t, r.clone, "rev-parse", out.Candidate+"^{tree}"), out.CandidateTree)
-	assert.Equal(t, "Merge branch 'main' into forge/idea\n\nForge-Idea: I-1\nForge-Operation: SY-1\nForge-Sync-Target: main\nForge-Target-Tip: "+targetTip,
+	assert.Equal(t, "Merge branch 'main' into forge/idea\n\nForge-Story: I-1\nForge-Operation: SY-1\nForge-Sync-Target: main\nForge-Target-Tip: "+targetTip,
 		mustGit(t, r.clone, "log", "-1", "--format=%B", out.Candidate))
 	files := mustGit(t, r.clone, "ls-tree", "--name-only", out.Candidate)
 	assert.Contains(t, files, "sub.txt")

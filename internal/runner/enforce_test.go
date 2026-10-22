@@ -382,7 +382,7 @@ func TestRunAgentCommitsTheWorkInProgressOfACutRun(t *testing.T) {
 			}
 			w, action := agentAction(t, r, tc.enf)
 			action.Agent.Task = &contracts.AgentTask{ID: "a", Title: "A", Index: 1, Total: 1}
-			dir := filepath.Join(r.workdir, "tasks", "T-1", "worktree")
+			dir := filepath.Join(r.workdir, "executions", "T-1", "worktree")
 			_, err := w.runAgent(context.Background(), action, nil)
 			var me *meteredError
 			require.True(t, errors.As(err, &me), "%v", err)

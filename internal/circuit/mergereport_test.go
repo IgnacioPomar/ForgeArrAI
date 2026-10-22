@@ -73,7 +73,7 @@ func TestPublicationReportsReusedChecks(t *testing.T) {
 	assert.Equal(t, "forge/the_idea", got.StoryBranch)
 	assert.Equal(t, &contracts.MergeReportTask{ID: "sub", Title: "Add Sub", Branch: "agent_1"}, got.Task)
 	assert.Equal(t, contracts.MergeReportSHAs{StoryBase: "b4se", StoryTipBefore: "b4se", StoryTipAfter: "s1", SourceTip: "c1",
-		PrivateRef: "refs/forge/ideas/I-1/units/" + op, Candidate: "s1", CandidateTree: "t1", Commit: "s1"}, got.SHAs)
+		PrivateRef: "refs/forge/stories/I-1/tasks/" + op, Candidate: "s1", CandidateTree: "t1", Commit: "s1"}, got.SHAs)
 	assert.Equal(t, k, checkOf(t, got, circuit.StepTests))
 	assert.Nil(t, got.Urgency)
 	assert.Equal(t, "MR-"+op, get(t, c, execution.ID).Tasks[0].MergeReportID)

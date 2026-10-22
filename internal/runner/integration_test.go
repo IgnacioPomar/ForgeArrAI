@@ -79,7 +79,7 @@ func prepareStory(t *testing.T, i readyStory, op string) contracts.IntegrationPr
 }
 
 func (r runnerRepo) candidateDir(op string) string {
-	return filepath.Join(r.workdir, "tasks", "T-1", "integrations", op, "candidate")
+	return filepath.Join(r.workdir, "executions", "T-1", "integrations", op, "candidate")
 }
 
 // The candidate is always a merge commit of two parents, the target first
@@ -107,8 +107,8 @@ func TestPrepareMergesTheStoryIntoACandidateOfTwoParents(t *testing.T) {
 			assert.Equal(t, mustGit(t, r.clone, "rev-parse", i.tip+"^{tree}"), out.CandidateTree, "the tree of the idea")
 			assert.Equal(t, out.StoryTree, out.CandidateTree)
 			assert.Equal(t, mustGit(t, r.clone, "rev-parse", i.base+"^{tree}"), out.TargetTree)
-			assert.Equal(t, "Merge branch 'forge/idea' into "+target+"\n\nForge-Idea: I-1\nForge-Operation: IO-1\nForge-Idea-Branch: forge/idea\n"+
-				"Forge-Idea-Tip: "+i.tip+"\nForge-Target: "+target+"\nForge-Target-Tip: "+i.base, mustGit(t, r.clone, "log", "-1", "--format=%B", out.Candidate))
+			assert.Equal(t, "Merge branch 'forge/idea' into "+target+"\n\nForge-Story: I-1\nForge-Operation: IO-1\nForge-Story-Branch: forge/idea\n"+
+				"Forge-Story-Tip: "+i.tip+"\nForge-Target: "+target+"\nForge-Target-Tip: "+i.base, mustGit(t, r.clone, "log", "-1", "--format=%B", out.Candidate))
 
 			assert.Empty(t, out.Worktree)
 			assert.Equal(t, []string{r.candidateDir("IO-1")}, out.Cleaned, "the worktree of the merge is removed once it is committed")
@@ -353,7 +353,7 @@ func TestIntegrationChecksRunDetachedAtTheCandidate(t *testing.T) {
 	require.Equal(t, contracts.OutcomeTestsPassed, tool.Outcome, tool.Diagnostic)
 	assert.Equal(t, out.Candidate, tool.TargetCommit)
 	assert.Equal(t, out.CandidateTree, tool.TargetTree)
-	check := filepath.Join(r.workdir, "tasks", "T-1", "integrations", "IO-1", "check")
+	check := filepath.Join(r.workdir, "executions", "T-1", "integrations", "IO-1", "check")
 	assert.Equal(t, out.Candidate, mustGit(t, check, "rev-parse", "HEAD"))
 	_, err := git(context.Background(), check, "symbolic-ref", "-q", "HEAD")
 	assert.Error(t, err, "detached")

@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -140,9 +139,9 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	spec := action.Agent
 	if spec.Recovery {
 		// A missing checkout must never silently become a fresh implementation.
-		dir := filepath.Join(w.cfg.Workdir, "tasks", action.ExecutionID, "worktree")
+		dir := filepath.Join(executionDir(w.cfg.Workdir, action.ExecutionID), "worktree")
 		if ws := action.Workspace; ws != nil && ws.StoryBranch && ws.Task != nil {
-			dir = filepath.Join(w.cfg.Workdir, "tasks", action.ExecutionID, "units", strconv.Itoa(ws.Task.Index), "worktree")
+			dir = filepath.Join(taskDir(w.cfg.Workdir, action.ExecutionID, ws.Task.Index), "worktree")
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 			return contracts.AgentOutput{}, &deliveryError{"workspace", "recovery requires the original worktree; restore it on the owner runner"}
@@ -210,7 +209,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	if spec.Recovery {
 		name = action.ID + "-" + name
 	}
-	handoffPath := filepath.Join(w.cfg.Workdir, "tasks", action.ExecutionID, name)
+	handoffPath := filepath.Join(executionDir(w.cfg.Workdir, action.ExecutionID), name)
 	_ = os.Remove(handoffPath)
 	// What a resumed session is sent (delta) and what a new one is (full):
 	// the whole specification, plus the feedback when the step is a correction.

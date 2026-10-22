@@ -39,6 +39,9 @@ var legacyKeys = map[string]string{
 	"pending_unit":       "pending_task",
 	"completed_units":    "completed_tasks",
 	"previous_units":     "previous_tasks",
+	"unit_branches":      "task_branches",
+	"publish_unit":       "publish_task",
+	"cleanup_idea":       "cleanup_story",
 }
 
 // legacyExecutionKeys are the keys of the documents of the old vocabulary in

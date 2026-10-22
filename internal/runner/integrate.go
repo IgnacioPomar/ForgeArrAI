@@ -51,7 +51,7 @@ func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerActio
 	}
 	// Without its worktree and branch there is nothing left to integrate:
 	// creating them again would start from the base.
-	dir := filepath.Join(w.cfg.Workdir, "tasks", action.ExecutionID, "worktree")
+	dir := filepath.Join(executionDir(w.cfg.Workdir, action.ExecutionID), "worktree")
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+ws.Branch); err != nil {
 			return contracts.IntegrateOutput{}, &deliveryError{"workspace", fmt.Sprintf("task branch %s not found in %s", ws.Branch, repo)}

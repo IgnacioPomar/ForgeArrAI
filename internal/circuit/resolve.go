@@ -57,7 +57,7 @@ const (
 const mergeContextPlaceholder = "{{merge_context}}"
 
 var resolveSchema = work.Schema{Required: []string{"outcome"}, Properties: map[string]string{"outcome": "string",
-	"candidate": "string", "candidate_tree": "string", "target_tip": "string", "idea_tip": "string", "auto_merge_tree": "string",
+	"candidate": "string", "candidate_tree": "string", "target_tip": "string", "story_tip": "string", "idea_tip": "string", "auto_merge_tree": "string",
 	"conflicted": "array", "changed_paths": "array", "outside_paths": "array", "resolutions": "array", "outside_changes": "array",
 	"summary": "string", "needs_human": "object", "model": "string", "prompt_ref": "string", "session_id": "string",
 	"reason": "string", "diagnostics": "string", "cleaned": "array", "warnings": "array", "logs_ref": "string"}}

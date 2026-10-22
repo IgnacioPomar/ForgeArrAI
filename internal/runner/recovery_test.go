@@ -111,7 +111,7 @@ printf '{"type":"result","subtype":"success","session_id":"recovered","total_cos
 					assert.Equal(t, targetTip, mustGit(t, r.clone, "rev-parse", "main"))
 					if lifecycle == "unit-branch" {
 						assert.Equal(t, storyTip, mustGit(t, r.clone, "rev-parse", ws.Branch), "recovery leaves publication to the publication cycle")
-						assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", "T-recovery", "worktree"))
+						assert.NoDirExists(t, filepath.Join(r.workdir, "executions", "T-recovery", "worktree"))
 					}
 					log, e := os.ReadFile(calls)
 					require.NoError(t, e)

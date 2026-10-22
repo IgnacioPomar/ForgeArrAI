@@ -174,7 +174,7 @@ func (e *attempt) doc() attemptDoc {
 }
 
 func (d attemptDoc) attempt() *attempt {
-	return &attempt{itemID: d.ItemID, stepID: d.StepID, task: d.Task, kind: d.Kind, round: d.Round, targetCommit: d.TargetCommit,
+	return &attempt{itemID: d.ItemID, stepID: d.StepID, task: d.Task, kind: contracts.NormalizeRunnerKind(d.Kind), round: d.Round, targetCommit: d.TargetCommit,
 		output: d.Output, outcome: d.Outcome, errorKind: d.ErrorKind, message: d.Message, feedbackFrom: d.FeedbackFrom, promptRef: d.PromptRef, promptSha256: d.PromptSha256,
 		checkAttempt: d.CheckAttempt, scope: d.CheckScope, phase: d.Phase, gate: d.Gate, operation: d.Operation, createdAt: d.CreatedAt, endedAt: d.EndedAt}
 }

@@ -31,7 +31,7 @@ func TestTaskWorktreesStartAtThePublishedTipOfTheStory(t *testing.T) {
 
 	tw, err := prepareExecutionWorkspace(ctx, r.workdir, "", "T-1", r.taskWS(1, "sub"))
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(r.workdir, "tasks", "T-1", "units", "1", "worktree"), tw.dir)
+	assert.Equal(t, filepath.Join(r.workdir, "executions", "T-1", "tasks", "1", "worktree"), tw.dir)
 	assert.True(t, tw.task())
 	require.NotNil(t, tw.storyBranch)
 	assert.Equal(t, contracts.StoryBranchCreated{Name: "forge/idea", Target: "main", BaseSHA: main}, *tw.storyBranch)
@@ -43,7 +43,7 @@ func TestTaskWorktreesStartAtThePublishedTipOfTheStory(t *testing.T) {
 	assert.Equal(t, main, mustGit(t, tw.dir, "rev-parse", "HEAD"))
 	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea"))
 	assert.NotContains(t, checkedOutBranches(ctx, r.clone), "refs/heads/forge/idea", "the branch of the idea is never checked out")
-	assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", "T-1", "worktree"), "no worktree of the task")
+	assert.NoDirExists(t, filepath.Join(r.workdir, "executions", "T-1", "worktree"), "no worktree of the task")
 
 	private := commitFile(t, tw.dir, "sub.txt", "sub\n")
 	second := r.taskWS(2, "cli")

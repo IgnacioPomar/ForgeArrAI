@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -73,7 +72,7 @@ func ensureTaskWorktree(ctx context.Context, workdir, repoRoot, executionID stri
 	if err != nil {
 		return nil, err
 	}
-	tw := &executionWorkspace{dir: filepath.Join(workdir, "tasks", executionID, "units", strconv.Itoa(ws.Task.Index), "worktree")}
+	tw := &executionWorkspace{dir: filepath.Join(taskDir(workdir, executionID, ws.Task.Index), "worktree")}
 	story := ws.Branch
 	if ws.StoryBaseSHA == "" {
 		if tw.storyBranch, err = ensureStoryRef(ctx, repoRoot, executionID, ws); err != nil {
@@ -112,7 +111,7 @@ func ensureCandidateWorktree(ctx context.Context, workdir, repoRoot, executionID
 	if err != nil {
 		return nil, fmt.Errorf("the candidate %s of unit %s is not in %s", ws.Task.Candidate, ws.Task.ID, repo)
 	}
-	dir := filepath.Join(workdir, "tasks", executionID, "units", strconv.Itoa(ws.Task.Index), "publish")
+	dir := filepath.Join(taskDir(workdir, executionID, ws.Task.Index), "publish")
 	if err := ensureDetachedWorktree(ctx, repo, dir, candidate, executionID); err != nil {
 		return nil, err
 	}

@@ -97,14 +97,35 @@ const IntegrationPrefix = Prefix + "integrations/"
 // the branches, so that git gc and the branch lists do not show them.
 const HiddenPrefix = "refs/forge/"
 
-// StoryTaskRef keeps the tip of a unit after its branch is removed:
-// refs/forge/ideas/<idea>/units/<op>. It returns "" when an id is not a
+// StoryTaskRef keeps the tip of a task after its branch is removed:
+// refs/forge/stories/<story>/tasks/<op>. It returns "" when an id is not a
 // single component of a ref name.
 func StoryTaskRef(story, op string) string {
 	if !component(story) || !component(op) {
 		return ""
 	}
+	return HiddenPrefix + "stories/" + story + "/tasks/" + op
+}
+
+// LegacyStoryTaskRef is the reference the tip of a unit was kept in before
+// the agile vocabulary: refs/forge/ideas/<idea>/units/<op>. Nothing creates
+// it any more (a runner without agile-v1 is given it by the server); cleanup
+// and reconciliation still recognise it.
+func LegacyStoryTaskRef(story, op string) string {
+	if !component(story) || !component(op) {
+		return ""
+	}
 	return HiddenPrefix + "ideas/" + story + "/units/" + op
+}
+
+// StoryRefPrefixes are the namespaces under which the references of a story
+// live, the current one first and then the old one: refs/forge/stories/<story>/
+// and refs/forge/ideas/<story>/.
+func StoryRefPrefixes(story string) []string {
+	if !component(story) {
+		return nil
+	}
+	return []string{HiddenPrefix + "stories/" + story + "/", HiddenPrefix + "ideas/" + story + "/"}
 }
 
 // AbandonedRef keeps a head discarded from a task:

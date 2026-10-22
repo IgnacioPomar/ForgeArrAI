@@ -55,7 +55,7 @@ func ensureExecutionWorktree(ctx context.Context, workdir, repoRoot, executionID
 	if ws == nil {
 		return "", nil, fmt.Errorf("action has no workspace")
 	}
-	dir := filepath.Join(workdir, "tasks", executionID, "worktree")
+	dir := filepath.Join(executionDir(workdir, executionID), "worktree")
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		repo, err := executionRepo(ctx, repoRoot, ws)
 		if err != nil {
@@ -247,7 +247,7 @@ func sameCommit(full, other string) bool {
 // that became stale. A clean checkout of another repository (the clone of
 // an older runner) is recreated.
 func prepareReadOnly(ctx context.Context, workdir, repoRoot, storyID string, ws *contracts.Workspace) (dir, base, head string, err error) {
-	root := filepath.Join(workdir, "ideas", storyID)
+	root := storyDir(workdir, storyID)
 	var repo string
 	var remote bool
 	if ws != nil {

@@ -70,16 +70,16 @@ func TestTasksOfAnStoryEndToEnd(t *testing.T) {
 		assert.Equal(t, u.SquashCommit, u.Publication.Candidate)
 		_, err := exec.Command("git", "-C", clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+u.TaskBranch).Output()
 		assert.Error(t, err, "the branch of unit %s is gone", u.ID)
-		assert.NoDirExists(t, filepath.Join(workdir, "tasks", execution.ID, "units", strconv.Itoa(i+1), "worktree"), "and so is its worktree")
+		assert.NoDirExists(t, filepath.Join(workdir, "executions", execution.ID, "tasks", strconv.Itoa(i+1), "worktree"), "and so is its worktree")
 		assert.Equal(t, u.Commit, gitOut(t, clone, "rev-parse", u.Publication.PrivateRef), "its tip is kept")
-		assert.True(t, strings.HasPrefix(u.Publication.PrivateRef, "refs/forge/ideas/IB-1/units/"), u.Publication.PrivateRef)
+		assert.True(t, strings.HasPrefix(u.Publication.PrivateRef, "refs/forge/stories/IB-1/tasks/"), u.Publication.PrivateRef)
 		assert.Equal(t, gitOut(t, clone, "rev-parse", u.Commit+"^{tree}"), gitOut(t, clone, "rev-parse", u.SquashCommit+"^{tree}"), "the squash is the tree of the unit")
 		assert.Error(t, exec.Command("git", "-C", clone, "merge-base", "--is-ancestor", u.Commit, "forge/the_idea").Run(),
 			"the commits of a unit are private to it")
 	}
 	assert.NotEqual(t, first.TaskBranch, second.TaskBranch)
 	assert.Empty(t, gitOut(t, clone, "branch", "--list", "agent_*"))
-	assert.NotContains(t, gitOut(t, clone, "worktree", "list"), filepath.Join(execution.ID, "units"))
+	assert.NotContains(t, gitOut(t, clone, "worktree", "list"), filepath.Join(execution.ID, "tasks"))
 
 	assert.Equal(t, []string{"Add Unit2", "Fix Sum"}, strings.Split(gitOut(t, clone, "log", "--format=%s", "main..forge/the_idea"), "\n"), "one commit per unit, titled with it")
 	assert.Equal(t, []string{first.SquashCommit, before}, strings.Fields(gitOut(t, clone, "rev-list", "--parents", "-n", "1", first.SquashCommit)), "one parent: the published tip")
@@ -88,7 +88,7 @@ func TestTasksOfAnStoryEndToEnd(t *testing.T) {
 	assert.Equal(t, second.SquashCommit, view.StoryTipSHA)
 	assert.Equal(t, second.SquashCommit, view.GreenCommit, "the idea is green on its tip")
 	msg := gitOut(t, clone, "log", "-1", "--format=%B", first.SquashCommit)
-	assert.Contains(t, msg, "Forge-Unit: sum\n")
+	assert.Contains(t, msg, "Forge-Task: sum\n")
 	assert.Contains(t, msg, "Forge-Source-Branch: "+first.TaskBranch+"\n")
 	assert.Contains(t, msg, "Forge-Source-Tip: "+first.Commit)
 	assert.Equal(t, []string{"fixed Sum after failing tests", "first implementation of Sum"},

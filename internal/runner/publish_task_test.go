@@ -45,7 +45,7 @@ func startTask(t *testing.T, r runnerRepo, index int, id, base string, files ...
 func (u storyTask) spec(phase, title string) contracts.PublishTaskSpec {
 	op := "PU-" + u.ws.Task.ID
 	return contracts.PublishTaskSpec{Phase: phase, OperationID: op, StoryID: "I-1", TaskID: u.ws.Task.ID, Title: title, StoryBranch: "forge/idea",
-		ExpectedTip: u.base, TaskBranch: u.ws.Task.Branch, SourceTip: u.tip, PrivateRef: "refs/forge/ideas/I-1/units/" + op}
+		ExpectedTip: u.base, TaskBranch: u.ws.Task.Branch, SourceTip: u.tip, PrivateRef: "refs/forge/stories/I-1/tasks/" + op}
 }
 
 func runPublish(t *testing.T, r runnerRepo, ws *contracts.Workspace, spec contracts.PublishTaskSpec) (contracts.PublishTaskOutput, error) {
@@ -94,7 +94,7 @@ func TestPublishSquashesEachTaskIntoOneCommitOnTheStory(t *testing.T) {
 	assert.Equal(t, mustGit(t, r.clone, "rev-parse", first.tip+"^{tree}"), prepared.CandidateTree)
 	assert.Equal(t, prepared.CandidateTree, prepared.SourceTree)
 	assert.Equal(t, prepared.CandidateTree, mustGit(t, r.clone, "rev-parse", prepared.Candidate+"^{tree}"))
-	assert.Equal(t, "Add Sub\n\nForge-Idea: I-1\nForge-Unit: sub\nForge-Operation: PU-sub\nForge-Source-Branch: "+first.ws.Task.Branch+
+	assert.Equal(t, "Add Sub\n\nForge-Story: I-1\nForge-Task: sub\nForge-Operation: PU-sub\nForge-Source-Branch: "+first.ws.Task.Branch+
 		"\nForge-Source-Tip: "+first.tip, mustGit(t, r.clone, "log", "-1", "--format=%B", prepared.Candidate))
 	assert.Equal(t, mustGit(t, r.clone, "log", "-1", "--format=%an <%ae> %ad", first.tip), mustGit(t, r.clone, "log", "-1", "--format=%an <%ae> %ad", prepared.Candidate))
 
@@ -106,8 +106,8 @@ func TestPublishSquashesEachTaskIntoOneCommitOnTheStory(t *testing.T) {
 	assert.Equal(t, prepared.Candidate, published.Candidate)
 	assert.Equal(t, prepared.Candidate, published.StoryTip)
 	assert.Equal(t, prepared.Candidate, mustGit(t, r.clone, "rev-parse", "forge/idea"))
-	assert.Equal(t, "refs/forge/ideas/I-1/units/PU-sub", published.PrivateRef)
-	assert.Equal(t, first.tip, mustGit(t, r.clone, "rev-parse", "refs/forge/ideas/I-1/units/PU-sub"), "the private tip is kept")
+	assert.Equal(t, "refs/forge/stories/I-1/tasks/PU-sub", published.PrivateRef)
+	assert.Equal(t, first.tip, mustGit(t, r.clone, "rev-parse", "refs/forge/stories/I-1/tasks/PU-sub"), "the private tip is kept")
 	assert.False(t, hasRef(r, "refs/heads/"+first.ws.Task.Branch), "the branch of the unit is gone")
 	assert.NoDirExists(t, first.dir, "and so is its worktree")
 	assert.Equal(t, []string{first.dir, "refs/heads/" + first.ws.Task.Branch}, published.Cleaned)
@@ -156,7 +156,7 @@ func TestPublishCanBeRepeatedAndRecoversAfterACrash(t *testing.T) {
 	}
 	assert.False(t, hasRef(r, "refs/heads/"+u.ws.Task.Branch))
 	assert.NoDirExists(t, u.dir)
-	assert.Equal(t, u.tip, mustGit(t, r.clone, "rev-parse", "refs/forge/ideas/I-1/units/PU-sub"))
+	assert.Equal(t, u.tip, mustGit(t, r.clone, "rev-parse", "refs/forge/stories/I-1/tasks/PU-sub"))
 	assert.Equal(t, "1", mustGit(t, r.clone, "rev-list", "--count", "main..forge/idea"), "published once")
 }
 
@@ -175,7 +175,7 @@ func TestPublishWithoutChangesCreatesNoCommit(t *testing.T) {
 	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "forge/idea"))
 	assert.False(t, hasRef(r, "refs/heads/"+u.ws.Task.Branch))
 	assert.NoDirExists(t, u.dir)
-	assert.Equal(t, u.tip, mustGit(t, r.clone, "rev-parse", "refs/forge/ideas/I-1/units/PU-sub"))
+	assert.Equal(t, u.tip, mustGit(t, r.clone, "rev-parse", "refs/forge/stories/I-1/tasks/PU-sub"))
 
 	again, err := runPublish(t, r, u.ws, u.spec(contracts.PublishPrepare, "Add Sub"))
 	require.NoError(t, err)
@@ -205,7 +205,7 @@ func TestPublishLeavesAnStoryThatMoved(t *testing.T) {
 	assert.Equal(t, other, mustGit(t, r.clone, "rev-parse", "forge/idea"))
 	assert.Equal(t, u.tip, mustGit(t, r.clone, "rev-parse", u.ws.Task.Branch), "the unit is kept")
 	assert.DirExists(t, u.dir)
-	assert.False(t, hasRef(r, "refs/forge/ideas/I-1/units/PU-sub"))
+	assert.False(t, hasRef(r, "refs/forge/stories/I-1/tasks/PU-sub"))
 }
 
 // The idea checked out where someone works advances there by fast-forward
@@ -302,7 +302,7 @@ func TestCandidateWorktreeAndCleanup(t *testing.T) {
 	task.Candidate, ws.Task = prepared.Candidate, &task
 	tw, err := prepareExecutionWorkspace(ctx, r.workdir, "", "T-1", &ws)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(r.workdir, "tasks", "T-1", "units", "1", "publish"), tw.dir)
+	assert.Equal(t, filepath.Join(r.workdir, "executions", "T-1", "tasks", "1", "publish"), tw.dir)
 	assert.Equal(t, prepared.Candidate, mustGit(t, tw.dir, "rev-parse", "HEAD"))
 	_, err = git(ctx, tw.dir, "symbolic-ref", "-q", "HEAD")
 	assert.Error(t, err, "detached: no branch is checked out there")
@@ -333,7 +333,7 @@ func TestCandidateWorktreeAndCleanup(t *testing.T) {
 		}
 	}
 	assert.True(t, saved, "the change left in the worktree of the unit is kept aside")
-	assert.NotContains(t, mustGit(t, r.clone, "worktree", "list", "--porcelain"), filepath.Join("T-1", "units"))
+	assert.NotContains(t, mustGit(t, r.clone, "worktree", "list", "--porcelain"), filepath.Join("T-1", "tasks"))
 }
 
 // A check of the gate runs on the candidate itself and reports it, with its
@@ -380,8 +380,78 @@ func TestTheRepairOfTheFinalStageIsPublishedLikeATask(t *testing.T) {
 
 	assert.Equal(t, []string{"Reparación final de la idea", "Add Sub"}, strings.Split(mustGit(t, r.clone, "log", "--format=%s", "main..forge/idea"), "\n"))
 	assert.Equal(t, published.Candidate, mustGit(t, r.clone, "rev-parse", last.Candidate+"^"), "on the tip the first unit published")
-	assert.Contains(t, mustGit(t, r.clone, "log", "-1", "--format=%B", last.Candidate), "Forge-Unit: final\n")
+	assert.Contains(t, mustGit(t, r.clone, "log", "-1", "--format=%B", last.Candidate), "Forge-Task: final\n")
 	assert.Equal(t, main, mustGit(t, r.clone, "rev-parse", "main"), "the target never moves")
 	assert.False(t, hasRef(r, "refs/heads/"+repair.ws.Task.Branch))
 	assert.NoDirExists(t, repair.dir)
+}
+
+// legacyCandidate is the squash of u as a runner of before the agile
+// vocabulary created it: the same commit with the trailers Forge-Idea and
+// Forge-Unit.
+func legacyCandidate(t *testing.T, r runnerRepo, u storyTask, title string) string {
+	t.Helper()
+	spec := u.spec(contracts.PublishPrepare, title)
+	p := publication{repo: r.clone, spec: &spec}
+	s, err := p.resolve(context.Background())
+	require.NoError(t, err)
+	old, err := p.squash(context.Background(), s, true)
+	require.NoError(t, err)
+	current, err := p.squash(context.Background(), s, false)
+	require.NoError(t, err)
+	require.NotEqual(t, current, old, "the trailers are part of the commit")
+	require.Contains(t, mustGit(t, r.clone, "log", "-1", "--format=%B", old), "Forge-Idea: I-1\nForge-Unit: sub\n")
+	return old
+}
+
+// A publication prepared by a runner that wrote Forge-Idea and Forge-Unit is
+// advanced by the one that writes Forge-Story and Forge-Task: the candidate
+// is the same squash with the old trailers, and it is published as it is.
+func TestPublishAdvancesACandidatePreparedWithTheOldTrailers(t *testing.T) {
+	r := newRunnerRepo(t)
+	main := mustGit(t, r.clone, "rev-parse", "main")
+	u := startTask(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
+	old := legacyCandidate(t, r, u, "Add Sub")
+
+	spec := u.spec(contracts.PublishAdvance, "Add Sub")
+	spec.Candidate = old
+	out, err := runPublish(t, r, u.ws, spec)
+	require.NoError(t, err)
+	require.Equal(t, contracts.OutcomePublished, out.Outcome, out.Reason)
+	assert.Equal(t, old, out.Candidate)
+	assert.Equal(t, old, mustGit(t, r.clone, "rev-parse", "forge/idea"))
+	assert.False(t, hasRef(r, "refs/heads/"+u.ws.Task.Branch))
+	assert.Equal(t, u.tip, mustGit(t, r.clone, "rev-parse", "refs/forge/stories/I-1/tasks/PU-sub"))
+
+	// A candidate that is neither of the two squashes is still refused.
+	other := startTask(t, r, 2, "cli", old, [2]string{"cli.txt", "cli\n"})
+	bad := other.spec(contracts.PublishAdvance, "Add the CLI")
+	bad.Candidate = old
+	_, err = runPublish(t, r, other.ws, bad)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is not the squash")
+}
+
+// The idea is already at the squash with the old trailers, as an earlier
+// attempt whose result was lost left it: both phases report it published, with
+// that commit.
+func TestPublishRecognisesAStoryAlreadyAtTheOldSquash(t *testing.T) {
+	r := newRunnerRepo(t)
+	main := mustGit(t, r.clone, "rev-parse", "main")
+	u := startTask(t, r, 1, "sub", main, [2]string{"sub.txt", "sub\n"})
+	old := legacyCandidate(t, r, u, "Add Sub")
+	mustGit(t, r.clone, "update-ref", "refs/heads/forge/idea", old, main)
+
+	for _, phase := range []string{contracts.PublishAdvance, contracts.PublishPrepare, contracts.PublishAdvance} {
+		spec := u.spec(phase, "Add Sub")
+		spec.Candidate = old
+		out, err := runPublish(t, r, u.ws, spec)
+		require.NoError(t, err, phase)
+		assert.Equal(t, contracts.OutcomePublished, out.Outcome, phase+": "+out.Reason)
+		assert.Equal(t, old, out.Candidate, phase)
+		assert.Equal(t, old, out.StoryTip, phase)
+	}
+	assert.Equal(t, old, mustGit(t, r.clone, "rev-parse", "forge/idea"))
+	assert.Equal(t, "1", mustGit(t, r.clone, "rev-list", "--count", "main..forge/idea"), "published once")
+	assert.False(t, hasRef(r, "refs/heads/"+u.ws.Task.Branch))
 }

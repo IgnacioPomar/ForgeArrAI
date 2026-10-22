@@ -265,7 +265,7 @@ func TestTheTaskBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	assert.Equal(t, contracts.TaskBranchPublished, rows[0].Status)
 	assert.Equal(t, "abc123def456", rows[0].TipSha, "the private tip of the unit")
 	assert.Equal(t, squash, rows[0].SquashCommit)
-	assert.Equal(t, "refs/forge/ideas/"+execution.StoryID+"/units/"+spec.OperationID, rows[0].PrivateRef)
+	assert.Equal(t, "refs/forge/stories/"+execution.StoryID+"/tasks/"+spec.OperationID, rows[0].PrivateRef)
 
 	next := e.claimAgent()
 	require.NoError(t, json.Unmarshal(next.Payload, &action))
