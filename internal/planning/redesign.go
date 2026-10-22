@@ -52,7 +52,7 @@ func (s *Service) AcceptRedesign(ctx context.Context, taskID string, resp contra
 		if err != nil {
 			return err
 		}
-		if idea.ExecutionTaskID != taskID || idea.Status != contracts.IdeaPaused {
+		if idea.ExecutionID != taskID || idea.Status != contracts.IdeaPaused {
 			return conflictf("the idea %s is not paused on task %s (%s)", idea.ID, taskID, idea.Status)
 		}
 		now := s.now()
@@ -95,7 +95,7 @@ func (s *Service) AcceptRedesign(ctx context.Context, taskID string, resp contra
 // accepted: the task goes on (continue) or is replaced (restart) with a run
 // of its own once the new plan is approved.
 func (s *Service) endForRedesign(ctx context.Context, q *db.Queries, view contracts.TaskView, decision string) error {
-	r, err := q.GetRunByTaskForUpdate(ctx, view.ID)
+	r, err := q.GetRunByExecutionForUpdate(ctx, view.ID)
 	if store.IsNoRows(err) {
 		return nil
 	}
@@ -168,7 +168,7 @@ func completedOf(view contracts.TaskView) []completedUnit {
 // replaced. The branches stay in the repository, with what they hold, until
 // the idea is archived.
 func (s *Service) discardUnitBranches(ctx context.Context, q *db.Queries, taskID string) error {
-	rows, err := q.ListTaskUnitBranches(ctx, taskID)
+	rows, err := q.ListExecutionUnitBranches(ctx, taskID)
 	if err != nil {
 		return err
 	}
@@ -196,10 +196,10 @@ func (s *Service) redesignUnits(ctx context.Context, idea db.Idea) ([]completedU
 
 // awaitingTask returns the task of the idea when it waits for a new plan.
 func (s *Service) awaitingTask(ctx context.Context, idea db.Idea) (contracts.TaskView, bool, error) {
-	if s.tasks == nil || idea.ExecutionTaskID == "" {
+	if s.tasks == nil || idea.ExecutionID == "" {
 		return contracts.TaskView{}, false, nil
 	}
-	view, err := s.tasks.Get(ctx, idea.ExecutionTaskID)
+	view, err := s.tasks.Get(ctx, idea.ExecutionID)
 	if errors.Is(err, circuit.ErrNotFound) {
 		return contracts.TaskView{}, false, nil
 	}

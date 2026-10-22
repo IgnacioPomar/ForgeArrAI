@@ -233,7 +233,7 @@ func (c *Cleaner) checkAfter(ctx context.Context, legacy []string, cutoff time.T
 		errs = append(errs, fmt.Errorf("%d step attempts of ended work are still open", open))
 	}
 	if len(legacy) > 0 {
-		items, err := q.ListRunWorkItemsOfTasks(ctx, legacy)
+		items, err := q.ListRunWorkItemsOfExecutions(ctx, legacy)
 		if err != nil {
 			return err
 		}
@@ -277,7 +277,7 @@ func (c *Cleaner) checkAfter(ctx context.Context, legacy []string, cutoff time.T
 // taskDoc is a legacy task as the cleanup edits it: the view keeps every
 // field it does not touch.
 type taskDoc struct {
-	row        db.ListLegacyTasksRow
+	row        db.ListLegacyExecutionsRow
 	view       map[string]json.RawMessage
 	status     string
 	executions []struct {
@@ -315,7 +315,7 @@ func (c *Cleaner) apply(ctx context.Context, q *db.Queries, cutoff time.Time, co
 		return nil, err
 	}
 	now := c.now().UTC().Truncate(time.Microsecond)
-	rowsOfTasks, err := q.ListLegacyTasks(ctx, cutoff)
+	rowsOfTasks, err := q.ListLegacyExecutions(ctx, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +327,7 @@ func (c *Cleaner) apply(ctx context.Context, q *db.Queries, cutoff time.Time, co
 		if err := json.Unmarshal(r.View, &d.view); err != nil {
 			return nil, fmt.Errorf("task %s: view: %w", r.ID, err)
 		}
-		if err := json.Unmarshal(r.Executions, &d.executions); err != nil {
+		if err := json.Unmarshal(r.Attempts, &d.executions); err != nil {
 			return nil, fmt.Errorf("task %s: executions: %w", r.ID, err)
 		}
 		_ = json.Unmarshal(d.view["status"], &d.status)
@@ -344,7 +344,7 @@ func (c *Cleaner) apply(ctx context.Context, q *db.Queries, cutoff time.Time, co
 			items = append(items, e.ItemID)
 		}
 	}
-	runItems, err := q.ListRunWorkItemsOfTasks(ctx, ids)
+	runItems, err := q.ListRunWorkItemsOfExecutions(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +357,7 @@ func (c *Cleaner) apply(ctx context.Context, q *db.Queries, cutoff time.Time, co
 
 	// Runs: none stays queued or running.
 	reason := "the execution predates the records of its steps and was ended by legacy-history-cleanup: execute the story again"
-	active, err := q.ListActiveOldImplementationRuns(ctx, db.ListActiveOldImplementationRunsParams{TaskIds: ids, Cutoff: cutoff})
+	active, err := q.ListActiveOldImplementationRuns(ctx, db.ListActiveOldImplementationRunsParams{ExecutionIds: ids, Cutoff: cutoff})
 	if err != nil {
 		return nil, err
 	}
@@ -386,17 +386,17 @@ func (c *Cleaner) apply(ctx context.Context, q *db.Queries, cutoff time.Time, co
 	}
 	// No attempt stays open, as when a run ends in the circuit.
 	if _, err := q.EndOpenStepAttemptsOfOldWork(ctx, db.EndOpenStepAttemptsOfOldWorkParams{
-		EndedAt: &now, RunIds: failedRuns, TaskIds: ids, WorkItemIds: append(items, runItems2...),
+		EndedAt: &now, RunIds: failedRuns, ExecutionIds: ids, WorkItemIds: append(items, runItems2...),
 	}); err != nil {
 		return nil, err
 	}
 
 	// Integrations in flight: failed, and the idea can be integrated again.
-	ops, err := q.ListIntegrationOperationsInFlightOfTasks(ctx, ids)
+	ops, err := q.ListIntegrationOperationsInFlightOfExecutions(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	integrating, err := q.ListIdeasOfTasksInStatus(ctx, db.ListIdeasOfTasksInStatusParams{Statuses: []string{contracts.IdeaIntegrating}, TaskIds: ids})
+	integrating, err := q.ListIdeasOfExecutionsInStatus(ctx, db.ListIdeasOfExecutionsInStatusParams{Statuses: []string{contracts.IdeaIntegrating}, ExecutionIds: ids})
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +418,7 @@ func (c *Cleaner) apply(ctx context.Context, q *db.Queries, cutoff time.Time, co
 		}
 		// The task holds the operation too: it must not go on "in flight".
 		if branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID); err == nil {
-			if d := byID[branch.TaskID]; d != nil {
+			if d := byID[branch.ExecutionID]; d != nil {
 				if err := failTaskIntegration(d, op.ID, opReason); err != nil {
 					return nil, err
 				}
@@ -428,7 +428,7 @@ func (c *Cleaner) apply(ctx context.Context, q *db.Queries, cutoff time.Time, co
 		}
 	}
 
-	tracked, err := q.ListTaskIDsWithAttempts(ctx, ids)
+	tracked, err := q.ListExecutionIDsWithAttempts(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -461,8 +461,8 @@ func (c *Cleaner) apply(ctx context.Context, q *db.Queries, cutoff time.Time, co
 	}
 	// Whatever the state of its task, a story still implementing has no run
 	// left: it fails, as its run did.
-	failing, err := q.ListIdeasOfTasksInStatus(ctx, db.ListIdeasOfTasksInStatusParams{
-		Statuses: []string{contracts.IdeaImplementing, contracts.IdeaPaused}, TaskIds: ids,
+	failing, err := q.ListIdeasOfExecutionsInStatus(ctx, db.ListIdeasOfExecutionsInStatusParams{
+		Statuses: []string{contracts.IdeaImplementing, contracts.IdeaPaused}, ExecutionIds: ids,
 	})
 	if err != nil {
 		return nil, err
@@ -487,15 +487,15 @@ func (c *Cleaner) apply(ctx context.Context, q *db.Queries, cutoff time.Time, co
 	}
 
 	// What the idea of a task can still use to be integrated stays.
-	integrable, err := q.ListIdeasOfTasksInStatus(ctx, db.ListIdeasOfTasksInStatusParams{
-		Statuses: []string{contracts.IdeaReadyToIntegrate, contracts.IdeaIntegrating}, TaskIds: ids,
+	integrable, err := q.ListIdeasOfExecutionsInStatus(ctx, db.ListIdeasOfExecutionsInStatusParams{
+		Statuses: []string{contracts.IdeaReadyToIntegrate, contracts.IdeaIntegrating}, ExecutionIds: ids,
 	})
 	if err != nil {
 		return nil, err
 	}
 	keep := map[string]bool{}
 	for _, idea := range integrable {
-		keep[idea.ExecutionTaskID] = true
+		keep[idea.ExecutionID] = true
 	}
 
 	// The operational history of the finished tasks goes; units stay.
@@ -517,11 +517,11 @@ func (c *Cleaner) apply(ctx context.Context, q *db.Queries, cutoff time.Time, co
 		if err != nil {
 			return nil, err
 		}
-		execs := d.row.Executions
+		execs := d.row.Attempts
 		if !keep[d.row.ID] && !withAttempts[d.row.ID] {
 			execs = json.RawMessage(`[]`)
 		}
-		if err := q.UpdateTaskDocuments(ctx, db.UpdateTaskDocumentsParams{ID: d.row.ID, View: view, Executions: execs, UpdatedAt: now}); err != nil {
+		if err := q.UpdateExecutionDocuments(ctx, db.UpdateExecutionDocumentsParams{ID: d.row.ID, View: view, Attempts: execs, UpdatedAt: now}); err != nil {
 			return nil, err
 		}
 	}

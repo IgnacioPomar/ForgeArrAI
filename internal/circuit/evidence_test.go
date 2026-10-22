@@ -477,7 +477,7 @@ func persistedV2(t *testing.T, req contracts.CreateTaskRequest) (*circuit.Circui
 	execs, err := json.Marshal([]map[string]any{{"item_id": item, "step_id": "implement", "unit": unit, "kind": "agent", "created_at": t0}})
 	require.NoError(t, err)
 	store := circuit.NewMemStore()
-	require.NoError(t, store.Save(ctx, circuit.Record{ID: id, Req: rawReq, View: rawView, Executions: execs, CreatedAt: t0}))
+	require.NoError(t, store.Save(ctx, circuit.Record{ID: id, Req: rawReq, View: rawView, Attempts: execs, CreatedAt: t0}))
 	c := circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, c.Restore(ctx, store))
 	return c, q, id

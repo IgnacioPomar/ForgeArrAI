@@ -1,6 +1,6 @@
 -- name: InsertIdeaBranch :exec
-INSERT INTO idea_branches (id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status, created_at, updated_at)
-VALUES (@id, @idea_id, @task_id, @generation, @name, @target, @base_sha, @tip_sha, @status, @created_at, @created_at);
+INSERT INTO idea_branches (id, idea_id, execution_id, generation, name, target, base_sha, tip_sha, status, created_at, updated_at)
+VALUES (@id, @idea_id, @execution_id, @generation, @name, @target, @base_sha, @tip_sha, @status, @created_at, @created_at);
 
 -- name: GetIdeaBranch :one
 SELECT * FROM idea_branches WHERE id = @id;
@@ -39,8 +39,8 @@ UPDATE idea_branches SET lease_owner = '', lease_expires_at = NULL, updated_at =
 WHERE id = @id AND lease_owner = @owner;
 
 -- name: InsertUnitBranch :exec
-INSERT INTO unit_branches (id, idea_branch_id, task_id, unit_id, name, base_sha, tip_sha, status, created_at, updated_at)
-VALUES (@id, @idea_branch_id, @task_id, @unit_id, @name, @base_sha, @tip_sha, @status, @created_at, @created_at);
+INSERT INTO unit_branches (id, idea_branch_id, execution_id, unit_id, name, base_sha, tip_sha, status, created_at, updated_at)
+VALUES (@id, @idea_branch_id, @execution_id, @unit_id, @name, @base_sha, @tip_sha, @status, @created_at, @created_at);
 
 -- name: GetUnitBranch :one
 SELECT * FROM unit_branches WHERE id = @id;
@@ -49,8 +49,8 @@ SELECT * FROM unit_branches WHERE id = @id;
 -- Unit branches of an idea branch, oldest first.
 SELECT * FROM unit_branches WHERE idea_branch_id = @idea_branch_id ORDER BY created_at, id;
 
--- name: ListTaskUnitBranches :many
-SELECT * FROM unit_branches WHERE task_id = @task_id ORDER BY created_at, id;
+-- name: ListExecutionUnitBranches :many
+SELECT * FROM unit_branches WHERE execution_id = @execution_id ORDER BY created_at, id;
 
 -- name: UnitBranchNameTaken :one
 SELECT EXISTS (SELECT 1 FROM unit_branches WHERE name = @name AND status <> 'cleaned') AS taken;
@@ -126,9 +126,9 @@ UPDATE integration_operations SET merge_report_id = @merge_report_id
 WHERE id = @id AND merge_report_id = '';
 
 -- name: InsertMergeReport :exec
-INSERT INTO merge_reports (id, idea_id, task_id, operation, operation_id, status, outcome, report_id,
+INSERT INTO merge_reports (id, idea_id, execution_id, operation, operation_id, status, outcome, report_id,
     content, content_md, narrative, created_at, finalized_at)
-VALUES (@id, @idea_id, @task_id, @operation, @operation_id, @status, @outcome, @report_id,
+VALUES (@id, @idea_id, @execution_id, @operation, @operation_id, @status, @outcome, @report_id,
     @content, @content_md, @narrative, @created_at, @finalized_at);
 
 -- name: GetMergeReport :one
@@ -159,13 +159,13 @@ ON CONFLICT (idea_id) DO UPDATE SET state = EXCLUDED.state, error = EXCLUDED.err
 -- name: GetIdeaCleanup :one
 SELECT * FROM idea_cleanups WHERE idea_id = @idea_id;
 
--- name: InsertTaskUrgentSkip :exec
-INSERT INTO task_urgent_skips (task_id, enabled, actor, reason, created_at)
-VALUES (@task_id, @enabled, @actor, @reason, @created_at);
+-- name: InsertExecutionUrgentSkip :exec
+INSERT INTO execution_urgent_skips (execution_id, enabled, actor, reason, created_at)
+VALUES (@execution_id, @enabled, @actor, @reason, @created_at);
 
--- name: ListTaskUrgentSkips :many
+-- name: ListExecutionUrgentSkips :many
 -- History of the switch, oldest first.
-SELECT * FROM task_urgent_skips WHERE task_id = @task_id ORDER BY id;
+SELECT * FROM execution_urgent_skips WHERE execution_id = @execution_id ORDER BY id;
 
 -- name: RecordIdeaBranchCreated :execrows
 -- The runner created the branch: the effective name, the target it was
@@ -206,15 +206,15 @@ WHERE idea_id = @idea_id AND state = 'pending' AND operation_id = '';
 UPDATE idea_cleanups SET state = @state, error = @error, updated_at = @updated_at
 WHERE idea_id = @idea_id AND state = 'pending' AND operation_id = @operation_id;
 
--- name: ListIdeaTaskIDs :many
+-- name: ListIdeaExecutionIDs :many
 -- Tasks of an idea, oldest first: those of its implementation runs and of
 -- its branches.
-SELECT task_id FROM (
-    SELECT r.task_id, r.created_at FROM runs r WHERE r.idea_id = @idea_id AND r.kind = 'implementation' AND r.task_id <> ''
+SELECT execution_id FROM (
+    SELECT r.execution_id, r.created_at FROM runs r WHERE r.idea_id = @idea_id AND r.kind = 'implementation' AND r.execution_id <> ''
     UNION ALL
-    SELECT b.task_id, b.created_at FROM idea_branches b WHERE b.idea_id = @idea_id AND b.task_id <> ''
+    SELECT b.execution_id, b.created_at FROM idea_branches b WHERE b.idea_id = @idea_id AND b.execution_id <> ''
 ) t
-GROUP BY task_id ORDER BY min(created_at), task_id;
+GROUP BY execution_id ORDER BY min(created_at), execution_id;
 
 -- name: LatestPlanRunner :one
 -- The runner of the latest planning run of an idea that one took: its

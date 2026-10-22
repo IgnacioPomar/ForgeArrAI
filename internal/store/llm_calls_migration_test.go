@@ -27,7 +27,7 @@ func seedTraceRun(t *testing.T, ctx context.Context, pool *pgxpool.Pool) db.Inse
 		VALUES ('R-1', 'I-1', 'plan', 1, 'W-1', 'succeeded', 'claude', 1, 'p-trace', 'p-trace', '{}', now())`)
 	require.NoError(t, err)
 	return db.InsertStepAttemptParams{
-		RunID: "R-1", TaskID: "T-1", StepID: "implement", WorkItemID: "W-1", LeaseAttempt: 1, StartedAt: time.Now().UTC(),
+		RunID: "R-1", ExecutionID: "T-1", StepID: "implement", WorkItemID: "W-1", LeaseAttempt: 1, StartedAt: time.Now().UTC(),
 	}
 }
 
@@ -43,7 +43,7 @@ func traceFloat(v float64) *float64 { return &v }
 // estimated by the runner.
 func traceCall(lease int32, phase, role string, cost float64, estMethod string) db.InsertLLMCallParams {
 	p := db.InsertLLMCallParams{
-		IdeaID: traceString("I-1"), TaskID: "T-1", RunID: traceString("R-1"), WorkItemID: "W-1", LeaseAttempt: lease,
+		IdeaID: traceString("I-1"), ExecutionID: "T-1", RunID: traceString("R-1"), WorkItemID: "W-1", LeaseAttempt: lease,
 		Phase: phase, Role: role, Status: "succeeded", CostUsd: traceFloat(cost),
 		StartedAt: time.Now().UTC(), CreatedAt: time.Now().UTC(), InputRefs: json.RawMessage(`{}`),
 	}
@@ -123,7 +123,7 @@ func TestLLMCallsMigration(t *testing.T) {
 	assert.Equal(t, int64(200), totals.EstInputTokens)
 	assert.Equal(t, int64(410), totals.CombinedInputTokens)
 	assert.Equal(t, int64(80), totals.CombinedOutputTokens)
-	byTask, err := q.SumLLMCallsByTask(ctx, "T-1")
+	byTask, err := q.SumLLMCallsByExecution(ctx, "T-1")
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), byTask.Calls)
 	assert.Equal(t, int64(2), byTask.EstimatedCalls)
@@ -131,7 +131,7 @@ func TestLLMCallsMigration(t *testing.T) {
 
 	// A command is one execution of a tool step, linked to its attempt.
 	cmd := db.InsertCommandRunParams{
-		IdeaID: "I-1", TaskID: "T-1", RunID: "R-1", StepAttemptID: attempt.ID, WorkItemID: "W-1",
+		IdeaID: "I-1", ExecutionID: "T-1", RunID: "R-1", StepAttemptID: attempt.ID, WorkItemID: "W-1",
 		LeaseAttempt: 1, StepID: "implement", Command: "go test ./...", Dir: "/w", ExitCode: traceInt32(127),
 		Outcome: "failed", Classification: "missing_executable", Diagnostic: "go: not found",
 		StartedAt: time.Now().UTC(),
@@ -177,7 +177,7 @@ func TestLLMCallResendKeepsTheStoredTaskAndRefs(t *testing.T) {
 	require.NoError(t, q.InsertLLMCall(ctx, first))
 
 	resend := traceCall(1, "plan", "planner", 0.5, "")
-	resend.TaskID = ""
+	resend.ExecutionID = ""
 	resend.InputRefs = json.RawMessage(`{}`)
 	resend.ModelsUsed = []string{}
 	require.NoError(t, q.InsertLLMCall(ctx, resend))
@@ -185,10 +185,10 @@ func TestLLMCallResendKeepsTheStoredTaskAndRefs(t *testing.T) {
 	calls, err := q.ListLLMCallsByIdea(ctx, traceString("I-1"))
 	require.NoError(t, err)
 	require.Len(t, calls, 1)
-	assert.Equal(t, "T-1", calls[0].TaskID)
+	assert.Equal(t, "T-1", calls[0].ExecutionID)
 	require.JSONEq(t, `{"plan_version":2,"round":1}`, string(calls[0].InputRefs))
 	assert.Equal(t, []string{"claude-opus-5-5", "claude-haiku-5-5"}, calls[0].ModelsUsed, "an empty list keeps the stored models")
-	byTask, err := q.ListLLMCallsByTask(ctx, "T-1")
+	byTask, err := q.ListLLMCallsByExecution(ctx, "T-1")
 	require.NoError(t, err)
 	assert.Len(t, byTask, 1)
 
@@ -212,7 +212,7 @@ func TestCommandRunResendFillsAndKeepsTheExitCode(t *testing.T) {
 	require.NoError(t, err)
 
 	cmd := db.InsertCommandRunParams{
-		IdeaID: "I-1", TaskID: "T-1", RunID: "R-1", StepAttemptID: attempt.ID, WorkItemID: "W-1",
+		IdeaID: "I-1", ExecutionID: "T-1", RunID: "R-1", StepAttemptID: attempt.ID, WorkItemID: "W-1",
 		LeaseAttempt: 1, StepID: "implement", Command: "go test ./...", Dir: "/w", TargetCommit: "abc",
 		Outcome: "running", Diagnostic: "boot",
 		StartedAt: time.Now().UTC(),

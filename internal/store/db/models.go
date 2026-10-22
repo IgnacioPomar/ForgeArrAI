@@ -170,7 +170,7 @@ type Answer struct {
 type CommandRun struct {
 	ID             int64
 	IdeaID         string
-	TaskID         string
+	ExecutionID    string
 	RunID          string
 	StepAttemptID  int64
 	WorkItemID     string
@@ -193,6 +193,25 @@ type Devcontainer struct {
 	ID        string
 	FirstSeen time.Time
 	LastSeen  time.Time
+}
+
+type Execution struct {
+	ID        string
+	IdeaID    string
+	Req       json.RawMessage
+	View      json.RawMessage
+	Attempts  json.RawMessage
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type ExecutionUrgentSkip struct {
+	ID          int64
+	ExecutionID string
+	Enabled     bool
+	Actor       string
+	Reason      string
+	CreatedAt   time.Time
 }
 
 type Finding struct {
@@ -250,7 +269,7 @@ type Idea struct {
 	ApprovedAt          *time.Time
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
-	ExecutionTaskID     string
+	ExecutionID         string
 	ExecutionModel      string
 	SpaceID             string
 	ArchivedAt          *time.Time
@@ -261,7 +280,7 @@ type Idea struct {
 type IdeaBranch struct {
 	ID             string
 	IdeaID         string
-	TaskID         string
+	ExecutionID    string
 	Generation     int32
 	Name           string
 	Target         string
@@ -389,7 +408,7 @@ type IntegrationOperation struct {
 type LlmCall struct {
 	ID                  int64
 	IdeaID              *string
-	TaskID              string
+	ExecutionID         string
 	RunID               *string
 	StepAttemptID       *int64
 	WorkItemID          string
@@ -437,7 +456,7 @@ type LlmCall struct {
 type MergeReport struct {
 	ID          string
 	IdeaID      string
-	TaskID      string
+	ExecutionID string
 	Operation   string
 	OperationID string
 	Status      string
@@ -551,7 +570,7 @@ type Run struct {
 	CreatedAt    time.Time
 	StartedAt    *time.Time
 	EndedAt      *time.Time
-	TaskID       string
+	ExecutionID  string
 }
 
 type RunEvent struct {
@@ -654,7 +673,7 @@ type SpaceTag struct {
 type StepAttempt struct {
 	ID           int64
 	RunID        string
-	TaskID       string
+	ExecutionID  string
 	UnitID       string
 	StepID       string
 	OperationID  string
@@ -672,29 +691,10 @@ type Tag struct {
 	CreatedAt time.Time
 }
 
-type Task struct {
-	ID         string
-	IdeaID     string
-	Req        json.RawMessage
-	View       json.RawMessage
-	Executions json.RawMessage
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
-}
-
-type TaskUrgentSkip struct {
-	ID        int64
-	TaskID    string
-	Enabled   bool
-	Actor     string
-	Reason    string
-	CreatedAt time.Time
-}
-
 type UnitBranch struct {
 	ID           string
 	IdeaBranchID string
-	TaskID       string
+	ExecutionID  string
 	UnitID       string
 	Name         string
 	BaseSha      string
@@ -707,7 +707,7 @@ type UnitBranch struct {
 }
 
 type UnitBudgetEvent struct {
-	TaskID       string
+	ExecutionID  string
 	Seq          int32
 	IdeaID       string
 	UnitID       string

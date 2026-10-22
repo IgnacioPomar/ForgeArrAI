@@ -452,7 +452,7 @@ func TestLegacyTaskIsRestoredOnTheBuiltinFlow(t *testing.T) {
 		{"item_id": "T-old-tests-r0", "step_id": "tests", "kind": "tool", "ended_at": t0},
 		{"item_id": "T-old-fix-r1", "step_id": "fix", "kind": "agent", "round": 1},
 	})
-	require.NoError(t, store.Save(ctx, circuit.Record{ID: "T-old", Req: req, View: view, Executions: execs, CreatedAt: t0}))
+	require.NoError(t, store.Save(ctx, circuit.Record{ID: "T-old", Req: req, View: view, Attempts: execs, CreatedAt: t0}))
 	c := circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, c.Restore(ctx, store))
 

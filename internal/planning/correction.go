@@ -81,7 +81,7 @@ func (s *Service) CreateCorrection(ctx context.Context, ideaID, integrationID st
 	if err != nil {
 		return contracts.TaskSync{}, err
 	}
-	if cur, err := q.GetCurrentIdeaBranch(ctx, ideaID); err != nil || cur.ID != branch.ID || branch.Status != contracts.IdeaBranchReady || branch.TaskID == "" {
+	if cur, err := q.GetCurrentIdeaBranch(ctx, ideaID); err != nil || cur.ID != branch.ID || branch.Status != contracts.IdeaBranchReady || branch.ExecutionID == "" {
 		return contracts.TaskSync{}, conflictf("the branch %s of the idea is not ready to be corrected", branch.Name)
 	}
 	model, effort := orDefault(strings.TrimSpace(req.Model), defaultCorrectionModel), orDefault(strings.TrimSpace(req.Effort), defaultCorrectionEffort)
@@ -101,18 +101,18 @@ func (s *Service) CreateCorrection(ctx context.Context, ideaID, integrationID st
 	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, []string{model}, contracts.RequiredCapabilities(sel)); err != nil {
 		return contracts.TaskSync{}, err
 	}
-	view, err := s.tasks.Get(ctx, branch.TaskID)
+	view, err := s.tasks.Get(ctx, branch.ExecutionID)
 	if err != nil {
-		return contracts.TaskSync{}, integrationTaskError(err, branch.TaskID)
+		return contracts.TaskSync{}, integrationTaskError(err, branch.ExecutionID)
 	}
 	unit := contracts.TaskUnit{ID: nextCorrectionID(view.Units), Title: title, Spec: spec, Model: model, Effort: effort, Selection: sel}
-	task, err := s.tasks.AppendCorrectionUnit(ctx, branch.TaskID, circuit.CorrectionRequest{
+	task, err := s.tasks.AppendCorrectionUnit(ctx, branch.ExecutionID, circuit.CorrectionRequest{
 		SyncOperation: newID("SY"), Integration: op.ID, Target: branch.Target, Unit: unit})
 	if err != nil {
-		return contracts.TaskSync{}, integrationTaskError(err, branch.TaskID)
+		return contracts.TaskSync{}, integrationTaskError(err, branch.ExecutionID)
 	}
 	if task.Sync == nil {
-		return contracts.TaskSync{}, fmt.Errorf("the correction of task %s left no sync", branch.TaskID)
+		return contracts.TaskSync{}, fmt.Errorf("the correction of task %s left no sync", branch.ExecutionID)
 	}
 	return *task.Sync, nil
 }
@@ -194,7 +194,7 @@ func (s *Service) followCorrection(ctx context.Context, view contracts.TaskView)
 		if errors.Is(err, ErrNotFound) {
 			return nil
 		}
-		if err != nil || idea.Status != contracts.IdeaReadyToIntegrate || idea.ExecutionTaskID != view.ID {
+		if err != nil || idea.Status != contracts.IdeaReadyToIntegrate || idea.ExecutionID != view.ID {
 			return err
 		}
 		now := s.now()

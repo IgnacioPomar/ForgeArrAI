@@ -13,11 +13,11 @@ import (
 // Record is the persisted form of a task: the request, the view and the
 // executions as JSON documents.
 type Record struct {
-	ID         string
-	IdeaID     string
-	Req        json.RawMessage
-	View       json.RawMessage
-	Executions json.RawMessage
+	ID       string
+	IdeaID   string
+	Req      json.RawMessage
+	View     json.RawMessage
+	Attempts json.RawMessage
 	// BudgetEvents are the budget events of the task not yet saved: a store
 	// that indexes them (unit_budget_events) adds them with the task.
 	BudgetEvents []contracts.UnitBudgetEvent
@@ -99,7 +99,7 @@ func (c *Circuit) record(t *task) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	return Record{ID: t.view.ID, IdeaID: t.req.IdeaID, Req: req, View: view, Executions: execs, CreatedAt: t.view.CreatedAt, UpdatedAt: t.view.UpdatedAt}, nil
+	return Record{ID: t.view.ID, IdeaID: t.req.IdeaID, Req: req, View: view, Attempts: execs, CreatedAt: t.view.CreatedAt, UpdatedAt: t.view.UpdatedAt}, nil
 }
 
 // save ends a transition of t: it derives the fields that follow from the
@@ -141,7 +141,7 @@ func (c *Circuit) Restore(ctx context.Context, store Store) error {
 			return err
 		}
 		t.view.Lifecycle = contracts.EffectiveLifecycle(t.view.Lifecycle)
-		if err := json.Unmarshal(rec.Executions, &docs); err != nil {
+		if err := json.Unmarshal(rec.Attempts, &docs); err != nil {
 			return err
 		}
 		for _, d := range docs {

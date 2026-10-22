@@ -121,7 +121,7 @@ func (s *Service) writeTaskExecution(ctx context.Context, taskID, workItemID str
 // ToolOutput (or, if it failed without one, from the spec it was given).
 func recordCommandRun(ctx context.Context, q *db.Queries, view contracts.TaskView, ex contracts.ExecutionView, a db.StepAttempt, spec *contracts.ToolSpec, output json.RawMessage, fail *work.FailureSubmission, now time.Time) error {
 	p := db.InsertCommandRunParams{
-		IdeaID: view.IdeaID, TaskID: view.ID, RunID: a.RunID, StepAttemptID: a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
+		IdeaID: view.IdeaID, ExecutionID: view.ID, RunID: a.RunID, StepAttemptID: a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
 		StepID: ex.StepID, UnitID: ex.Unit, OperationID: ex.Operation, StartedAt: a.StartedAt, EndedAt: &now,
 	}
 	if spec != nil {
@@ -305,7 +305,7 @@ func (s *Service) startTaskCall(ctx context.Context, taskID string, lease *work.
 		}
 		round := int32(ex.Round)
 		p := db.InsertRunningLLMCallParams{
-			TaskID: view.ID, RunID: &a.RunID, StepAttemptID: &a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
+			ExecutionID: view.ID, RunID: &a.RunID, StepAttemptID: &a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
 			Phase: f.phase, Role: f.role, StepID: ex.StepID, UnitID: ex.Unit, OperationID: ex.Operation, Round: &round,
 			Provider: f.provider, Model: f.model, StartedAt: a.StartedAt, CreatedAt: s.now(),
 			AgentSessionID: f.sessionID, PreviousCallID: previous, PromptRef: f.promptRef, SkillRef: f.skillRef(),
@@ -392,7 +392,7 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 		}
 	}
 	c := db.InsertLLMCallParams{
-		TaskID: view.ID, RunID: &a.RunID, StepAttemptID: &a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
+		ExecutionID: view.ID, RunID: &a.RunID, StepAttemptID: &a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
 		Phase: f.phase, Role: role, StepID: ex.StepID, UnitID: ex.Unit, OperationID: ex.Operation, Provider: f.provider, Model: f.model,
 		StartedAt: a.StartedAt, EndedAt: &now, CreatedAt: now,
 	}

@@ -99,7 +99,7 @@ func main() {
 		flowSvc = flows.New(pool, nil, time.Now, logger)
 		deps.Flows = flowSvc
 		deps.Policy = policy.New(pool, cfg.PlanModels, time.Now, logger)
-		deps.Calibration = policy.CalibrationService{Views: store.NewTaskStore(pool).Views}
+		deps.Calibration = policy.CalibrationService{Views: store.NewExecutionStore(pool).Views}
 		deps.Registry = registry.New(pool, registry.Config{HeartbeatInterval: *runnerHeartbeat}, time.Now, logger)
 	}
 	deps.Queue = queue
@@ -109,7 +109,7 @@ func main() {
 	// Tasks created before their conflict resolver was fixed in them.
 	tasks.SetConflictResolver(*registry.ConflictResolver.Pin(*resolverModel, nil))
 	if pool != nil {
-		if err := tasks.Restore(ctx, store.NewTaskStore(pool)); err != nil {
+		if err := tasks.Restore(ctx, store.NewExecutionStore(pool)); err != nil {
 			logger.Error("restore tasks", "error", err)
 			os.Exit(1)
 		}

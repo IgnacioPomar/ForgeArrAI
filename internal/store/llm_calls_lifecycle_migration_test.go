@@ -14,7 +14,7 @@ import (
 func runningCall(lease int32) db.InsertRunningLLMCallParams {
 	now := time.Now().UTC().Add(-time.Minute)
 	return db.InsertRunningLLMCallParams{
-		IdeaID: traceString("I-1"), TaskID: "T-1", WorkItemID: "W-1", LeaseAttempt: lease, Phase: "plan", Role: "planner",
+		IdeaID: traceString("I-1"), ExecutionID: "T-1", WorkItemID: "W-1", LeaseAttempt: lease, Phase: "plan", Role: "planner",
 		Provider: "claude", Model: "m", StartedAt: now, CreatedAt: now, PromptRef: "planner@2",
 		SourceRef: json.RawMessage(`{"kind":"plan","version":1,"sent":true}`),
 	}

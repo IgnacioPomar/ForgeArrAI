@@ -319,7 +319,7 @@ func (q *Queries) GetFindingForUpdate(ctx context.Context, id string) (Finding, 
 }
 
 const getIdea = `-- name: GetIdea :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas WHERE id = $1
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas WHERE id = $1
 `
 
 func (q *Queries) GetIdea(ctx context.Context, id string) (Idea, error) {
@@ -344,7 +344,7 @@ func (q *Queries) GetIdea(ctx context.Context, id string) (Idea, error) {
 		&i.ApprovedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.ExecutionTaskID,
+		&i.ExecutionID,
 		&i.ExecutionModel,
 		&i.SpaceID,
 		&i.ArchivedAt,
@@ -355,7 +355,7 @@ func (q *Queries) GetIdea(ctx context.Context, id string) (Idea, error) {
 }
 
 const getIdeaForUpdate = `-- name: GetIdeaForUpdate :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas WHERE id = $1 FOR NO KEY UPDATE
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas WHERE id = $1 FOR NO KEY UPDATE
 `
 
 // Serializes the changes of an idea. FOR NO KEY UPDATE, as an UPDATE that
@@ -384,7 +384,7 @@ func (q *Queries) GetIdeaForUpdate(ctx context.Context, id string) (Idea, error)
 		&i.ApprovedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.ExecutionTaskID,
+		&i.ExecutionID,
 		&i.ExecutionModel,
 		&i.SpaceID,
 		&i.ArchivedAt,
@@ -485,7 +485,7 @@ func (q *Queries) GetPromptBlob(ctx context.Context, sha256 string) (PromptBlob,
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, task_id FROM runs WHERE id = $1
+SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, execution_id FROM runs WHERE id = $1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
@@ -527,13 +527,13 @@ func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.EndedAt,
-		&i.TaskID,
+		&i.ExecutionID,
 	)
 	return i, err
 }
 
 const getRunByRequestKey = `-- name: GetRunByRequestKey :one
-SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, task_id FROM runs WHERE idea_id = $1 AND request_key = $2
+SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, execution_id FROM runs WHERE idea_id = $1 AND request_key = $2
 `
 
 type GetRunByRequestKeyParams struct {
@@ -580,13 +580,13 @@ func (q *Queries) GetRunByRequestKey(ctx context.Context, arg GetRunByRequestKey
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.EndedAt,
-		&i.TaskID,
+		&i.ExecutionID,
 	)
 	return i, err
 }
 
 const getRunByWorkItem = `-- name: GetRunByWorkItem :one
-SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, task_id FROM runs WHERE work_item_id = $1
+SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, execution_id FROM runs WHERE work_item_id = $1
 `
 
 func (q *Queries) GetRunByWorkItem(ctx context.Context, workItemID string) (Run, error) {
@@ -628,13 +628,13 @@ func (q *Queries) GetRunByWorkItem(ctx context.Context, workItemID string) (Run,
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.EndedAt,
-		&i.TaskID,
+		&i.ExecutionID,
 	)
 	return i, err
 }
 
 const getRunByWorkItemForUpdate = `-- name: GetRunByWorkItemForUpdate :one
-SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, task_id FROM runs WHERE work_item_id = $1 FOR UPDATE
+SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, execution_id FROM runs WHERE work_item_id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetRunByWorkItemForUpdate(ctx context.Context, workItemID string) (Run, error) {
@@ -676,13 +676,13 @@ func (q *Queries) GetRunByWorkItemForUpdate(ctx context.Context, workItemID stri
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.EndedAt,
-		&i.TaskID,
+		&i.ExecutionID,
 	)
 	return i, err
 }
 
 const getStepAttempt = `-- name: GetStepAttempt :one
-SELECT id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE id = $1
+SELECT id, run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE id = $1
 `
 
 func (q *Queries) GetStepAttempt(ctx context.Context, id int64) (StepAttempt, error) {
@@ -691,7 +691,7 @@ func (q *Queries) GetStepAttempt(ctx context.Context, id int64) (StepAttempt, er
 	err := row.Scan(
 		&i.ID,
 		&i.RunID,
-		&i.TaskID,
+		&i.ExecutionID,
 		&i.UnitID,
 		&i.StepID,
 		&i.OperationID,
@@ -705,7 +705,7 @@ func (q *Queries) GetStepAttempt(ctx context.Context, id int64) (StepAttempt, er
 }
 
 const getStepAttemptByLease = `-- name: GetStepAttemptByLease :one
-SELECT id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 AND lease_attempt = $2
+SELECT id, run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 AND lease_attempt = $2
 `
 
 type GetStepAttemptByLeaseParams struct {
@@ -719,7 +719,7 @@ func (q *Queries) GetStepAttemptByLease(ctx context.Context, arg GetStepAttemptB
 	err := row.Scan(
 		&i.ID,
 		&i.RunID,
-		&i.TaskID,
+		&i.ExecutionID,
 		&i.UnitID,
 		&i.StepID,
 		&i.OperationID,
@@ -982,7 +982,7 @@ func (q *Queries) InsertReview(ctx context.Context, arg InsertReviewParams) erro
 
 const insertRun = `-- name: InsertRun :exec
 INSERT INTO runs (id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode,
-    idea_version, plan_version, prompt_sha256, schema_sha256, input, task_id, created_at)
+    idea_version, plan_version, prompt_sha256, schema_sha256, input, execution_id, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17)
 `
@@ -1003,7 +1003,7 @@ type InsertRunParams struct {
 	PromptSha256 string
 	SchemaSha256 string
 	Input        json.RawMessage
-	TaskID       string
+	ExecutionID  string
 	CreatedAt    time.Time
 }
 
@@ -1024,7 +1024,7 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) error {
 		arg.PromptSha256,
 		arg.SchemaSha256,
 		arg.Input,
-		arg.TaskID,
+		arg.ExecutionID,
 		arg.CreatedAt,
 	)
 	return err
@@ -1062,17 +1062,17 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 }
 
 const insertStepAttempt = `-- name: InsertStepAttempt :one
-INSERT INTO step_attempts (run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at)
+INSERT INTO step_attempts (run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
-    (SELECT COALESCE(MAX(number), 0) + 1 FROM step_attempts WHERE task_id = $2 AND unit_id = $3 AND step_id = $4),
+    (SELECT COALESCE(MAX(number), 0) + 1 FROM step_attempts WHERE execution_id = $2 AND unit_id = $3 AND step_id = $4),
     $8)
 ON CONFLICT (work_item_id, lease_attempt) DO NOTHING
-RETURNING id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at
+RETURNING id, run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at
 `
 
 type InsertStepAttemptParams struct {
 	RunID        string
-	TaskID       string
+	ExecutionID  string
 	UnitID       string
 	StepID       string
 	OperationID  string
@@ -1084,7 +1084,7 @@ type InsertStepAttemptParams struct {
 func (q *Queries) InsertStepAttempt(ctx context.Context, arg InsertStepAttemptParams) (StepAttempt, error) {
 	row := q.db.QueryRow(ctx, insertStepAttempt,
 		arg.RunID,
-		arg.TaskID,
+		arg.ExecutionID,
 		arg.UnitID,
 		arg.StepID,
 		arg.OperationID,
@@ -1096,7 +1096,7 @@ func (q *Queries) InsertStepAttempt(ctx context.Context, arg InsertStepAttemptPa
 	err := row.Scan(
 		&i.ID,
 		&i.RunID,
-		&i.TaskID,
+		&i.ExecutionID,
 		&i.UnitID,
 		&i.StepID,
 		&i.OperationID,
@@ -1158,7 +1158,7 @@ func (q *Queries) LatestPlanVersion(ctx context.Context, ideaID string) (LatestP
 }
 
 const listActiveRuns = `-- name: ListActiveRuns :many
-SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, task_id FROM runs WHERE status IN ('queued', 'running') ORDER BY created_at
+SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, execution_id FROM runs WHERE status IN ('queued', 'running') ORDER BY created_at
 `
 
 func (q *Queries) ListActiveRuns(ctx context.Context) ([]Run, error) {
@@ -1206,7 +1206,7 @@ func (q *Queries) ListActiveRuns(ctx context.Context) ([]Run, error) {
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.EndedAt,
-			&i.TaskID,
+			&i.ExecutionID,
 		); err != nil {
 			return nil, err
 		}
@@ -1253,7 +1253,7 @@ func (q *Queries) ListAnswers(ctx context.Context, ideaID string) ([]Answer, err
 }
 
 const listArchivedIdeas = `-- name: ListArchivedIdeas :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas
 WHERE archived_at IS NOT NULL AND space_id = ANY($1::uuid[])
 ORDER BY archived_at DESC, id
 LIMIT $3 OFFSET $2
@@ -1294,7 +1294,7 @@ func (q *Queries) ListArchivedIdeas(ctx context.Context, arg ListArchivedIdeasPa
 			&i.ApprovedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.ExecutionTaskID,
+			&i.ExecutionID,
 			&i.ExecutionModel,
 			&i.SpaceID,
 			&i.ArchivedAt,
@@ -1380,7 +1380,7 @@ func (q *Queries) ListIdeaVersions(ctx context.Context, ideaID string) ([]IdeaVe
 }
 
 const listIdeas = `-- name: ListIdeas :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_task_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM ideas
 WHERE ($1::boolean OR archived_at IS NULL)
   AND (cardinality($2::text[]) = 0 OR status = ANY($2::text[]))
 ORDER BY updated_at DESC
@@ -1421,7 +1421,7 @@ func (q *Queries) ListIdeas(ctx context.Context, arg ListIdeasParams) ([]Idea, e
 			&i.ApprovedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.ExecutionTaskID,
+			&i.ExecutionID,
 			&i.ExecutionModel,
 			&i.SpaceID,
 			&i.ArchivedAt,
@@ -1719,7 +1719,7 @@ func (q *Queries) ListRunEventsOfItems(ctx context.Context, arg ListRunEventsOfI
 }
 
 const listRunsByIdea = `-- name: ListRunsByIdea :many
-SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, task_id FROM runs WHERE idea_id = $1 ORDER BY created_at, id
+SELECT id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode, idea_version, plan_version, prompt_sha256, schema_sha256, input, runner_id, attempt, session_id, mode_used, fallback, base_commit, branch_head, cost_usd, duration_ms, num_turns, usage, model_usage, models_used, subagents, output, error_kind, message, created_at, started_at, ended_at, execution_id FROM runs WHERE idea_id = $1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListRunsByIdea(ctx context.Context, ideaID string) ([]Run, error) {
@@ -1767,7 +1767,7 @@ func (q *Queries) ListRunsByIdea(ctx context.Context, ideaID string) ([]Run, err
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.EndedAt,
-			&i.TaskID,
+			&i.ExecutionID,
 		); err != nil {
 			return nil, err
 		}
@@ -1819,8 +1819,44 @@ func (q *Queries) ListStepAttemptEvents(ctx context.Context, arg ListStepAttempt
 	return items, nil
 }
 
+const listStepAttemptsOfExecution = `-- name: ListStepAttemptsOfExecution :many
+SELECT id, run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE execution_id = $1 ORDER BY id
+`
+
+func (q *Queries) ListStepAttemptsOfExecution(ctx context.Context, executionID string) ([]StepAttempt, error) {
+	rows, err := q.db.Query(ctx, listStepAttemptsOfExecution, executionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StepAttempt
+	for rows.Next() {
+		var i StepAttempt
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.ExecutionID,
+			&i.UnitID,
+			&i.StepID,
+			&i.OperationID,
+			&i.WorkItemID,
+			&i.LeaseAttempt,
+			&i.Number,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStepAttemptsOfIdea = `-- name: ListStepAttemptsOfIdea :many
-SELECT a.id, a.run_id, a.task_id, a.unit_id, a.step_id, a.operation_id, a.work_item_id, a.lease_attempt, a.number, a.started_at, a.ended_at FROM step_attempts a JOIN runs r ON r.id = a.run_id WHERE r.idea_id = $1 ORDER BY a.id
+SELECT a.id, a.run_id, a.execution_id, a.unit_id, a.step_id, a.operation_id, a.work_item_id, a.lease_attempt, a.number, a.started_at, a.ended_at FROM step_attempts a JOIN runs r ON r.id = a.run_id WHERE r.idea_id = $1 ORDER BY a.id
 `
 
 func (q *Queries) ListStepAttemptsOfIdea(ctx context.Context, ideaID string) ([]StepAttempt, error) {
@@ -1835,7 +1871,7 @@ func (q *Queries) ListStepAttemptsOfIdea(ctx context.Context, ideaID string) ([]
 		if err := rows.Scan(
 			&i.ID,
 			&i.RunID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.UnitID,
 			&i.StepID,
 			&i.OperationID,
@@ -1856,7 +1892,7 @@ func (q *Queries) ListStepAttemptsOfIdea(ctx context.Context, ideaID string) ([]
 }
 
 const listStepAttemptsOfItem = `-- name: ListStepAttemptsOfItem :many
-SELECT id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 ORDER BY lease_attempt
+SELECT id, run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 ORDER BY lease_attempt
 `
 
 func (q *Queries) ListStepAttemptsOfItem(ctx context.Context, workItemID string) ([]StepAttempt, error) {
@@ -1871,43 +1907,7 @@ func (q *Queries) ListStepAttemptsOfItem(ctx context.Context, workItemID string)
 		if err := rows.Scan(
 			&i.ID,
 			&i.RunID,
-			&i.TaskID,
-			&i.UnitID,
-			&i.StepID,
-			&i.OperationID,
-			&i.WorkItemID,
-			&i.LeaseAttempt,
-			&i.Number,
-			&i.StartedAt,
-			&i.EndedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listStepAttemptsOfTask = `-- name: ListStepAttemptsOfTask :many
-SELECT id, run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE task_id = $1 ORDER BY id
-`
-
-func (q *Queries) ListStepAttemptsOfTask(ctx context.Context, taskID string) ([]StepAttempt, error) {
-	rows, err := q.db.Query(ctx, listStepAttemptsOfTask, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []StepAttempt
-	for rows.Next() {
-		var i StepAttempt
-		if err := rows.Scan(
-			&i.ID,
-			&i.RunID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.UnitID,
 			&i.StepID,
 			&i.OperationID,
@@ -1977,12 +1977,12 @@ func (q *Queries) ListWorkItemIDsByIdea(ctx context.Context, ideaID string) ([]s
 	return items, nil
 }
 
-const lockTaskAttempts = `-- name: LockTaskAttempts :exec
+const lockExecutionAttempts = `-- name: LockExecutionAttempts :exec
 SELECT pg_advisory_xact_lock(hashtextextended('step_attempts:' || $1::text, 0))
 `
 
-func (q *Queries) LockTaskAttempts(ctx context.Context, taskID string) error {
-	_, err := q.db.Exec(ctx, lockTaskAttempts, taskID)
+func (q *Queries) LockExecutionAttempts(ctx context.Context, executionID string) error {
+	_, err := q.db.Exec(ctx, lockExecutionAttempts, executionID)
 	return err
 }
 

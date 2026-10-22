@@ -139,12 +139,12 @@ type cleanupPlan struct {
 // returns why the cleanup waits when a step of a task is in flight.
 func (s *Service) cleanupPlan(ctx context.Context, q *db.Queries, idea db.Idea) (cleanupPlan, string, error) {
 	p := cleanupPlan{spec: contracts.CleanupIdeaSpec{IdeaID: idea.ID}, report: mergeReportInput{IdeaID: idea.ID}}
-	ids, err := q.ListIdeaTaskIDs(ctx, idea.ID)
+	ids, err := q.ListIdeaExecutionIDs(ctx, idea.ID)
 	if err != nil {
 		return p, "", err
 	}
-	if idea.ExecutionTaskID != "" && !slices.Contains(ids, idea.ExecutionTaskID) {
-		ids = append(ids, idea.ExecutionTaskID)
+	if idea.ExecutionID != "" && !slices.Contains(ids, idea.ExecutionID) {
+		ids = append(ids, idea.ExecutionID)
 	}
 	seen := map[string]bool{}
 	addBranch := func(name, target string) {
@@ -264,7 +264,7 @@ func (s *Service) finishCleanup(ctx context.Context, q *db.Queries, c db.IdeaCle
 	}
 	in := mergeReportInput{IdeaID: c.IdeaID}
 	if b, err := q.GetCurrentIdeaBranch(ctx, c.IdeaID); err == nil {
-		in.IdeaBranchID, in.TaskID = b.ID, b.TaskID
+		in.IdeaBranchID, in.TaskID = b.ID, b.ExecutionID
 	} else if !store.IsNoRows(err) {
 		return err
 	}

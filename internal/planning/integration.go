@@ -99,7 +99,7 @@ func (s *Service) PrepareIntegration(ctx context.Context, ideaID, idempotencyKey
 		if err != nil {
 			return err
 		}
-		if branch.Status != contracts.IdeaBranchReady || branch.TaskID == "" || branch.TipSha == "" {
+		if branch.Status != contracts.IdeaBranchReady || branch.ExecutionID == "" || branch.TipSha == "" {
 			return conflictf("the branch %s of the idea is not ready to integrate (%s)", branch.Name, branch.Status)
 		}
 		if prev, err := q.GetInFlightIntegrationOperation(ctx, ideaID); err == nil {
@@ -122,9 +122,9 @@ func (s *Service) PrepareIntegration(ctx context.Context, ideaID, idempotencyKey
 		if err := q.UpdateIdea(ctx, p); err != nil {
 			return err
 		}
-		_, err = s.tasks.PrepareIntegration(ctx, branch.TaskID, circuit.IntegrationRequest{OperationID: id, Target: branch.Target, IdeaTip: branch.TipSha})
+		_, err = s.tasks.PrepareIntegration(ctx, branch.ExecutionID, circuit.IntegrationRequest{OperationID: id, Target: branch.Target, IdeaTip: branch.TipSha})
 		if err != nil {
-			return integrationTaskError(err, branch.TaskID)
+			return integrationTaskError(err, branch.ExecutionID)
 		}
 		op, err = q.GetIntegrationOperation(ctx, id)
 		return err
@@ -289,7 +289,7 @@ func (s *Service) PublishIntegration(ctx context.Context, ideaID, id string, req
 		if err != nil {
 			return err
 		}
-		taskID = branch.TaskID
+		taskID = branch.ExecutionID
 		rows, err := q.StartIntegrationPublish(ctx, db.StartIntegrationPublishParams{ID: op.ID, PublishKey: idempotencyKey, UpdatedAt: s.now(),
 			ExpectedRevision: op.Revision, CandidateSha: op.CandidateSha})
 		if err != nil {
@@ -356,9 +356,9 @@ func (s *Service) CancelIntegration(ctx context.Context, ideaID, id string) (con
 	if err != nil {
 		return contracts.IntegrationOperation{}, err
 	}
-	if s.taskHolds(ctx, branch.TaskID, op.ID) {
-		if _, err := s.tasks.CancelIntegration(ctx, branch.TaskID, op.ID); err != nil {
-			return contracts.IntegrationOperation{}, integrationTaskError(err, branch.TaskID)
+	if s.taskHolds(ctx, branch.ExecutionID, op.ID) {
+		if _, err := s.tasks.CancelIntegration(ctx, branch.ExecutionID, op.ID); err != nil {
+			return contracts.IntegrationOperation{}, integrationTaskError(err, branch.ExecutionID)
 		}
 	} else if err := s.endLostIntegration(ctx, op.ID, contracts.IntegrationOpCancelled, "cancelled by a person; its task did not hold it"); err != nil {
 		return contracts.IntegrationOperation{}, err
@@ -393,8 +393,8 @@ func (s *Service) RespondIntegration(ctx context.Context, ideaID, id string, res
 	if err != nil {
 		return contracts.IntegrationOperation{}, err
 	}
-	if _, err := s.tasks.RespondIntegration(ctx, branch.TaskID, op.ID, resp); err != nil {
-		return contracts.IntegrationOperation{}, integrationTaskError(err, branch.TaskID)
+	if _, err := s.tasks.RespondIntegration(ctx, branch.ExecutionID, op.ID, resp); err != nil {
+		return contracts.IntegrationOperation{}, integrationTaskError(err, branch.ExecutionID)
 	}
 	return s.IntegrationOperation(ctx, ideaID, id)
 }
@@ -468,7 +468,7 @@ func (s *Service) reconcileIntegration(ctx context.Context, op db.IntegrationOpe
 	if err != nil {
 		return err
 	}
-	view, err := s.tasks.Get(ctx, branch.TaskID)
+	view, err := s.tasks.Get(ctx, branch.ExecutionID)
 	if err != nil && !errors.Is(err, circuit.ErrNotFound) {
 		return err
 	}
@@ -479,7 +479,7 @@ func (s *Service) reconcileIntegration(ctx context.Context, op db.IntegrationOpe
 			return nil
 		}
 		return s.endLostIntegration(ctx, op.ID, contracts.IntegrationOpFailed,
-			fmt.Sprintf("the task %s of the branch of the idea does not hold the operation: the platform lost it", branch.TaskID))
+			fmt.Sprintf("the task %s of the branch of the idea does not hold the operation: the platform lost it", branch.ExecutionID))
 	case !integrationInFlight(in.Status):
 		return s.RecordIntegration(ctx, circuit.IntegrationRecord{IdeaID: op.IdeaID, IdeaBranchID: op.IdeaBranchID, TaskID: view.ID, Integration: *in})
 	case op.Status == contracts.IntegrationOpPublishing && in.Status == contracts.IntegrationOpReady && settled:
@@ -581,7 +581,7 @@ func (s *Service) UpdateTask(ctx context.Context, taskID string, req contracts.U
 		}
 		return contracts.TaskView{}, err
 	}
-	if err := s.q().InsertTaskUrgentSkip(ctx, db.InsertTaskUrgentSkipParams{TaskID: taskID, Enabled: *req.UrgentSkipPublishChecks,
+	if err := s.q().InsertExecutionUrgentSkip(ctx, db.InsertExecutionUrgentSkipParams{ExecutionID: taskID, Enabled: *req.UrgentSkipPublishChecks,
 		Actor: urgentSkipActor, Reason: reason, CreatedAt: s.now()}); err != nil {
 		return contracts.TaskView{}, err
 	}
@@ -611,11 +611,11 @@ func (s *Service) IntegrationTranscript(ctx context.Context, ideaID, id string, 
 		return contracts.RunEventsPage{}, err
 	}
 	empty := contracts.RunEventsPage{Events: []contracts.RunEventView{}, Next: after}
-	if branch.TaskID == "" {
+	if branch.ExecutionID == "" {
 		empty.Done = !integrationInFlight(op.Status)
 		return empty, nil
 	}
-	view, err := s.tasks.Get(ctx, branch.TaskID)
+	view, err := s.tasks.Get(ctx, branch.ExecutionID)
 	if err != nil {
 		return contracts.RunEventsPage{}, err
 	}
@@ -755,7 +755,7 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 			// Asked again: the platform recorded it already. The circuit
 			// applies it if a crash left it half done, or answers as it is.
 			branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
-			taskID = branch.TaskID
+			taskID = branch.ExecutionID
 			return err
 		}
 		switch {
@@ -785,7 +785,7 @@ func (s *Service) OverrideIntegration(ctx context.Context, ideaID, id string, re
 		if branch.Status != contracts.IdeaBranchReady {
 			return conflictf("the branch %s of the idea is not ready to integrate (%s)", branch.Name, branch.Status)
 		}
-		taskID = branch.TaskID
+		taskID = branch.ExecutionID
 		now := s.now()
 		by := author
 		if by == "" {
@@ -866,10 +866,10 @@ func (s *Service) failingTests(ctx context.Context, ideaID, id, candidate string
 		return nil, err
 	}
 	branch, err := s.q().GetIdeaBranch(ctx, op.IdeaBranchID)
-	if err != nil || branch.TaskID == "" {
+	if err != nil || branch.ExecutionID == "" {
 		return nil, nil
 	}
-	view, err := s.tasks.Get(ctx, branch.TaskID)
+	view, err := s.tasks.Get(ctx, branch.ExecutionID)
 	if err != nil {
 		return nil, nil
 	}

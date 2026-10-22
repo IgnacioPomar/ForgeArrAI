@@ -368,7 +368,7 @@ func (s *Service) recordRunCall(ctx context.Context, q *db.Queries, r db.Run, st
 	ideaID := r.IdeaID
 	round := r.Round
 	p := db.InsertLLMCallParams{
-		IdeaID: &ideaID, TaskID: r.TaskID, RunID: &r.ID, WorkItemID: r.WorkItemID, LeaseAttempt: max(r.Attempt, 1),
+		IdeaID: &ideaID, ExecutionID: r.ExecutionID, RunID: &r.ID, WorkItemID: r.WorkItemID, LeaseAttempt: max(r.Attempt, 1),
 		Phase: phase, Role: role, Round: &round, Provider: r.Provider, Model: r.Model, ModelsUsed: m.ModelsUsed,
 		Status: status, ErrorKind: errorKind, StartedAt: started, EndedAt: &now, CreatedAt: now,
 		Usage: m.Usage, ModelUsage: m.ModelUsage, InputRefs: rawRefs, CostUsd: m.CostUSD, DurationMs: m.DurationMS,

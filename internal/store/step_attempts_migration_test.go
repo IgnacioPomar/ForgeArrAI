@@ -27,7 +27,7 @@ func TestStepAttemptsMigration(t *testing.T) {
 	q := db.New(pool)
 	now := time.Now().UTC()
 	_, err := q.InsertStepAttempt(ctx, db.InsertStepAttemptParams{
-		RunID: "R-missing", TaskID: "T-1", StepID: "implement", WorkItemID: "W-missing", LeaseAttempt: 1, StartedAt: now,
+		RunID: "R-missing", ExecutionID: "T-1", StepID: "implement", WorkItemID: "W-missing", LeaseAttempt: 1, StartedAt: now,
 	})
 	assert.Error(t, err, "the run and the work item must exist")
 

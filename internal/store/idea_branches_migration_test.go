@@ -53,7 +53,7 @@ func tableExists(t *testing.T, ctx context.Context, pool *pgxpool.Pool, name str
 // The tables of the branches per idea roll back and apply again.
 func TestIdeaBranchesMigrationRollsBack(t *testing.T) {
 	ctx, pool, provider := openIdeaBranchesSchema(t)
-	tables := []string{"idea_branches", "unit_branches", "integration_operations", "merge_reports", "idea_cleanups", "task_urgent_skips"}
+	tables := []string{"idea_branches", "unit_branches", "integration_operations", "merge_reports", "idea_cleanups", "execution_urgent_skips"}
 	for _, name := range tables {
 		assert.True(t, tableExists(t, ctx, pool, name), name)
 	}
@@ -169,9 +169,9 @@ func TestIdeaBranchesConstraints(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "done", c.State)
 	assert.Error(t, q.UpsertIdeaCleanup(ctx, db.UpsertIdeaCleanupParams{IdeaID: "I-1", State: "bogus", UpdatedAt: now}))
-	require.NoError(t, q.InsertTaskUrgentSkip(ctx, db.InsertTaskUrgentSkipParams{TaskID: "T-1", Enabled: true, Actor: "api", CreatedAt: now}))
-	require.NoError(t, q.InsertTaskUrgentSkip(ctx, db.InsertTaskUrgentSkipParams{TaskID: "T-1", Enabled: false, Actor: "api", CreatedAt: now}))
-	skips, err := q.ListTaskUrgentSkips(ctx, "T-1")
+	require.NoError(t, q.InsertExecutionUrgentSkip(ctx, db.InsertExecutionUrgentSkipParams{ExecutionID: "T-1", Enabled: true, Actor: "api", CreatedAt: now}))
+	require.NoError(t, q.InsertExecutionUrgentSkip(ctx, db.InsertExecutionUrgentSkipParams{ExecutionID: "T-1", Enabled: false, Actor: "api", CreatedAt: now}))
+	skips, err := q.ListExecutionUrgentSkips(ctx, "T-1")
 	require.NoError(t, err)
 	require.Len(t, skips, 2)
 	assert.True(t, skips[0].Enabled)

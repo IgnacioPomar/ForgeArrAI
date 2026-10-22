@@ -268,7 +268,7 @@ func (s *Service) integrationWaits(ctx context.Context, q *db.Queries, a *callAn
 		if err != nil {
 			return false, 0
 		}
-		tv := s.taskView(ctx, a, branch.TaskID)
+		tv := s.taskView(ctx, a, branch.ExecutionID)
 		if tv == nil || tv.IdeaIntegration == nil || tv.IdeaIntegration.OperationID != op.ID {
 			return false, 0
 		}
@@ -375,13 +375,13 @@ func (s *Service) annotateTaskPauses(ctx context.Context, calls []db.LlmCall, a 
 	byTask := map[string][]db.LlmCall{}
 	var ids []string
 	for _, c := range calls {
-		if c.TaskID == "" || c.OperationID != "" {
+		if c.ExecutionID == "" || c.OperationID != "" {
 			continue
 		}
-		if byTask[c.TaskID] == nil {
-			ids = append(ids, c.TaskID)
+		if byTask[c.ExecutionID] == nil {
+			ids = append(ids, c.ExecutionID)
 		}
-		byTask[c.TaskID] = append(byTask[c.TaskID], c)
+		byTask[c.ExecutionID] = append(byTask[c.ExecutionID], c)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {

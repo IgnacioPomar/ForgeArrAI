@@ -231,12 +231,12 @@ func TestStepAttemptTranscriptAPI(t *testing.T) {
 	require.NoError(t, queue.Enqueue(ctx, work.WorkItem{ID: "T-1-u1-implement-r0", Kind: "agent"}))
 	require.NoError(t, q.InsertRun(ctx, db.InsertRunParams{
 		ID: "R-1", IdeaID: "I-1", Kind: contracts.KindImplementation, WorkItemID: "T-1-u1-implement-r0", Status: contracts.RunRunning,
-		PromptSha256: "p", SchemaSha256: "p", Input: json.RawMessage(`{}`), TaskID: "T-1", CreatedAt: now,
+		PromptSha256: "p", SchemaSha256: "p", Input: json.RawMessage(`{}`), ExecutionID: "T-1", CreatedAt: now,
 	}))
 	attempt := func(lease int) int64 {
 		t.Helper()
 		a, err := q.InsertStepAttempt(ctx, db.InsertStepAttemptParams{
-			RunID: "R-1", TaskID: "T-1", UnitID: "u1", StepID: "implement", WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: int32(lease), StartedAt: now,
+			RunID: "R-1", ExecutionID: "T-1", UnitID: "u1", StepID: "implement", WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: int32(lease), StartedAt: now,
 		})
 		require.NoError(t, err)
 		return a.ID

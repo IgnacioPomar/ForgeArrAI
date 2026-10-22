@@ -133,7 +133,7 @@ func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, id
 		ID: id, IdeaID: idea.ID, Kind: contracts.KindImplementation, Round: int32(n) + 1, WorkItemID: task.Executions[len(task.Executions)-1].WorkItemID,
 		Status: contracts.RunQueued, Provider: "claude", Model: task.Model, IdeaVersion: idea.CurrentVersion,
 		PlanVersion: idea.ApprovedPlanVersion, PromptSha256: prompt.ref().SHA256, SchemaSha256: implementSchemaBlob.ref().SHA256,
-		Input: input, TaskID: task.ID, CreatedAt: now,
+		Input: input, ExecutionID: task.ID, CreatedAt: now,
 	}); err != nil {
 		return db.Run{}, err
 	}
@@ -219,7 +219,7 @@ func (s *Service) followPause(ctx context.Context, view contracts.TaskView) erro
 		if errors.Is(err, ErrNotFound) {
 			return nil
 		}
-		if err != nil || idea.ExecutionTaskID != view.ID {
+		if err != nil || idea.ExecutionID != view.ID {
 			return err
 		}
 		p := ideaParams(idea)
@@ -247,7 +247,7 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 	}
 	return s.tx(ctx, func(q *db.Queries) error {
 		now := s.now()
-		r, err := q.GetRunByTaskForUpdate(ctx, view.ID)
+		r, err := q.GetRunByExecutionForUpdate(ctx, view.ID)
 		if err != nil && !store.IsNoRows(err) {
 			return err
 		}
@@ -353,7 +353,7 @@ func (s *Service) finishImplementation(ctx context.Context, view contracts.TaskV
 // legacyRun creates the run of a task launched before implementation runs
 // existed, so that its end is recorded like any other.
 func (s *Service) legacyRun(ctx context.Context, q *db.Queries, idea db.Idea, view contracts.TaskView, now time.Time) (db.Run, error) {
-	if idea.ApprovedPlanVersion == nil || idea.ExecutionTaskID != view.ID {
+	if idea.ApprovedPlanVersion == nil || idea.ExecutionID != view.ID {
 		return db.Run{}, nil
 	}
 	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{IdeaID: idea.ID, Version: *idea.ApprovedPlanVersion})
@@ -467,9 +467,9 @@ func (s *Service) reconcileImplementation(ctx context.Context, r db.Run) error {
 	if s.tasks == nil {
 		return nil
 	}
-	view, err := s.tasks.Get(ctx, r.TaskID)
+	view, err := s.tasks.Get(ctx, r.ExecutionID)
 	if errors.Is(err, circuit.ErrNotFound) {
-		lost := contracts.TaskView{ID: r.TaskID, IdeaID: r.IdeaID, Status: "LOST"}
+		lost := contracts.TaskView{ID: r.ExecutionID, IdeaID: r.IdeaID, Status: "LOST"}
 		return s.finishImplementation(ctx, lost, contracts.ReportFailed, "task_lost", "the development task of this run no longer exists")
 	}
 	if err != nil {
@@ -507,7 +507,7 @@ func (s *Service) cancelImplementation(ctx context.Context, r db.Run) error {
 	if s.tasks == nil {
 		return conflictf("task execution is not enabled")
 	}
-	view, err := s.tasks.Get(ctx, r.TaskID)
+	view, err := s.tasks.Get(ctx, r.ExecutionID)
 	if err != nil {
 		return err
 	}
@@ -526,7 +526,7 @@ func (s *Service) cancelImplementation(ctx context.Context, r db.Run) error {
 			}
 		}
 	}
-	return s.syncTask(ctx, r.TaskID)
+	return s.syncTask(ctx, r.ExecutionID)
 }
 
 // ArchiveIdea hides the idea from the default list (archived) or brings it
@@ -628,7 +628,7 @@ func (s *Service) ListRuns(ctx context.Context, kind, ideaID, taskID string, lim
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := s.q().ListRuns(ctx, db.ListRunsParams{Kind: kind, IdeaID: ideaID, TaskID: taskID, MaxRows: int32(limit)})
+	rows, err := s.q().ListRuns(ctx, db.ListRunsParams{Kind: kind, IdeaID: ideaID, ExecutionID: taskID, MaxRows: int32(limit)})
 	if err != nil {
 		return nil, err
 	}
@@ -646,7 +646,7 @@ func (s *Service) implementationResult(ctx context.Context, q *db.Queries, r db.
 	if len(r.Output) > 0 {
 		_ = json.Unmarshal(r.Output, &view)
 	} else if s.tasks != nil {
-		view, _ = s.tasks.Get(ctx, r.TaskID)
+		view, _ = s.tasks.Get(ctx, r.ExecutionID)
 	}
 	res := &contracts.ImplementationResult{Branch: view.Branch, Commit: view.LastCommit, TaskStatus: view.Status, Error: view.BlockedReason, Integration: view.Integration}
 	if res.Error == "" && r.ErrorKind != "" {

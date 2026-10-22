@@ -16,7 +16,7 @@ import (
 
 func (e *implEnv) attemptsOf(taskID string) []db.StepAttempt {
 	e.t.Helper()
-	rows, err := db.New(e.pool).ListStepAttemptsOfTask(e.ctx, taskID)
+	rows, err := db.New(e.pool).ListStepAttemptsOfExecution(e.ctx, taskID)
 	require.NoError(e.t, err)
 	return rows
 }
@@ -41,7 +41,7 @@ func TestStepAttemptsAreRegisteredPerLease(t *testing.T) {
 	got := e.attemptsOf(task.ID)
 	require.Len(t, got, 1)
 	first := got[0]
-	assert.Equal(t, task.ID, first.TaskID)
+	assert.Equal(t, task.ID, first.ExecutionID)
 	assert.Equal(t, "sub", first.UnitID)
 	assert.Equal(t, "implement", first.StepID)
 	assert.Empty(t, first.OperationID)
@@ -305,13 +305,13 @@ func TestDeleteIdeaRemovesTheAttemptsOfItsTask(t *testing.T) {
 	}
 	callsBefore, commandsBefore := count("llm_calls"), count("command_runs")
 	hadCall, hadCommand := has("llm_calls"), has("command_runs")
-	_, err = e.pool.Exec(e.ctx, `INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt,
+	_, err = e.pool.Exec(e.ctx, `INSERT INTO llm_calls (idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt,
 		phase, role, step_id, status, started_at)
 		VALUES ($1, $2, $3, $4, $5, $6, 'implementation', 'executor', $7, 'succeeded', $8)
 		ON CONFLICT (work_item_id, lease_attempt) DO NOTHING`,
 		idea.ID, task.ID, attempt.RunID, attempt.ID, attempt.WorkItemID, attempt.LeaseAttempt, attempt.StepID, e.now)
 	require.NoError(t, err)
-	_, err = e.pool.Exec(e.ctx, `INSERT INTO command_runs (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt,
+	_, err = e.pool.Exec(e.ctx, `INSERT INTO command_runs (idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt,
 		step_id, command, outcome, started_at, ended_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, 'go test ./...', 'failed', $8, $8)
 		ON CONFLICT (work_item_id, lease_attempt) DO NOTHING`,

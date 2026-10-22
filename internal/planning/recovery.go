@@ -19,10 +19,10 @@ type failureResumer interface {
 // Called with the idea row locked, serializing recovery against relaunch,
 // cancellation and duplicate HTTP requests. The old run/report stays immutable.
 func (s *Service) resumeImplementation(ctx context.Context, q *db.Queries, idea db.Idea, failedItem string) (contracts.TaskView, error) {
-	if idea.ExecutionTaskID == "" {
+	if idea.ExecutionID == "" {
 		return contracts.TaskView{}, conflictf("idea has no implementation task")
 	}
-	view, err := s.tasks.Get(ctx, idea.ExecutionTaskID)
+	view, err := s.tasks.Get(ctx, idea.ExecutionID)
 	if err != nil {
 		return view, err
 	}
@@ -47,7 +47,7 @@ func (s *Service) resumeImplementation(ctx context.Context, q *db.Queries, idea 
 		return view, conflictf("task recovery is unavailable")
 	}
 	// The run uses the original spec, not a newly edited plan or flow.
-	old, err := q.GetRunByTask(ctx, view.ID)
+	old, err := q.GetRunByExecution(ctx, view.ID)
 	if err != nil {
 		return view, err
 	}
@@ -102,5 +102,5 @@ func (s *Service) runForTaskItem(ctx context.Context, q *db.Queries, taskID, ite
 			return db.Run{}, e
 		}
 	}
-	return q.GetRunByTask(ctx, taskID) // legacy task without a run at its first step
+	return q.GetRunByExecution(ctx, taskID) // legacy task without a run at its first step
 }

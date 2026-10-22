@@ -1,6 +1,6 @@
 # Trazabilidad de las llamadas a agentes
 
-Cada invocación de un LLM y cada ejecución de una herramienta de la plataforma queda en una fila consultable, enlazada con su run, con su intento (`step_attempts`) y con su tarea. Antes había que reconstruir esa información a partir de `runs`, de `tasks.executions` y de `run_events`; ahora está en dos tablas y se lee por la API de traza.
+Cada invocación de un LLM y cada ejecución de una herramienta de la plataforma queda en una fila consultable, enlazada con su run, con su intento (`step_attempts`) y con su tarea. Antes había que reconstruir esa información a partir de `runs`, de `executions.attempts` y de `run_events`; ahora está en dos tablas y se lee por la API de traza.
 
 Alcance: solo se traza lo que se ejecuta **después** del despliegue de la migración `00028_llm_calls.sql` (y de `00029_llm_calls_lifecycle.sql` para el ciclo de vida y las columnas nuevas). No hay backfill. Las historias y tareas anteriores muestran solo el total de su `runs` y se marcan como «sin desglose (anterior a la trazabilidad)». Fuera de alcance: facturación real, tokenizadores exactos, desglose por turno o subagente, retención de transcripciones y comandos git internos de la integración.
 
@@ -17,7 +17,7 @@ Una fila por invocación de un LLM: elaboración, plan, revisión, ejecutor, adv
 
 | Grupo | Columnas |
 |---|---|
-| Identidad y enlaces | `id`, `idea_id`, `task_id` (`''` si no es de una tarea), `run_id` → `runs` (NULL mientras la llamada está `running`, porque el run se crea con el resultado), `step_attempt_id` → `step_attempts` (NULL si no hay intento), `work_item_id`, `lease_attempt` |
+| Identidad y enlaces | `id`, `idea_id`, `execution_id` (`''` si no es de una tarea), `run_id` → `runs` (NULL mientras la llamada está `running`, porque el run se crea con el resultado), `step_attempt_id` → `step_attempts` (NULL si no hay intento), `work_item_id`, `lease_attempt` |
 | Contexto | `phase` (`elaboration`, `plan`, `review`, `implementation`, `integration`), `role` (`elaborator`, `planner`, `reviewer`, `executor`, `adversary`, `resolver`), `step_id`, `unit_id`, `operation_id`, `round` |
 | Modelo y resultado | `provider`, `model`, `models_used`, `status` (`running`, `succeeded`, `failed`, `cancelled`), `error_kind` |
 | Coste y tiempo | `cost_usd`, `num_turns`, `duration_ms`, `started_at`, `ended_at`, `created_at` |
@@ -28,7 +28,7 @@ Una fila por invocación de un LLM: elaboración, plan, revisión, ejecutor, adv
 | Prompt, skill y origen | `prompt_sent` (`full`, `delta` o `none`), `prompt_ref` (`clave@versión`), `skill_ref` (solo en el adversario), `source_ref` (jsonb `{kind, version, sent}`: qué versión de plan o historia leyó la llamada) |
 | Respuestas | `responds_to_call_id` → `llm_calls`: la llamada a la que contesta esta (p. ej. la que recoge las respuestas de una ronda) |
 
-Índices: (`idea_id`, `started_at`), (`idea_id`, `status`), `task_id`, `run_id` y `step_attempt_id`.
+Índices: (`idea_id`, `started_at`), (`idea_id`, `status`), `execution_id`, `run_id` y `step_attempt_id`.
 
 La migración `00029` es aditiva y no hace backfill: las filas anteriores tienen los valores por defecto (`resumed = false`, `prompt_sent = 'none'`, `source_ref = {}`, etc.).
 
@@ -38,11 +38,11 @@ La migración `00029` es aditiva y no hace backfill: las filas anteriores tienen
 
 ### `command_runs`
 
-Una fila por cada ejecución de un paso `tool` (antes vivía en `ToolOutput` dentro de `tasks.executions`). Está enlazada con su intento y tiene clave única por (`work_item_id`, `lease_attempt`).
+Una fila por cada ejecución de un paso `tool` (antes vivía en `ToolOutput` dentro de `executions.attempts`). Está enlazada con su intento y tiene clave única por (`work_item_id`, `lease_attempt`).
 
 | Grupo | Columnas |
 |---|---|
-| Identidad y enlaces | `id`, `idea_id`, `task_id`, `run_id`, `step_attempt_id`, `work_item_id`, `lease_attempt` |
+| Identidad y enlaces | `id`, `idea_id`, `execution_id`, `run_id`, `step_attempt_id`, `work_item_id`, `lease_attempt` |
 | Contexto | `step_id`, `unit_id`, `operation_id` |
 | Comando | `command`, `dir`, `target_commit` |
 | Resultado | `exit_code` (NULL si no llegó a ejecutarse), `outcome`, `classification`, `diagnostic` |

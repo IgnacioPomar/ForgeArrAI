@@ -17,14 +17,14 @@ import (
 
 func (e *implEnv) commandsOf(taskID string) []db.CommandRun {
 	e.t.Helper()
-	rows, err := db.New(e.pool).ListCommandRunsByTask(e.ctx, taskID)
+	rows, err := db.New(e.pool).ListCommandRunsByExecution(e.ctx, taskID)
 	require.NoError(e.t, err)
 	return rows
 }
 
 func (e *implEnv) taskCalls(taskID string) []db.LlmCall {
 	e.t.Helper()
-	rows, err := db.New(e.pool).ListLLMCallsByTask(e.ctx, taskID)
+	rows, err := db.New(e.pool).ListLLMCallsByExecution(e.ctx, taskID)
 	require.NoError(e.t, err)
 	return rows
 }

@@ -25,11 +25,11 @@ func (s *Service) IdeaProgress(ctx context.Context, ideaID string) (contracts.Id
 	if err != nil {
 		return contracts.IdeaProgressView{}, err
 	}
-	out := contracts.IdeaProgressView{IdeaID: idea.ID, TaskID: idea.ExecutionTaskID, Tasks: []contracts.ProgressTaskView{}}
+	out := contracts.IdeaProgressView{IdeaID: idea.ID, TaskID: idea.ExecutionID, Tasks: []contracts.ProgressTaskView{}}
 
 	var task *contracts.TaskView
-	if idea.ExecutionTaskID != "" && s.tasks != nil {
-		v, err := s.tasks.Get(ctx, idea.ExecutionTaskID)
+	if idea.ExecutionID != "" && s.tasks != nil {
+		v, err := s.tasks.Get(ctx, idea.ExecutionID)
 		switch {
 		case err == nil:
 			task = &v
@@ -75,7 +75,7 @@ func (s *Service) IdeaProgress(ctx context.Context, ideaID string) (contracts.Id
 		switch {
 		case a.OperationID != "":
 			pr.integration = append(pr.integration, a)
-		case task != nil && a.TaskID == task.ID:
+		case task != nil && a.ExecutionID == task.ID:
 			pr.own = append(pr.own, a)
 		}
 	}

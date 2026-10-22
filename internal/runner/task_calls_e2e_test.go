@@ -171,7 +171,7 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 	q := db.New(pool)
 	var run db.Run
 	for deadline = time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		attempts, err := q.ListStepAttemptsOfTask(ctx, task.ID)
+		attempts, err := q.ListStepAttemptsOfExecution(ctx, task.ID)
 		require.NoError(t, err)
 		if len(attempts) == 0 {
 			continue
@@ -184,11 +184,11 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 	}
 	require.NotEmpty(t, run.ID)
 	require.NotEqual(t, contracts.RunRunning, run.Status, "the run of the task never ended")
-	calls, err := q.ListLLMCallsByTask(ctx, task.ID)
+	calls, err := q.ListLLMCallsByExecution(ctx, task.ID)
 	require.NoError(t, err)
-	cmds, err := q.ListCommandRunsByTask(ctx, task.ID)
+	cmds, err := q.ListCommandRunsByExecution(ctx, task.ID)
 	require.NoError(t, err)
-	attempts, err := q.ListStepAttemptsOfTask(ctx, task.ID)
+	attempts, err := q.ListStepAttemptsOfExecution(ctx, task.ID)
 	require.NoError(t, err)
 	byItem := map[string]db.StepAttempt{}
 	for _, a := range attempts {

@@ -59,9 +59,9 @@ SELECT * FROM prompt_blobs WHERE sha256 = @sha256;
 
 -- name: InsertRun :exec
 INSERT INTO runs (id, idea_id, kind, round, work_item_id, request_key, status, provider, model, mode,
-    idea_version, plan_version, prompt_sha256, schema_sha256, input, task_id, created_at)
+    idea_version, plan_version, prompt_sha256, schema_sha256, input, execution_id, created_at)
 VALUES (@id, @idea_id, @kind, @round, @work_item_id, @request_key, @status, @provider, @model, @mode,
-    @idea_version, @plan_version, @prompt_sha256, @schema_sha256, @input, @task_id, @created_at);
+    @idea_version, @plan_version, @prompt_sha256, @schema_sha256, @input, @execution_id, @created_at);
 
 -- name: GetRun :one
 SELECT * FROM runs WHERE id = @id;
@@ -242,13 +242,13 @@ UPDATE ideas SET space_id = @space_id, updated_at = @updated_at WHERE id = @id;
 -- name: ListRunEventsOfItems :many
 SELECT * FROM run_events WHERE work_item_id = ANY(@work_item_ids::text[]) AND id > @after ORDER BY id LIMIT @max_rows;
 
--- name: LockTaskAttempts :exec
-SELECT pg_advisory_xact_lock(hashtextextended('step_attempts:' || @task_id::text, 0));
+-- name: LockExecutionAttempts :exec
+SELECT pg_advisory_xact_lock(hashtextextended('step_attempts:' || @execution_id::text, 0));
 
 -- name: InsertStepAttempt :one
-INSERT INTO step_attempts (run_id, task_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at)
-VALUES (@run_id, @task_id, @unit_id, @step_id, @operation_id, @work_item_id, @lease_attempt,
-    (SELECT COALESCE(MAX(number), 0) + 1 FROM step_attempts WHERE task_id = @task_id AND unit_id = @unit_id AND step_id = @step_id),
+INSERT INTO step_attempts (run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at)
+VALUES (@run_id, @execution_id, @unit_id, @step_id, @operation_id, @work_item_id, @lease_attempt,
+    (SELECT COALESCE(MAX(number), 0) + 1 FROM step_attempts WHERE execution_id = @execution_id AND unit_id = @unit_id AND step_id = @step_id),
     @started_at)
 ON CONFLICT (work_item_id, lease_attempt) DO NOTHING
 RETURNING *;
@@ -262,8 +262,8 @@ SELECT * FROM step_attempts WHERE id = @id;
 -- name: ListStepAttemptsOfItem :many
 SELECT * FROM step_attempts WHERE work_item_id = @work_item_id ORDER BY lease_attempt;
 
--- name: ListStepAttemptsOfTask :many
-SELECT * FROM step_attempts WHERE task_id = @task_id ORDER BY id;
+-- name: ListStepAttemptsOfExecution :many
+SELECT * FROM step_attempts WHERE execution_id = @execution_id ORDER BY id;
 
 -- name: EndStepAttempts :exec
 UPDATE step_attempts SET ended_at = @ended_at WHERE work_item_id = @work_item_id AND ended_at IS NULL;

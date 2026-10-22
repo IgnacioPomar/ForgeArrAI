@@ -1,18 +1,18 @@
 -- name: InsertLLMCall :exec
 -- The write is an upsert by lease. A resend overwrites the fields it carries
 -- and keeps the stored value where it carries NULL or the empty default: a
--- nullable field, an empty text field (task, step, unit, operation, provider,
+-- nullable field, an empty text field (execution, step, unit, operation, provider,
 -- model, error kind, estimate method), an empty models_used or an empty
 -- input_refs. So a complete result written after an incomplete one is not lost.
 -- The start keeps the earliest of the two writes (LEAST), so a later resend
 -- cannot move it forward.
-INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role,
+INSERT INTO llm_calls (idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role,
     step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd,
     num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens,
     cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256,
     input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref,
     skill_ref, source_ref, responds_to_call_id)
-VALUES (@idea_id, @task_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @phase, @role,
+VALUES (@idea_id, @execution_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @phase, @role,
     @step_id, @unit_id, @operation_id, @round, @provider, @model, COALESCE(@models_used::text[], '{}'),
     @status, @error_kind, @cost_usd, @num_turns, @duration_ms, @started_at, @ended_at, @created_at, @usage,
     @model_usage, @input_tokens, @output_tokens, @cache_read_tokens, @cache_creation_tokens, @est_input_tokens,
@@ -21,7 +21,7 @@ VALUES (@idea_id, @task_id, @run_id, @step_attempt_id, @work_item_id, @lease_att
     COALESCE(@source_ref::jsonb, '{}'), @responds_to_call_id)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     idea_id = COALESCE(EXCLUDED.idea_id, llm_calls.idea_id),
-    task_id = COALESCE(NULLIF(EXCLUDED.task_id, ''), llm_calls.task_id),
+    execution_id = COALESCE(NULLIF(EXCLUDED.execution_id, ''), llm_calls.execution_id),
     run_id = EXCLUDED.run_id,
     step_attempt_id = COALESCE(EXCLUDED.step_attempt_id, llm_calls.step_attempt_id),
     phase = EXCLUDED.phase,
@@ -67,13 +67,13 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
 -- Registers the call when the work item is leased, before it has a run. It is
 -- idempotent by lease: a second lease write keeps the row and only fills what
 -- was empty, and never reopens a call that is already closed. Returns the id
--- of the call, so the next call can point to it. The step of a task already
+-- of the call, so the next call can point to it. The step of an execution already
 -- has its run and attempt at the lease, and its row carries them from the
 -- start (so the transcript of the call can be read while it runs).
-INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
+INSERT INTO llm_calls (idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
     operation_id, round, provider, model, status, started_at, created_at, agent_session_id, previous_call_id,
     prompt_ref, skill_ref, source_ref, responds_to_call_id)
-VALUES (@idea_id, @task_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @phase, @role, @step_id, @unit_id,
+VALUES (@idea_id, @execution_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @phase, @role, @step_id, @unit_id,
     @operation_id, @round, @provider, @model, 'running', @started_at, @created_at, @agent_session_id,
     @previous_call_id, @prompt_ref, @skill_ref, COALESCE(@source_ref::jsonb, '{}'), @responds_to_call_id)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
@@ -102,8 +102,8 @@ WHERE work_item_id = @work_item_id AND lease_attempt < @below_attempt AND status
 -- name: ListLLMCallsByIdea :many
 SELECT * FROM llm_calls WHERE idea_id = @idea_id ORDER BY started_at, id;
 
--- name: ListLLMCallsByTask :many
-SELECT * FROM llm_calls WHERE task_id = @task_id ORDER BY started_at, id;
+-- name: ListLLMCallsByExecution :many
+SELECT * FROM llm_calls WHERE execution_id = @execution_id ORDER BY started_at, id;
 
 -- name: ListLLMCallsByRun :many
 SELECT * FROM llm_calls WHERE run_id = @run_id ORDER BY started_at, id;
@@ -129,8 +129,8 @@ SELECT count(*)::bigint AS calls,
     COALESCE(sum(duration_ms), 0)::bigint AS duration_ms
 FROM llm_calls WHERE idea_id = @idea_id;
 
--- name: SumLLMCallsByTask :one
--- Same totals as SumLLMCallsByIdea, for the calls of a task.
+-- name: SumLLMCallsByExecution :one
+-- Same totals as SumLLMCallsByIdea, for the calls of an execution.
 SELECT count(*)::bigint AS calls,
     count(*) FILTER (WHERE (input_tokens IS NULL OR output_tokens IS NULL) AND est_method <> '')::bigint AS estimated_calls,
     COALESCE(sum(cost_usd), 0)::double precision AS cost_usd,
@@ -143,7 +143,7 @@ SELECT count(*)::bigint AS calls,
     COALESCE(sum(COALESCE(input_tokens, est_input_tokens)), 0)::bigint AS combined_input_tokens,
     COALESCE(sum(COALESCE(output_tokens, est_output_tokens)), 0)::bigint AS combined_output_tokens,
     COALESCE(sum(duration_ms), 0)::bigint AS duration_ms
-FROM llm_calls WHERE task_id = @task_id;
+FROM llm_calls WHERE execution_id = @execution_id;
 
 -- name: DeleteLLMCallsByIdea :exec
 DELETE FROM llm_calls WHERE llm_calls.idea_id = @idea_id::text OR run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = @idea_id::text);
@@ -151,17 +151,17 @@ DELETE FROM llm_calls WHERE llm_calls.idea_id = @idea_id::text OR run_id IN (SEL
 -- name: InsertCommandRun :exec
 -- The write is an upsert by lease. A resend overwrites command, outcome and
 -- classification, and keeps the stored value where it carries NULL (exit code)
--- or the empty default (task, step, unit, operation, dir, target commit and
+-- or the empty default (execution, step, unit, operation, dir, target commit and
 -- diagnostic), and keeps the earliest start, as InsertLLMCall does.
-INSERT INTO command_runs (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id,
+INSERT INTO command_runs (idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id,
     unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic,
     started_at, ended_at)
-VALUES (@idea_id, @task_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @step_id,
+VALUES (@idea_id, @execution_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @step_id,
     @unit_id, @operation_id, @command, @dir, @target_commit, @exit_code, @outcome, @classification, @diagnostic,
     @started_at, @ended_at)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     idea_id = EXCLUDED.idea_id,
-    task_id = COALESCE(NULLIF(EXCLUDED.task_id, ''), command_runs.task_id),
+    execution_id = COALESCE(NULLIF(EXCLUDED.execution_id, ''), command_runs.execution_id),
     run_id = EXCLUDED.run_id,
     step_attempt_id = EXCLUDED.step_attempt_id,
     step_id = COALESCE(NULLIF(EXCLUDED.step_id, ''), command_runs.step_id),
@@ -180,8 +180,8 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
 -- name: ListCommandRunsByIdea :many
 SELECT * FROM command_runs WHERE idea_id = @idea_id ORDER BY started_at, id;
 
--- name: ListCommandRunsByTask :many
-SELECT * FROM command_runs WHERE task_id = @task_id ORDER BY started_at, id;
+-- name: ListCommandRunsByExecution :many
+SELECT * FROM command_runs WHERE execution_id = @execution_id ORDER BY started_at, id;
 
 -- name: ListCommandRunsByStepAttempt :many
 SELECT * FROM command_runs WHERE step_attempt_id = @step_attempt_id ORDER BY started_at, id;
@@ -190,29 +190,29 @@ SELECT * FROM command_runs WHERE step_attempt_id = @step_attempt_id ORDER BY sta
 DELETE FROM command_runs WHERE run_id IN (SELECT runs.id FROM runs WHERE runs.idea_id = @idea_id::text);
 
 -- name: ListUntrackedRuns :many
--- The finished runs of an idea (or of a task, when task_id is not empty) that
+-- The finished runs of an idea (or of an execution, when execution_id is not empty) that
 -- have no call and no command: they ran before the traceability, so only the
 -- total of the run is known.
-SELECT r.id, r.kind, r.task_id, r.cost_usd, r.duration_ms, r.started_at, r.ended_at
+SELECT r.id, r.kind, r.execution_id, r.cost_usd, r.duration_ms, r.started_at, r.ended_at
 FROM runs r
-WHERE r.idea_id = @idea_id AND (@task_id::text = '' OR r.task_id = @task_id::text)
+WHERE r.idea_id = @idea_id AND (@execution_id::text = '' OR r.execution_id = @execution_id::text)
   AND r.ended_at IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM llm_calls c WHERE c.run_id = r.id)
   AND NOT EXISTS (SELECT 1 FROM command_runs c WHERE c.run_id = r.id)
 ORDER BY r.created_at, r.id;
 
 -- name: ListUnitBudgetEventsByIdea :many
-SELECT * FROM unit_budget_events WHERE idea_id = @idea_id ORDER BY task_id, seq;
+SELECT * FROM unit_budget_events WHERE idea_id = @idea_id ORDER BY execution_id, seq;
 
--- name: GetTaskReq :one
-SELECT req FROM tasks WHERE id = @id;
+-- name: GetExecutionReq :one
+SELECT req FROM executions WHERE id = @id;
 
--- name: GetTaskIdea :one
--- The idea of a task, from the task or, failing that, from its runs.
+-- name: GetExecutionIdea :one
+-- The idea of an execution, from the execution or, failing that, from its runs.
 SELECT idea_id::text AS idea_id FROM (
-    SELECT idea_id, 0 AS ord FROM tasks WHERE tasks.id = @task_id
+    SELECT idea_id, 0 AS ord FROM executions WHERE executions.id = @execution_id
     UNION ALL
-    SELECT idea_id, 1 AS ord FROM runs WHERE runs.task_id = @task_id
+    SELECT idea_id, 1 AS ord FROM runs WHERE runs.execution_id = @execution_id
 ) t ORDER BY ord LIMIT 1;
 
 -- name: LatestLLMCallBySession :one

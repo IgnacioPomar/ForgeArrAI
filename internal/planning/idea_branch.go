@@ -40,13 +40,13 @@ func (s *Service) reserveIdeaBranch(ctx context.Context, q *db.Queries, id, idea
 		}
 	}
 	if err := q.InsertIdeaBranch(ctx, db.InsertIdeaBranchParams{
-		ID: id, IdeaID: ideaID, TaskID: task.ID, Generation: generation, Name: task.Branch, Target: target,
+		ID: id, IdeaID: ideaID, ExecutionID: task.ID, Generation: generation, Name: task.Branch, Target: target,
 		Status: contracts.IdeaBranchActive, CreatedAt: now,
 	}); err != nil {
 		return fmt.Errorf("reserve the branch %s of the idea: %w", task.Branch, err)
 	}
 	if urgentSkip {
-		return q.InsertTaskUrgentSkip(ctx, db.InsertTaskUrgentSkipParams{TaskID: task.ID, Enabled: true, Actor: urgentSkipActor, Reason: "at execution", CreatedAt: now})
+		return q.InsertExecutionUrgentSkip(ctx, db.InsertExecutionUrgentSkipParams{ExecutionID: task.ID, Enabled: true, Actor: urgentSkipActor, Reason: "at execution", CreatedAt: now})
 	}
 	return nil
 }
@@ -90,7 +90,7 @@ func (s *Service) IdeaBranchTaken(name string) bool {
 // already recorded for another unit or base is refused. The circuit calls
 // it.
 func (s *Service) RecordUnitBranch(ctx context.Context, ideaBranchID, taskID, unitID string, created contracts.UnitBranchCreated) error {
-	rows, err := s.q().ListTaskUnitBranches(ctx, taskID)
+	rows, err := s.q().ListExecutionUnitBranches(ctx, taskID)
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func (s *Service) RecordUnitBranch(ctx context.Context, ideaBranchID, taskID, un
 		return nil
 	}
 	return s.q().InsertUnitBranch(ctx, db.InsertUnitBranchParams{
-		ID: newID("UB"), IdeaBranchID: ideaBranchID, TaskID: taskID, UnitID: unitID, Name: created.Name,
+		ID: newID("UB"), IdeaBranchID: ideaBranchID, ExecutionID: taskID, UnitID: unitID, Name: created.Name,
 		BaseSha: created.BaseSHA, TipSha: created.BaseSHA, Status: contracts.UnitBranchActive, CreatedAt: s.now(),
 	})
 }
@@ -162,7 +162,7 @@ func (s *Service) RecordUnitPublication(ctx context.Context, p circuit.Published
 				return fmt.Errorf("the branch %s of the idea is recorded at %s, not at %s where unit %s was published", b.Name, b.TipSha, p.ExpectedTip, p.UnitID)
 			}
 		}
-		units, err := q.ListTaskUnitBranches(ctx, p.TaskID)
+		units, err := q.ListExecutionUnitBranches(ctx, p.TaskID)
 		if err != nil {
 			return err
 		}

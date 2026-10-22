@@ -45,7 +45,7 @@ func (e *env) cleaner() *legacycleanup.Cleaner {
 func (e *env) reader(ctx context.Context) (legacycleanup.Reader, error) {
 	queue := work.New(store.NewWorkStore(e.pool), time.Now, time.Minute)
 	tasks := circuit.New(queue, time.Now)
-	if err := tasks.Restore(ctx, store.NewTaskStore(e.pool)); err != nil {
+	if err := tasks.Restore(ctx, store.NewExecutionStore(e.pool)); err != nil {
 		return nil, err
 	}
 	svc := planning.New(e.pool, queue, planning.Config{}, time.Now, nil)
@@ -63,7 +63,7 @@ func (e *env) idea(status, taskID, lastRun string) string {
 	e.t.Helper()
 	v, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Title: "Story", Body: "Do it.", MaxRounds: 3})
 	require.NoError(e.t, err)
-	e.exec(`UPDATE ideas SET status = $2, execution_task_id = $3, last_run_id = $4 WHERE id = $1`, v.ID, status, taskID, lastRun)
+	e.exec(`UPDATE ideas SET status = $2, execution_id = $3, last_run_id = $4 WHERE id = $1`, v.ID, status, taskID, lastRun)
 	return v.ID
 }
 
@@ -100,8 +100,8 @@ func (e *env) task(id, ideaID, status string, created time.Time, items ...string
 	require.NoError(e.t, err)
 	rawExecs, err := json.Marshal(execs)
 	require.NoError(e.t, err)
-	require.NoError(e.t, e.q.UpsertTask(e.ctx, db.UpsertTaskParams{ID: id, IdeaID: ideaID, Req: json.RawMessage(`{"units":[{"id":"sub","title":"Sub"}],"flow":{"flow_id":"f","version":1,"definition":` + flowDefinition + `}}`), View: rawView,
-		Executions: rawExecs, CreatedAt: created, UpdatedAt: created}))
+	require.NoError(e.t, e.q.UpsertExecution(e.ctx, db.UpsertExecutionParams{ID: id, IdeaID: ideaID, Req: json.RawMessage(`{"units":[{"id":"sub","title":"Sub"}],"flow":{"flow_id":"f","version":1,"definition":` + flowDefinition + `}}`), View: rawView,
+		Attempts: rawExecs, CreatedAt: created, UpdatedAt: created}))
 }
 
 // run inserts an implementation run on item, with two transcript lines
@@ -109,7 +109,7 @@ func (e *env) task(id, ideaID, status string, created time.Time, items ...string
 func (e *env) run(id, ideaID, taskID, item, status string, attempt int64) {
 	e.t.Helper()
 	e.exec(`INSERT INTO prompt_blobs (sha256, name, content) VALUES ('p', 'p', 'p') ON CONFLICT DO NOTHING`)
-	e.exec(`INSERT INTO runs (id, idea_id, kind, round, work_item_id, status, provider, idea_version, prompt_sha256, schema_sha256, input, task_id)
+	e.exec(`INSERT INTO runs (id, idea_id, kind, round, work_item_id, status, provider, idea_version, prompt_sha256, schema_sha256, input, execution_id)
 		VALUES ($1, $2, 'implementation', 0, $3, $4, 'claude', 1, 'p', 'p', '{}', $5)`, id, ideaID, item, status, taskID)
 	e.exec(`INSERT INTO run_events (run_id, work_item_id, attempt, seq, ts, stream, line) VALUES ($1, $2, 1, 1, now(), 'claude', 'old line')`, id, item)
 	if attempt != 0 {
@@ -119,7 +119,7 @@ func (e *env) run(id, ideaID, taskID, item, status string, attempt int64) {
 
 func (e *env) attempt(runID, taskID, item string) int64 {
 	e.t.Helper()
-	a, err := e.q.InsertStepAttempt(e.ctx, db.InsertStepAttemptParams{RunID: runID, TaskID: taskID, UnitID: "sub", StepID: "implement", WorkItemID: item, LeaseAttempt: 1, StartedAt: e.now})
+	a, err := e.q.InsertStepAttempt(e.ctx, db.InsertStepAttemptParams{RunID: runID, ExecutionID: taskID, UnitID: "sub", StepID: "implement", WorkItemID: item, LeaseAttempt: 1, StartedAt: e.now})
 	require.NoError(e.t, err)
 	return a.ID
 }
@@ -155,7 +155,7 @@ func (e *env) count(sql string, args ...any) int {
 func (e *env) taskDocs(id string) (view contracts.TaskView, raw map[string]json.RawMessage, execs string) {
 	e.t.Helper()
 	var v, x []byte
-	require.NoError(e.t, e.pool.QueryRow(e.ctx, `SELECT view, executions FROM tasks WHERE id = $1`, id).Scan(&v, &x))
+	require.NoError(e.t, e.pool.QueryRow(e.ctx, `SELECT view, attempts FROM executions WHERE id = $1`, id).Scan(&v, &x))
 	require.NoError(e.t, json.Unmarshal(v, &view))
 	require.NoError(e.t, json.Unmarshal(v, &raw))
 	return view, raw, string(x)
@@ -303,9 +303,9 @@ func TestCleanupFailsLegacyIntegrations(t *testing.T) {
 		IdeaIntegration: &contracts.TaskIdeaIntegration{OperationID: "IO-1", Status: contracts.IntegrationOpPreparing, Target: "main", IdeaTip: "abc"}}
 	rawView, err := json.Marshal(view)
 	require.NoError(t, err)
-	require.NoError(t, e.q.UpsertTask(e.ctx, db.UpsertTaskParams{ID: "T-int", IdeaID: idea, Req: json.RawMessage(`{}`), View: rawView,
-		Executions: json.RawMessage(`[{"item_id":"T-int-op1-prepare","step_id":"integration_prepare","operation":"IO-1","kind":"integration_prepare","created_at":"2026-01-01T00:00:00Z"}]`), CreatedAt: old, UpdatedAt: old}))
-	e.exec(`INSERT INTO idea_branches (id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status) VALUES ('IB-1', $1, 'T-int', 1, 'forge/story', 'main', 'a', 'b', 'ready')`, idea)
+	require.NoError(t, e.q.UpsertExecution(e.ctx, db.UpsertExecutionParams{ID: "T-int", IdeaID: idea, Req: json.RawMessage(`{}`), View: rawView,
+		Attempts: json.RawMessage(`[{"item_id":"T-int-op1-prepare","step_id":"integration_prepare","operation":"IO-1","kind":"integration_prepare","created_at":"2026-01-01T00:00:00Z"}]`), CreatedAt: old, UpdatedAt: old}))
+	e.exec(`INSERT INTO idea_branches (id, idea_id, execution_id, generation, name, target, base_sha, tip_sha, status) VALUES ('IB-1', $1, 'T-int', 1, 'forge/story', 'main', 'a', 'b', 'ready')`, idea)
 	e.exec(`INSERT INTO integration_operations (id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, status) VALUES ('IO-1', $1, 'IB-1', 'merge_no_ff', 'main', 'b', 'a', 'preparing')`, idea)
 
 	counts, err := e.cleaner().Run(e.ctx, legacycleanup.Options{})
@@ -388,7 +388,7 @@ func TestCleanupKeepsWhatTheStoriesAreReadFrom(t *testing.T) {
 	e.exec(`INSERT INTO merge_reports (id, idea_id, operation, operation_id, status) VALUES ('MR-1', $1, 'integration', 'IO-9', 'provisional')`, idea)
 	e.exec(`INSERT INTO unit_selections (idea_id, plan_version, unit_id, selection, status) VALUES ($1, 1, 'sub', '{}', 'ready')`, idea)
 
-	tables := []string{"runs", "plan_versions", "questions", "answers", "merge_reports", "unit_selections", "ideas", "tasks", "work_items"}
+	tables := []string{"runs", "plan_versions", "questions", "answers", "merge_reports", "unit_selections", "ideas", "executions", "work_items"}
 	before := map[string]int{}
 	for _, tb := range tables {
 		before[tb] = e.count(`SELECT count(*) FROM ` + tb)
@@ -461,7 +461,7 @@ func TestCleanupLeavesIntegrationsOfNewTasks(t *testing.T) {
 	e.item("T-new-op1-prepare", "LEASED")
 	idea := e.idea(contracts.IdeaIntegrating, "T-new", "")
 	e.task("T-new", idea, contracts.TaskDelivered, e.now.Add(time.Hour), "T-new-op1-prepare")
-	e.exec(`INSERT INTO idea_branches (id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status) VALUES ('IB-1', $1, 'T-new', 1, 'forge/story', 'main', 'a', 'b', 'ready')`, idea)
+	e.exec(`INSERT INTO idea_branches (id, idea_id, execution_id, generation, name, target, base_sha, tip_sha, status) VALUES ('IB-1', $1, 'T-new', 1, 'forge/story', 'main', 'a', 'b', 'ready')`, idea)
 	e.exec(`INSERT INTO integration_operations (id, idea_id, idea_branch_id, strategy, target, idea_tip, target_tip, status) VALUES ('IO-1', $1, 'IB-1', 'merge_no_ff', 'main', 'b', 'a', 'preparing')`, idea)
 
 	counts, err := e.cleaner().Run(e.ctx, legacycleanup.Options{})
@@ -581,14 +581,14 @@ func TestCleanupEndsRunsOfNoTask(t *testing.T) {
 	// none of the old ones), of the item of a run that is failed (the run and
 	// task of the attempt are not), and of the new storage, which stays.
 	start := func(run, task, item string) int64 {
-		a, err := e.q.InsertStepAttempt(e.ctx, db.InsertStepAttemptParams{RunID: run, TaskID: task, UnitID: "sub", StepID: "implement", WorkItemID: item, LeaseAttempt: 1, StartedAt: e.now})
+		a, err := e.q.InsertStepAttempt(e.ctx, db.InsertStepAttemptParams{RunID: run, ExecutionID: task, UnitID: "sub", StepID: "implement", WorkItemID: item, LeaseAttempt: 1, StartedAt: e.now})
 		require.NoError(t, err)
 		return a.ID
 	}
 	byRun, byItem, kept := start("R-none", "T-nowhere", "W-none"), start("R-new", "T-elsewhere", "W-gone"), start("R-new", "T-new", "W-new")
 
 	// An idea that points to a task that does not exist does not load.
-	e.exec(`UPDATE ideas SET execution_task_id = '' WHERE id = $1`, gone)
+	e.exec(`UPDATE ideas SET execution_id = '' WHERE id = $1`, gone)
 
 	counts, err := e.cleaner().Run(e.ctx, legacycleanup.Options{})
 	require.NoError(t, err)
@@ -645,7 +645,7 @@ func TestCheckAfterReportsOpenAttempts(t *testing.T) {
 	assert.Contains(t, err.Error(), "step attempts of ended work are still open")
 
 	// Of a run the cleanup failed, whatever its task.
-	e.exec(`UPDATE step_attempts SET task_id = 'T-other' WHERE id = $1`, attempt)
+	e.exec(`UPDATE step_attempts SET execution_id = 'T-other' WHERE id = $1`, attempt)
 	require.NoError(t, c.CheckAfter(e.ctx, []string{"T-old"}, e.now, before))
 	e.exec(`UPDATE runs SET error_kind = 'legacy_cleanup' WHERE id = 'R-old'`)
 	require.Error(t, c.CheckAfter(e.ctx, []string{"T-old"}, e.now, before))

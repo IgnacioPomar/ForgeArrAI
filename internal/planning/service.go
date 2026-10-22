@@ -674,7 +674,7 @@ func (s *Service) ideaView(ctx context.Context, q *db.Queries, id string) (contr
 		SessionID:       idea.SessionID,
 		CurrentVersion:  int(idea.CurrentVersion),
 		ApprovedAt:      idea.ApprovedAt,
-		ExecutionTaskID: idea.ExecutionTaskID,
+		ExecutionTaskID: idea.ExecutionID,
 		ExecutionModel:  idea.ExecutionModel,
 		Questions:       questionViews(questions, answers, latest),
 	}
@@ -778,7 +778,7 @@ func reviewViews(runs []db.Run, reviews []db.Review, findings []db.Finding) []co
 
 func (s *Service) runSummary(ctx context.Context, r db.Run) contracts.RunSummary {
 	v := contracts.RunSummary{
-		ID: r.ID, IdeaID: r.IdeaID, Kind: r.Kind, TaskID: r.TaskID, Round: int(r.Round), Status: r.Status, Provider: r.Provider, Model: r.Model,
+		ID: r.ID, IdeaID: r.IdeaID, Kind: r.Kind, TaskID: r.ExecutionID, Round: int(r.Round), Status: r.Status, Provider: r.Provider, Model: r.Model,
 		Mode: r.Mode, ModeUsed: r.ModeUsed, Fallback: r.Fallback, IdeaVersion: int(r.IdeaVersion),
 		RunnerID: r.RunnerID, Attempt: int(r.Attempt), CostUSD: r.CostUsd, DurationMS: r.DurationMs,
 		ModelsUsed: r.ModelsUsed, ErrorKind: r.ErrorKind, Message: r.Message,

@@ -30,9 +30,9 @@ func progressDef(t *testing.T) *workflow.Definition {
 // skipped; a future task shows everything pending.
 func TestProgressOfClosedAndFutureTasks(t *testing.T) {
 	b := progressBuilder{def: progressDef(t), withLines: map[int64]bool{}, own: []db.StepAttempt{
-		{ID: 1, TaskID: "T", UnitID: "a", StepID: "implement"},
-		{ID: 2, TaskID: "T", UnitID: "b", StepID: "implement"},
-		{ID: 3, TaskID: "T", UnitID: "b", StepID: "unit_tests"},
+		{ID: 1, ExecutionID: "T", UnitID: "a", StepID: "implement"},
+		{ID: 2, ExecutionID: "T", UnitID: "b", StepID: "implement"},
+		{ID: 3, ExecutionID: "T", UnitID: "b", StepID: "unit_tests"},
 	}}
 	task := &contracts.TaskView{ID: "T", CurrentUnit: 2, Flow: &contracts.TaskFlowView{Stage: "unit", Steps: []contracts.FlowStepView{
 		{ID: "implement", Stage: "unit", Status: "RUNNING"}, {ID: "unit_tests", Stage: "unit", Status: "PENDING"}, {ID: "cleanup", Stage: "unit", Status: "PENDING"},

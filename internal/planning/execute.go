@@ -101,13 +101,13 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		if idea.ApprovedPlanVersion == nil || (idea.Status != contracts.IdeaApproved && idea.Status != contracts.IdeaImplementationFailed) {
 			switch idea.Status {
 			case contracts.IdeaImplementing:
-				return conflictf("the plan is already being executed (task %s)", idea.ExecutionTaskID)
+				return conflictf("the plan is already being executed (task %s)", idea.ExecutionID)
 			case contracts.IdeaPaused:
-				return conflictf("the execution of the plan waits for a person (task %s)", idea.ExecutionTaskID)
+				return conflictf("the execution of the plan waits for a person (task %s)", idea.ExecutionID)
 			case contracts.IdeaDelivered:
-				return conflictf("the plan was already delivered (task %s)", idea.ExecutionTaskID)
+				return conflictf("the plan was already delivered (task %s)", idea.ExecutionID)
 			case contracts.IdeaReadyToIntegrate, contracts.IdeaIntegrating, contracts.IdeaIntegrated:
-				return conflictf("the plan was already implemented on its branch (task %s, %s)", idea.ExecutionTaskID, idea.Status)
+				return conflictf("the plan was already implemented on its branch (task %s, %s)", idea.ExecutionID, idea.Status)
 			}
 			return conflictf("only an approved plan can be executed")
 		}
@@ -120,8 +120,8 @@ func (s *Service) Execute(ctx context.Context, ideaID string, req contracts.Exec
 		}
 		// An idea approved before implementations were followed may still
 		// have a task of its own.
-		if idea.Status == contracts.IdeaApproved && idea.ExecutionTaskID != "" {
-			prev, err := s.tasks.Get(ctx, idea.ExecutionTaskID)
+		if idea.Status == contracts.IdeaApproved && idea.ExecutionID != "" {
+			prev, err := s.tasks.Get(ctx, idea.ExecutionID)
 			if err == nil && !strings.HasPrefix(prev.Status, "BLOCKED") && prev.Status != contracts.TaskSuperseded {
 				return conflictf("the plan is already being executed (task %s, %s)", prev.ID, prev.Status)
 			}
@@ -273,7 +273,7 @@ func (s *Service) startImplementation(ctx context.Context, q *db.Queries, idea d
 	if err := q.UpdateIdea(ctx, p); err != nil {
 		return err
 	}
-	return q.SetIdeaExecution(ctx, db.SetIdeaExecutionParams{ID: idea.ID, ExecutionTaskID: task.ID, ExecutionModel: model, UpdatedAt: now})
+	return q.SetIdeaExecution(ctx, db.SetIdeaExecutionParams{ID: idea.ID, ExecutionID: task.ID, ExecutionModel: model, UpdatedAt: now})
 }
 
 // taskUnits turns the units of the approved plan into the units of the task

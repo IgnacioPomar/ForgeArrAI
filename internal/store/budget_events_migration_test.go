@@ -41,11 +41,11 @@ func TestUnitBudgetEventsMigrationAndSave(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	q := db.New(pool)
-	assert.Error(t, q.InsertUnitBudgetEvent(ctx, db.InsertUnitBudgetEventParams{TaskID: "T-missing", Seq: 1, UnitID: "a", Kind: "threshold", Payload: []byte(`{}`), CreatedAt: now}),
+	assert.Error(t, q.InsertUnitBudgetEvent(ctx, db.InsertUnitBudgetEventParams{ExecutionID: "T-missing", Seq: 1, UnitID: "a", Kind: "threshold", Payload: []byte(`{}`), CreatedAt: now}),
 		"the task must exist")
 
-	s := NewTaskStore(pool)
-	rec := circuit.Record{ID: "T-1", IdeaID: "I-1", Req: json.RawMessage(`{}`), View: json.RawMessage(`{}`), Executions: json.RawMessage(`[]`), CreatedAt: now, UpdatedAt: now,
+	s := NewExecutionStore(pool)
+	rec := circuit.Record{ID: "T-1", IdeaID: "I-1", Req: json.RawMessage(`{}`), View: json.RawMessage(`{}`), Attempts: json.RawMessage(`[]`), CreatedAt: now, UpdatedAt: now,
 		BudgetEvents: []contracts.UnitBudgetEvent{
 			{Seq: 1, At: now, Unit: "a", Kind: contracts.BudgetThreshold, Dimension: contracts.BudgetCost, Threshold: 0.5, SpentUSD: 1.6, LimitUSD: 3},
 			{Seq: 2, At: now, Unit: "a", Kind: contracts.BudgetPaused, Dimension: contracts.BudgetCost, SpentUSD: 3.1, LimitUSD: 3},

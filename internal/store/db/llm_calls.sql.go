@@ -61,6 +61,33 @@ func (q *Queries) DeleteLLMCallsByIdea(ctx context.Context, ideaID string) error
 	return err
 }
 
+const getExecutionIdea = `-- name: GetExecutionIdea :one
+SELECT idea_id::text AS idea_id FROM (
+    SELECT idea_id, 0 AS ord FROM executions WHERE executions.id = $1
+    UNION ALL
+    SELECT idea_id, 1 AS ord FROM runs WHERE runs.execution_id = $1
+) t ORDER BY ord LIMIT 1
+`
+
+// The idea of an execution, from the execution or, failing that, from its runs.
+func (q *Queries) GetExecutionIdea(ctx context.Context, executionID string) (string, error) {
+	row := q.db.QueryRow(ctx, getExecutionIdea, executionID)
+	var idea_id string
+	err := row.Scan(&idea_id)
+	return idea_id, err
+}
+
+const getExecutionReq = `-- name: GetExecutionReq :one
+SELECT req FROM executions WHERE id = $1
+`
+
+func (q *Queries) GetExecutionReq(ctx context.Context, id string) (json.RawMessage, error) {
+	row := q.db.QueryRow(ctx, getExecutionReq, id)
+	var req json.RawMessage
+	err := row.Scan(&req)
+	return req, err
+}
+
 const getLLMCallIDByRun = `-- name: GetLLMCallIDByRun :one
 SELECT id FROM llm_calls WHERE run_id = $1 ORDER BY id LIMIT 1
 `
@@ -72,35 +99,8 @@ func (q *Queries) GetLLMCallIDByRun(ctx context.Context, runID *string) (int64, 
 	return id, err
 }
 
-const getTaskIdea = `-- name: GetTaskIdea :one
-SELECT idea_id::text AS idea_id FROM (
-    SELECT idea_id, 0 AS ord FROM tasks WHERE tasks.id = $1
-    UNION ALL
-    SELECT idea_id, 1 AS ord FROM runs WHERE runs.task_id = $1
-) t ORDER BY ord LIMIT 1
-`
-
-// The idea of a task, from the task or, failing that, from its runs.
-func (q *Queries) GetTaskIdea(ctx context.Context, taskID string) (string, error) {
-	row := q.db.QueryRow(ctx, getTaskIdea, taskID)
-	var idea_id string
-	err := row.Scan(&idea_id)
-	return idea_id, err
-}
-
-const getTaskReq = `-- name: GetTaskReq :one
-SELECT req FROM tasks WHERE id = $1
-`
-
-func (q *Queries) GetTaskReq(ctx context.Context, id string) (json.RawMessage, error) {
-	row := q.db.QueryRow(ctx, getTaskReq, id)
-	var req json.RawMessage
-	err := row.Scan(&req)
-	return req, err
-}
-
 const insertCommandRun = `-- name: InsertCommandRun :exec
-INSERT INTO command_runs (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id,
+INSERT INTO command_runs (idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id,
     unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic,
     started_at, ended_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
@@ -108,7 +108,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7,
     $17, $18)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     idea_id = EXCLUDED.idea_id,
-    task_id = COALESCE(NULLIF(EXCLUDED.task_id, ''), command_runs.task_id),
+    execution_id = COALESCE(NULLIF(EXCLUDED.execution_id, ''), command_runs.execution_id),
     run_id = EXCLUDED.run_id,
     step_attempt_id = EXCLUDED.step_attempt_id,
     step_id = COALESCE(NULLIF(EXCLUDED.step_id, ''), command_runs.step_id),
@@ -127,7 +127,7 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
 
 type InsertCommandRunParams struct {
 	IdeaID         string
-	TaskID         string
+	ExecutionID    string
 	RunID          string
 	StepAttemptID  int64
 	WorkItemID     string
@@ -148,12 +148,12 @@ type InsertCommandRunParams struct {
 
 // The write is an upsert by lease. A resend overwrites command, outcome and
 // classification, and keeps the stored value where it carries NULL (exit code)
-// or the empty default (task, step, unit, operation, dir, target commit and
+// or the empty default (execution, step, unit, operation, dir, target commit and
 // diagnostic), and keeps the earliest start, as InsertLLMCall does.
 func (q *Queries) InsertCommandRun(ctx context.Context, arg InsertCommandRunParams) error {
 	_, err := q.db.Exec(ctx, insertCommandRun,
 		arg.IdeaID,
-		arg.TaskID,
+		arg.ExecutionID,
 		arg.RunID,
 		arg.StepAttemptID,
 		arg.WorkItemID,
@@ -175,7 +175,7 @@ func (q *Queries) InsertCommandRun(ctx context.Context, arg InsertCommandRunPara
 }
 
 const insertLLMCall = `-- name: InsertLLMCall :exec
-INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role,
+INSERT INTO llm_calls (idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role,
     step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd,
     num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens,
     cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256,
@@ -190,7 +190,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
     COALESCE($43::jsonb, '{}'), $44)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     idea_id = COALESCE(EXCLUDED.idea_id, llm_calls.idea_id),
-    task_id = COALESCE(NULLIF(EXCLUDED.task_id, ''), llm_calls.task_id),
+    execution_id = COALESCE(NULLIF(EXCLUDED.execution_id, ''), llm_calls.execution_id),
     run_id = EXCLUDED.run_id,
     step_attempt_id = COALESCE(EXCLUDED.step_attempt_id, llm_calls.step_attempt_id),
     phase = EXCLUDED.phase,
@@ -234,7 +234,7 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
 
 type InsertLLMCallParams struct {
 	IdeaID              *string
-	TaskID              string
+	ExecutionID         string
 	RunID               *string
 	StepAttemptID       *int64
 	WorkItemID          string
@@ -282,7 +282,7 @@ type InsertLLMCallParams struct {
 
 // The write is an upsert by lease. A resend overwrites the fields it carries
 // and keeps the stored value where it carries NULL or the empty default: a
-// nullable field, an empty text field (task, step, unit, operation, provider,
+// nullable field, an empty text field (execution, step, unit, operation, provider,
 // model, error kind, estimate method), an empty models_used or an empty
 // input_refs. So a complete result written after an incomplete one is not lost.
 // The start keeps the earliest of the two writes (LEAST), so a later resend
@@ -290,7 +290,7 @@ type InsertLLMCallParams struct {
 func (q *Queries) InsertLLMCall(ctx context.Context, arg InsertLLMCallParams) error {
 	_, err := q.db.Exec(ctx, insertLLMCall,
 		arg.IdeaID,
-		arg.TaskID,
+		arg.ExecutionID,
 		arg.RunID,
 		arg.StepAttemptID,
 		arg.WorkItemID,
@@ -339,7 +339,7 @@ func (q *Queries) InsertLLMCall(ctx context.Context, arg InsertLLMCallParams) er
 }
 
 const insertRunningLLMCall = `-- name: InsertRunningLLMCall :one
-INSERT INTO llm_calls (idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
+INSERT INTO llm_calls (idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
     operation_id, round, provider, model, status, started_at, created_at, agent_session_id, previous_call_id,
     prompt_ref, skill_ref, source_ref, responds_to_call_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
@@ -362,7 +362,7 @@ RETURNING id
 
 type InsertRunningLLMCallParams struct {
 	IdeaID           *string
-	TaskID           string
+	ExecutionID      string
 	RunID            *string
 	StepAttemptID    *int64
 	WorkItemID       string
@@ -388,13 +388,13 @@ type InsertRunningLLMCallParams struct {
 // Registers the call when the work item is leased, before it has a run. It is
 // idempotent by lease: a second lease write keeps the row and only fills what
 // was empty, and never reopens a call that is already closed. Returns the id
-// of the call, so the next call can point to it. The step of a task already
+// of the call, so the next call can point to it. The step of an execution already
 // has its run and attempt at the lease, and its row carries them from the
 // start (so the transcript of the call can be read while it runs).
 func (q *Queries) InsertRunningLLMCall(ctx context.Context, arg InsertRunningLLMCallParams) (int64, error) {
 	row := q.db.QueryRow(ctx, insertRunningLLMCall,
 		arg.IdeaID,
-		arg.TaskID,
+		arg.ExecutionID,
 		arg.RunID,
 		arg.StepAttemptID,
 		arg.WorkItemID,
@@ -509,8 +509,52 @@ func (q *Queries) LatestLLMCallByWorkItem(ctx context.Context, workItemID string
 	return id, err
 }
 
+const listCommandRunsByExecution = `-- name: ListCommandRunsByExecution :many
+SELECT id, idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id, unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic, started_at, ended_at FROM command_runs WHERE execution_id = $1 ORDER BY started_at, id
+`
+
+func (q *Queries) ListCommandRunsByExecution(ctx context.Context, executionID string) ([]CommandRun, error) {
+	rows, err := q.db.Query(ctx, listCommandRunsByExecution, executionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CommandRun
+	for rows.Next() {
+		var i CommandRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.IdeaID,
+			&i.ExecutionID,
+			&i.RunID,
+			&i.StepAttemptID,
+			&i.WorkItemID,
+			&i.LeaseAttempt,
+			&i.StepID,
+			&i.UnitID,
+			&i.OperationID,
+			&i.Command,
+			&i.Dir,
+			&i.TargetCommit,
+			&i.ExitCode,
+			&i.Outcome,
+			&i.Classification,
+			&i.Diagnostic,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommandRunsByIdea = `-- name: ListCommandRunsByIdea :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id, unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic, started_at, ended_at FROM command_runs WHERE idea_id = $1 ORDER BY started_at, id
+SELECT id, idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id, unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic, started_at, ended_at FROM command_runs WHERE idea_id = $1 ORDER BY started_at, id
 `
 
 func (q *Queries) ListCommandRunsByIdea(ctx context.Context, ideaID string) ([]CommandRun, error) {
@@ -525,7 +569,7 @@ func (q *Queries) ListCommandRunsByIdea(ctx context.Context, ideaID string) ([]C
 		if err := rows.Scan(
 			&i.ID,
 			&i.IdeaID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.RunID,
 			&i.StepAttemptID,
 			&i.WorkItemID,
@@ -554,7 +598,7 @@ func (q *Queries) ListCommandRunsByIdea(ctx context.Context, ideaID string) ([]C
 }
 
 const listCommandRunsByStepAttempt = `-- name: ListCommandRunsByStepAttempt :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id, unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic, started_at, ended_at FROM command_runs WHERE step_attempt_id = $1 ORDER BY started_at, id
+SELECT id, idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id, unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic, started_at, ended_at FROM command_runs WHERE step_attempt_id = $1 ORDER BY started_at, id
 `
 
 func (q *Queries) ListCommandRunsByStepAttempt(ctx context.Context, stepAttemptID int64) ([]CommandRun, error) {
@@ -569,7 +613,7 @@ func (q *Queries) ListCommandRunsByStepAttempt(ctx context.Context, stepAttemptI
 		if err := rows.Scan(
 			&i.ID,
 			&i.IdeaID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.RunID,
 			&i.StepAttemptID,
 			&i.WorkItemID,
@@ -597,39 +641,65 @@ func (q *Queries) ListCommandRunsByStepAttempt(ctx context.Context, stepAttemptI
 	return items, nil
 }
 
-const listCommandRunsByTask = `-- name: ListCommandRunsByTask :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id, unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic, started_at, ended_at FROM command_runs WHERE task_id = $1 ORDER BY started_at, id
+const listLLMCallsByExecution = `-- name: ListLLMCallsByExecution :many
+SELECT id, idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE execution_id = $1 ORDER BY started_at, id
 `
 
-func (q *Queries) ListCommandRunsByTask(ctx context.Context, taskID string) ([]CommandRun, error) {
-	rows, err := q.db.Query(ctx, listCommandRunsByTask, taskID)
+func (q *Queries) ListLLMCallsByExecution(ctx context.Context, executionID string) ([]LlmCall, error) {
+	rows, err := q.db.Query(ctx, listLLMCallsByExecution, executionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CommandRun
+	var items []LlmCall
 	for rows.Next() {
-		var i CommandRun
+		var i LlmCall
 		if err := rows.Scan(
 			&i.ID,
 			&i.IdeaID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.RunID,
 			&i.StepAttemptID,
 			&i.WorkItemID,
 			&i.LeaseAttempt,
+			&i.Phase,
+			&i.Role,
 			&i.StepID,
 			&i.UnitID,
 			&i.OperationID,
-			&i.Command,
-			&i.Dir,
-			&i.TargetCommit,
-			&i.ExitCode,
-			&i.Outcome,
-			&i.Classification,
-			&i.Diagnostic,
+			&i.Round,
+			&i.Provider,
+			&i.Model,
+			&i.ModelsUsed,
+			&i.Status,
+			&i.ErrorKind,
+			&i.CostUsd,
+			&i.NumTurns,
+			&i.DurationMs,
 			&i.StartedAt,
 			&i.EndedAt,
+			&i.CreatedAt,
+			&i.Usage,
+			&i.ModelUsage,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheCreationTokens,
+			&i.EstInputTokens,
+			&i.EstOutputTokens,
+			&i.EstMethod,
+			&i.PromptSha256,
+			&i.InputRefs,
+			&i.FindingsCount,
+			&i.AgentSessionID,
+			&i.PreviousCallID,
+			&i.Resumed,
+			&i.Fallback,
+			&i.PromptSent,
+			&i.PromptRef,
+			&i.SkillRef,
+			&i.SourceRef,
+			&i.RespondsToCallID,
 		); err != nil {
 			return nil, err
 		}
@@ -642,7 +712,7 @@ func (q *Queries) ListCommandRunsByTask(ctx context.Context, taskID string) ([]C
 }
 
 const listLLMCallsByIdea = `-- name: ListLLMCallsByIdea :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE idea_id = $1 ORDER BY started_at, id
+SELECT id, idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE idea_id = $1 ORDER BY started_at, id
 `
 
 func (q *Queries) ListLLMCallsByIdea(ctx context.Context, ideaID *string) ([]LlmCall, error) {
@@ -657,7 +727,7 @@ func (q *Queries) ListLLMCallsByIdea(ctx context.Context, ideaID *string) ([]Llm
 		if err := rows.Scan(
 			&i.ID,
 			&i.IdeaID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.RunID,
 			&i.StepAttemptID,
 			&i.WorkItemID,
@@ -712,7 +782,7 @@ func (q *Queries) ListLLMCallsByIdea(ctx context.Context, ideaID *string) ([]Llm
 }
 
 const listLLMCallsByRun = `-- name: ListLLMCallsByRun :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE run_id = $1 ORDER BY started_at, id
+SELECT id, idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE run_id = $1 ORDER BY started_at, id
 `
 
 func (q *Queries) ListLLMCallsByRun(ctx context.Context, runID *string) ([]LlmCall, error) {
@@ -727,7 +797,7 @@ func (q *Queries) ListLLMCallsByRun(ctx context.Context, runID *string) ([]LlmCa
 		if err := rows.Scan(
 			&i.ID,
 			&i.IdeaID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.RunID,
 			&i.StepAttemptID,
 			&i.WorkItemID,
@@ -782,7 +852,7 @@ func (q *Queries) ListLLMCallsByRun(ctx context.Context, runID *string) ([]LlmCa
 }
 
 const listLLMCallsByStepAttempt = `-- name: ListLLMCallsByStepAttempt :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE step_attempt_id = $1 ORDER BY started_at, id
+SELECT id, idea_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE step_attempt_id = $1 ORDER BY started_at, id
 `
 
 func (q *Queries) ListLLMCallsByStepAttempt(ctx context.Context, stepAttemptID *int64) ([]LlmCall, error) {
@@ -797,77 +867,7 @@ func (q *Queries) ListLLMCallsByStepAttempt(ctx context.Context, stepAttemptID *
 		if err := rows.Scan(
 			&i.ID,
 			&i.IdeaID,
-			&i.TaskID,
-			&i.RunID,
-			&i.StepAttemptID,
-			&i.WorkItemID,
-			&i.LeaseAttempt,
-			&i.Phase,
-			&i.Role,
-			&i.StepID,
-			&i.UnitID,
-			&i.OperationID,
-			&i.Round,
-			&i.Provider,
-			&i.Model,
-			&i.ModelsUsed,
-			&i.Status,
-			&i.ErrorKind,
-			&i.CostUsd,
-			&i.NumTurns,
-			&i.DurationMs,
-			&i.StartedAt,
-			&i.EndedAt,
-			&i.CreatedAt,
-			&i.Usage,
-			&i.ModelUsage,
-			&i.InputTokens,
-			&i.OutputTokens,
-			&i.CacheReadTokens,
-			&i.CacheCreationTokens,
-			&i.EstInputTokens,
-			&i.EstOutputTokens,
-			&i.EstMethod,
-			&i.PromptSha256,
-			&i.InputRefs,
-			&i.FindingsCount,
-			&i.AgentSessionID,
-			&i.PreviousCallID,
-			&i.Resumed,
-			&i.Fallback,
-			&i.PromptSent,
-			&i.PromptRef,
-			&i.SkillRef,
-			&i.SourceRef,
-			&i.RespondsToCallID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLLMCallsByTask = `-- name: ListLLMCallsByTask :many
-SELECT id, idea_id, task_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd, num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256, input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref, skill_ref, source_ref, responds_to_call_id FROM llm_calls WHERE task_id = $1 ORDER BY started_at, id
-`
-
-func (q *Queries) ListLLMCallsByTask(ctx context.Context, taskID string) ([]LlmCall, error) {
-	rows, err := q.db.Query(ctx, listLLMCallsByTask, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []LlmCall
-	for rows.Next() {
-		var i LlmCall
-		if err := rows.Scan(
-			&i.ID,
-			&i.IdeaID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.RunID,
 			&i.StepAttemptID,
 			&i.WorkItemID,
@@ -922,7 +922,7 @@ func (q *Queries) ListLLMCallsByTask(ctx context.Context, taskID string) ([]LlmC
 }
 
 const listUnitBudgetEventsByIdea = `-- name: ListUnitBudgetEventsByIdea :many
-SELECT task_id, seq, idea_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at FROM unit_budget_events WHERE idea_id = $1 ORDER BY task_id, seq
+SELECT execution_id, seq, idea_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at FROM unit_budget_events WHERE idea_id = $1 ORDER BY execution_id, seq
 `
 
 func (q *Queries) ListUnitBudgetEventsByIdea(ctx context.Context, ideaID string) ([]UnitBudgetEvent, error) {
@@ -935,7 +935,7 @@ func (q *Queries) ListUnitBudgetEventsByIdea(ctx context.Context, ideaID string)
 	for rows.Next() {
 		var i UnitBudgetEvent
 		if err := rows.Scan(
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.Seq,
 			&i.IdeaID,
 			&i.UnitID,
@@ -961,9 +961,9 @@ func (q *Queries) ListUnitBudgetEventsByIdea(ctx context.Context, ideaID string)
 }
 
 const listUntrackedRuns = `-- name: ListUntrackedRuns :many
-SELECT r.id, r.kind, r.task_id, r.cost_usd, r.duration_ms, r.started_at, r.ended_at
+SELECT r.id, r.kind, r.execution_id, r.cost_usd, r.duration_ms, r.started_at, r.ended_at
 FROM runs r
-WHERE r.idea_id = $1 AND ($2::text = '' OR r.task_id = $2::text)
+WHERE r.idea_id = $1 AND ($2::text = '' OR r.execution_id = $2::text)
   AND r.ended_at IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM llm_calls c WHERE c.run_id = r.id)
   AND NOT EXISTS (SELECT 1 FROM command_runs c WHERE c.run_id = r.id)
@@ -971,25 +971,25 @@ ORDER BY r.created_at, r.id
 `
 
 type ListUntrackedRunsParams struct {
-	IdeaID string
-	TaskID string
+	IdeaID      string
+	ExecutionID string
 }
 
 type ListUntrackedRunsRow struct {
-	ID         string
-	Kind       string
-	TaskID     string
-	CostUsd    *float64
-	DurationMs *int64
-	StartedAt  *time.Time
-	EndedAt    *time.Time
+	ID          string
+	Kind        string
+	ExecutionID string
+	CostUsd     *float64
+	DurationMs  *int64
+	StartedAt   *time.Time
+	EndedAt     *time.Time
 }
 
-// The finished runs of an idea (or of a task, when task_id is not empty) that
+// The finished runs of an idea (or of an execution, when execution_id is not empty) that
 // have no call and no command: they ran before the traceability, so only the
 // total of the run is known.
 func (q *Queries) ListUntrackedRuns(ctx context.Context, arg ListUntrackedRunsParams) ([]ListUntrackedRunsRow, error) {
-	rows, err := q.db.Query(ctx, listUntrackedRuns, arg.IdeaID, arg.TaskID)
+	rows, err := q.db.Query(ctx, listUntrackedRuns, arg.IdeaID, arg.ExecutionID)
 	if err != nil {
 		return nil, err
 	}
@@ -1000,7 +1000,7 @@ func (q *Queries) ListUntrackedRuns(ctx context.Context, arg ListUntrackedRunsPa
 		if err := rows.Scan(
 			&i.ID,
 			&i.Kind,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.CostUsd,
 			&i.DurationMs,
 			&i.StartedAt,
@@ -1014,6 +1014,58 @@ func (q *Queries) ListUntrackedRuns(ctx context.Context, arg ListUntrackedRunsPa
 		return nil, err
 	}
 	return items, nil
+}
+
+const sumLLMCallsByExecution = `-- name: SumLLMCallsByExecution :one
+SELECT count(*)::bigint AS calls,
+    count(*) FILTER (WHERE (input_tokens IS NULL OR output_tokens IS NULL) AND est_method <> '')::bigint AS estimated_calls,
+    COALESCE(sum(cost_usd), 0)::double precision AS cost_usd,
+    COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(sum(output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(sum(cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
+    COALESCE(sum(est_input_tokens), 0)::bigint AS est_input_tokens,
+    COALESCE(sum(est_output_tokens), 0)::bigint AS est_output_tokens,
+    COALESCE(sum(COALESCE(input_tokens, est_input_tokens)), 0)::bigint AS combined_input_tokens,
+    COALESCE(sum(COALESCE(output_tokens, est_output_tokens)), 0)::bigint AS combined_output_tokens,
+    COALESCE(sum(duration_ms), 0)::bigint AS duration_ms
+FROM llm_calls WHERE execution_id = $1
+`
+
+type SumLLMCallsByExecutionRow struct {
+	Calls                int64
+	EstimatedCalls       int64
+	CostUsd              float64
+	InputTokens          int64
+	OutputTokens         int64
+	CacheReadTokens      int64
+	CacheCreationTokens  int64
+	EstInputTokens       int64
+	EstOutputTokens      int64
+	CombinedInputTokens  int64
+	CombinedOutputTokens int64
+	DurationMs           int64
+}
+
+// Same totals as SumLLMCallsByIdea, for the calls of an execution.
+func (q *Queries) SumLLMCallsByExecution(ctx context.Context, executionID string) (SumLLMCallsByExecutionRow, error) {
+	row := q.db.QueryRow(ctx, sumLLMCallsByExecution, executionID)
+	var i SumLLMCallsByExecutionRow
+	err := row.Scan(
+		&i.Calls,
+		&i.EstimatedCalls,
+		&i.CostUsd,
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.CacheReadTokens,
+		&i.CacheCreationTokens,
+		&i.EstInputTokens,
+		&i.EstOutputTokens,
+		&i.CombinedInputTokens,
+		&i.CombinedOutputTokens,
+		&i.DurationMs,
+	)
+	return i, err
 }
 
 const sumLLMCallsByIdea = `-- name: SumLLMCallsByIdea :one
@@ -1053,58 +1105,6 @@ type SumLLMCallsByIdeaRow struct {
 func (q *Queries) SumLLMCallsByIdea(ctx context.Context, ideaID *string) (SumLLMCallsByIdeaRow, error) {
 	row := q.db.QueryRow(ctx, sumLLMCallsByIdea, ideaID)
 	var i SumLLMCallsByIdeaRow
-	err := row.Scan(
-		&i.Calls,
-		&i.EstimatedCalls,
-		&i.CostUsd,
-		&i.InputTokens,
-		&i.OutputTokens,
-		&i.CacheReadTokens,
-		&i.CacheCreationTokens,
-		&i.EstInputTokens,
-		&i.EstOutputTokens,
-		&i.CombinedInputTokens,
-		&i.CombinedOutputTokens,
-		&i.DurationMs,
-	)
-	return i, err
-}
-
-const sumLLMCallsByTask = `-- name: SumLLMCallsByTask :one
-SELECT count(*)::bigint AS calls,
-    count(*) FILTER (WHERE (input_tokens IS NULL OR output_tokens IS NULL) AND est_method <> '')::bigint AS estimated_calls,
-    COALESCE(sum(cost_usd), 0)::double precision AS cost_usd,
-    COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
-    COALESCE(sum(output_tokens), 0)::bigint AS output_tokens,
-    COALESCE(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
-    COALESCE(sum(cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
-    COALESCE(sum(est_input_tokens), 0)::bigint AS est_input_tokens,
-    COALESCE(sum(est_output_tokens), 0)::bigint AS est_output_tokens,
-    COALESCE(sum(COALESCE(input_tokens, est_input_tokens)), 0)::bigint AS combined_input_tokens,
-    COALESCE(sum(COALESCE(output_tokens, est_output_tokens)), 0)::bigint AS combined_output_tokens,
-    COALESCE(sum(duration_ms), 0)::bigint AS duration_ms
-FROM llm_calls WHERE task_id = $1
-`
-
-type SumLLMCallsByTaskRow struct {
-	Calls                int64
-	EstimatedCalls       int64
-	CostUsd              float64
-	InputTokens          int64
-	OutputTokens         int64
-	CacheReadTokens      int64
-	CacheCreationTokens  int64
-	EstInputTokens       int64
-	EstOutputTokens      int64
-	CombinedInputTokens  int64
-	CombinedOutputTokens int64
-	DurationMs           int64
-}
-
-// Same totals as SumLLMCallsByIdea, for the calls of a task.
-func (q *Queries) SumLLMCallsByTask(ctx context.Context, taskID string) (SumLLMCallsByTaskRow, error) {
-	row := q.db.QueryRow(ctx, sumLLMCallsByTask, taskID)
-	var i SumLLMCallsByTaskRow
 	err := row.Scan(
 		&i.Calls,
 		&i.EstimatedCalls,

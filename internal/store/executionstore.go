@@ -11,22 +11,22 @@ import (
 	"dor/pkg/contracts"
 )
 
-// TaskStore is the PostgreSQL circuit.Store.
-type TaskStore struct {
+// ExecutionStore is the PostgreSQL circuit.Store.
+type ExecutionStore struct {
 	pool *pgxpool.Pool
 }
 
-func NewTaskStore(pool *pgxpool.Pool) *TaskStore { return &TaskStore{pool: pool} }
+func NewExecutionStore(pool *pgxpool.Pool) *ExecutionStore { return &ExecutionStore{pool: pool} }
 
-var _ circuit.Store = (*TaskStore)(nil)
+var _ circuit.Store = (*ExecutionStore)(nil)
 
 // Save upserts the task and adds its new budget events to
 // unit_budget_events, in one transaction: the table never holds an event the
 // task does not.
-func (s *TaskStore) Save(ctx context.Context, rec circuit.Record) error {
+func (s *ExecutionStore) Save(ctx context.Context, rec circuit.Record) error {
 	return InTx(ctx, s.pool, func(q *db.Queries) error {
-		if err := q.UpsertTask(ctx, db.UpsertTaskParams{
-			ID: rec.ID, IdeaID: rec.IdeaID, Req: rec.Req, View: rec.View, Executions: rec.Executions,
+		if err := q.UpsertExecution(ctx, db.UpsertExecutionParams{
+			ID: rec.ID, IdeaID: rec.IdeaID, Req: rec.Req, View: rec.View, Attempts: rec.Attempts,
 			CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
 		}); err != nil {
 			return err
@@ -37,7 +37,7 @@ func (s *TaskStore) Save(ctx context.Context, rec circuit.Record) error {
 				return err
 			}
 			if err := q.InsertUnitBudgetEvent(ctx, db.InsertUnitBudgetEventParams{
-				TaskID: rec.ID, Seq: int32(e.Seq), IdeaID: rec.IdeaID, UnitID: e.Unit, Kind: e.Kind, Dimension: e.Dimension,
+				ExecutionID: rec.ID, Seq: int32(e.Seq), IdeaID: rec.IdeaID, UnitID: e.Unit, Kind: e.Kind, Dimension: e.Dimension,
 				Threshold: e.Threshold, SpentUsd: e.SpentUSD, LimitUsd: e.LimitUSD, ElapsedMs: e.ElapsedMS, LimitMinutes: int32(e.LimitMinutes),
 				Author: e.Author, Payload: payload, CreatedAt: e.At,
 			}); err != nil {
@@ -48,22 +48,22 @@ func (s *TaskStore) Save(ctx context.Context, rec circuit.Record) error {
 	})
 }
 
-func (s *TaskStore) List(ctx context.Context) ([]circuit.Record, error) {
-	rows, err := db.New(s.pool).ListTasks(ctx)
+func (s *ExecutionStore) List(ctx context.Context) ([]circuit.Record, error) {
+	rows, err := db.New(s.pool).ListExecutions(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]circuit.Record, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, circuit.Record{ID: r.ID, IdeaID: r.IdeaID, Req: r.Req, View: r.View, Executions: r.Executions, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt})
+		out = append(out, circuit.Record{ID: r.ID, IdeaID: r.IdeaID, Req: r.Req, View: r.View, Attempts: r.Attempts, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt})
 	}
 	return out, nil
 }
 
 // Views returns the units of the tasks that match the filter, for the
 // calibration report; the rest of each view is not read.
-func (s *TaskStore) Views(ctx context.Context, f contracts.CalibrationFilter) ([]contracts.TaskView, error) {
-	rows, err := db.New(s.pool).ListTaskUnitViews(ctx, db.ListTaskUnitViewsParams{IdeaID: f.IdeaID, Since: f.Since})
+func (s *ExecutionStore) Views(ctx context.Context, f contracts.CalibrationFilter) ([]contracts.TaskView, error) {
+	rows, err := db.New(s.pool).ListExecutionUnitViews(ctx, db.ListExecutionUnitViewsParams{IdeaID: f.IdeaID, Since: f.Since})
 	if err != nil {
 		return nil, err
 	}

@@ -44,7 +44,7 @@ func (s *Service) IdeaTrace(ctx context.Context, ideaID string, f contracts.Trac
 // TaskTrace is IdeaTrace for one task, plus the plan it implements.
 func (s *Service) TaskTrace(ctx context.Context, taskID string, f contracts.TraceFilter) (contracts.TaskTraceView, error) {
 	q := s.q()
-	ideaID, err := q.GetTaskIdea(ctx, taskID)
+	ideaID, err := q.GetExecutionIdea(ctx, taskID)
 	if store.IsNoRows(err) && s.tasks != nil {
 		// A task that has not run yet has no row of its own in the store.
 		var tv contracts.TaskView
@@ -60,11 +60,11 @@ func (s *Service) TaskTrace(ctx context.Context, taskID string, f contracts.Trac
 		return contracts.TaskTraceView{}, err
 	}
 	f.TaskID = taskID
-	calls, err := q.ListLLMCallsByTask(ctx, taskID)
+	calls, err := q.ListLLMCallsByExecution(ctx, taskID)
 	if err != nil {
 		return contracts.TaskTraceView{}, err
 	}
-	cmds, err := q.ListCommandRunsByTask(ctx, taskID)
+	cmds, err := q.ListCommandRunsByExecution(ctx, taskID)
 	if err != nil {
 		return contracts.TaskTraceView{}, err
 	}
@@ -126,7 +126,7 @@ func (s *Service) taskUnitIDs(ctx context.Context, taskID string, calls []db.Llm
 func (s *Service) taskPlan(ctx context.Context, q *db.Queries, ideaID, taskID string, unitIDs map[string]bool) (*contracts.TracePlan, error) {
 	plan := &contracts.TracePlan{IdeaID: ideaID}
 	var req contracts.CreateTaskRequest
-	if raw, err := q.GetTaskReq(ctx, taskID); err == nil {
+	if raw, err := q.GetExecutionReq(ctx, taskID); err == nil {
 		_ = json.Unmarshal(raw, &req)
 	} else if !store.IsNoRows(err) {
 		return nil, err
@@ -165,7 +165,7 @@ func (s *Service) taskPlan(ctx context.Context, q *db.Queries, ideaID, taskID st
 }
 
 func callMatches(c db.LlmCall, f contracts.TraceFilter) bool {
-	return (f.TaskID == "" || c.TaskID == f.TaskID) && (f.Phase == "" || c.Phase == f.Phase) && (f.Role == "" || c.Role == f.Role)
+	return (f.TaskID == "" || c.ExecutionID == f.TaskID) && (f.Phase == "" || c.Phase == f.Phase) && (f.Role == "" || c.Role == f.Role)
 }
 
 // commandPhase is the phase of a command: the integration operations run
@@ -179,7 +179,7 @@ func commandPhase(c db.CommandRun) string {
 
 func commandMatches(c db.CommandRun, f contracts.TraceFilter) bool {
 	// A command is made by no role.
-	return f.Role == "" && !f.Pending && (f.TaskID == "" || c.TaskID == f.TaskID) && (f.Phase == "" || commandPhase(c) == f.Phase)
+	return f.Role == "" && !f.Pending && (f.TaskID == "" || c.ExecutionID == f.TaskID) && (f.Phase == "" || commandPhase(c) == f.Phase)
 }
 
 func i32int(p *int32) *int {
@@ -242,13 +242,13 @@ func traceCall(c db.LlmCall) contracts.TraceCall {
 		runID, runLink = *c.RunID, "/api/v1/runs/"+*c.RunID
 	}
 	tc := contracts.TraceCall{
-		Kind: contracts.TraceKindCall, ID: c.ID, TaskID: c.TaskID, RunID: runID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID, LeaseAttempt: int(c.LeaseAttempt),
+		Kind: contracts.TraceKindCall, ID: c.ID, TaskID: c.ExecutionID, RunID: runID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID, LeaseAttempt: int(c.LeaseAttempt),
 		Phase: c.Phase, Role: c.Role, StepID: c.StepID, UnitID: c.UnitID, OperationID: c.OperationID, Round: i32int(c.Round),
 		Provider: c.Provider, Model: c.Model, ModelsUsed: c.ModelsUsed, Status: c.Status, ErrorKind: c.ErrorKind, CostUSD: c.CostUsd,
 		NumTurns: i32int(c.NumTurns), DurationMS: c.DurationMs, StartedAt: c.StartedAt, EndedAt: c.EndedAt, Usage: c.Usage, ModelUsage: c.ModelUsage,
 		Tokens: callTokens(c), CLIReported: c.InputTokens != nil || c.OutputTokens != nil, EstMethod: c.EstMethod,
 		InputRefs: c.InputRefs, FindingsCount: i32int(c.FindingsCount),
-		Links:   contracts.TraceLinks{Transcript: attemptTranscript(c.TaskID, c.StepAttemptID, runID), Run: runLink},
+		Links:   contracts.TraceLinks{Transcript: attemptTranscript(c.ExecutionID, c.StepAttemptID, runID), Run: runLink},
 		Session: c.AgentSessionID, PreviousCallID: c.PreviousCallID, Resumed: c.Resumed, Fallback: c.Fallback, PromptSent: c.PromptSent,
 		PromptRef: c.PromptRef, SkillRef: c.SkillRef, RespondsToCallID: c.RespondsToCallID,
 	}
@@ -266,11 +266,11 @@ func traceCall(c db.LlmCall) contracts.TraceCall {
 func traceCommand(c db.CommandRun) contracts.TraceCommand {
 	attempt := c.StepAttemptID
 	return contracts.TraceCommand{
-		ID: c.ID, IdeaID: c.IdeaID, TaskID: c.TaskID, RunID: c.RunID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID,
+		ID: c.ID, IdeaID: c.IdeaID, TaskID: c.ExecutionID, RunID: c.RunID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID,
 		LeaseAttempt: int(c.LeaseAttempt), StepID: c.StepID, UnitID: c.UnitID, OperationID: c.OperationID, Command: c.Command, Dir: c.Dir,
 		TargetCommit: c.TargetCommit, ExitCode: i32int(c.ExitCode), Outcome: c.Outcome, Classification: c.Classification,
 		Diagnostic: c.Diagnostic, StartedAt: c.StartedAt, EndedAt: c.EndedAt,
-		Links: contracts.TraceLinks{Transcript: attemptTranscript(c.TaskID, &attempt, c.RunID), Run: "/api/v1/runs/" + c.RunID},
+		Links: contracts.TraceLinks{Transcript: attemptTranscript(c.ExecutionID, &attempt, c.RunID), Run: "/api/v1/runs/" + c.RunID},
 	}
 }
 
@@ -377,12 +377,12 @@ func (s *Service) buildTrace(ctx context.Context, q *db.Queries, ideaID string, 
 
 	// What ran before the traceability has no breakdown: only its total.
 	if f.Phase == "" && f.Role == "" {
-		runs, err := q.ListUntrackedRuns(ctx, db.ListUntrackedRunsParams{IdeaID: ideaID, TaskID: f.TaskID})
+		runs, err := q.ListUntrackedRuns(ctx, db.ListUntrackedRunsParams{IdeaID: ideaID, ExecutionID: f.TaskID})
 		if err != nil {
 			return v, err
 		}
 		for _, r := range runs {
-			v.Untracked = append(v.Untracked, contracts.TraceUntracked{RunID: r.ID, Kind: r.Kind, TaskID: r.TaskID, CostUSD: r.CostUsd, DurationMS: r.DurationMs, StartedAt: r.StartedAt, EndedAt: r.EndedAt})
+			v.Untracked = append(v.Untracked, contracts.TraceUntracked{RunID: r.ID, Kind: r.Kind, TaskID: r.ExecutionID, CostUSD: r.CostUsd, DurationMS: r.DurationMs, StartedAt: r.StartedAt, EndedAt: r.EndedAt})
 		}
 	}
 	return v, nil
@@ -517,10 +517,10 @@ func deviations(calls []contracts.TraceCall, cmds []contracts.TraceCommand, even
 		for _, e := range events {
 			var ev contracts.UnitBudgetEvent
 			_ = json.Unmarshal(e.Payload, &ev)
-			if f.TaskID != "" && e.TaskID != f.TaskID {
+			if f.TaskID != "" && e.ExecutionID != f.TaskID {
 				continue
 			}
-			for _, d := range targets(e.TaskID, ev.StepID, tasks, steps, acc) {
+			for _, d := range targets(e.ExecutionID, ev.StepID, tasks, steps, acc) {
 				if d.BudgetEvents == nil {
 					d.BudgetEvents = map[string]int{}
 				}

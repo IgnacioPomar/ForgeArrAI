@@ -152,7 +152,7 @@ func (q *Queries) FinishIdeaCleanup(ctx context.Context, arg FinishIdeaCleanupPa
 }
 
 const getCurrentIdeaBranch = `-- name: GetCurrentIdeaBranch :one
-SELECT id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status, lease_owner, lease_expires_at, created_at, updated_at FROM idea_branches WHERE idea_id = $1 ORDER BY generation DESC LIMIT 1
+SELECT id, idea_id, execution_id, generation, name, target, base_sha, tip_sha, status, lease_owner, lease_expires_at, created_at, updated_at FROM idea_branches WHERE idea_id = $1 ORDER BY generation DESC LIMIT 1
 `
 
 // The latest generation of an idea.
@@ -162,7 +162,7 @@ func (q *Queries) GetCurrentIdeaBranch(ctx context.Context, ideaID string) (Idea
 	err := row.Scan(
 		&i.ID,
 		&i.IdeaID,
-		&i.TaskID,
+		&i.ExecutionID,
 		&i.Generation,
 		&i.Name,
 		&i.Target,
@@ -178,7 +178,7 @@ func (q *Queries) GetCurrentIdeaBranch(ctx context.Context, ideaID string) (Idea
 }
 
 const getIdeaBranch = `-- name: GetIdeaBranch :one
-SELECT id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status, lease_owner, lease_expires_at, created_at, updated_at FROM idea_branches WHERE id = $1
+SELECT id, idea_id, execution_id, generation, name, target, base_sha, tip_sha, status, lease_owner, lease_expires_at, created_at, updated_at FROM idea_branches WHERE id = $1
 `
 
 func (q *Queries) GetIdeaBranch(ctx context.Context, id string) (IdeaBranch, error) {
@@ -187,7 +187,7 @@ func (q *Queries) GetIdeaBranch(ctx context.Context, id string) (IdeaBranch, err
 	err := row.Scan(
 		&i.ID,
 		&i.IdeaID,
-		&i.TaskID,
+		&i.ExecutionID,
 		&i.Generation,
 		&i.Name,
 		&i.Target,
@@ -203,7 +203,7 @@ func (q *Queries) GetIdeaBranch(ctx context.Context, id string) (IdeaBranch, err
 }
 
 const getIdeaBranchForUpdate = `-- name: GetIdeaBranchForUpdate :one
-SELECT id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status, lease_owner, lease_expires_at, created_at, updated_at FROM idea_branches WHERE id = $1 FOR UPDATE
+SELECT id, idea_id, execution_id, generation, name, target, base_sha, tip_sha, status, lease_owner, lease_expires_at, created_at, updated_at FROM idea_branches WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetIdeaBranchForUpdate(ctx context.Context, id string) (IdeaBranch, error) {
@@ -212,7 +212,7 @@ func (q *Queries) GetIdeaBranchForUpdate(ctx context.Context, id string) (IdeaBr
 	err := row.Scan(
 		&i.ID,
 		&i.IdeaID,
-		&i.TaskID,
+		&i.ExecutionID,
 		&i.Generation,
 		&i.Name,
 		&i.Target,
@@ -431,7 +431,7 @@ func (q *Queries) GetIntegrationOperationForUpdate(ctx context.Context, id strin
 }
 
 const getMergeReport = `-- name: GetMergeReport :one
-SELECT id, idea_id, task_id, operation, operation_id, status, outcome, report_id, content, content_md, narrative, created_at, finalized_at FROM merge_reports WHERE id = $1
+SELECT id, idea_id, execution_id, operation, operation_id, status, outcome, report_id, content, content_md, narrative, created_at, finalized_at FROM merge_reports WHERE id = $1
 `
 
 func (q *Queries) GetMergeReport(ctx context.Context, id string) (MergeReport, error) {
@@ -440,7 +440,7 @@ func (q *Queries) GetMergeReport(ctx context.Context, id string) (MergeReport, e
 	err := row.Scan(
 		&i.ID,
 		&i.IdeaID,
-		&i.TaskID,
+		&i.ExecutionID,
 		&i.Operation,
 		&i.OperationID,
 		&i.Status,
@@ -456,7 +456,7 @@ func (q *Queries) GetMergeReport(ctx context.Context, id string) (MergeReport, e
 }
 
 const getMergeReportByOperation = `-- name: GetMergeReportByOperation :one
-SELECT id, idea_id, task_id, operation, operation_id, status, outcome, report_id, content, content_md, narrative, created_at, finalized_at FROM merge_reports WHERE operation = $1 AND operation_id = $2
+SELECT id, idea_id, execution_id, operation, operation_id, status, outcome, report_id, content, content_md, narrative, created_at, finalized_at FROM merge_reports WHERE operation = $1 AND operation_id = $2
 `
 
 type GetMergeReportByOperationParams struct {
@@ -470,7 +470,7 @@ func (q *Queries) GetMergeReportByOperation(ctx context.Context, arg GetMergeRep
 	err := row.Scan(
 		&i.ID,
 		&i.IdeaID,
-		&i.TaskID,
+		&i.ExecutionID,
 		&i.Operation,
 		&i.OperationID,
 		&i.Status,
@@ -486,7 +486,7 @@ func (q *Queries) GetMergeReportByOperation(ctx context.Context, arg GetMergeRep
 }
 
 const getUnitBranch = `-- name: GetUnitBranch :one
-SELECT id, idea_branch_id, task_id, unit_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM unit_branches WHERE id = $1
+SELECT id, idea_branch_id, execution_id, unit_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM unit_branches WHERE id = $1
 `
 
 func (q *Queries) GetUnitBranch(ctx context.Context, id string) (UnitBranch, error) {
@@ -495,7 +495,7 @@ func (q *Queries) GetUnitBranch(ctx context.Context, id string) (UnitBranch, err
 	err := row.Scan(
 		&i.ID,
 		&i.IdeaBranchID,
-		&i.TaskID,
+		&i.ExecutionID,
 		&i.UnitID,
 		&i.Name,
 		&i.BaseSha,
@@ -522,29 +522,53 @@ func (q *Queries) IdeaBranchNameTaken(ctx context.Context, name string) (bool, e
 	return taken, err
 }
 
+const insertExecutionUrgentSkip = `-- name: InsertExecutionUrgentSkip :exec
+INSERT INTO execution_urgent_skips (execution_id, enabled, actor, reason, created_at)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertExecutionUrgentSkipParams struct {
+	ExecutionID string
+	Enabled     bool
+	Actor       string
+	Reason      string
+	CreatedAt   time.Time
+}
+
+func (q *Queries) InsertExecutionUrgentSkip(ctx context.Context, arg InsertExecutionUrgentSkipParams) error {
+	_, err := q.db.Exec(ctx, insertExecutionUrgentSkip,
+		arg.ExecutionID,
+		arg.Enabled,
+		arg.Actor,
+		arg.Reason,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const insertIdeaBranch = `-- name: InsertIdeaBranch :exec
-INSERT INTO idea_branches (id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status, created_at, updated_at)
+INSERT INTO idea_branches (id, idea_id, execution_id, generation, name, target, base_sha, tip_sha, status, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
 `
 
 type InsertIdeaBranchParams struct {
-	ID         string
-	IdeaID     string
-	TaskID     string
-	Generation int32
-	Name       string
-	Target     string
-	BaseSha    string
-	TipSha     string
-	Status     string
-	CreatedAt  time.Time
+	ID          string
+	IdeaID      string
+	ExecutionID string
+	Generation  int32
+	Name        string
+	Target      string
+	BaseSha     string
+	TipSha      string
+	Status      string
+	CreatedAt   time.Time
 }
 
 func (q *Queries) InsertIdeaBranch(ctx context.Context, arg InsertIdeaBranchParams) error {
 	_, err := q.db.Exec(ctx, insertIdeaBranch,
 		arg.ID,
 		arg.IdeaID,
-		arg.TaskID,
+		arg.ExecutionID,
 		arg.Generation,
 		arg.Name,
 		arg.Target,
@@ -627,7 +651,7 @@ func (q *Queries) InsertIntegrationOperation(ctx context.Context, arg InsertInte
 }
 
 const insertMergeReport = `-- name: InsertMergeReport :exec
-INSERT INTO merge_reports (id, idea_id, task_id, operation, operation_id, status, outcome, report_id,
+INSERT INTO merge_reports (id, idea_id, execution_id, operation, operation_id, status, outcome, report_id,
     content, content_md, narrative, created_at, finalized_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11, $12, $13)
@@ -636,7 +660,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
 type InsertMergeReportParams struct {
 	ID          string
 	IdeaID      string
-	TaskID      string
+	ExecutionID string
 	Operation   string
 	OperationID string
 	Status      string
@@ -653,7 +677,7 @@ func (q *Queries) InsertMergeReport(ctx context.Context, arg InsertMergeReportPa
 	_, err := q.db.Exec(ctx, insertMergeReport,
 		arg.ID,
 		arg.IdeaID,
-		arg.TaskID,
+		arg.ExecutionID,
 		arg.Operation,
 		arg.OperationID,
 		arg.Status,
@@ -668,39 +692,15 @@ func (q *Queries) InsertMergeReport(ctx context.Context, arg InsertMergeReportPa
 	return err
 }
 
-const insertTaskUrgentSkip = `-- name: InsertTaskUrgentSkip :exec
-INSERT INTO task_urgent_skips (task_id, enabled, actor, reason, created_at)
-VALUES ($1, $2, $3, $4, $5)
-`
-
-type InsertTaskUrgentSkipParams struct {
-	TaskID    string
-	Enabled   bool
-	Actor     string
-	Reason    string
-	CreatedAt time.Time
-}
-
-func (q *Queries) InsertTaskUrgentSkip(ctx context.Context, arg InsertTaskUrgentSkipParams) error {
-	_, err := q.db.Exec(ctx, insertTaskUrgentSkip,
-		arg.TaskID,
-		arg.Enabled,
-		arg.Actor,
-		arg.Reason,
-		arg.CreatedAt,
-	)
-	return err
-}
-
 const insertUnitBranch = `-- name: InsertUnitBranch :exec
-INSERT INTO unit_branches (id, idea_branch_id, task_id, unit_id, name, base_sha, tip_sha, status, created_at, updated_at)
+INSERT INTO unit_branches (id, idea_branch_id, execution_id, unit_id, name, base_sha, tip_sha, status, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
 `
 
 type InsertUnitBranchParams struct {
 	ID           string
 	IdeaBranchID string
-	TaskID       string
+	ExecutionID  string
 	UnitID       string
 	Name         string
 	BaseSha      string
@@ -713,7 +713,7 @@ func (q *Queries) InsertUnitBranch(ctx context.Context, arg InsertUnitBranchPara
 	_, err := q.db.Exec(ctx, insertUnitBranch,
 		arg.ID,
 		arg.IdeaBranchID,
-		arg.TaskID,
+		arg.ExecutionID,
 		arg.UnitID,
 		arg.Name,
 		arg.BaseSha,
@@ -738,8 +738,77 @@ func (q *Queries) LatestPlanRunner(ctx context.Context, ideaID string) (string, 
 	return runner_id, err
 }
 
+const listExecutionUnitBranches = `-- name: ListExecutionUnitBranches :many
+SELECT id, idea_branch_id, execution_id, unit_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM unit_branches WHERE execution_id = $1 ORDER BY created_at, id
+`
+
+func (q *Queries) ListExecutionUnitBranches(ctx context.Context, executionID string) ([]UnitBranch, error) {
+	rows, err := q.db.Query(ctx, listExecutionUnitBranches, executionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnitBranch
+	for rows.Next() {
+		var i UnitBranch
+		if err := rows.Scan(
+			&i.ID,
+			&i.IdeaBranchID,
+			&i.ExecutionID,
+			&i.UnitID,
+			&i.Name,
+			&i.BaseSha,
+			&i.TipSha,
+			&i.SquashCommit,
+			&i.PrivateRef,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExecutionUrgentSkips = `-- name: ListExecutionUrgentSkips :many
+SELECT id, execution_id, enabled, actor, reason, created_at FROM execution_urgent_skips WHERE execution_id = $1 ORDER BY id
+`
+
+// History of the switch, oldest first.
+func (q *Queries) ListExecutionUrgentSkips(ctx context.Context, executionID string) ([]ExecutionUrgentSkip, error) {
+	rows, err := q.db.Query(ctx, listExecutionUrgentSkips, executionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExecutionUrgentSkip
+	for rows.Next() {
+		var i ExecutionUrgentSkip
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExecutionID,
+			&i.Enabled,
+			&i.Actor,
+			&i.Reason,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIdeaBranches = `-- name: ListIdeaBranches :many
-SELECT id, idea_id, task_id, generation, name, target, base_sha, tip_sha, status, lease_owner, lease_expires_at, created_at, updated_at FROM idea_branches WHERE idea_id = $1 ORDER BY generation
+SELECT id, idea_id, execution_id, generation, name, target, base_sha, tip_sha, status, lease_owner, lease_expires_at, created_at, updated_at FROM idea_branches WHERE idea_id = $1 ORDER BY generation
 `
 
 // Generations of an idea, oldest first.
@@ -755,7 +824,7 @@ func (q *Queries) ListIdeaBranches(ctx context.Context, ideaID string) ([]IdeaBr
 		if err := rows.Scan(
 			&i.ID,
 			&i.IdeaID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.Generation,
 			&i.Name,
 			&i.Target,
@@ -777,30 +846,30 @@ func (q *Queries) ListIdeaBranches(ctx context.Context, ideaID string) ([]IdeaBr
 	return items, nil
 }
 
-const listIdeaTaskIDs = `-- name: ListIdeaTaskIDs :many
-SELECT task_id FROM (
-    SELECT r.task_id, r.created_at FROM runs r WHERE r.idea_id = $1 AND r.kind = 'implementation' AND r.task_id <> ''
+const listIdeaExecutionIDs = `-- name: ListIdeaExecutionIDs :many
+SELECT execution_id FROM (
+    SELECT r.execution_id, r.created_at FROM runs r WHERE r.idea_id = $1 AND r.kind = 'implementation' AND r.execution_id <> ''
     UNION ALL
-    SELECT b.task_id, b.created_at FROM idea_branches b WHERE b.idea_id = $1 AND b.task_id <> ''
+    SELECT b.execution_id, b.created_at FROM idea_branches b WHERE b.idea_id = $1 AND b.execution_id <> ''
 ) t
-GROUP BY task_id ORDER BY min(created_at), task_id
+GROUP BY execution_id ORDER BY min(created_at), execution_id
 `
 
 // Tasks of an idea, oldest first: those of its implementation runs and of
 // its branches.
-func (q *Queries) ListIdeaTaskIDs(ctx context.Context, ideaID string) ([]string, error) {
-	rows, err := q.db.Query(ctx, listIdeaTaskIDs, ideaID)
+func (q *Queries) ListIdeaExecutionIDs(ctx context.Context, ideaID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listIdeaExecutionIDs, ideaID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var items []string
 	for rows.Next() {
-		var task_id string
-		if err := rows.Scan(&task_id); err != nil {
+		var execution_id string
+		if err := rows.Scan(&execution_id); err != nil {
 			return nil, err
 		}
-		items = append(items, task_id)
+		items = append(items, execution_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -939,7 +1008,7 @@ func (q *Queries) ListIntegrationOperationsInFlight(ctx context.Context) ([]Inte
 }
 
 const listMergeReports = `-- name: ListMergeReports :many
-SELECT id, idea_id, task_id, operation, operation_id, status, outcome, report_id, content, content_md, narrative, created_at, finalized_at FROM merge_reports WHERE idea_id = $1 ORDER BY created_at DESC, id DESC
+SELECT id, idea_id, execution_id, operation, operation_id, status, outcome, report_id, content, content_md, narrative, created_at, finalized_at FROM merge_reports WHERE idea_id = $1 ORDER BY created_at DESC, id DESC
 `
 
 // Reports of an idea, newest first.
@@ -955,7 +1024,7 @@ func (q *Queries) ListMergeReports(ctx context.Context, ideaID string) ([]MergeR
 		if err := rows.Scan(
 			&i.ID,
 			&i.IdeaID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.Operation,
 			&i.OperationID,
 			&i.Status,
@@ -1009,77 +1078,8 @@ func (q *Queries) ListPendingIdeaCleanups(ctx context.Context) ([]IdeaCleanup, e
 	return items, nil
 }
 
-const listTaskUnitBranches = `-- name: ListTaskUnitBranches :many
-SELECT id, idea_branch_id, task_id, unit_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM unit_branches WHERE task_id = $1 ORDER BY created_at, id
-`
-
-func (q *Queries) ListTaskUnitBranches(ctx context.Context, taskID string) ([]UnitBranch, error) {
-	rows, err := q.db.Query(ctx, listTaskUnitBranches, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []UnitBranch
-	for rows.Next() {
-		var i UnitBranch
-		if err := rows.Scan(
-			&i.ID,
-			&i.IdeaBranchID,
-			&i.TaskID,
-			&i.UnitID,
-			&i.Name,
-			&i.BaseSha,
-			&i.TipSha,
-			&i.SquashCommit,
-			&i.PrivateRef,
-			&i.Status,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listTaskUrgentSkips = `-- name: ListTaskUrgentSkips :many
-SELECT id, task_id, enabled, actor, reason, created_at FROM task_urgent_skips WHERE task_id = $1 ORDER BY id
-`
-
-// History of the switch, oldest first.
-func (q *Queries) ListTaskUrgentSkips(ctx context.Context, taskID string) ([]TaskUrgentSkip, error) {
-	rows, err := q.db.Query(ctx, listTaskUrgentSkips, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []TaskUrgentSkip
-	for rows.Next() {
-		var i TaskUrgentSkip
-		if err := rows.Scan(
-			&i.ID,
-			&i.TaskID,
-			&i.Enabled,
-			&i.Actor,
-			&i.Reason,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUnitBranches = `-- name: ListUnitBranches :many
-SELECT id, idea_branch_id, task_id, unit_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM unit_branches WHERE idea_branch_id = $1 ORDER BY created_at, id
+SELECT id, idea_branch_id, execution_id, unit_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM unit_branches WHERE idea_branch_id = $1 ORDER BY created_at, id
 `
 
 // Unit branches of an idea branch, oldest first.
@@ -1095,7 +1095,7 @@ func (q *Queries) ListUnitBranches(ctx context.Context, ideaBranchID string) ([]
 		if err := rows.Scan(
 			&i.ID,
 			&i.IdeaBranchID,
-			&i.TaskID,
+			&i.ExecutionID,
 			&i.UnitID,
 			&i.Name,
 			&i.BaseSha,

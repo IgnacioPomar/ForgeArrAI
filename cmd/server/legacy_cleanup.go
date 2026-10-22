@@ -54,7 +54,7 @@ func legacyCleanup(args []string) int {
 		queue := work.New(store.NewWorkStore(pool), time.Now, time.Minute)
 		tasks := circuit.New(queue, time.Now)
 		tasks.SetConflictResolver(*registry.ConflictResolver.Pin(*resolverModel, nil))
-		if err := tasks.Restore(ctx, store.NewTaskStore(pool)); err != nil {
+		if err := tasks.Restore(ctx, store.NewExecutionStore(pool)); err != nil {
 			return nil, fmt.Errorf("restore tasks: %w", err)
 		}
 		plans := planning.New(pool, queue, planning.DefaultConfig(), time.Now, logger)

@@ -18,7 +18,7 @@ import (
 
 // Views returns the stored view of every task, in a form the calibration
 // report aggregates.
-func TestTaskStoreViews(t *testing.T) {
+func TestExecutionStoreViews(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		t.Skip("DATABASE_URL not set")
@@ -41,8 +41,8 @@ func TestTaskStoreViews(t *testing.T) {
 		Selection: &contracts.SelectionSnapshot{UnitSelection: contracts.UnitSelection{PolicyVersion: 1, Model: "m", Effort: "low", Band: &contracts.PolicyBand{Min: 0, Max: 2}}},
 	}}})
 	require.NoError(t, err)
-	s := NewTaskStore(pool)
-	require.NoError(t, s.Save(ctx, circuit.Record{ID: "T-1", Req: json.RawMessage(`{}`), View: view, Executions: json.RawMessage(`[]`), CreatedAt: now, UpdatedAt: now}))
+	s := NewExecutionStore(pool)
+	require.NoError(t, s.Save(ctx, circuit.Record{ID: "T-1", Req: json.RawMessage(`{}`), View: view, Attempts: json.RawMessage(`[]`), CreatedAt: now, UpdatedAt: now}))
 
 	views, err := s.Views(ctx, contracts.CalibrationFilter{})
 	require.NoError(t, err)
@@ -53,7 +53,7 @@ func TestTaskStoreViews(t *testing.T) {
 	assert.InDelta(t, 2, views[0].Units[0].Budget.SpentUSD, 1e-9)
 }
 
-func TestTaskStoreViewsFilter(t *testing.T) {
+func TestExecutionStoreViewsFilter(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
 		t.Skip("DATABASE_URL not set")
@@ -70,8 +70,8 @@ func TestTaskStoreViewsFilter(t *testing.T) {
 	})
 	require.NoError(t, Migrate(ctx, pool))
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	s := NewTaskStore(pool)
-	require.NoError(t, s.Save(ctx, circuit.Record{ID: "T-1", IdeaID: "I-1", Req: json.RawMessage(`{}`), View: json.RawMessage(`{"id":"T-1"}`), Executions: json.RawMessage(`[]`), CreatedAt: now, UpdatedAt: now}))
+	s := NewExecutionStore(pool)
+	require.NoError(t, s.Save(ctx, circuit.Record{ID: "T-1", IdeaID: "I-1", Req: json.RawMessage(`{}`), View: json.RawMessage(`{"id":"T-1"}`), Attempts: json.RawMessage(`[]`), CreatedAt: now, UpdatedAt: now}))
 
 	views, err := s.Views(ctx, contracts.CalibrationFilter{IdeaID: "I-1"})
 	require.NoError(t, err)

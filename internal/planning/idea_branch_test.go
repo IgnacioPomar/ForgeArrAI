@@ -56,7 +56,7 @@ func TestExecuteReservesTheIdeaBranchForTheTarget(t *testing.T) {
 			rows := e.ideaBranches(idea.ID)
 			require.Len(t, rows, 1)
 			assert.Equal(t, task.IdeaBranchID, rows[0].ID)
-			assert.Equal(t, task.ID, rows[0].TaskID)
+			assert.Equal(t, task.ID, rows[0].ExecutionID)
 			assert.Equal(t, task.Branch, rows[0].Name)
 			assert.Equal(t, target, rows[0].Target)
 			assert.EqualValues(t, 1, rows[0].Generation)
@@ -164,7 +164,7 @@ func TestExecuteWithUrgentSkipRecordsIt(t *testing.T) {
 	assert.Equal(t, "api", task.UrgentSkipBy)
 	require.NotNil(t, task.UrgentSkipAt)
 
-	history, err := db.New(e.pool).ListTaskUrgentSkips(e.ctx, task.ID)
+	history, err := db.New(e.pool).ListExecutionUrgentSkips(e.ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, history, 1)
 	assert.True(t, history[0].Enabled)
@@ -230,7 +230,7 @@ func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	require.NoError(t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
 	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
 
-	rows, err := db.New(e.pool).ListTaskUnitBranches(e.ctx, task.ID)
+	rows, err := db.New(e.pool).ListExecutionUnitBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, task.IdeaBranchID, rows[0].IdeaBranchID)
@@ -259,7 +259,7 @@ func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	assert.Equal(t, squash, ib.TipSha)
 	assert.Equal(t, base, ib.BaseSha)
 	assert.Empty(t, ib.LeaseOwner, "the lease is given back")
-	rows, err = db.New(e.pool).ListTaskUnitBranches(e.ctx, task.ID)
+	rows, err = db.New(e.pool).ListExecutionUnitBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, contracts.UnitBranchPublished, rows[0].Status)
@@ -277,7 +277,7 @@ func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	created := contracts.UnitBranchCreated{Name: branch, BaseSHA: base}
 	require.NoError(t, e.svc.RecordUnitBranch(e.ctx, task.IdeaBranchID, task.ID, "sub", created))
 	assert.Error(t, e.svc.RecordUnitBranch(e.ctx, task.IdeaBranchID, task.ID, "cli", created))
-	rows, err = db.New(e.pool).ListTaskUnitBranches(e.ctx, task.ID)
+	rows, err = db.New(e.pool).ListExecutionUnitBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
 }
@@ -380,7 +380,7 @@ func TestRecordUnitPublicationIsACompareAndSwap(t *testing.T) {
 	none := p
 	none.Outcome, none.Commit = contracts.OutcomeNoChanges, ""
 	require.NoError(t, e.svc.RecordUnitPublication(e.ctx, none))
-	rows, err := db.New(e.pool).ListTaskUnitBranches(e.ctx, task.ID)
+	rows, err := db.New(e.pool).ListExecutionUnitBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.UnitBranchNoChanges, rows[0].Status)
 }
