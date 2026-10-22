@@ -665,7 +665,7 @@ func baseDeliveryRules(action *contracts.RunnerAction, handoffPath string) strin
 1. Work only inside the current directory. Do not switch branches, rebase or push.
 2. When you are done, commit all your changes on the current branch with git. The working tree must be clean afterwards (no uncommitted or untracked files).
 3. Then write the handoff as a JSON object to this absolute path (outside the repository): %s
-   Fields: "summary" (what you did), "commit" (the full sha of HEAD after your commit), "files_changed" (array of paths), "notes" (risks, open points),
+   Fields: "summary" (required, not empty: what you built, the new contracts or decisions the next tasks must know, and any deviation from the specification; the next agents read only this), "commit" (the full sha of HEAD after your commit), "files_changed" (array of paths), "notes" (risks, open points),
    "report_md" (the implementation report in Markdown, written for the person who reviews the delivery, in the language of the specification, with exactly these sections:
    "## Resumen", "## Cambios" (files and components), "## Decisiones y desviaciones respecto al plan", "## Verificación" (tests and commands you ran, with their result)
    and "## Pendientes y riesgos"; the platform adds the links to the branch and the run).

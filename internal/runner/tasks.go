@@ -101,15 +101,18 @@ func squashTask(ctx context.Context, dir, base string) (string, error) {
 }
 
 // writeTaskPrompt is the specification part of the prompt of a task: the
-// whole plan once, the current task and the tasks already done. ownBranch is
+// story (title and goal, never the whole plan), the current task and the
+// summaries of the tasks already done. ownBranch is
 // a task on a branch of its own, published as one commit on the branch of
 // the story; otherwise the commits of the task are squashed on the branch of
 // the task.
 func writeTaskPrompt(b *strings.Builder, spec *contracts.AgentSpec, ownBranch bool) {
 	u := spec.Task
-	b.WriteString("## Full plan (for context)\n\n")
-	b.WriteString(spec.Spec)
-	b.WriteString("\n\n")
+	if s := strings.TrimSpace(spec.Spec); s != "" {
+		b.WriteString("## The story\n\n")
+		b.WriteString(s)
+		b.WriteString("\n\n")
+	}
 	fmt.Fprintf(b, "## Current task %d/%d: %s\n\n", u.Index, u.Total, u.Title)
 	if s := strings.TrimSpace(u.Spec); s != "" {
 		b.WriteString(s)

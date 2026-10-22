@@ -144,7 +144,7 @@ printf '{"type":"result","subtype":"success","session_id":"recovered","total_cos
 func TestRecoveryDeliversPreservedCommit(t *testing.T) {
 	for _, lifecycle := range []string{"legacy", "unit-branch"} {
 		t.Run(lifecycle, func(t *testing.T) {
-			for _, mode := range []string{"valid", "no-progress", "dirty", "bad-handoff", "missing-handoff", "normal"} {
+			for _, mode := range []string{"valid", "no-progress", "dirty", "bad-handoff", "empty-summary", "missing-handoff", "normal"} {
 				t.Run(mode, func(t *testing.T) {
 					r := newRunnerRepo(t)
 					ctx := context.Background()
@@ -171,7 +171,9 @@ esac
 if [ "$RECOVERY_DELIVERY_MODE" != missing-handoff ]; then
  commit=$(git rev-parse HEAD)
  [ "$RECOVERY_DELIVERY_MODE" != bad-handoff ] || commit=invalid
- printf '{"summary":"verified preserved work","commit":"%s"}' "$commit" > "$FORGE_HANDOFF_PATH"
+ summary="verified preserved work"
+ [ "$RECOVERY_DELIVERY_MODE" != empty-summary ] || summary="  "
+ printf '{"summary":"%s","commit":"%s"}' "$summary" "$commit" > "$FORGE_HANDOFF_PATH"
 fi
 printf '{"type":"result","subtype":"success","session_id":"recovered","num_turns":1}\n'
 `), 0755))
@@ -192,7 +194,7 @@ printf '{"type":"result","subtype":"success","session_id":"recovered","num_turns
 						assert.Equal(t, head, out.Commit)
 						assert.Equal(t, base, out.TaskBase)
 					} else {
-						want := map[string]string{"no-progress": "did not create a new commit", "normal": "did not create a new commit", "dirty": "uncommitted changes", "bad-handoff": "handoff needs a summary and commit", "missing-handoff": "handoff not written"}
+						want := map[string]string{"no-progress": "did not create a new commit", "normal": "did not create a new commit", "dirty": "uncommitted changes", "bad-handoff": "handoff needs a summary and commit", "empty-summary": "handoff needs a summary and commit", "missing-handoff": "handoff not written"}
 						require.ErrorContains(t, err, want[mode])
 						assert.Equal(t, "rejected", event["delivery_status"])
 						assert.Equal(t, "agent_delivery_invalid", event["error_kind"])

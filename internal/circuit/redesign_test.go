@@ -33,6 +33,7 @@ const replanFlow = `{
 
 func replanExecution() contracts.CreateExecutionRequest {
 	req := flowExecution(replanFlow)
+	req.StorySummary = "Sum story\n\nAdd Sum."
 	req.Tasks = append(req.Tasks, contracts.ExecutionTask{ID: "docs", Title: "Document it", Spec: "scope docs"})
 	return req
 }
@@ -133,7 +134,7 @@ func TestRedesignContinueKeepsTheCompletedTasks(t *testing.T) {
 	assert.NotEqual(t, oldSession, action.Agent.SessionID, "a new session")
 	assert.Equal(t, "c1", action.Agent.TaskBase)
 	assert.Equal(t, "c1", action.Agent.ResetTo, "the worktree goes back to the last green commit")
-	assert.Equal(t, "the new plan", action.Agent.Spec)
+	assert.Equal(t, "Sum story\n\nAdd Sum.", action.Agent.Spec, "the story, not the plan")
 	require.Len(t, action.Agent.PreviousTasks, 1)
 	assert.Equal(t, "sub", action.Agent.PreviousTasks[0].ID)
 	assert.Contains(t, action.Agent.Prompt, "Unit 2/3 Add a queue: scope queue")

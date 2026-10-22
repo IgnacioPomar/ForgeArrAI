@@ -15,6 +15,7 @@ import (
 
 func taskExecution(maxCorrections int) contracts.CreateExecutionRequest {
 	req := devExecution(maxCorrections)
+	req.StorySummary = "Sum story\n\nAdd Sum."
 	req.Model = "opus"
 	req.Integrate = true
 	req.Tasks = []contracts.ExecutionTask{
@@ -64,7 +65,7 @@ func TestTasksRunInSeriesWithTheirModel(t *testing.T) {
 	assert.Equal(t, "low", action.Agent.Effort)
 	require.NotNil(t, action.Agent.Task)
 	assert.Equal(t, contracts.AgentTask{ID: "sub", Title: "Add Sub", Index: 1, Total: 3, Spec: "scope sub"}, *action.Agent.Task)
-	assert.Equal(t, "implement Sum", action.Agent.Spec)
+	assert.Equal(t, "Sum story\n\nAdd Sum.", action.Agent.Spec, "the story, not the whole plan")
 	assert.Empty(t, action.Agent.TaskBase)
 	session1 := action.Agent.SessionID
 	out := delivered("c1", session1)

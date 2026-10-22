@@ -226,6 +226,7 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, story db.Story, mod
 		ContextRepos:      src.Context,
 		BaseRef:           baseRef,
 		Spec:              plan.PlanMd,
+		StorySummary:      storySummary(story.Title, plan.Summary),
 		Model:             model,
 		StoryID:           storyID,
 		Integrate:         lifecycle == contracts.LifecycleLegacyIntegrate && src.hasCode(),
@@ -474,4 +475,14 @@ func (s *Service) resolveRisk(ctx context.Context, q *db.Queries, story db.Story
 		}
 	}
 	return risk, nil
+}
+
+// storySummary is what the agents of the tasks know of the story: its title
+// and goal (the summary of the approved plan).
+func storySummary(title, goal string) string {
+	title, goal = strings.TrimSpace(title), strings.TrimSpace(goal)
+	if goal == "" {
+		return title
+	}
+	return title + "\n\n" + goal
 }

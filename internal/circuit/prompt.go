@@ -63,6 +63,7 @@ func (t *execution) promptVars(spec *contracts.AgentSpec, fb *feedback) map[stri
 	}
 	previous := spec.PreviousTasks
 	if u := spec.Task; u != nil {
+		vars["spec"] = spec.Spec // the story, not the whole plan
 		vars["task.index"] = strconv.Itoa(u.Index)
 		vars["task.title"] = u.Title
 		vars["task.spec"] = strings.TrimSpace(u.Spec)

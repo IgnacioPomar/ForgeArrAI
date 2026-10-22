@@ -68,7 +68,8 @@ func TestImplementPromptOfATask(t *testing.T) {
 		PreviousTasks: []contracts.TaskSummary{{ID: "sub", Title: "Add Sub", Commit: "0123456789abcdef", Summary: "Sub added"}},
 	}}
 	p := implementPrompt(action, "/tmp/h.json")
-	assert.Contains(t, p, "## Full plan (for context)\n\n# Whole plan")
+	assert.Contains(t, p, "## The story\n\n# Whole plan")
+	assert.NotContains(t, p, "Full plan")
 	assert.Contains(t, p, "## Current task 2/3: Add the CLI\n\nScope of the CLI")
 	assert.Contains(t, p, "## Tasks already done")
 	assert.Contains(t, p, "1. Add Sub (0123456789) — Sub added")

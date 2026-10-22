@@ -11,10 +11,13 @@ import (
 // the task only runs TestCommand on BaseRef. With Integrate, the final commit
 // is integrated into BaseRef in the runner repository before the task ends.
 type CreateExecutionRequest struct {
-	RepoPath       string   `json:"repo_path"`
-	RepoURL        string   `json:"repo_url,omitempty"` // origin of the runner repository when RepoPath is empty
-	BaseRef        string   `json:"base_ref,omitempty"` // default HEAD
-	Spec           string   `json:"spec,omitempty"`
+	RepoPath string `json:"repo_path"`
+	RepoURL  string `json:"repo_url,omitempty"` // origin of the runner repository when RepoPath is empty
+	BaseRef  string `json:"base_ref,omitempty"` // default HEAD
+	Spec     string `json:"spec,omitempty"`
+	// StorySummary is the title and goal of the story: all the agent of a
+	// task gets of the plan besides its own .md (Tasks[].Spec).
+	StorySummary   string   `json:"story_summary,omitempty"`
 	AgentType      string   `json:"agent_type,omitempty"`   // default implementer
 	TestCommand    []string `json:"test_command,omitempty"` // empty: deliver without running tests
 	TestDir        string   `json:"test_dir,omitempty"`

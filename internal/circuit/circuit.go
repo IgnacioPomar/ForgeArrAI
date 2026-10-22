@@ -511,6 +511,9 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *execution, step workflowd
 		spec.Enforcement = t.taskEnforcement(step, t.view.CurrentTask)
 		spec.Task = &contracts.AgentTask{ID: u.ID, Title: u.Title, Index: t.view.CurrentTask + 1, Total: len(t.view.Tasks), Spec: t.req.Tasks[t.view.CurrentTask].Spec}
 		spec.TaskBase = u.BaseCommit
+		// The agent of a task gets its own .md and the summaries of the
+		// work done, not the whole plan: the story is its title and goal.
+		spec.Spec = storyOf(t.req)
 		spec.PreviousTasks = previousTasks(t, t.view.CurrentTask)
 		if fb == nil && t.view.ResetTo != "" {
 			// The first agent of a unit replanned after a redesign
@@ -1153,22 +1156,4 @@ func taskViews(tasks []contracts.ExecutionTask) []contracts.ExecutionTaskView {
 		views = append(views, contracts.ExecutionTaskView{ID: id, Title: u.Title, Model: u.Model, Effort: u.Effort, Status: contracts.TaskPending})
 	}
 	return views
-}
-
-// previousTasks summarises the first n units: title, commit and the first
-// line of their handoff summary, so the prompt stays short with many units.
-func previousTasks(t *execution, n int) []contracts.TaskSummary {
-	var out []contracts.TaskSummary
-	for _, u := range t.view.Tasks[:n] {
-		var h struct {
-			Summary string `json:"summary"`
-		}
-		_ = json.Unmarshal(u.Handoff, &h)
-		summary, _, _ := strings.Cut(strings.TrimSpace(h.Summary), "\n")
-		if len(summary) > 300 {
-			summary = summary[:300] + "…"
-		}
-		out = append(out, contracts.TaskSummary{ID: u.ID, Title: u.Title, Commit: u.Commit, Summary: summary})
-	}
-	return out
 }
