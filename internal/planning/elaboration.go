@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/internal/uuid"
@@ -136,11 +136,11 @@ func fromFlows(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, flows.ErrNotFound):
+	case errors.Is(err, workflows.ErrNotFound):
 		return fmt.Errorf("%w: %s", ErrNotFound, err)
-	case errors.Is(err, flows.ErrInvalid):
+	case errors.Is(err, workflows.ErrInvalid):
 		return fmt.Errorf("%w: %s", ErrInvalid, err)
-	case errors.Is(err, flows.ErrConflict):
+	case errors.Is(err, workflows.ErrConflict):
 		return fmt.Errorf("%w: %s", ErrConflict, err)
 	}
 	return err
@@ -228,7 +228,7 @@ func (s *Service) StartChat(ctx context.Context, ideaID string, req contracts.St
 		if err := s.checkElaborateModel(tool, model); err != nil {
 			return err
 		}
-		ref, err := flows.ResolveElaborationPrompt(ctx, q, idea.SpaceID)
+		ref, err := workflows.ResolveElaborationSkill(ctx, q, idea.SpaceID)
 		if err != nil {
 			return fromFlows(err)
 		}
@@ -977,7 +977,7 @@ func (s *Service) chatPromptView(ctx context.Context, q *db.Queries, idea db.Sto
 		return v, err
 	}
 	// Where the notebook gets the key from now, when it is still the pinned one.
-	if ref, err := flows.ResolveElaborationPrompt(ctx, q, idea.SpaceID); err == nil && ref.Key == chat.SkillKey {
+	if ref, err := workflows.ResolveElaborationSkill(ctx, q, idea.SpaceID); err == nil && ref.Key == chat.SkillKey {
 		v.Source, v.SourceSpaceID = ref.Source, ref.SourceSpaceID
 	}
 	if chat.OverrideSha256 != nil {

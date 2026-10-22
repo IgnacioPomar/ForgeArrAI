@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -134,7 +134,7 @@ func (b unitBudget) view() *contracts.UnitBudgetView {
 // governedBudget is the budget of unit i when step runs under its selection:
 // not for a step whose model the flow fixes (see unitEnforcement) nor for a
 // unit outside the policy.
-func (t *task) governedBudget(step workflow.Step, i int) (unitBudget, bool) {
+func (t *task) governedBudget(step workflowdef.Step, i int) (unitBudget, bool) {
 	if i < 0 || i >= len(t.req.Units) {
 		return unitBudget{}, false
 	}
@@ -164,7 +164,7 @@ func (t *task) addBudgetEvent(e contracts.UnitBudgetEvent, at time.Time) {
 // the thresholds of the budget the unit reached since the last extension and
 // the models it used that the selection does not allow. A unit outside the
 // policy only records its consumption, which its view shows.
-func (t *task) budgetSpent(step workflow.Step, ex *execution, at time.Time) {
+func (t *task) budgetSpent(step workflowdef.Step, ex *execution, at time.Time) {
 	i, ok := t.unitIndexOf(ex.unit)
 	if !ok {
 		return
@@ -319,7 +319,7 @@ func sameModel(used, id string) bool {
 // current unit whose budget ran out (budget.enforce, not legacy, a step under
 // the selection): no invocation is launched without balance. fb is the
 // invocation held back, sent when a person extends the budget.
-func (t *task) holdForBudget(step workflow.Step, fb *feedback) bool {
+func (t *task) holdForBudget(step workflowdef.Step, fb *feedback) bool {
 	if t.unit() == nil {
 		return false
 	}
@@ -344,7 +344,7 @@ func (t *task) holdForBudget(step workflow.Step, fb *feedback) bool {
 // out in dim, until a person extends it (or stops the task). why opens the
 // message; commit is where the worktree was left; bp carries what the
 // extension resumes (Resume or Failure).
-func (t *task) budgetPause(step workflow.Step, b unitBudget, dim, why, commit string, bp *contracts.BudgetPause, item string) {
+func (t *task) budgetPause(step workflowdef.Step, b unitBudget, dim, why, commit string, bp *contracts.BudgetPause, item string) {
 	u := t.unit()
 	spent := fmt.Sprintf("$%.2f of $%.2f", b.spentUSD, b.limitUSD)
 	if dim == contracts.BudgetTime {
@@ -399,7 +399,7 @@ func (t *task) stoppedByBudget(ex *execution, errorKind, message string, metrics
 	}
 	if errorKind != errorBudgetExhausted && errorKind != errorTimeLimit {
 		// The run failed for another reason: say so, and recover it.
-		t.flowStep(step.ID).Status = string(workflow.StepFailed)
+		t.flowStep(step.ID).Status = string(workflowdef.StepFailed)
 		why := fmt.Sprintf("%s failed (%s: %s) and left the %s budget of the unit spent", step.ID, errorKind, oneLine(message, 300), dim)
 		t.budgetPause(step, b, dim, why, t.head(), &contracts.BudgetPause{
 			Failure: &contracts.BudgetFailure{WorkItemID: ex.itemID, ErrorKind: errorKind, Message: message},
@@ -414,7 +414,7 @@ func (t *task) stoppedByBudget(ex *execution, errorKind, message string, metrics
 	if m.WIPCommit != "" {
 		reply += " The worktree is at " + m.WIPCommit + ": what you had not committed was committed there as work in progress."
 	}
-	t.flowStep(step.ID).Status = string(workflow.StepRunning)
+	t.flowStep(step.ID).Status = string(workflowdef.StepRunning)
 	why := fmt.Sprintf("the runner stopped %s at the %s limit of the unit (%s)", step.ID, dim, errorKind)
 	t.budgetPause(step, b, dim, why, commit, &contracts.BudgetPause{
 		Resume: &contracts.BudgetResume{From: feedbackFromHuman, TestedCommit: commit, Reply: reply},
@@ -504,7 +504,7 @@ func (t *task) extendBudget(p contracts.TaskPause, resp contracts.TaskHumanRespo
 // invocation that was not launched, the session of the agent the runner
 // stopped (on the commit it left), or the recovery of a run that failed for
 // another reason.
-func (c *Circuit) resumeBudget(ctx context.Context, t *task, step workflow.Step, p contracts.TaskPause, resp contracts.TaskHumanResponse) error {
+func (c *Circuit) resumeBudget(ctx context.Context, t *task, step workflowdef.Step, p contracts.TaskPause, resp contracts.TaskHumanResponse) error {
 	if p.Budget.Failure != nil {
 		ex, rec, err := c.budgetRecovery(ctx, t, p)
 		if err != nil {
@@ -515,7 +515,7 @@ func (c *Circuit) resumeBudget(ctx context.Context, t *task, step workflow.Step,
 	}
 	t.extendBudget(p, resp, t.view.UpdatedAt)
 	st := t.flowStep(step.ID)
-	st.Status = string(workflow.StepRunning)
+	st.Status = string(workflowdef.StepRunning)
 	status, unitStatus := contracts.TaskImplementing, contracts.UnitImplementing
 	var fb *feedback
 	if r := p.Budget.Resume; r != nil {

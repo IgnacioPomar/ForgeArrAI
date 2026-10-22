@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -25,7 +25,7 @@ func redesignDecision(decision string) bool {
 // completedUnits is the number of leading units the task finished: those
 // before the current one, or every unit in the final stage.
 func (t *task) completedUnits() int {
-	if t.view.Flow != nil && t.view.Flow.Stage == string(workflow.StageFinal) {
+	if t.view.Flow != nil && t.view.Flow.Stage == string(workflowdef.StageFinal) {
 		return len(t.view.Units)
 	}
 	return min(max(t.view.CurrentUnit, 0), len(t.view.Units))
@@ -57,13 +57,13 @@ func (t *task) keptUnits() int {
 func (t *task) unitVerified(i int) bool {
 	u := t.view.Units[i]
 	if t.flow == nil || !slices.ContainsFunc(t.view.Checks, func(e contracts.CheckEvidence) bool {
-		return e.Scope == workflow.ScopeUnit && e.Unit == u.ID
+		return e.Scope == workflowdef.ScopeUnit && e.Unit == u.ID
 	}) {
 		return true
 	}
-	for _, r := range workflow.Requirements(t.flow.def, workflow.ScopeUnit, t.req.Risk, t.req.Units[i].Complexity, t.unitSafety(i)) {
-		e, ok := workflow.FindEvidence(t.view.Checks, r.ID, r.Scope, u.ID)
-		if ok && e.Status != contracts.CheckPending && !workflow.Current(e, u.Commit, t.flow.hashes[r.ID]) {
+	for _, r := range workflowdef.Requirements(t.flow.def, workflowdef.ScopeUnit, t.req.Risk, t.req.Units[i].Complexity, t.unitSafety(i)) {
+		e, ok := workflowdef.FindEvidence(t.view.Checks, r.ID, r.Scope, u.ID)
+		if ok && e.Status != contracts.CheckPending && !workflowdef.Current(e, u.Commit, t.flow.hashes[r.ID]) {
 			return false
 		}
 	}
@@ -190,10 +190,10 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts
 	// integration candidate was produced on code the task goes back from.
 	l := t.ledger()
 	for _, u := range t.view.Units[kept:] {
-		l = workflow.Invalidate(l, workflow.ScopeUnit, u.ID, u.Commit, base, contracts.ReasonReplan, now)
+		l = workflowdef.Invalidate(l, workflowdef.ScopeUnit, u.ID, u.Commit, base, contracts.ReasonReplan, now)
 	}
-	l = workflow.Invalidate(l, workflow.ScopeFinal, "", t.view.LastCommit, base, contracts.ReasonReplan, now)
-	t.setLedger(workflow.Invalidate(l, workflow.ScopeIntegration, "", t.view.LastCommit, base, contracts.ReasonReplan, now))
+	l = workflowdef.Invalidate(l, workflowdef.ScopeFinal, "", t.view.LastCommit, base, contracts.ReasonReplan, now)
+	t.setLedger(workflowdef.Invalidate(l, workflowdef.ScopeIntegration, "", t.view.LastCommit, base, contracts.ReasonReplan, now))
 	t.view.IntegrationState, t.view.Integration = nil, nil
 	t.req.Spec = spec
 	t.req.Units = append(slices.Clone(t.req.Units[:kept]), rest...)
@@ -210,9 +210,9 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, units []contracts
 		t.view.LastHandoff = t.view.Units[kept-1].Handoff
 	}
 	t.view.Status, t.view.BlockedReason = contracts.TaskImplementing, ""
-	t.resetStage(workflow.StageUnit)
-	t.resetStage(workflow.StageFinal)
-	t.view.Flow.Stage = string(workflow.StageUnit)
+	t.resetStage(workflowdef.StageUnit)
+	t.resetStage(workflowdef.StageFinal)
+	t.view.Flow.Stage = string(workflowdef.StageUnit)
 	t.view.FinalUnit, t.view.Finalization = nil, nil
 	if u := t.unit(); u != nil {
 		u.BaseCommit, u.SessionID = base, newUUID()

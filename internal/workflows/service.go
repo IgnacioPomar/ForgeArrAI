@@ -1,8 +1,8 @@
-// Package flows is the service of the versioned flows and prompts: CRUD with
+// Package workflows is the service of the versioned flows and prompts: CRUD with
 // drafts, validation and immutable publication, deterministic rendering of
 // the prompt templates, and the resolution of the flow an idea runs
 // (idea > closest notebook > global default).
-package flows
+package workflows
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/internal/uuid"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -119,7 +119,7 @@ func optionalJSON(raw json.RawMessage, what string) (json.RawMessage, error) {
 // hasTests reports "delivery with tests" of a stored definition and its
 // delivery profile.
 func hasTests(def json.RawMessage) (bool, string) {
-	d, err := workflow.Parse(def)
+	d, err := workflowdef.Parse(def)
 	if err != nil {
 		return false, ""
 	}
@@ -157,9 +157,9 @@ func versionView(v db.WorkflowVersion) contracts.FlowVersionView {
 	}
 }
 
-// ListFlows returns every flow, or, with spaceID, the ones that notebook can
+// ListWorkflows returns every flow, or, with spaceID, the ones that notebook can
 // use: its own, those of its ancestors and the global ones.
-func (s *Service) ListFlows(ctx context.Context, spaceID string) ([]contracts.FlowView, error) {
+func (s *Service) ListWorkflows(ctx context.Context, spaceID string) ([]contracts.FlowView, error) {
 	out := []contracts.FlowView{}
 	err := s.read(ctx, func(q *db.Queries) error {
 		var flows []db.Workflow
@@ -198,7 +198,7 @@ func (s *Service) ListFlows(ctx context.Context, spaceID string) ([]contracts.Fl
 	return out, err
 }
 
-func (s *Service) GetFlow(ctx context.Context, id string) (contracts.FlowDetail, error) {
+func (s *Service) GetWorkflow(ctx context.Context, id string) (contracts.FlowDetail, error) {
 	var d contracts.FlowDetail
 	err := s.read(ctx, func(q *db.Queries) error {
 		f, err := getFlow(ctx, q, id, false)
@@ -228,8 +228,8 @@ func getFlow(ctx context.Context, q *db.Queries, id string, forUpdate bool) (db.
 	return notFound(q.GetWorkflow(ctx, id))
 }
 
-// CreateFlow creates a flow with its first version as a draft.
-func (s *Service) CreateFlow(ctx context.Context, req contracts.CreateFlowRequest) (contracts.FlowDetail, error) {
+// CreateWorkflow creates a flow with its first version as a draft.
+func (s *Service) CreateWorkflow(ctx context.Context, req contracts.CreateFlowRequest) (contracts.FlowDetail, error) {
 	name := trimmed(req.Name)
 	if name == "" {
 		return contracts.FlowDetail{}, invalidf("name is required")
@@ -272,10 +272,10 @@ func (s *Service) CreateFlow(ctx context.Context, req contracts.CreateFlowReques
 	if err != nil {
 		return contracts.FlowDetail{}, err
 	}
-	return s.GetFlow(ctx, id)
+	return s.GetWorkflow(ctx, id)
 }
 
-func (s *Service) RenameFlow(ctx context.Context, id string, req contracts.UpdateFlowRequest) (contracts.FlowDetail, error) {
+func (s *Service) RenameWorkflow(ctx context.Context, id string, req contracts.UpdateFlowRequest) (contracts.FlowDetail, error) {
 	name := trimmed(req.Name)
 	if name == "" {
 		return contracts.FlowDetail{}, invalidf("name is required")
@@ -293,12 +293,12 @@ func (s *Service) RenameFlow(ctx context.Context, id string, req contracts.Updat
 	if err != nil {
 		return contracts.FlowDetail{}, err
 	}
-	return s.GetFlow(ctx, id)
+	return s.GetWorkflow(ctx, id)
 }
 
-// SaveFlowDraft replaces the draft, creating it (as the next version) when
+// SaveWorkflowDraft replaces the draft, creating it (as the next version) when
 // the flow has none.
-func (s *Service) SaveFlowDraft(ctx context.Context, id string, req contracts.SaveFlowDraftRequest) (contracts.FlowVersionView, error) {
+func (s *Service) SaveWorkflowDraft(ctx context.Context, id string, req contracts.SaveFlowDraftRequest) (contracts.FlowVersionView, error) {
 	def, err := jsonObject(req.Definition, "definition")
 	if err != nil {
 		return contracts.FlowVersionView{}, err
@@ -310,9 +310,9 @@ func (s *Service) SaveFlowDraft(ctx context.Context, id string, req contracts.Sa
 	return s.writeFlowDraft(ctx, id, def, layout, false)
 }
 
-// DuplicateFlowVersion copies a version into a new draft. It refuses when a
+// DuplicateWorkflowVersion copies a version into a new draft. It refuses when a
 // draft already exists, so work in progress is never overwritten.
-func (s *Service) DuplicateFlowVersion(ctx context.Context, id string, version int) (contracts.FlowVersionView, error) {
+func (s *Service) DuplicateWorkflowVersion(ctx context.Context, id string, version int) (contracts.FlowVersionView, error) {
 	var src db.WorkflowVersion
 	err := s.read(ctx, func(q *db.Queries) error {
 		if _, err := getFlow(ctx, q, id, false); err != nil {
@@ -377,25 +377,25 @@ func (s *Service) writeFlowDraft(ctx context.Context, id string, def, layout jso
 // version. Problems are returned as issues, never as an error.
 func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (contracts.ValidateFlowResponse, error) {
 	resp := contracts.ValidateFlowResponse{Issues: []contracts.FlowIssue{}}
-	def, err := workflow.Parse(raw)
+	def, err := workflowdef.Parse(raw)
 	if err != nil {
 		resp.Issues = append(resp.Issues, contracts.FlowIssue{Code: "invalid_definition", Detail: err.Error()})
 		return resp, nil
 	}
-	var verr *workflow.ValidationError
-	if err := workflow.ValidatePublishable(def); errors.As(err, &verr) {
+	var verr *workflowdef.ValidationError
+	if err := workflowdef.ValidatePublishable(def); errors.As(err, &verr) {
 		for _, i := range verr.Issues {
 			resp.Issues = append(resp.Issues, contracts.FlowIssue{StepID: i.StepID, Tool: i.Tool, Check: i.Check, Gate: i.Gate, Code: string(i.Code), Detail: i.Detail})
 		}
 	}
-	if def.SchemaVersion >= workflow.SchemaVersionFlow {
+	if def.SchemaVersion >= workflowdef.SchemaVersionWorkflow {
 		err := s.read(ctx, func(q *db.Queries) error {
-			for _, group := range [][]workflow.Step{def.Unit, def.Final} {
+			for _, group := range [][]workflowdef.Step{def.Unit, def.Final} {
 				for _, st := range group {
-					if st.Kind != workflow.KindAgent || st.Prompt == "" {
+					if st.Kind != workflowdef.KindAgent || st.Prompt == "" {
 						continue
 					}
-					key, version, perr := workflow.ParsePromptRef(st.Prompt)
+					key, version, perr := workflowdef.ParseSkillRef(st.Prompt)
 					if perr != nil {
 						continue // already reported by Validate
 					}
@@ -421,9 +421,9 @@ func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (
 	return resp, nil
 }
 
-// PublishFlow validates the draft and makes it an immutable published
-// version. An invalid draft returns *InvalidFlowError and stays a draft.
-func (s *Service) PublishFlow(ctx context.Context, id string) (contracts.FlowVersionView, error) {
+// PublishWorkflow validates the draft and makes it an immutable published
+// version. An invalid draft returns *InvalidWorkflowError and stays a draft.
+func (s *Service) PublishWorkflow(ctx context.Context, id string) (contracts.FlowVersionView, error) {
 	var out db.WorkflowVersion
 	err := s.tx(ctx, func(q *db.Queries) error {
 		f, err := getFlow(ctx, q, id, true)
@@ -445,7 +445,7 @@ func (s *Service) PublishFlow(ctx context.Context, id string) (contracts.FlowVer
 			return err
 		}
 		if !resp.Valid {
-			return &InvalidFlowError{Issues: resp.Issues}
+			return &InvalidWorkflowError{Issues: resp.Issues}
 		}
 		now := s.now()
 		if err := q.PublishWorkflowVersion(ctx, db.PublishWorkflowVersionParams{WorkflowID: id, Version: draft.Version, PublishedAt: &now}); err != nil {
@@ -462,8 +462,8 @@ func (s *Service) PublishFlow(ctx context.Context, id string) (contracts.FlowVer
 	return versionView(out), nil
 }
 
-// DiscardFlowDraft deletes the draft of a flow.
-func (s *Service) DiscardFlowDraft(ctx context.Context, id string) error {
+// DiscardWorkflowDraft deletes the draft of a flow.
+func (s *Service) DiscardWorkflowDraft(ctx context.Context, id string) error {
 	return s.tx(ctx, func(q *db.Queries) error {
 		f, err := getFlow(ctx, q, id, true)
 		if err != nil {
@@ -481,8 +481,8 @@ func (s *Service) DiscardFlowDraft(ctx context.Context, id string) error {
 
 // Definition returns the parsed definition of a published version; this is
 // what the circuit pins as flow_id@version.
-func (s *Service) Definition(ctx context.Context, flowID string, version int) (workflow.Definition, error) {
-	var def workflow.Definition
+func (s *Service) Definition(ctx context.Context, flowID string, version int) (workflowdef.Definition, error) {
+	var def workflowdef.Definition
 	err := s.read(ctx, func(q *db.Queries) error {
 		if !uuid.Valid(flowID) {
 			return ErrNotFound
@@ -494,7 +494,7 @@ func (s *Service) Definition(ctx context.Context, flowID string, version int) (w
 		if v.Status != contracts.VersionPublished {
 			return invalidf("version %d of the flow is not published", version)
 		}
-		def, err = workflow.Parse(v.DefinitionJson)
+		def, err = workflowdef.Parse(v.DefinitionJson)
 		return err
 	})
 	return def, err

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/store/db"
 	"dor/internal/work"
@@ -51,7 +51,7 @@ func (e *implEnv) claimTool() (*work.Lease, contracts.RunnerAction) {
 // that arrives again changes nothing.
 func TestTaskExecutionsWriteTheirCalls(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
 	task := e.execute(e.approvedIdea("").ID)
@@ -173,7 +173,7 @@ func (e *implEnv) sumCost(taskID string) *float64 {
 // error kind as outcome.
 func TestTaskFailuresWriteTheirCalls(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
 	task := e.execute(e.approvedIdea("").ID)
@@ -307,7 +307,7 @@ func TestAgentFailureWithoutMetricsWritesAFailedCall(t *testing.T) {
 // is a cancelled call, and the failure of the resolver is a resolver call.
 func TestFailedAdversaryCancelledAndResolverCalls(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
 	task := e.execute(e.approvedIdea("").ID)
@@ -435,7 +435,7 @@ func TestStepRole(t *testing.T) {
 // written all the same.
 func TestFailureWithoutAttemptNumberIsRecorded(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
 	task := e.execute(e.approvedIdea("").ID)
@@ -471,7 +471,7 @@ func TestFailureWithoutAttemptNumberIsRecorded(t *testing.T) {
 // kept without metrics and the command without result.
 func TestUnreadableOutputKeepsTheRow(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
 	task := e.execute(e.approvedIdea("").ID)
@@ -489,7 +489,7 @@ func TestUnreadableOutputKeepsTheRow(t *testing.T) {
 // The same for the command of a tool.
 func TestUnreadableToolOutputKeepsTheCommand(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
 	task := e.execute(e.approvedIdea("").ID)
@@ -508,7 +508,7 @@ func TestUnreadableToolOutputKeepsTheCommand(t *testing.T) {
 // agent to claim is the adversary.
 func (e *implEnv) taskAtReview() contracts.TaskView {
 	e.t.Helper()
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(e.t, flowSvc)
 	task := e.execute(e.approvedIdea("").ID)
@@ -573,7 +573,7 @@ func TestTaskCallIsRunningFromTheLease(t *testing.T) {
 // the runner fell back to a new session it continues nothing.
 func TestTaskCorrectionCallLinksToTheCallItContinues(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
 	task := e.execute(e.approvedIdea("").ID)

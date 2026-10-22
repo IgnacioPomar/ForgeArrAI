@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/server"
 	"dor/internal/space"
 	"dor/internal/store/storetest"
@@ -20,7 +20,7 @@ func flowsHandler(t *testing.T) http.Handler {
 	pool := storetest.New(t)
 	return server.NewHandler(server.Deps{
 		Spaces:       space.New(pool, time.Now, nil),
-		Flows:        flows.New(pool, nil, time.Now, nil),
+		Flows:        workflows.New(pool, nil, time.Now, nil),
 		NewRequestID: func() string { return "req-1" },
 	})
 }

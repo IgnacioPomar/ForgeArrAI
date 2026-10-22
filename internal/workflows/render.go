@@ -1,4 +1,4 @@
-package flows
+package workflows
 
 import (
 	"crypto/sha256"
@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -45,7 +45,7 @@ var Variables = []contracts.PromptVariable{
 }
 
 // TemplateVariables lists the distinct placeholders of a template, sorted.
-func TemplateVariables(text string) []string { return workflow.TemplateVariables(text) }
+func TemplateVariables(text string) []string { return workflowdef.TemplateVariables(text) }
 
 // UnknownVariables returns the placeholders of text that are not in Variables.
 func UnknownVariables(text string) []string {
@@ -59,11 +59,11 @@ func UnknownVariables(text string) []string {
 }
 
 // Render replaces every {{name}} with its value in one pass (see
-// workflow.RenderTemplate, which the circuit uses to render the prompts of a
+// workflowdef.RenderTemplate, which the circuit uses to render the prompts of a
 // task). Placeholders without a value render empty and are returned in
 // missing (sorted, distinct).
 func Render(text string, vars map[string]string) (rendered string, missing []string) {
-	return workflow.RenderTemplate(text, vars)
+	return workflowdef.RenderTemplate(text, vars)
 }
 
 // Hash is the address of a text in prompt_blobs.

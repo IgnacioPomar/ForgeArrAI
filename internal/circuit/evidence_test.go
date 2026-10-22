@@ -13,7 +13,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -437,12 +437,12 @@ func TestV2FlowIsRefusedForNewTasks(t *testing.T) {
 func persistedV2(t *testing.T, req contracts.CreateTaskRequest) (*circuit.Circuit, *work.Queue, string) {
 	t.Helper()
 	ctx := context.Background()
-	def, err := workflow.Parse(req.Flow.Definition)
+	def, err := workflowdef.Parse(req.Flow.Definition)
 	require.NoError(t, err)
-	require.Equal(t, workflow.SchemaVersionFlow, def.SchemaVersion)
+	require.Equal(t, workflowdef.SchemaVersionWorkflow, def.SchemaVersion)
 	const id, session = "T-v2", "s-v2"
 	flow := &contracts.TaskFlowView{FlowID: req.Flow.FlowID, Name: req.Flow.Name, Version: req.Flow.Version, Stage: "unit", HasTests: true}
-	for _, stage := range []workflow.Stage{workflow.StageUnit, workflow.StageFinal} {
+	for _, stage := range []workflowdef.Stage{workflowdef.StageUnit, workflowdef.StageFinal} {
 		for _, s := range def.StageSteps(stage) {
 			fs := contracts.FlowStepView{ID: s.ID, Stage: string(stage), Kind: string(s.Kind), Status: "PENDING"}
 			switch {

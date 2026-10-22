@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -182,7 +182,7 @@ func (c *Circuit) resolveSpec(t *task, n int, diag string) contracts.ResolveConf
 		Attempt: n, MaxAttempts: r.MaxAttempts, TimeoutSeconds: r.TimeoutSeconds, Role: r.Role, Model: r.Model, SessionID: newUUID(),
 		Spec: t.req.Spec, HumanDecisions: decisionLines(r), Diagnostics: strings.TrimSpace(diag)}
 	if p := c.resolverFor(t).Prompt; p != nil && p.Ref == r.PromptRef {
-		spec.Prompt, _ = workflow.RenderTemplate(p.Content, t.resolverVars(spec))
+		spec.Prompt, _ = workflowdef.RenderTemplate(p.Content, t.resolverVars(spec))
 		spec.PromptRef, spec.PromptSha256 = p.Ref, p.Sha256
 	}
 	return spec
@@ -374,14 +374,14 @@ func badResolution(in *contracts.TaskIdeaIntegration, out contracts.ResolveConfl
 // person to accept the resolution without it.
 func (c *Circuit) checkResolution(ctx context.Context, t *task) error {
 	r := t.view.IdeaIntegration.Resolution
-	if _, ok := workflow.WithReviews(t.flow.def, workflow.GateDemand{Gate: workflow.GateIntegration}); !ok && !r.ReviewApproved {
+	if _, ok := workflowdef.WithReviews(t.flow.def, workflowdef.GateDemand{Gate: workflowdef.GateIntegration}); !ok && !r.ReviewApproved {
 		c.pauseResolution(ctx, t, contracts.ResolutionPauseNoReview,
 			"the flow has no review to check the resolution of the conflicts: a person approves it, retries it or cancels the integration", nil)
 		return nil
 	}
 	in := t.view.IdeaIntegration
 	in.Status, in.Checkpoint = contracts.IntegrationOpPreparing, contracts.CheckpointCandidateCreated
-	l, _ := workflow.ApplyGate(t.ledger(), t.integrationDemand(), t.integrationCandidate(), t.flow.hashes, c.clock())
+	l, _ := workflowdef.ApplyGate(t.ledger(), t.integrationDemand(), t.integrationCandidate(), t.flow.hashes, c.clock())
 	t.setLedger(l)
 	return c.checkIntegration(ctx, t)
 }
@@ -432,7 +432,7 @@ func (t *task) checksAlreadyPassedNote() string {
 	in := t.view.IdeaIntegration
 	var ids []string
 	for _, e := range t.view.Checks {
-		if e.Scope == workflow.ScopeIntegration && e.Status == contracts.CheckPassed && e.Commit == in.Candidate && e.Type != workflow.CheckReview {
+		if e.Scope == workflowdef.ScopeIntegration && e.Status == contracts.CheckPassed && e.Commit == in.Candidate && e.Type != workflowdef.CheckReview {
 			ids = append(ids, fmt.Sprintf("%s (%s)", e.CheckID, e.Type))
 		}
 	}
@@ -543,7 +543,7 @@ func (c *Circuit) takeAttempt(ctx context.Context, t *task, a *contracts.Resolut
 		a.Reason = strings.TrimSpace("accepted by a person after: " + a.Outcome + " " + a.Reason)
 		a.Outcome = contracts.OutcomeResolved
 	}
-	if _, ok := workflow.WithReviews(t.flow.def, workflow.GateDemand{Gate: workflow.GateIntegration}); !ok {
+	if _, ok := workflowdef.WithReviews(t.flow.def, workflowdef.GateDemand{Gate: workflowdef.GateIntegration}); !ok {
 		// The flow has no review to run: accepting the attempt is the approval
 		// checkResolution would otherwise ask for again.
 		r.ReviewApproved = true

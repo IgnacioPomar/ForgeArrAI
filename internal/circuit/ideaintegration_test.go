@@ -12,7 +12,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -164,7 +164,7 @@ func TestIntegrationOfAnIdeaWhoseTargetDidNotMove(t *testing.T) {
 	assert.True(t, in.FastForward)
 	assert.Equal(t, contracts.TaskDelivered, view.Status)
 	for _, check := range []string{"unit-tests", "system"} {
-		e := evidenceOf(t, view, check, workflow.ScopeIntegration, "")
+		e := evidenceOf(t, view, check, workflowdef.ScopeIntegration, "")
 		assert.Equal(t, contracts.CheckPassed, e.Status, check)
 		assert.Equal(t, "m1", e.Commit)
 		assert.Equal(t, "t1", e.TreeSHA)
@@ -212,7 +212,7 @@ func TestIntegrationRunsTheChecksOnACandidateOfAnotherTree(t *testing.T) {
 	assert.Nil(t, tests.Workspace.Unit)
 	assert.Equal(t, "m1", tests.Tool.TargetCommit)
 	assert.Equal(t, "main", tests.Workspace.BaseRef)
-	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, get(t, c, id), "unit-tests", workflow.ScopeIntegration, "").Status)
+	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, get(t, c, id), "unit-tests", workflowdef.ScopeIntegration, "").Status)
 
 	step(t, c, q, "system_tests", func(a contracts.RunnerAction) any {
 		require.NotNil(t, a.Workspace.Integration)
@@ -226,7 +226,7 @@ func TestIntegrationRunsTheChecksOnACandidateOfAnotherTree(t *testing.T) {
 	assert.Equal(t, contracts.CheckpointCandidateCreated, in.Checkpoint, "it got as far as the candidate")
 	assert.Contains(t, in.Reason, "check system failed on the candidate m1")
 	assert.Contains(t, in.Diagnostics, "--- FAIL: TestSum")
-	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "system", workflow.ScopeIntegration, "").Status)
+	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "system", workflowdef.ScopeIntegration, "").Status)
 	assert.Equal(t, contracts.TaskDelivered, view.Status)
 	assert.Equal(t, []string{"preparing/candidate_created", "failed/candidate_created"}, ins.statuses())
 	assert.Equal(t, []string{"IB-1/IO-1", "IB-1/IO-1", "IB-1/IO-1"}, pubs.acquired, "taken, then renewed before each check")
@@ -250,7 +250,7 @@ func TestIntegrationReviews(t *testing.T) {
 		preparation(t, c, q, mergedAt("b4se", "t1"))
 		view := get(t, c, id)
 		assert.Equal(t, contracts.IntegrationOpReady, view.IdeaIntegration.Status, view.IdeaIntegration.Reason)
-		review := evidenceOf(t, view, "review", workflow.ScopeIntegration, "")
+		review := evidenceOf(t, view, "review", workflowdef.ScopeIntegration, "")
 		assert.Equal(t, contracts.CheckPassed, review.Status)
 		assert.Equal(t, "m1", review.Commit)
 		assert.Contains(t, review.Diagnostics, "kept")
@@ -321,7 +321,7 @@ func TestIntegrationWithoutCandidate(t *testing.T) {
 			assert.Equal(t, tc.event, events[len(events)-1].Reason)
 			assert.Equal(t, []string{tc.status + "/" + tc.checkpoint}, ins.statuses())
 			assert.Equal(t, []string{"IB-1/IO-1"}, pubs.released)
-			_, gated := workflow.FindEvidence(view.Checks, "unit-tests", workflow.ScopeIntegration, "")
+			_, gated := workflowdef.FindEvidence(view.Checks, "unit-tests", workflowdef.ScopeIntegration, "")
 			assert.False(t, gated, "no gate ran")
 			noWork(t, q)
 		})

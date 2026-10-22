@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/store/db"
 	"dor/internal/work"
@@ -31,7 +31,7 @@ func groupOf(gs []contracts.TraceGroup, key string) contracts.TraceGroup {
 // runs that have no breakdown. The trace of a task adds its plan.
 func TestIdeaAndTaskTrace(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
 	task := e.execute(e.approvedIdea("").ID)

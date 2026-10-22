@@ -1,4 +1,4 @@
-// Package workflow parses, validates and evaluates the versioned workflows
+// Package workflowdef parses, validates and evaluates the versioned workflows
 // stored in definition_json. Four schemas are understood: v1 (a phase_type
 // and a flat list of steps), v2 (development flows with a "unit" stage that
 // repeats per unit of development, a "final" stage that runs once, and the
@@ -7,7 +7,7 @@
 // idea branch and the idea is finalized; the flow never integrates).
 // Evaluation is deterministic: it never runs code contained in a definition,
 // and "when" is a closed set of predicates.
-package workflow
+package workflowdef
 
 import (
 	"bytes"
@@ -25,9 +25,9 @@ var (
 // Schema versions understood. SchemaVersion is the current one.
 const (
 	SchemaVersionPhases = 1
-	// SchemaVersionFlow (v2) is interpreted only for tasks that already
+	// SchemaVersionWorkflow (v2) is interpreted only for tasks that already
 	// exist; its policy is derived as legacy.
-	SchemaVersionFlow = 2
+	SchemaVersionWorkflow = 2
 	// SchemaVersionChecks (v3) adds the policy and the explicit checks. Its
 	// final stage may integrate automatically (KindIntegrate).
 	SchemaVersionChecks = 3

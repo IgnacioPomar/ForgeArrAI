@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -26,7 +26,7 @@ import (
 // the final stage made current, is prepared on the base. Run again after a
 // pause, it goes on with the integration it started, on the code it left
 // (the candidate it rebased), with a new budget of moves.
-func (c *Circuit) startIntegration(ctx context.Context, t *task, step workflow.Step) error {
+func (c *Circuit) startIntegration(ctx context.Context, t *task, step workflowdef.Step) error {
 	in := t.view.IntegrationState
 	if in == nil {
 		in = &contracts.TaskIntegration{Commit: t.head()}
@@ -39,7 +39,7 @@ func (c *Circuit) startIntegration(ctx context.Context, t *task, step workflow.S
 
 // prepare queues the prepare phase on the head: the delivery, or the
 // candidate an earlier preparation left in the worktree.
-func (c *Circuit) prepare(ctx context.Context, t *task, step workflow.Step) error {
+func (c *Circuit) prepare(ctx context.Context, t *task, step workflowdef.Step) error {
 	in := t.view.IntegrationState
 	in.Phase, in.Candidate, in.BaseTip, in.PatchID = contracts.IntegrationPreparing, "", "", ""
 	in.Preparations++
@@ -48,13 +48,13 @@ func (c *Circuit) prepare(ctx context.Context, t *task, step workflow.Step) erro
 
 // integrateDone applies the result of a phase of the integration. Only the
 // awaited phase counts.
-func (c *Circuit) integrateDone(ctx context.Context, t *task, step workflow.Step, ex *execution, out contracts.IntegrateOutput) error {
+func (c *Circuit) integrateDone(ctx context.Context, t *task, step workflowdef.Step, ex *execution, out contracts.IntegrateOutput) error {
 	if ex.phase == "" {
 		// A one-shot integration queued before checked integration.
 		return c.integrated(ctx, t, step, out)
 	}
 	in := t.view.IntegrationState
-	if in == nil || t.latest(step.ID) != ex || t.flowStep(step.ID).Status != string(workflow.StepRunning) {
+	if in == nil || t.latest(step.ID) != ex || t.flowStep(step.ID).Status != string(workflowdef.StepRunning) {
 		ex.message = "the integration no longer awaits this phase: result ignored"
 		return nil
 	}
@@ -68,7 +68,7 @@ func (c *Circuit) integrateDone(ctx context.Context, t *task, step workflow.Step
 }
 
 // prepared applies the candidate of a prepare phase.
-func (c *Circuit) prepared(ctx context.Context, t *task, step workflow.Step, ex *execution, out contracts.IntegrateOutput) error {
+func (c *Circuit) prepared(ctx context.Context, t *task, step workflowdef.Step, ex *execution, out contracts.IntegrateOutput) error {
 	in := t.view.IntegrationState
 	if out.Outcome != contracts.OutcomePrepared {
 		// The delivery cannot be integrated as one commit (several, a
@@ -77,7 +77,7 @@ func (c *Circuit) prepared(ctx context.Context, t *task, step workflow.Step, ex 
 		return c.integrated(ctx, t, step, out)
 	}
 	if out.Candidate == "" || out.BaseTip == "" {
-		t.flowStep(step.ID).Status = string(workflow.StepFailed)
+		t.flowStep(step.ID).Status = string(workflowdef.StepFailed)
 		t.view.Status = contracts.TaskBlockedExecutionError
 		t.view.BlockedReason = step.ID + ": the prepared integration has no candidate or base tip"
 		return nil
@@ -89,13 +89,13 @@ func (c *Circuit) prepared(ctx context.Context, t *task, step workflow.Step, ex 
 	if head := t.head(); out.Candidate != head {
 		t.codeChanged(step.ID, head, out.Candidate, contracts.ReasonRebase, c.clock())
 	}
-	if t.scope() != workflow.ScopeIntegration {
+	if t.scope() != workflowdef.ScopeIntegration {
 		// The base did not move: the candidate is the delivery and its
 		// evidence holds.
 		return c.advanceBase(ctx, t, step)
 	}
 	samePatch := in.PatchID != "" && in.PatchID == in.CommitPatchID
-	t.setLedger(workflow.KeepReviews(t.ledger(), t.requirements(), in.Commit, in.Candidate, samePatch, t.flow.hashes, c.clock()))
+	t.setLedger(workflowdef.KeepReviews(t.ledger(), t.requirements(), in.Commit, in.Candidate, samePatch, t.flow.hashes, c.clock()))
 	in.Phase = contracts.IntegrationChecking
 	return c.checkCandidate(ctx, t, step)
 }
@@ -103,7 +103,7 @@ func (c *Circuit) prepared(ctx context.Context, t *task, step workflow.Step, ex 
 // checkCandidate runs the first check the candidate lacks, in the order of
 // the flow, one at a time (they share the worktree), and advances the base
 // once every one is current on it.
-func (c *Circuit) checkCandidate(ctx context.Context, t *task, integrate workflow.Step) error {
+func (c *Circuit) checkCandidate(ctx context.Context, t *task, integrate workflowdef.Step) error {
 	pending := t.pendingChecks()
 	if len(pending) == 0 {
 		return c.advanceBase(ctx, t, integrate)
@@ -112,7 +112,7 @@ func (c *Circuit) checkCandidate(ctx context.Context, t *task, integrate workflo
 	if !ok {
 		return fmt.Errorf("circuit: check %s has no step", pending[0].ID)
 	}
-	if step.Kind == workflow.KindAgent {
+	if step.Kind == workflowdef.KindAgent {
 		// The reviewer reviews the candidate in a session of its own.
 		t.flowStep(step.ID).SessionID = newUUID()
 		return c.enqueueAgent(ctx, t, step, nil)
@@ -122,7 +122,7 @@ func (c *Circuit) checkCandidate(ctx context.Context, t *task, integrate workflo
 
 // advanceBase queues the advance of the base to the candidate, from the
 // tip it was prepared on.
-func (c *Circuit) advanceBase(ctx context.Context, t *task, step workflow.Step) error {
+func (c *Circuit) advanceBase(ctx context.Context, t *task, step workflowdef.Step) error {
 	in := t.view.IntegrationState
 	in.Phase = contracts.IntegrationAdvancing
 	return c.enqueueIntegrate(ctx, t, step, contracts.IntegrateSpec{Phase: contracts.IntegrateAdvance, Commit: in.Candidate,
@@ -132,7 +132,7 @@ func (c *Circuit) advanceBase(ctx context.Context, t *task, step workflow.Step) 
 // baseMoved prepares the candidate again on the new tip of the base: its
 // approval was for the tip that moved. Past MaxIntegrationMoves the task
 // waits for a person.
-func (c *Circuit) baseMoved(ctx context.Context, t *task, step workflow.Step, out contracts.IntegrateOutput) error {
+func (c *Circuit) baseMoved(ctx context.Context, t *task, step workflowdef.Step, out contracts.IntegrateOutput) error {
 	in := t.view.IntegrationState
 	in.Moves++
 	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: c.clock(), Kind: contracts.EventIntegration, StepID: step.ID,
@@ -148,7 +148,7 @@ func (c *Circuit) baseMoved(ctx context.Context, t *task, step workflow.Step, ou
 
 // integrated ends the integrate step with the result of the runner: the
 // base advanced to the candidate, or the branch was left as it is.
-func (c *Circuit) integrated(ctx context.Context, t *task, step workflow.Step, out contracts.IntegrateOutput) error {
+func (c *Circuit) integrated(ctx context.Context, t *task, step workflowdef.Step, out contracts.IntegrateOutput) error {
 	t.view.Integration = &out
 	if in := t.view.IntegrationState; in != nil {
 		in.Phase, in.Reason = contracts.IntegrationDone, out.Reason
@@ -164,9 +164,9 @@ func (c *Circuit) integrated(ctx context.Context, t *task, step workflow.Step, o
 // stopIntegration pauses the task on the integrate step, which failed: the
 // base did not move. A retry prepares the candidate again and runs the
 // checks it still lacks.
-func (t *task) stopIntegration(step workflow.Step, message, diagnostics string) {
+func (t *task) stopIntegration(step workflowdef.Step, message, diagnostics string) {
 	t.view.IntegrationState.Reason = message
-	t.flowStep(step.ID).Status = string(workflow.StepFailed)
+	t.flowStep(step.ID).Status = string(workflowdef.StepFailed)
 	t.pause(contracts.TaskPause{Reason: contracts.PauseLimit, StepID: step.ID, Message: message + "; the base did not move: human intervention required",
 		Diagnostics: diagnostics})
 }
@@ -175,7 +175,7 @@ func (t *task) stopIntegration(step workflow.Step, message, diagnostics string) 
 // the integration. Only the awaited run of the check on the candidate
 // counts: one that fails, or a reviewer that changes the code, stops the
 // integration without moving the base.
-func (c *Circuit) candidateChecked(ctx context.Context, t *task, step workflow.Step, ex *execution, output json.RawMessage) error {
+func (c *Circuit) candidateChecked(ctx context.Context, t *task, step workflowdef.Step, ex *execution, output json.RawMessage) error {
 	var (
 		passed, execErr  bool
 		diag, reported   string
@@ -189,7 +189,7 @@ func (c *Circuit) candidateChecked(ctx context.Context, t *task, step workflow.S
 			return err
 		}
 		ex.outcome = out.Outcome
-		severities := workflow.DefaultFindingSeverities
+		severities := workflowdef.DefaultFindingSeverities
 		if step.OnFindings != nil {
 			severities = step.OnFindings.SeveritiesOrDefault()
 		}
@@ -226,9 +226,9 @@ func (c *Circuit) candidateChecked(ctx context.Context, t *task, step workflow.S
 	integrate, ok := t.flow.integrateStep()
 	awaited := ok && in != nil && in.Phase == contracts.IntegrationChecking && t.view.Status == contracts.TaskIntegrating && t.latest(step.ID) == ex
 	switch {
-	case !awaited || verdict == workflow.VerdictDuplicate:
+	case !awaited || verdict == workflowdef.VerdictDuplicate:
 		return nil
-	case verdict == workflow.VerdictRejected:
+	case verdict == workflowdef.VerdictRejected:
 		// Its evidence went stale while it ran: it runs again.
 		return c.checkCandidate(ctx, t, integrate)
 	}
@@ -264,13 +264,13 @@ func needsHumanText(n *contracts.NeedsHuman) string {
 }
 
 // integrateStep is the integrate step of the final stage, if any.
-func (f *flowRun) integrateStep() (workflow.Step, bool) {
+func (f *flowRun) integrateStep() (workflowdef.Step, bool) {
 	for _, s := range f.def.Final {
-		if s.Kind == workflow.KindIntegrate {
+		if s.Kind == workflowdef.KindIntegrate {
 			return s, true
 		}
 	}
-	return workflow.Step{}, false
+	return workflowdef.Step{}, false
 }
 
 // ownerStep is the step whose progress an execution belongs to: the
@@ -281,16 +281,16 @@ func (t *task) ownerStep(ex *execution) string {
 		return ex.stepID
 	}
 	switch ex.scope {
-	case workflow.ScopeIntegration:
+	case workflowdef.ScopeIntegration:
 		if s, ok := t.flow.integrateStep(); ok {
 			return s.ID
 		}
-	case workflow.ScopePublish:
+	case workflowdef.ScopePublish:
 		if s, ok := t.closingStep(); ok {
 			return s.ID
 		}
 	}
-	if ex.gate == workflow.GateFinalizeIdea {
+	if ex.gate == workflowdef.GateFinalizeIdea {
 		if s, ok := t.flow.finalizeStep(); ok {
 			return s.ID
 		}

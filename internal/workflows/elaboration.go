@@ -1,4 +1,4 @@
-package flows
+package workflows
 
 import (
 	"context"
@@ -25,12 +25,12 @@ func notebookChain(ctx context.Context, q *db.Queries, spaceID string) ([]db.Spa
 	return chain, nil
 }
 
-// ResolveElaborationPrompt returns the elaboration prompt the stories of a
+// ResolveElaborationSkill returns the elaboration prompt the stories of a
 // notebook use: the key of the closest notebook (the notebook itself, then
 // its ancestors) that sets one and still has a published version, else the
 // global template, each at its latest published version. It is read inside
 // the transaction of the caller, which pins the result.
-func ResolveElaborationPrompt(ctx context.Context, q *db.Queries, spaceID string) (contracts.ElaborationPromptRef, error) {
+func ResolveElaborationSkill(ctx context.Context, q *db.Queries, spaceID string) (contracts.ElaborationPromptRef, error) {
 	if spaceID != "" {
 		chain, err := notebookChain(ctx, q, spaceID)
 		if err != nil {
@@ -64,9 +64,9 @@ func elaborationRef(v db.SkillVersion, source, spaceID string) contracts.Elabora
 	return contracts.ElaborationPromptRef{Key: v.Key, Version: int(v.Version), Sha256: v.Sha256, Source: source, SourceSpaceID: spaceID}
 }
 
-// ResolveSpaceElaborationPrompt returns the elaboration prompt a notebook
+// ResolveSpaceElaborationSkill returns the elaboration prompt a notebook
 // chooses (nil key: it inherits) and the one its stories use.
-func (s *Service) ResolveSpaceElaborationPrompt(ctx context.Context, spaceID string) (contracts.SpaceElaborationPromptView, error) {
+func (s *Service) ResolveSpaceElaborationSkill(ctx context.Context, spaceID string) (contracts.SpaceElaborationPromptView, error) {
 	var out contracts.SpaceElaborationPromptView
 	err := s.read(ctx, func(q *db.Queries) error {
 		chain, err := notebookChain(ctx, q, spaceID)
@@ -74,16 +74,16 @@ func (s *Service) ResolveSpaceElaborationPrompt(ctx context.Context, spaceID str
 			return err
 		}
 		out.Key = chain[0].ElaborationSkillKey
-		out.Effective, err = ResolveElaborationPrompt(ctx, q, spaceID)
+		out.Effective, err = ResolveElaborationSkill(ctx, q, spaceID)
 		return err
 	})
 	return out, err
 }
 
-// SetSpaceElaborationPrompt chooses the elaboration prompt template of a
+// SetSpaceElaborationSkill chooses the elaboration prompt template of a
 // notebook, inherited by its children; nil clears it. The template must have
 // the elaborator role and a published version.
-func (s *Service) SetSpaceElaborationPrompt(ctx context.Context, spaceID string, key *string) error {
+func (s *Service) SetSpaceElaborationSkill(ctx context.Context, spaceID string, key *string) error {
 	if err := s.authorize(ctx, ActionAssignFlow, spaceID); err != nil {
 		return err
 	}

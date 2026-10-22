@@ -12,7 +12,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/planning"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -213,8 +213,8 @@ type redGate struct {
 func (r *redGate) Get(ctx context.Context, id string) (contracts.TaskView, error) {
 	view, err := r.Tasks.Get(ctx, id)
 	view.Checks = append(view.Checks,
-		contracts.CheckEvidence{CheckID: "unit-tests", Type: workflow.CheckUnit, Scope: workflow.ScopeIntegration, Status: contracts.CheckFailed, Commit: r.candidate},
-		contracts.CheckEvidence{CheckID: "old-tests", Type: workflow.CheckUnit, Scope: workflow.ScopeIntegration, Status: contracts.CheckFailed, Commit: "0ther0000000"})
+		contracts.CheckEvidence{CheckID: "unit-tests", Type: workflowdef.CheckUnit, Scope: workflowdef.ScopeIntegration, Status: contracts.CheckFailed, Commit: r.candidate},
+		contracts.CheckEvidence{CheckID: "old-tests", Type: workflowdef.CheckUnit, Scope: workflowdef.ScopeIntegration, Status: contracts.CheckFailed, Commit: "0ther0000000"})
 	return view, err
 }
 

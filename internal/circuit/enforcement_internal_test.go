@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -22,7 +22,7 @@ const wantCaps = "budget_cap,disallow_tools,effort"
 
 func flowTaskOf(t *testing.T, unit, final string, units ...contracts.TaskUnit) *task {
 	t.Helper()
-	def, err := workflow.Parse([]byte(`{"schema_version": 3, "policy": "untested", "checks": {}, "unit": [` + unit + `], "final": [` + final + `], "tools": {}}`))
+	def, err := workflowdef.Parse([]byte(`{"schema_version": 3, "policy": "untested", "checks": {}, "unit": [` + unit + `], "final": [` + final + `], "tools": {}}`))
 	require.NoError(t, err)
 	tk := &task{flow: &flowRun{def: def}, req: contracts.CreateTaskRequest{Model: "haiku", Units: units}}
 	for _, u := range units {
@@ -75,13 +75,13 @@ func TestEnforcementOnIntegrationCandidateUsesLastUnit(t *testing.T) {
 	last := contracts.TaskUnit{ID: "b"}
 	tk := flowTaskOf(t, agentStep("impl", ""), "", first, last)
 	tk.view.CurrentUnit = 0 // stale
-	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflow.StageFinal)}
+	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflowdef.StageFinal)}
 	require.Nil(t, tk.unit())
 	assert.Empty(t, tk.enforcementCapabilities("impl", false), "the last unit is legacy")
 
 	last.Selection = enforcedSel()
 	tk = flowTaskOf(t, agentStep("impl", ""), "", contracts.TaskUnit{ID: "a"}, last)
-	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflow.StageFinal)}
+	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflowdef.StageFinal)}
 	assert.Equal(t, wantCaps, tk.enforcementCapabilities("impl", false))
 }
 
@@ -100,7 +100,7 @@ func TestUnitEnforcementOnlyBindsSelectionSteps(t *testing.T) {
 		agentStep("lo", `, "model_by_complexity": {"low": "opus"}, "after": ["cx"]`)
 	unit := contracts.TaskUnit{ID: "a", Complexity: "high", Selection: budgetSel(true, false)}
 	tk := flowTaskOf(t, steps, "", unit)
-	step := func(id string) workflow.Step {
+	step := func(id string) workflowdef.Step {
 		s, _, ok := tk.flow.def.Step(id)
 		require.True(t, ok)
 		return s

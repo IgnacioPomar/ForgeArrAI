@@ -10,7 +10,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -117,7 +117,7 @@ func TestAnAcceptedAttemptWhoseTestsFailCanBeOverridden(t *testing.T) {
 	assert.Equal(t, contracts.CheckpointChecked, in.Checkpoint)
 	require.NotNil(t, in.Override)
 	assert.Equal(t, []string{"unit-tests"}, in.Override.Checks)
-	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "unit-tests", workflow.ScopeIntegration, "").Status)
+	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "unit-tests", workflowdef.ScopeIntegration, "").Status)
 	_, err = c.PublishIntegration(context.Background(), id, circuit.IntegrationPublishRequest{OperationID: "IO-1", Candidate: "r3c"})
 	require.NoError(t, err)
 	assert.Equal(t, contracts.IntegrationOpPublishing, get(t, c, id).IdeaIntegration.Status)

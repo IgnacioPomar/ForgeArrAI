@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -16,11 +16,11 @@ import (
 // functions below apply its decisions to the task. No decision reads
 // GreenCommit: it is derived from the evidence.
 
-func (t *task) ledger() workflow.Ledger {
-	return workflow.Ledger{Checks: t.view.Checks, Attempts: t.view.CheckAttempts, Events: t.view.Events}
+func (t *task) ledger() workflowdef.Ledger {
+	return workflowdef.Ledger{Checks: t.view.Checks, Attempts: t.view.CheckAttempts, Events: t.view.Events}
 }
 
-func (t *task) setLedger(l workflow.Ledger) {
+func (t *task) setLedger(l workflowdef.Ledger) {
 	t.view.Checks, t.view.CheckAttempts, t.view.Events = l.Checks, l.Attempts, l.Events
 }
 
@@ -31,15 +31,15 @@ func (t *task) setLedger(l workflow.Ledger) {
 // is on.
 func (t *task) scope() string {
 	if t.publicationCandidate() != "" {
-		return workflow.ScopePublish
+		return workflowdef.ScopePublish
 	}
-	if t.stage() != workflow.StageFinal {
-		return workflow.ScopeUnit
+	if t.stage() != workflowdef.StageFinal {
+		return workflowdef.ScopeUnit
 	}
 	if in := t.view.IntegrationState; in != nil && in.Commit != "" && t.head() != in.Commit {
-		return workflow.ScopeIntegration
+		return workflowdef.ScopeIntegration
 	}
-	return workflow.ScopeFinal
+	return workflowdef.ScopeFinal
 }
 
 // checkingCandidate reports whether the integrate step runs, or the
@@ -50,7 +50,7 @@ func (t *task) checkingCandidate() bool {
 		return true
 	}
 	in := t.view.IntegrationState
-	return t.stage() == workflow.StageFinal && in != nil && in.Phase != contracts.IntegrationDone
+	return t.stage() == workflowdef.StageFinal && in != nil && in.Phase != contracts.IntegrationDone
 }
 
 // unitKey is the unit the evidence of the current stage is kept under: the
@@ -93,9 +93,9 @@ func (t *task) head() string {
 // candidate). A check whose step was skipped by its condition is not
 // required on this head: only a v2 test step under a "when" can be, as a v3
 // one runs whenever its check is required.
-func (t *task) requirements() []workflow.CheckView {
-	reqs := workflow.Requirements(t.flow.def, t.scope(), t.req.Risk, t.complexity(), t.currentSafety())
-	if t.scope() == workflow.ScopeIntegration {
+func (t *task) requirements() []workflowdef.CheckView {
+	reqs := workflowdef.Requirements(t.flow.def, t.scope(), t.req.Risk, t.complexity(), t.currentSafety())
+	if t.scope() == workflowdef.ScopeIntegration {
 		complexities := []string{""}
 		if len(t.req.Units) > 0 {
 			complexities = complexities[:0]
@@ -103,11 +103,11 @@ func (t *task) requirements() []workflow.CheckView {
 				complexities = append(complexities, u.Complexity)
 			}
 		}
-		reqs = workflow.IntegrationRequirements(t.flow.def, t.req.Risk, complexities, t.unitSafeties()...)
+		reqs = workflowdef.IntegrationRequirements(t.flow.def, t.req.Risk, complexities, t.unitSafeties()...)
 	}
-	var out []workflow.CheckView
+	var out []workflowdef.CheckView
 	for _, r := range reqs {
-		if st := t.flowStep(r.StepID); st != nil && st.Status == string(workflow.StepSkipped) {
+		if st := t.flowStep(r.StepID); st != nil && st.Status == string(workflowdef.StepSkipped) {
 			continue
 		}
 		out = append(out, r)
@@ -117,8 +117,8 @@ func (t *task) requirements() []workflow.CheckView {
 
 // pendingChecks are the required checks of the current scope without
 // current evidence on the head.
-func (t *task) pendingChecks() []workflow.CheckView {
-	return workflow.Pending(t.requirements(), t.view.Checks, t.unitKey(), t.head(), t.flow.hashes)
+func (t *task) pendingChecks() []workflowdef.CheckView {
+	return workflowdef.Pending(t.requirements(), t.view.Checks, t.unitKey(), t.head(), t.flow.hashes)
 }
 
 // blockOnPending blocks the task when a check the current scope requires
@@ -139,11 +139,11 @@ func (t *task) blockOnPending() bool {
 // required test (of this scope, or of the last unit in the final stage).
 func (t *task) greenCommit() string {
 	head := t.head()
-	if head == "" || t.flow.def.PolicyOf() == workflow.PolicyUntested || len(t.pendingChecks()) > 0 {
+	if head == "" || t.flow.def.PolicyOf() == workflowdef.PolicyUntested || len(t.pendingChecks()) > 0 {
 		return ""
 	}
 	for _, e := range t.view.Checks {
-		if e.Required && e.Type != workflow.CheckReview && workflow.Current(e, head, t.flow.hashes[e.CheckID]) {
+		if e.Required && e.Type != workflowdef.CheckReview && workflowdef.Current(e, head, t.flow.hashes[e.CheckID]) {
 			return head
 		}
 	}
@@ -162,7 +162,7 @@ func (t *task) derive() {
 // seed adds the evidence of the checks of the current scope that have none
 // yet: pending when required, not_required otherwise.
 func (t *task) seed(at time.Time) {
-	t.setLedger(workflow.Seed(t.ledger(), t.flow.def, t.scope(), t.unitKey(), t.req.Risk, t.complexity(), at, t.currentSafety()))
+	t.setLedger(workflowdef.Seed(t.ledger(), t.flow.def, t.scope(), t.unitKey(), t.req.Risk, t.complexity(), at, t.currentSafety()))
 }
 
 // codeChanged is the single point where the code of the task moves, from
@@ -181,17 +181,17 @@ func (t *task) codeChanged(stepID, old, new, reason string, at time.Time) {
 	unit := t.unitKey()
 	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: at, Kind: contracts.EventTransition, Unit: unit, StepID: stepID,
 		Reason: reason, OldCommit: old, NewCommit: new})
-	t.setLedger(workflow.Invalidate(t.ledger(), t.scope(), unit, old, new, reason, at))
+	t.setLedger(workflowdef.Invalidate(t.ledger(), t.scope(), unit, old, new, reason, at))
 	if t.checkingCandidate() {
 		return
 	}
 	t.reopen(nil)
 	for _, s := range t.flow.def.StageSteps(t.stage()) {
 		st := t.flowStep(s.ID)
-		if s.Kind == workflow.KindHuman && st.Status == string(workflow.StepDone) && st.Commit != new {
+		if s.Kind == workflowdef.KindHuman && st.Status == string(workflowdef.StepDone) && st.Commit != new {
 			t.view.Events = append(t.view.Events, contracts.TaskEvent{At: at, Kind: contracts.EventInvalidation, Unit: unit, StepID: s.ID,
 				Reason: reason, OldCommit: st.Commit, NewCommit: new})
-			st.Status = string(workflow.StepPending)
+			st.Status = string(workflowdef.StepPending)
 		}
 	}
 }
@@ -210,9 +210,9 @@ func (t *task) reopen(checks map[string]bool) {
 			continue
 		}
 		st := t.flowStep(s.ID)
-		switch workflow.StepStatus(st.Status) {
-		case workflow.StepDone, workflow.StepSkipped, workflow.StepFailed:
-			st.Status = string(workflow.StepPending)
+		switch workflowdef.StepStatus(st.Status) {
+		case workflowdef.StepDone, workflowdef.StepSkipped, workflowdef.StepFailed:
+			st.Status = string(workflowdef.StepPending)
 		}
 	}
 }
@@ -220,15 +220,15 @@ func (t *task) reopen(checks map[string]bool) {
 // stepDone ends a step on the head. A step that produces a check stays
 // pending while its evidence is not current on the head: the code moved
 // after it ran (a reviewer that commits), so it runs again.
-func (t *task) stepDone(step workflow.Step) {
+func (t *task) stepDone(step workflowdef.Step) {
 	st := t.flowStep(step.ID)
-	st.Status, st.Commit = string(workflow.StepDone), t.head()
+	st.Status, st.Commit = string(workflowdef.StepDone), t.head()
 	c, ok := t.flow.checks[step.ID]
 	if !ok {
 		return
 	}
-	if e, found := workflow.FindEvidence(t.view.Checks, c.ID, c.Scope, t.unitKey()); !found || !workflow.Current(e, t.head(), t.flow.hashes[c.ID]) {
-		st.Status = string(workflow.StepPending)
+	if e, found := workflowdef.FindEvidence(t.view.Checks, c.ID, c.Scope, t.unitKey()); !found || !workflowdef.Current(e, t.head(), t.flow.hashes[c.ID]) {
+		st.Status = string(workflowdef.StepPending)
 	}
 }
 
@@ -238,7 +238,7 @@ func (t *task) stepDone(step workflow.Step) {
 // loops, each of its changes making the checks run again (a reviewer that
 // commits on every pass), and the task waits for a person. It reports
 // whether it paused the task.
-func (t *task) countPass(step workflow.Step, old, new string) bool {
+func (t *task) countPass(step workflowdef.Step, old, new string) bool {
 	if t.flow.correctors[step.ID] {
 		return false
 	}
@@ -264,11 +264,11 @@ func (t *task) countPass(step workflow.Step, old, new string) bool {
 // on the head becomes its evidence: any other result is kept as superseded
 // with a result_rejected event and changes nothing else. It reports whether
 // the result was accepted.
-func (c *Circuit) recordResult(ctx context.Context, t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported, tree string) (bool, error) {
+func (c *Circuit) recordResult(ctx context.Context, t *task, step workflowdef.Step, ex *execution, check workflowdef.CheckView, passed bool, diagnostics, reported, tree string) (bool, error) {
 	switch c.recordCheck(t, step, ex, check, passed, diagnostics, reported, tree) {
-	case workflow.VerdictAccepted:
+	case workflowdef.VerdictAccepted:
 		return true, nil
-	case workflow.VerdictDuplicate:
+	case workflowdef.VerdictDuplicate:
 		return false, nil
 	}
 	return false, c.rerun(ctx, t, step, ex)
@@ -276,14 +276,14 @@ func (c *Circuit) recordResult(ctx context.Context, t *task, step workflow.Step,
 
 // recordCheck stores the result of the run ex of check, in the scope it was
 // launched in, and returns the verdict of the evidence engine.
-func (c *Circuit) recordCheck(t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported, tree string) workflow.Verdict {
+func (c *Circuit) recordCheck(t *task, step workflowdef.Step, ex *execution, check workflowdef.CheckView, passed bool, diagnostics, reported, tree string) workflowdef.Verdict {
 	return c.recordCheckOn(t, step, ex, check, passed, diagnostics, reported, tree, t.head())
 }
 
 // recordCheckOn is recordCheck with head, the commit the evidence of the
 // check must be on to be accepted: the candidate of the integration of the
 // idea, which is not the head of the task.
-func (c *Circuit) recordCheckOn(t *task, step workflow.Step, ex *execution, check workflow.CheckView, passed bool, diagnostics, reported, tree, head string) workflow.Verdict {
+func (c *Circuit) recordCheckOn(t *task, step workflowdef.Step, ex *execution, check workflowdef.CheckView, passed bool, diagnostics, reported, tree, head string) workflowdef.Verdict {
 	commit := ex.targetCommit
 	if reported != "" && t.req.Spec != "" {
 		commit = reported
@@ -295,13 +295,13 @@ func (c *Circuit) recordCheckOn(t *task, step workflow.Step, ex *execution, chec
 	if scope == "" {
 		scope = check.Scope // launched before executions recorded it
 	}
-	l, verdict := workflow.Record(t.ledger(), workflow.Result{CheckID: check.ID, Scope: scope, Unit: ex.unit, StepID: step.ID,
+	l, verdict := workflowdef.Record(t.ledger(), workflowdef.Result{CheckID: check.ID, Scope: scope, Unit: ex.unit, StepID: step.ID,
 		WorkItemID: ex.itemID, Attempt: ex.checkAttempt, Commit: commit, Tree: tree, Passed: passed, Diagnostics: diagnostics, At: c.clock()}, head)
 	t.setLedger(l)
 	switch verdict {
-	case workflow.VerdictDuplicate:
+	case workflowdef.VerdictDuplicate:
 		ex.message = "the result of this run of the check is already recorded: ignored"
-	case workflow.VerdictRejected:
+	case workflowdef.VerdictRejected:
 		ex.message = "result rejected (" + l.Events[len(l.Events)-1].Reason + "): it is not current evidence of the check on the head"
 	}
 	return verdict
@@ -309,7 +309,7 @@ func (c *Circuit) recordCheckOn(t *task, step workflow.Step, ex *execution, chec
 
 // reject keeps out of the flow the result of a tool that is not a check,
 // tested on another commit than the head.
-func (c *Circuit) reject(ctx context.Context, t *task, step workflow.Step, ex *execution, tested string) error {
+func (c *Circuit) reject(ctx context.Context, t *task, step workflowdef.Step, ex *execution, tested string) error {
 	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: c.clock(), Kind: contracts.EventResultRejected, Unit: ex.unit, StepID: step.ID,
 		Reason: contracts.ReasonCommitMismatch, OldCommit: tested, NewCommit: t.head()})
 	ex.message = "result rejected (" + contracts.ReasonCommitMismatch + "): the tested commit is not the latest delivery"
@@ -319,12 +319,12 @@ func (c *Circuit) reject(ctx context.Context, t *task, step workflow.Step, ex *e
 // rerun runs a step again on the head when its awaited result was rejected
 // (its evidence went stale while it ran, across a restart). The late result
 // of an earlier run changes nothing.
-func (c *Circuit) rerun(ctx context.Context, t *task, step workflow.Step, ex *execution) error {
+func (c *Circuit) rerun(ctx context.Context, t *task, step workflowdef.Step, ex *execution) error {
 	st := t.flowStep(step.ID)
-	if st == nil || st.Status != string(workflow.StepRunning) || t.latest(step.ID) != ex {
+	if st == nil || st.Status != string(workflowdef.StepRunning) || t.latest(step.ID) != ex {
 		return nil
 	}
-	st.Status = string(workflow.StepPending)
+	st.Status = string(workflowdef.StepPending)
 	return c.advance(ctx, t)
 }
 
@@ -360,7 +360,7 @@ func (c *Circuit) restoreEvidence(t *task) {
 		return
 	}
 	before := slices.Clone(t.view.Checks)
-	t.setLedger(workflow.Rehash(t.ledger(), t.flow.hashes, now))
+	t.setLedger(workflowdef.Rehash(t.ledger(), t.flow.hashes, now))
 	stale := map[string]bool{}
 	for i, e := range t.view.Checks {
 		if e.Status == contracts.CheckStale && before[i].Status != contracts.CheckStale && e.Scope == t.scope() && e.Unit == t.unitKey() {
@@ -387,6 +387,6 @@ func (t *task) treeAltered(stepID string, at time.Time) {
 	t.view.Events = append(t.view.Events, contracts.TaskEvent{At: at, Kind: contracts.EventTransition, Unit: unit, StepID: stepID,
 		Reason: contracts.ReasonToolDiscarded, OldCommit: head, NewCommit: head})
 	// No commit equals "": nothing in the scope is spared.
-	t.setLedger(workflow.Invalidate(t.ledger(), t.scope(), unit, head, "", contracts.ReasonToolDiscarded, at))
+	t.setLedger(workflowdef.Invalidate(t.ledger(), t.scope(), unit, head, "", contracts.ReasonToolDiscarded, at))
 	t.reopen(nil)
 }

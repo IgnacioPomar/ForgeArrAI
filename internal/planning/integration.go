@@ -11,7 +11,7 @@ import (
 	"dor/internal/circuit"
 	"dor/internal/store"
 	"dor/internal/store/db"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -873,5 +873,5 @@ func (s *Service) failingTests(ctx context.Context, ideaID, id, candidate string
 	if err != nil {
 		return nil, nil
 	}
-	return workflow.FailedTests(view.Checks, workflow.ScopeIntegration, candidate), nil
+	return workflowdef.FailedTests(view.Checks, workflowdef.ScopeIntegration, candidate), nil
 }

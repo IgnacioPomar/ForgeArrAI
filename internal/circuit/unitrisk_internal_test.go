@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -19,25 +19,25 @@ func TestUnitSafetyWiring(t *testing.T) {
 		contracts.TaskUnit{ID: "b"}, // legacy: no snapshot
 		contracts.TaskUnit{ID: "c", Selection: sel("R0")})
 	tk.view.CurrentUnit = 0
-	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflow.StageUnit)}
+	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflowdef.StageUnit)}
 
-	assert.Equal(t, workflow.UnitSafety{Risk: "R3", Safeguards: []string{"negative_tests"}}, tk.unitSafety(0))
-	assert.Equal(t, workflow.UnitSafety{}, tk.unitSafety(1), "a legacy unit has an unknown risk")
-	assert.Equal(t, workflow.UnitSafety{}, tk.unitSafety(9))
+	assert.Equal(t, workflowdef.UnitSafety{Risk: "R3", Safeguards: []string{"negative_tests"}}, tk.unitSafety(0))
+	assert.Equal(t, workflowdef.UnitSafety{}, tk.unitSafety(1), "a legacy unit has an unknown risk")
+	assert.Equal(t, workflowdef.UnitSafety{}, tk.unitSafety(9))
 	all := tk.unitSafeties()
 	assert.Len(t, all, 3)
 	assert.Equal(t, "R0", all[2].Risk)
 	assert.Equal(t, tk.unitSafety(0), tk.currentSafety())
-	assert.Equal(t, []workflow.UnitSafety{tk.unitSafety(0)}, tk.publishSafeties())
+	assert.Equal(t, []workflowdef.UnitSafety{tk.unitSafety(0)}, tk.publishSafeties())
 
 	tk.view.CurrentUnit = 1
-	assert.Equal(t, workflow.UnitSafety{}, tk.currentSafety())
+	assert.Equal(t, workflowdef.UnitSafety{}, tk.currentSafety())
 	assert.Equal(t, "", tk.evalState().UnitRisk)
 	tk.view.CurrentUnit = 0
 	assert.Equal(t, "R3", tk.evalState().UnitRisk)
 
-	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflow.StageFinal)}
-	assert.Equal(t, workflow.UnitSafety{}, tk.currentSafety())
+	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflowdef.StageFinal)}
+	assert.Equal(t, workflowdef.UnitSafety{}, tk.currentSafety())
 	assert.Len(t, tk.publishSafeties(), 3, "the final stage repairs every unit")
 }
 

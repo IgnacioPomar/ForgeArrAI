@@ -11,7 +11,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -192,7 +192,7 @@ func TestConflictsAreResolvedByTheResolverAndReviewed(t *testing.T) {
 	in = view.IdeaIntegration
 	assert.Equal(t, contracts.IntegrationOpReady, in.Status, in.Reason)
 	assert.Equal(t, contracts.CheckpointChecked, in.Checkpoint)
-	review := evidenceOf(t, view, "review", workflow.ScopeIntegration, "")
+	review := evidenceOf(t, view, "review", workflowdef.ScopeIntegration, "")
 	assert.Equal(t, contracts.CheckPassed, review.Status)
 	assert.Equal(t, "r1c", review.Commit)
 	assert.NotContains(t, review.Diagnostics, "kept", "a resolved candidate is reviewed, never kept")
@@ -332,7 +332,7 @@ func TestAResolutionTheGateRejectsIsCorrected(t *testing.T) {
 	assert.False(t, in.Resolution.Resolved)
 	assert.Equal(t, contracts.OutcomeResolutionRejected, in.Resolution.Attempts[0].Outcome)
 	assert.Contains(t, in.Resolution.Attempts[0].Reason, "check unit-tests failed on the resolved candidate r1c")
-	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "unit-tests", workflow.ScopeIntegration, "").Status)
+	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "unit-tests", workflowdef.ScopeIntegration, "").Status)
 
 	again := resolverRun(t, c, q, resolvedAt("r2c", "t4"))
 	assert.Equal(t, "r1c", again.ResolveConflicts.PreviousCandidate)
@@ -453,7 +453,7 @@ func TestAResolutionWithFindingsIsKeptForAPerson(t *testing.T) {
 	step(t, c, q, "system_tests", func(a contracts.RunnerAction) any { return passedTree("r1c", "t3") })
 	view = get(t, c, id)
 	assert.Equal(t, contracts.IntegrationOpReady, view.IdeaIntegration.Status, view.IdeaIntegration.Reason)
-	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "review", workflow.ScopeIntegration, "").Status, "the review stays failed in the evidence")
+	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "review", workflowdef.ScopeIntegration, "").Status, "the review stays failed in the evidence")
 	noWorkFor(t, q)
 }
 

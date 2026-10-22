@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/space"
 	"dor/internal/store/db"
@@ -70,15 +70,15 @@ func (e *env) turn(ideaID, text, session, reply string, draft *string) (contract
 
 func (e *env) publishElaborationPrompt(key, text string) {
 	e.t.Helper()
-	fl := flows.New(e.pool, nil, func() time.Time { return e.now }, nil)
-	if _, err := fl.GetPrompt(e.ctx, key); err != nil {
-		_, err := fl.CreatePrompt(e.ctx, contracts.CreatePromptRequest{Key: key, Name: key, Role: "elaborator", Content: text})
+	fl := workflows.New(e.pool, nil, func() time.Time { return e.now }, nil)
+	if _, err := fl.GetSkill(e.ctx, key); err != nil {
+		_, err := fl.CreateSkill(e.ctx, contracts.CreatePromptRequest{Key: key, Name: key, Role: "elaborator", Content: text})
 		require.NoError(e.t, err)
 	} else {
-		_, err := fl.SavePromptDraft(e.ctx, key, contracts.SavePromptDraftRequest{Content: text})
+		_, err := fl.SaveSkillDraft(e.ctx, key, contracts.SavePromptDraftRequest{Content: text})
 		require.NoError(e.t, err)
 	}
-	_, err := fl.PublishPrompt(e.ctx, key)
+	_, err := fl.PublishSkill(e.ctx, key)
 	require.NoError(e.t, err)
 }
 
@@ -141,7 +141,7 @@ func TestChatPinsTheGlobalPromptAndTurnsRunReadOnly(t *testing.T) {
 func TestChatPromptIsPinnedInheritedAndReplaceable(t *testing.T) {
 	e := setupElab(t)
 	spaces := space.New(e.pool, time.Now, nil)
-	fl := flows.New(e.pool, nil, func() time.Time { return e.now }, nil)
+	fl := workflows.New(e.pool, nil, func() time.Time { return e.now }, nil)
 	parent, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "service", Name: "api"})
 	require.NoError(t, err)
 	child, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: &parent.ID, Type: "service", Name: "api-sub"})
@@ -149,18 +149,18 @@ func TestChatPromptIsPinnedInheritedAndReplaceable(t *testing.T) {
 
 	// The role of a prompt is checked and a notebook can only choose a published one.
 	e.publishElaborationPrompt("house-style", "House style prompt v1")
-	_, err = fl.CreatePrompt(e.ctx, contracts.CreatePromptRequest{Key: "other-role", Name: "x", Role: "planner", Content: "x"})
+	_, err = fl.CreateSkill(e.ctx, contracts.CreatePromptRequest{Key: "other-role", Name: "x", Role: "planner", Content: "x"})
 	require.NoError(t, err)
-	_, err = fl.PublishPrompt(e.ctx, "other-role")
+	_, err = fl.PublishSkill(e.ctx, "other-role")
 	require.NoError(t, err)
-	assert.ErrorIs(t, fl.SetSpaceElaborationPrompt(e.ctx, parent.ID, ptrStr("other-role")), flows.ErrInvalid)
-	assert.ErrorIs(t, fl.SetSpaceElaborationPrompt(e.ctx, parent.ID, ptrStr("nope")), flows.ErrInvalid)
-	require.NoError(t, fl.SetSpaceElaborationPrompt(e.ctx, parent.ID, ptrStr("house-style")))
+	assert.ErrorIs(t, fl.SetSpaceElaborationSkill(e.ctx, parent.ID, ptrStr("other-role")), workflows.ErrInvalid)
+	assert.ErrorIs(t, fl.SetSpaceElaborationSkill(e.ctx, parent.ID, ptrStr("nope")), workflows.ErrInvalid)
+	require.NoError(t, fl.SetSpaceElaborationSkill(e.ctx, parent.ID, ptrStr("house-style")))
 
-	got, err := fl.ResolveSpaceElaborationPrompt(e.ctx, child.ID)
+	got, err := fl.ResolveSpaceElaborationSkill(e.ctx, child.ID)
 	require.NoError(t, err)
 	assert.Nil(t, got.Key)
-	assert.Equal(t, contracts.ElaborationPromptRef{Key: "house-style", Version: 1, Sha256: flows.Hash("House style prompt v1"), Source: "space", SourceSpaceID: parent.ID}, got.Effective)
+	assert.Equal(t, contracts.ElaborationPromptRef{Key: "house-style", Version: 1, Sha256: workflows.Hash("House style prompt v1"), Source: "space", SourceSpaceID: parent.ID}, got.Effective)
 
 	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Title: "T", Body: "Body", SpaceID: child.ID})
 	require.NoError(t, err)
@@ -173,7 +173,7 @@ func TestChatPromptIsPinnedInheritedAndReplaceable(t *testing.T) {
 
 	// A new published version, and the notebook moves to the global prompt: the conversation keeps its own.
 	e.publishElaborationPrompt("house-style", "House style prompt v2")
-	require.NoError(t, fl.SetSpaceElaborationPrompt(e.ctx, parent.ID, nil))
+	require.NoError(t, fl.SetSpaceElaborationSkill(e.ctx, parent.ID, nil))
 	chat, err = e.svc.GetChat(e.ctx, idea.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, chat.Prompt.Version)

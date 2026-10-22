@@ -20,7 +20,7 @@ import (
 
 	"dor/internal/gitname"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -145,8 +145,8 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateTaskRequest) (
 	if req.Evaluator != contracts.EvaluatorExitCode && req.Evaluator != contracts.EvaluatorGoTestJSON {
 		return contracts.TaskView{}, fmt.Errorf("%w: unknown evaluator %q", ErrInvalid, req.Evaluator)
 	}
-	if req.Risk != "" && !slices.Contains(workflow.RiskLevels, req.Risk) {
-		return contracts.TaskView{}, fmt.Errorf("%w: unknown risk %q (want one of %v)", ErrInvalid, req.Risk, workflow.RiskLevels)
+	if req.Risk != "" && !slices.Contains(workflowdef.RiskLevels, req.Risk) {
+		return contracts.TaskView{}, fmt.Errorf("%w: unknown risk %q (want one of %v)", ErrInvalid, req.Risk, workflowdef.RiskLevels)
 	}
 	if req.BaseRef == "" {
 		req.BaseRef = "HEAD"
@@ -322,13 +322,13 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		ex.message = fmt.Sprintf("step %q is not in the flow of the task", ex.stepID)
 		return nil
 	}
-	if ex.scope == workflow.ScopeIntegration {
+	if ex.scope == workflowdef.ScopeIntegration {
 		return c.candidateChecked(ctx, t, step, ex, output)
 	}
-	if ex.scope == workflow.ScopePublish {
+	if ex.scope == workflowdef.ScopePublish {
 		return c.publishChecked(ctx, t, step, ex, output)
 	}
-	if ex.gate == workflow.GateFinalizeIdea {
+	if ex.gate == workflowdef.GateFinalizeIdea {
 		return c.finalizeChecked(ctx, t, step, ex, output)
 	}
 
@@ -438,7 +438,7 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 			t.view.BlockedReason += ": " + message
 		}
 		if st := t.flowStep(t.ownerStep(ex)); st != nil {
-			st.Status = string(workflow.StepFailed)
+			st.Status = string(workflowdef.StepFailed)
 		}
 		if publishing(ex) {
 			// The publication stops; what the runner left is kept.
@@ -477,7 +477,7 @@ func (c *Circuit) workspace(t *task) *contracts.Workspace {
 			base = t.ideaTip()
 		}
 		ws.Unit = &contracts.WorkspaceUnit{Index: t.view.CurrentUnit + 1, ID: u.ID, Base: base, Branch: u.UnitBranch, Candidate: t.candidate()}
-	} else if t.ideaBranches() && t.stage() == workflow.StageFinal {
+	} else if t.ideaBranches() && t.stage() == workflowdef.StageFinal {
 		ws.Unit = t.finalWorkspaceUnit()
 	}
 	return ws
@@ -486,7 +486,7 @@ func (c *Circuit) workspace(t *task) *contracts.Workspace {
 // enqueueAgent queues an agent step. With fb it resumes the session of the
 // step with the feedback of a failing tool, the findings of an adversary or
 // the response of a person.
-func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step, fb *feedback) error {
+func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflowdef.Step, fb *feedback) error {
 	agentType := step.AgentType
 	if agentType == "" {
 		agentType = t.req.AgentType
@@ -551,7 +551,7 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *task, step workflow.Step,
 
 // enqueueTool queues a tool step on the latest delivery (on BaseRef for a
 // command-only task), in the worktree of the runner that holds it.
-func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step, extra execution) error {
+func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflowdef.Step, extra execution) error {
 	tool := t.flow.tools[step.Tool]
 	tool.Command = slices.Clone(tool.Command)
 	commit := ""
@@ -575,7 +575,7 @@ func (c *Circuit) enqueueTool(ctx context.Context, t *task, step workflow.Step, 
 // delivery into the base branch (see startIntegration). The branch and its
 // worktree live on the runner that delivered; only a runner that runs the
 // phases gets it, so without one the task waits.
-func (c *Circuit) enqueueIntegrate(ctx context.Context, t *task, step workflow.Step, spec contracts.IntegrateSpec) error {
+func (c *Circuit) enqueueIntegrate(ctx context.Context, t *task, step workflowdef.Step, spec contracts.IntegrateSpec) error {
 	spec.TargetBranch, spec.Units = t.view.BaseRef, len(t.view.Units)
 	return c.enqueue(ctx, t, step.ID, contracts.KindIntegrate, spec.Commit, t.view.OwnerRunner, integrateSchema, contracts.RunnerAction{Integrate: &spec}, execution{phase: spec.Phase})
 }
@@ -670,15 +670,15 @@ func (c *Circuit) enqueue(ctx context.Context, t *task, step, kind, input, affin
 		ex.scope, ex.checkAttempt = check.Scope, t.flowStep(step).Runs
 		scope := t.scope()
 		if extra.gate != "" {
-			scope = workflow.GateScope(extra.gate)
+			scope = workflowdef.GateScope(extra.gate)
 		}
-		if scope == workflow.ScopeIntegration || scope == workflow.ScopePublish || extra.gate != "" {
+		if scope == workflowdef.ScopeIntegration || scope == workflowdef.ScopePublish || extra.gate != "" {
 			// The check runs again on the candidate of the integration,
 			// of the publication of the unit or of the finalization of the idea.
 			ex.scope, ex.checkAttempt = scope, t.scopeRuns(step, scope)+1
 		}
 		check.Scope = ex.scope
-		t.setLedger(workflow.Start(t.ledger(), check, unit, workflow.Run{WorkItemID: itemID, Attempt: ex.checkAttempt, Commit: target},
+		t.setLedger(workflowdef.Start(t.ledger(), check, unit, workflowdef.Run{WorkItemID: itemID, Attempt: ex.checkAttempt, Commit: target},
 			t.flow.hashes[check.ID], ex.createdAt))
 	}
 	t.executions = append(t.executions, &ex)
@@ -738,7 +738,7 @@ func (c *Circuit) viewLocked(ctx context.Context, t *task) contracts.TaskView {
 					t.failUnit()
 				}
 				if st := t.flowStep(t.ownerStep(ex)); st != nil {
-					st.Status = string(workflow.StepFailed)
+					st.Status = string(workflowdef.StepFailed)
 				}
 				t.view.Status, t.view.BlockedReason = view.Status, view.BlockedReason
 				_ = c.save(ctx, t)
@@ -917,7 +917,7 @@ func (c *Circuit) uniqueBranchLocked(name string) string {
 // unit returns the current unit of development, or nil for a task without
 // units and in the final stage.
 func (t *task) unit() *contracts.TaskUnitView {
-	if t.view.Flow != nil && t.view.Flow.Stage == string(workflow.StageFinal) {
+	if t.view.Flow != nil && t.view.Flow.Stage == string(workflowdef.StageFinal) {
 		return nil
 	}
 	if t.view.CurrentUnit < 0 || t.view.CurrentUnit >= len(t.view.Units) {
@@ -959,13 +959,13 @@ func (t *task) models() []string {
 			complexity = t.req.Units[i].Complexity
 		}
 		for _, s := range t.flow.def.Unit {
-			if s.Kind == workflow.KindAgent {
+			if s.Kind == workflowdef.KindAgent {
 				add(s.ModelFor(unitModel, complexity))
 			}
 		}
 	}
 	for _, s := range t.flow.def.Final {
-		if s.Kind == workflow.KindAgent {
+		if s.Kind == workflowdef.KindAgent {
 			add(s.ModelFor(t.req.Model, ""))
 		}
 	}
@@ -998,7 +998,7 @@ func (t *task) enforcementCapabilities(stepID string, first bool) string {
 	var caps []string
 	if first {
 		for _, s := range t.flow.def.Unit {
-			if s.Kind == workflow.KindAgent {
+			if s.Kind == workflowdef.KindAgent {
 				for i := range t.req.Units {
 					caps = append(caps, t.selectionCapabilities(s, i)...)
 				}
@@ -1006,7 +1006,7 @@ func (t *task) enforcementCapabilities(stepID string, first bool) string {
 		}
 		return work.Capabilities(caps...)
 	}
-	if s, stage, ok := t.flow.def.Step(stepID); ok && stage == workflow.StageUnit && s.Kind == workflow.KindAgent {
+	if s, stage, ok := t.flow.def.Step(stepID); ok && stage == workflowdef.StageUnit && s.Kind == workflowdef.KindAgent {
 		if i, ok := t.unitIndexFor(s); ok {
 			caps = t.selectionCapabilities(s, i)
 		}
@@ -1016,7 +1016,7 @@ func (t *task) enforcementCapabilities(stepID string, first bool) string {
 
 // selectionCapabilities are the capabilities the selection of unit i
 // requires when the step takes its model from it.
-func (t *task) selectionCapabilities(s workflow.Step, i int) []string {
+func (t *task) selectionCapabilities(s workflowdef.Step, i int) []string {
 	if i >= len(t.req.Units) {
 		return nil
 	}
@@ -1044,7 +1044,7 @@ func unitPrefix(t *task) string {
 // and legacy snapshots (plans run as planned) keep their model and effort.
 // The snapshot is never changed afterwards: publishing another policy
 // version does not touch a task already created.
-func pinSelections(units []contracts.TaskUnit, def workflow.Definition) ([]contracts.TaskUnit, error) {
+func pinSelections(units []contracts.TaskUnit, def workflowdef.Definition) ([]contracts.TaskUnit, error) {
 	out := slices.Clone(units)
 	for i := range out {
 		pinned, err := pinSelection(out[i], def)
@@ -1060,7 +1060,7 @@ func pinSelections(units []contracts.TaskUnit, def workflow.Definition) ([]contr
 // each unit of a task; a correction unit is pinned the same way when it is
 // appended (reopenWithCorrection). A unit without a snapshot is returned as
 // it is.
-func pinSelection(u contracts.TaskUnit, def workflow.Definition) (contracts.TaskUnit, error) {
+func pinSelection(u contracts.TaskUnit, def workflowdef.Definition) (contracts.TaskUnit, error) {
 	if u.Selection == nil {
 		return u, nil
 	}
@@ -1102,7 +1102,7 @@ func (t *task) unitChoice(i int) (model, effort string) {
 // budgetOf); a spent balance still yields the minimum cap and limit of
 // EnforcementFor. Refusing to launch without balance and pausing belong to
 // the budget cut of the circuit (holdForBudget).
-func (t *task) unitEnforcement(step workflow.Step, i int) *contracts.AgentEnforcement {
+func (t *task) unitEnforcement(step workflowdef.Step, i int) *contracts.AgentEnforcement {
 	if i >= len(t.req.Units) || t.req.Units[i].Selection == nil {
 		return nil
 	}

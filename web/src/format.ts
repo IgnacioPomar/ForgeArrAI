@@ -109,7 +109,7 @@ export function modelLabel(model?: string): string {
   return model ? model : 'predeterminado del CLI'
 }
 
-// Delivery profiles of a flow (internal/workflow/policy.go).
+// Delivery profiles of a flow (internal/workflowdef/policy.go).
 export const policyLabel: Record<string, string> = {
   development: 'desarrollo (pruebas + revisión)',
   development_system: 'desarrollo + sistema',

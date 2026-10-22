@@ -1,4 +1,4 @@
-package flows
+package workflows
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/internal/uuid"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -70,12 +70,12 @@ func resolved(f db.Workflow, v db.WorkflowVersion, source, spaceID string) contr
 // runnable reports whether new tasks can pin a version: schema v3 (the
 // integrate lifecycle) and v4 (the idea branch lifecycle) run.
 func runnable(def json.RawMessage, name string, version int) (bool, string) {
-	d, err := workflow.Parse(def)
+	d, err := workflowdef.Parse(def)
 	if err != nil {
 		return false, fmt.Sprintf("the flow %s@%d does not parse: %v", name, version, err)
 	}
-	if d.SchemaVersion != workflow.SchemaVersionChecks && d.SchemaVersion != workflow.SchemaVersion {
-		return false, fmt.Sprintf("the flow %s@%d is v%d; publish a v%d version", name, version, d.SchemaVersion, workflow.SchemaVersion)
+	if d.SchemaVersion != workflowdef.SchemaVersionChecks && d.SchemaVersion != workflowdef.SchemaVersion {
+		return false, fmt.Sprintf("the flow %s@%d is v%d; publish a v%d version", name, version, d.SchemaVersion, workflowdef.SchemaVersion)
 	}
 	return true, ""
 }
@@ -183,9 +183,9 @@ func assignable(ctx context.Context, q *db.Queries, flowID, spaceID string) erro
 	return invalidf("the flow belongs to a notebook that is not this one or an ancestor of it")
 }
 
-// SetSpaceFlow chooses the default flow of a notebook, inherited by its
+// SetSpaceWorkflow chooses the default flow of a notebook, inherited by its
 // children; nil clears it.
-func (s *Service) SetSpaceFlow(ctx context.Context, spaceID string, flowID *string) error {
+func (s *Service) SetSpaceWorkflow(ctx context.Context, spaceID string, flowID *string) error {
 	if err := s.authorize(ctx, ActionAssignFlow, spaceID); err != nil {
 		return err
 	}
@@ -202,8 +202,8 @@ func (s *Service) SetSpaceFlow(ctx context.Context, spaceID string, flowID *stri
 	})
 }
 
-// SetIdeaFlow overrides the flow of one idea; nil clears the override.
-func (s *Service) SetIdeaFlow(ctx context.Context, ideaID string, flowID *string) error {
+// SetIdeaWorkflow overrides the flow of one idea; nil clears the override.
+func (s *Service) SetIdeaWorkflow(ctx context.Context, ideaID string, flowID *string) error {
 	return s.tx(ctx, func(q *db.Queries) error {
 		idea, err := notFound(q.GetStoryForUpdate(ctx, ideaID))
 		if err != nil {

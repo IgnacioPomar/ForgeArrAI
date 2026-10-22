@@ -9,7 +9,7 @@ import (
 
 	"dor/internal/gitname"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -256,8 +256,8 @@ func (c *Circuit) reopenWithCorrection(ctx context.Context, t *task) error {
 	t.view.Units = views
 
 	l := t.ledger()
-	l = workflow.Invalidate(l, workflow.ScopeFinal, "", oldTip, tip, contracts.ReasonCorrection, now)
-	t.setLedger(workflow.Invalidate(l, workflow.ScopeIntegration, "", oldTip, tip, contracts.ReasonCorrection, now))
+	l = workflowdef.Invalidate(l, workflowdef.ScopeFinal, "", oldTip, tip, contracts.ReasonCorrection, now)
+	t.setLedger(workflowdef.Invalidate(l, workflowdef.ScopeIntegration, "", oldTip, tip, contracts.ReasonCorrection, now))
 
 	t.view.CurrentUnit, t.view.Round = len(views)-1, 0
 	t.view.LastCommit = tip
@@ -267,9 +267,9 @@ func (c *Circuit) reopenWithCorrection(ctx context.Context, t *task) error {
 	}
 	t.view.Status, t.view.BlockedReason = contracts.TaskImplementing, ""
 	t.view.Pause = nil
-	t.resetStage(workflow.StageUnit)
-	t.resetStage(workflow.StageFinal)
-	t.view.Flow.Stage = string(workflow.StageUnit)
+	t.resetStage(workflowdef.StageUnit)
+	t.resetStage(workflowdef.StageFinal)
+	t.view.Flow.Stage = string(workflowdef.StageUnit)
 	t.view.FinalUnit, t.view.Finalization = nil, nil
 	u := t.unit()
 	u.BaseCommit, u.SessionID = tip, newUUID()

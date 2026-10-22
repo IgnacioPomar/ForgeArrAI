@@ -8,13 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"dor/internal/store/db"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
-func progressDef(t *testing.T) *workflow.Definition {
+func progressDef(t *testing.T) *workflowdef.Definition {
 	t.Helper()
-	def, err := workflow.Parse([]byte(`{"schema_version": 3, "policy": "development",
+	def, err := workflowdef.Parse([]byte(`{"schema_version": 3, "policy": "development",
 	  "checks": {"unit-tests": {"type": "unit", "scope": "unit", "required": true}},
 	  "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1", "session": "unit"},
 	           {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["implement"], "check": "unit-tests"},
@@ -164,7 +164,7 @@ func TestProgressIntegrationOperationAndCurrent(t *testing.T) {
 // with what is known (complexity of the unit, risk of the task), the steps
 // after a skipped one included; one that needs execution facts stays pending.
 func TestProgressPreviewSkipsStepsWithAFalsePredicate(t *testing.T) {
-	def, err := workflow.Parse([]byte(`{"schema_version": 3, "policy": "development",
+	def, err := workflowdef.Parse([]byte(`{"schema_version": 3, "policy": "development",
 	  "checks": {"unit-tests": {"type": "unit", "scope": "unit", "required": true}},
 	  "unit": [{"id": "implement", "kind": "agent", "prompt": "implementer@1", "session": "unit"},
 	           {"id": "unit_tests", "kind": "tool", "tool": "unit-tests", "after": ["implement"], "check": "unit-tests"},

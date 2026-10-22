@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/work"
 	"dor/pkg/contracts"
@@ -21,7 +21,7 @@ const seedFlowID = "01900000-0000-7000-8000-0000000000f1"
 // publishV3Default publishes a schema v3 version of the global default flow,
 // whose seeded versions are 1 (v2) and 2 (v3): the review reuses the seeded
 // implementer prompt.
-func publishV3Default(t *testing.T, svc *flows.Service) {
+func publishV3Default(t *testing.T, svc *workflows.Service) {
 	t.Helper()
 	def := json.RawMessage(`{"schema_version": 3, "policy": "development",
 	  "checks": {"unit-tests": {"type": "unit", "scope": "unit", "required": true},
@@ -34,9 +34,9 @@ func publishV3Default(t *testing.T, svc *flows.Service) {
 	  "final": [{"id": "integrate", "kind": "integrate"}],
 	  "tools": {"unit-tests": {"command": "go test -json ./...", "evaluator": "go-test-json"}}}`)
 	ctx := context.Background()
-	_, err := svc.SaveFlowDraft(ctx, seedFlowID, contracts.SaveFlowDraftRequest{Definition: def})
+	_, err := svc.SaveWorkflowDraft(ctx, seedFlowID, contracts.SaveFlowDraftRequest{Definition: def})
 	require.NoError(t, err)
-	_, err = svc.PublishFlow(ctx, seedFlowID)
+	_, err = svc.PublishWorkflow(ctx, seedFlowID)
 	require.NoError(t, err)
 }
 
@@ -44,7 +44,7 @@ func publishV3Default(t *testing.T, svc *flows.Service) {
 // executing the idea fails with the error the API answers as 422.
 func TestExecuteRefusesAV2Flow(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	const v2ID = "01900000-0000-7000-8000-0000000000f9"
 	_, err := e.pool.Exec(e.ctx, `INSERT INTO workflows (id, name) VALUES ($1, 'Antiguo')`, v2ID)
@@ -55,7 +55,7 @@ func TestExecuteRefusesAV2Flow(t *testing.T) {
 		"final":[{"id":"integrate","kind":"integrate"}]}`)
 	require.NoError(t, err)
 	idea := e.approvedIdea("")
-	require.NoError(t, flowSvc.SetIdeaFlow(e.ctx, idea.ID, &[]string{v2ID}[0]))
+	require.NoError(t, flowSvc.SetIdeaWorkflow(e.ctx, idea.ID, &[]string{v2ID}[0]))
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrFlowNotRunnable)
 	assert.Contains(t, err.Error(), "Antiguo@1 is v2; publish a v4 version")
@@ -68,7 +68,7 @@ func TestExecuteRefusesAV2Flow(t *testing.T) {
 // back to the same session with the resume prompt.
 func TestExecutePinsTheFlowOfTheIdea(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishV3Default(t, flowSvc)
 	idea := e.approvedIdea("")

@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"dor/internal/circuit"
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/runner"
 	"dor/internal/server"
@@ -47,7 +47,7 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 	pool := storetest.New(t)
 	queue := work.New(store.NewWorkStore(pool), time.Now, 5*time.Second)
 	plans := planning.New(pool, queue, planning.Config{PlanModels: []string{"claude-opus-5-5", "claude-haiku-5-5"}}, time.Now, nil)
-	flowSvc := flows.New(pool, nil, time.Now, nil)
+	flowSvc := workflows.New(pool, nil, time.Now, nil)
 	tasks := circuit.New(queue, time.Now)
 	plans.SetTasks(tasks)
 	plans.SetFlows(flowSvc)
@@ -60,13 +60,13 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	// The flow: implement, tests, adversary.
-	_, err := flowSvc.CreatePrompt(ctx, contracts.CreatePromptRequest{Key: "fake-review", Name: "fake-review", Role: "adversary",
+	_, err := flowSvc.CreateSkill(ctx, contracts.CreatePromptRequest{Key: "fake-review", Name: "fake-review", Role: "adversary",
 		Content: "FAKE_REVIEW unit {{unit.title}}. Handoff: {{handoff_path}}"})
 	require.NoError(t, err)
-	_, err = flowSvc.PublishPrompt(ctx, "fake-review")
+	_, err = flowSvc.PublishSkill(ctx, "fake-review")
 	require.NoError(t, err)
 	const seedFlowID = "01900000-0000-7000-8000-0000000000f1"
-	_, err = flowSvc.SaveFlowDraft(ctx, seedFlowID, contracts.SaveFlowDraftRequest{Definition: json.RawMessage(`{
+	_, err = flowSvc.SaveWorkflowDraft(ctx, seedFlowID, contracts.SaveFlowDraftRequest{Definition: json.RawMessage(`{
 	  "schema_version": 3, "policy": "development",
 	  "checks": {"unit-tests": {"type": "unit", "scope": "unit", "required": true},
 	             "review": {"type": "review", "scope": "unit", "required": true}},
@@ -78,7 +78,7 @@ func TestTaskCallsAreRecordedEndToEnd(t *testing.T) {
 	  "final": [{"id": "integrate", "kind": "integrate"}],
 	  "tools": {"unit-tests": {"command": "go test -json -count=1 ./...", "evaluator": "go-test-json"}}}`)})
 	require.NoError(t, err)
-	_, err = flowSvc.PublishFlow(ctx, seedFlowID)
+	_, err = flowSvc.PublishWorkflow(ctx, seedFlowID)
 	require.NoError(t, err)
 
 	// The repository of the notebook: an origin and the clone of the runner.

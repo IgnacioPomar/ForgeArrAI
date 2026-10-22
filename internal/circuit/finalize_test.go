@@ -10,7 +10,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -115,7 +115,7 @@ func TestFinalizeLeavesTheIdeaReadyWithoutRepair(t *testing.T) {
 	require.Len(t, finalized, 1)
 	assert.Equal(t, "s1", finalized[0].NewCommit)
 	assert.Equal(t, "finalize", finalized[0].StepID)
-	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, view, "system", workflow.ScopeFinal, "").Status)
+	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, view, "system", workflowdef.ScopeFinal, "").Status)
 	noWork(t, q)
 }
 
@@ -172,11 +172,11 @@ func TestFinalizePublishesTheRepairAsASquash(t *testing.T) {
 		OperationID: view.FinalUnit.Publication.OperationID, Outcome: contracts.OutcomePublished, ExpectedTip: "s1", Commit: "s2", SourceTip: "c9",
 		PrivateRef: view.FinalUnit.Publication.PrivateRef}, pubs.records[1])
 	assert.Equal(t, []circuit.FinalizedIdea{{IdeaBranchID: "IB-1", TaskID: task.ID, ExpectedTip: "s2", Tip: "s2"}}, pubs.finalized)
-	e := evidenceOf(t, view, "system", workflow.ScopeFinal, "")
+	e := evidenceOf(t, view, "system", workflowdef.ScopeFinal, "")
 	assert.Equal(t, contracts.CheckPassed, e.Status)
 	assert.Equal(t, "s2", e.Commit, "the evidence of the repair holds on its squash")
 	assert.Equal(t, "t2", e.TreeSHA)
-	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, view, "unit-tests", workflow.ScopePublish, contracts.FinalUnitID).Status)
+	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, view, "unit-tests", workflowdef.ScopePublish, contracts.FinalUnitID).Status)
 	var carried []contracts.TaskEvent
 	for _, ev := range eventsOf(view, contracts.EventGate) {
 		if ev.CheckID == "system" {
@@ -264,7 +264,7 @@ func TestFinalizeGateRunsItsChecksOnTheTipAndStopsWhenOneFails(t *testing.T) {
 	assert.Contains(t, view.Pause.Diagnostics, "--- FAIL: TestSum")
 	assert.Equal(t, "FAILED", flowStatus(t, view)["finalize"])
 	assert.Equal(t, contracts.FinalizationStopped, view.Finalization.Phase)
-	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "unit-tests", workflow.ScopeFinal, "").Status)
+	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "unit-tests", workflowdef.ScopeFinal, "").Status)
 	assert.Empty(t, pubs.finalized)
 	noWork(t, q)
 
@@ -274,7 +274,7 @@ func TestFinalizeGateRunsItsChecksOnTheTipAndStopsWhenOneFails(t *testing.T) {
 	view = get(t, c, task.ID)
 	assert.Equal(t, contracts.TaskDelivered, view.Status, view.BlockedReason)
 	assert.Equal(t, 2, view.Finalization.Runs)
-	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, view, "unit-tests", workflow.ScopeFinal, "").Status)
+	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, view, "unit-tests", workflowdef.ScopeFinal, "").Status)
 	require.Len(t, pubs.finalized, 1)
 	noWork(t, q)
 }
@@ -300,7 +300,7 @@ func TestFinalizeGateReusesTheEvidenceOfTheSameTree(t *testing.T) {
 	require.Len(t, reused, 1)
 	assert.Equal(t, contracts.ReasonTreeIdentical, reused[0].Reason)
 	assert.Equal(t, "s1", reused[0].NewCommit)
-	e := evidenceOf(t, view, "unit-tests", workflow.ScopeFinal, "")
+	e := evidenceOf(t, view, "unit-tests", workflowdef.ScopeFinal, "")
 	assert.Equal(t, contracts.CheckPassed, e.Status)
 	assert.Equal(t, "t1", e.TreeSHA)
 	noWork(t, q)
@@ -369,7 +369,7 @@ func TestFinalizeGateSurvivesARestart(t *testing.T) {
 	systemTests(t, c, q, "s1", nil)
 	lease, _ := claimFor(t, q, "r1", caps("opus"))
 	before := get(t, c, task.ID)
-	assert.Equal(t, contracts.CheckRunning, evidenceOf(t, before, "unit-tests", workflow.ScopeFinal, "").Status)
+	assert.Equal(t, contracts.CheckRunning, evidenceOf(t, before, "unit-tests", workflowdef.ScopeFinal, "").Status)
 
 	c = circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, c.Restore(ctx, store))

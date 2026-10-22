@@ -8,48 +8,48 @@ import (
 	"net/http"
 	"strconv"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/pkg/contracts"
 )
 
 // FlowService serves flows and prompts. Implementations return the errors of
-// package flows: ErrNotFound, ErrInvalid (*InvalidFlowError for definitions
+// package flows: ErrNotFound, ErrInvalid (*InvalidWorkflowError for definitions
 // that do not validate), ErrConflict and ErrForbidden.
 type FlowService interface {
-	ListFlows(ctx context.Context, spaceID string) ([]contracts.FlowView, error)
-	GetFlow(ctx context.Context, id string) (contracts.FlowDetail, error)
-	CreateFlow(ctx context.Context, req contracts.CreateFlowRequest) (contracts.FlowDetail, error)
-	RenameFlow(ctx context.Context, id string, req contracts.UpdateFlowRequest) (contracts.FlowDetail, error)
-	SaveFlowDraft(ctx context.Context, id string, req contracts.SaveFlowDraftRequest) (contracts.FlowVersionView, error)
-	DiscardFlowDraft(ctx context.Context, id string) error
-	DuplicateFlowVersion(ctx context.Context, id string, version int) (contracts.FlowVersionView, error)
-	PublishFlow(ctx context.Context, id string) (contracts.FlowVersionView, error)
+	ListWorkflows(ctx context.Context, spaceID string) ([]contracts.FlowView, error)
+	GetWorkflow(ctx context.Context, id string) (contracts.FlowDetail, error)
+	CreateWorkflow(ctx context.Context, req contracts.CreateFlowRequest) (contracts.FlowDetail, error)
+	RenameWorkflow(ctx context.Context, id string, req contracts.UpdateFlowRequest) (contracts.FlowDetail, error)
+	SaveWorkflowDraft(ctx context.Context, id string, req contracts.SaveFlowDraftRequest) (contracts.FlowVersionView, error)
+	DiscardWorkflowDraft(ctx context.Context, id string) error
+	DuplicateWorkflowVersion(ctx context.Context, id string, version int) (contracts.FlowVersionView, error)
+	PublishWorkflow(ctx context.Context, id string) (contracts.FlowVersionView, error)
 	ValidateDefinition(ctx context.Context, raw json.RawMessage) (contracts.ValidateFlowResponse, error)
 	SetGlobalDefault(ctx context.Context, flowID string) error
-	SetSpaceFlow(ctx context.Context, spaceID string, flowID *string) error
-	SetIdeaFlow(ctx context.Context, ideaID string, flowID *string) error
+	SetSpaceWorkflow(ctx context.Context, spaceID string, flowID *string) error
+	SetIdeaWorkflow(ctx context.Context, ideaID string, flowID *string) error
 	ResolveSpace(ctx context.Context, spaceID string) (contracts.ResolvedFlow, error)
 	ResolveIdea(ctx context.Context, ideaID string) (contracts.ResolvedFlow, error)
-	ResolveSpaceElaborationPrompt(ctx context.Context, spaceID string) (contracts.SpaceElaborationPromptView, error)
-	SetSpaceElaborationPrompt(ctx context.Context, spaceID string, key *string) error
+	ResolveSpaceElaborationSkill(ctx context.Context, spaceID string) (contracts.SpaceElaborationPromptView, error)
+	SetSpaceElaborationSkill(ctx context.Context, spaceID string, key *string) error
 
-	ListPrompts(ctx context.Context) ([]contracts.PromptTemplateView, error)
-	GetPrompt(ctx context.Context, key string) (contracts.PromptDetail, error)
-	CreatePrompt(ctx context.Context, req contracts.CreatePromptRequest) (contracts.PromptDetail, error)
-	SavePromptDraft(ctx context.Context, key string, req contracts.SavePromptDraftRequest) (contracts.PromptVersionView, error)
-	DuplicatePromptVersion(ctx context.Context, key string, version int) (contracts.PromptVersionView, error)
-	PublishPrompt(ctx context.Context, key string) (contracts.PromptVersionView, error)
-	PreviewPrompt(ctx context.Context, key string, version int, req contracts.RenderPromptRequest) (contracts.RenderPromptResponse, error)
+	ListSkills(ctx context.Context) ([]contracts.PromptTemplateView, error)
+	GetSkill(ctx context.Context, key string) (contracts.PromptDetail, error)
+	CreateSkill(ctx context.Context, req contracts.CreatePromptRequest) (contracts.PromptDetail, error)
+	SaveSkillDraft(ctx context.Context, key string, req contracts.SavePromptDraftRequest) (contracts.PromptVersionView, error)
+	DuplicateSkillVersion(ctx context.Context, key string, version int) (contracts.PromptVersionView, error)
+	PublishSkill(ctx context.Context, key string) (contracts.PromptVersionView, error)
+	PreviewSkill(ctx context.Context, key string, version int, req contracts.RenderPromptRequest) (contracts.RenderPromptResponse, error)
 }
 
 const CodeForbidden = "forbidden"
 
 func (a *api) flowRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/meta/prompt-variables", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, flows.Variables)
+		writeJSON(w, http.StatusOK, workflows.Variables)
 	})
 	mux.HandleFunc("GET /api/v1/flows", a.flows(func(w http.ResponseWriter, r *http.Request) error {
-		list, err := a.deps.Flows.ListFlows(r.Context(), r.URL.Query().Get("space_id"))
+		list, err := a.deps.Flows.ListWorkflows(r.Context(), r.URL.Query().Get("space_id"))
 		return reply(w, http.StatusOK, list, err)
 	}))
 	mux.HandleFunc("POST /api/v1/flows", a.flows(func(w http.ResponseWriter, r *http.Request) error {
@@ -57,7 +57,7 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		d, err := a.deps.Flows.CreateFlow(r.Context(), req)
+		d, err := a.deps.Flows.CreateWorkflow(r.Context(), req)
 		return reply(w, http.StatusCreated, d, err)
 	}))
 	// Live validation of the editor: problems come back as issues, located
@@ -71,7 +71,7 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		return reply(w, http.StatusOK, resp, err)
 	}))
 	mux.HandleFunc("GET /api/v1/flows/{id}", a.flows(func(w http.ResponseWriter, r *http.Request) error {
-		d, err := a.deps.Flows.GetFlow(r.Context(), r.PathValue("id"))
+		d, err := a.deps.Flows.GetWorkflow(r.Context(), r.PathValue("id"))
 		return reply(w, http.StatusOK, d, err)
 	}))
 	mux.HandleFunc("PATCH /api/v1/flows/{id}", a.flows(func(w http.ResponseWriter, r *http.Request) error {
@@ -79,7 +79,7 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		d, err := a.deps.Flows.RenameFlow(r.Context(), r.PathValue("id"), req)
+		d, err := a.deps.Flows.RenameWorkflow(r.Context(), r.PathValue("id"), req)
 		return reply(w, http.StatusOK, d, err)
 	}))
 	mux.HandleFunc("PUT /api/v1/flows/{id}/draft", a.flows(func(w http.ResponseWriter, r *http.Request) error {
@@ -87,22 +87,22 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		v, err := a.deps.Flows.SaveFlowDraft(r.Context(), r.PathValue("id"), req)
+		v, err := a.deps.Flows.SaveWorkflowDraft(r.Context(), r.PathValue("id"), req)
 		return reply(w, http.StatusOK, v, err)
 	}))
 	mux.HandleFunc("DELETE /api/v1/flows/{id}/draft", a.flows(func(w http.ResponseWriter, r *http.Request) error {
-		return noContent(w, a.deps.Flows.DiscardFlowDraft(r.Context(), r.PathValue("id")))
+		return noContent(w, a.deps.Flows.DiscardWorkflowDraft(r.Context(), r.PathValue("id")))
 	}))
 	mux.HandleFunc("POST /api/v1/flows/{id}/publish", a.flows(func(w http.ResponseWriter, r *http.Request) error {
-		v, err := a.deps.Flows.PublishFlow(r.Context(), r.PathValue("id"))
+		v, err := a.deps.Flows.PublishWorkflow(r.Context(), r.PathValue("id"))
 		return reply(w, http.StatusOK, v, err)
 	}))
 	mux.HandleFunc("POST /api/v1/flows/{id}/versions/{version}/duplicate", a.flows(func(w http.ResponseWriter, r *http.Request) error {
 		n, err := strconv.Atoi(r.PathValue("version"))
 		if err != nil {
-			return flows.ErrNotFound
+			return workflows.ErrNotFound
 		}
-		v, err := a.deps.Flows.DuplicateFlowVersion(r.Context(), r.PathValue("id"), n)
+		v, err := a.deps.Flows.DuplicateWorkflowVersion(r.Context(), r.PathValue("id"), n)
 		return reply(w, http.StatusCreated, v, err)
 	}))
 	mux.HandleFunc("POST /api/v1/flows/{id}/make-default", a.flows(func(w http.ResponseWriter, r *http.Request) error {
@@ -118,14 +118,14 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		if err := a.deps.Flows.SetSpaceFlow(r.Context(), r.PathValue("id"), req.FlowID); err != nil {
+		if err := a.deps.Flows.SetSpaceWorkflow(r.Context(), r.PathValue("id"), req.FlowID); err != nil {
 			return err
 		}
 		f, err := a.deps.Flows.ResolveSpace(r.Context(), r.PathValue("id"))
 		return reply(w, http.StatusOK, f, err)
 	}))
 	mux.HandleFunc("GET /api/v1/spaces/{id}/elaboration-prompt", a.flows(func(w http.ResponseWriter, r *http.Request) error {
-		v, err := a.deps.Flows.ResolveSpaceElaborationPrompt(r.Context(), r.PathValue("id"))
+		v, err := a.deps.Flows.ResolveSpaceElaborationSkill(r.Context(), r.PathValue("id"))
 		return reply(w, http.StatusOK, v, err)
 	}))
 	mux.HandleFunc("PUT /api/v1/spaces/{id}/elaboration-prompt", a.flows(func(w http.ResponseWriter, r *http.Request) error {
@@ -145,10 +145,10 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		if err := json.Unmarshal(body, &req); err != nil {
 			return badRequest(err)
 		}
-		if err := a.deps.Flows.SetSpaceElaborationPrompt(r.Context(), r.PathValue("id"), req.Key); err != nil {
+		if err := a.deps.Flows.SetSpaceElaborationSkill(r.Context(), r.PathValue("id"), req.Key); err != nil {
 			return err
 		}
-		v, err := a.deps.Flows.ResolveSpaceElaborationPrompt(r.Context(), r.PathValue("id"))
+		v, err := a.deps.Flows.ResolveSpaceElaborationSkill(r.Context(), r.PathValue("id"))
 		return reply(w, http.StatusOK, v, err)
 	}))
 	mux.HandleFunc("GET /api/v1/ideas/{id}/flow", a.flows(func(w http.ResponseWriter, r *http.Request) error {
@@ -160,7 +160,7 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		if err := a.deps.Flows.SetIdeaFlow(r.Context(), r.PathValue("id"), req.FlowID); err != nil {
+		if err := a.deps.Flows.SetIdeaWorkflow(r.Context(), r.PathValue("id"), req.FlowID); err != nil {
 			return err
 		}
 		f, err := a.deps.Flows.ResolveIdea(r.Context(), r.PathValue("id"))
@@ -168,7 +168,7 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 	}))
 
 	mux.HandleFunc("GET /api/v1/prompts", a.flows(func(w http.ResponseWriter, r *http.Request) error {
-		list, err := a.deps.Flows.ListPrompts(r.Context())
+		list, err := a.deps.Flows.ListSkills(r.Context())
 		return reply(w, http.StatusOK, list, err)
 	}))
 	mux.HandleFunc("POST /api/v1/prompts", a.flows(func(w http.ResponseWriter, r *http.Request) error {
@@ -176,11 +176,11 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		d, err := a.deps.Flows.CreatePrompt(r.Context(), req)
+		d, err := a.deps.Flows.CreateSkill(r.Context(), req)
 		return reply(w, http.StatusCreated, d, err)
 	}))
 	mux.HandleFunc("GET /api/v1/prompts/{key}", a.flows(func(w http.ResponseWriter, r *http.Request) error {
-		d, err := a.deps.Flows.GetPrompt(r.Context(), r.PathValue("key"))
+		d, err := a.deps.Flows.GetSkill(r.Context(), r.PathValue("key"))
 		return reply(w, http.StatusOK, d, err)
 	}))
 	mux.HandleFunc("PUT /api/v1/prompts/{key}/draft", a.flows(func(w http.ResponseWriter, r *http.Request) error {
@@ -188,31 +188,31 @@ func (a *api) flowRoutes(mux *http.ServeMux) {
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		v, err := a.deps.Flows.SavePromptDraft(r.Context(), r.PathValue("key"), req)
+		v, err := a.deps.Flows.SaveSkillDraft(r.Context(), r.PathValue("key"), req)
 		return reply(w, http.StatusOK, v, err)
 	}))
 	mux.HandleFunc("POST /api/v1/prompts/{key}/publish", a.flows(func(w http.ResponseWriter, r *http.Request) error {
-		v, err := a.deps.Flows.PublishPrompt(r.Context(), r.PathValue("key"))
+		v, err := a.deps.Flows.PublishSkill(r.Context(), r.PathValue("key"))
 		return reply(w, http.StatusOK, v, err)
 	}))
 	mux.HandleFunc("POST /api/v1/prompts/{key}/versions/{version}/duplicate", a.flows(func(w http.ResponseWriter, r *http.Request) error {
 		n, err := strconv.Atoi(r.PathValue("version"))
 		if err != nil {
-			return flows.ErrNotFound
+			return workflows.ErrNotFound
 		}
-		v, err := a.deps.Flows.DuplicatePromptVersion(r.Context(), r.PathValue("key"), n)
+		v, err := a.deps.Flows.DuplicateSkillVersion(r.Context(), r.PathValue("key"), n)
 		return reply(w, http.StatusCreated, v, err)
 	}))
 	mux.HandleFunc("POST /api/v1/prompts/{key}/versions/{version}/render", a.flows(func(w http.ResponseWriter, r *http.Request) error {
 		n, err := strconv.Atoi(r.PathValue("version"))
 		if err != nil {
-			return flows.ErrNotFound
+			return workflows.ErrNotFound
 		}
 		var req contracts.RenderPromptRequest
 		if err := decodeOptional(r, &req); err != nil {
 			return badRequest(err)
 		}
-		resp, err := a.deps.Flows.PreviewPrompt(r.Context(), r.PathValue("key"), n, req)
+		resp, err := a.deps.Flows.PreviewSkill(r.Context(), r.PathValue("key"), n, req)
 		return reply(w, http.StatusOK, resp, err)
 	}))
 }
@@ -247,7 +247,7 @@ func (a *api) flows(h func(http.ResponseWriter, *http.Request) error) http.Handl
 
 func (a *api) flowError(w http.ResponseWriter, err error) {
 	var bad badRequestError
-	var invalid *flows.InvalidFlowError
+	var invalid *workflows.InvalidWorkflowError
 	switch {
 	case errors.As(err, &bad):
 		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, bad.Error(), requestID(a.deps))
@@ -255,13 +255,13 @@ func (a *api) flowError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnprocessableEntity, contracts.FlowValidationError{
 			Code: CodeInvalidFlow, Message: invalid.Error(), RequestID: requestID(a.deps), Issues: invalid.Issues,
 		})
-	case errors.Is(err, flows.ErrNotFound):
+	case errors.Is(err, workflows.ErrNotFound):
 		a.fail(w, http.StatusNotFound, CodeNotFound)
-	case errors.Is(err, flows.ErrForbidden):
+	case errors.Is(err, workflows.ErrForbidden):
 		writeErrorMessage(w, http.StatusForbidden, CodeForbidden, err.Error(), requestID(a.deps))
-	case errors.Is(err, flows.ErrInvalid):
+	case errors.Is(err, workflows.ErrInvalid):
 		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, err.Error(), requestID(a.deps))
-	case errors.Is(err, flows.ErrConflict):
+	case errors.Is(err, workflows.ErrConflict):
 		writeErrorMessage(w, http.StatusConflict, CodeConflict, err.Error(), requestID(a.deps))
 	default:
 		a.log.Error("flow operation failed", "error", err)

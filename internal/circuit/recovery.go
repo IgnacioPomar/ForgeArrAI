@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -63,14 +63,14 @@ func (c *Circuit) ResumeFailure(ctx context.Context, id, failedItem string) (con
 type recovery struct {
 	item  work.WorkItem
 	owner string
-	step  workflow.Step
+	step  workflowdef.Step
 }
 
 // recoverable checks that the failed agent execution ex of a unit can be
 // recovered: it failed (not cancelled) on a runner that holds its worktree,
 // and nothing else of the task is queued or running.
 func (c *Circuit) recoverable(ctx context.Context, t *task, ex *execution) (recovery, error) {
-	if ex.kind != "agent" || ex.scope == workflow.ScopeIntegration || t.view.ResetTo != "" {
+	if ex.kind != "agent" || ex.scope == workflowdef.ScopeIntegration || t.view.ResetTo != "" {
 		return recovery{}, fmt.Errorf("%w: recovery requires the latest failed unit agent; integration, tools and redesign need their own recovery", ErrConflict)
 	}
 	item, err := c.queue.Get(ctx, ex.itemID)
@@ -132,7 +132,7 @@ func (c *Circuit) enqueueRecovery(ctx context.Context, t *task, ex *execution, r
 		st.Runs--
 		return err
 	}
-	st.Status = string(workflow.StepRunning)
+	st.Status = string(workflowdef.StepRunning)
 	t.view.Status = contracts.TaskImplementing
 	t.view.BlockedReason = ""
 	t.view.UpdatedAt = c.clock()

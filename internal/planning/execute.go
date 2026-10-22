@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"dor/internal/circuit"
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/gitname"
 	"dor/internal/registry"
 	"dor/internal/store"
 	"dor/internal/store/db"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -66,9 +66,9 @@ func (s *Service) SetTasks(t Tasks) { s.tasks = t }
 
 // Flows pins the flow an idea runs. The flows service implements it.
 type Flows interface {
-	PinIdeaFlow(ctx context.Context, ideaID string) (contracts.FlowRef, error)
-	// PinPrompt pins a published prompt version (key@version).
-	PinPrompt(ctx context.Context, ref string) (contracts.PinnedPrompt, error)
+	PinIdeaWorkflow(ctx context.Context, ideaID string) (contracts.FlowRef, error)
+	// PinSkill pins a published prompt version (key@version).
+	PinSkill(ctx context.Context, ref string) (contracts.PinnedPrompt, error)
 }
 
 // SetFlows makes Execute pin the flow of the idea (idea > notebook > global
@@ -344,7 +344,7 @@ func (s *Service) conflictResolver(ctx context.Context) (*contracts.AgentRole, e
 	if s.flows == nil {
 		return role.Pin(s.cfg.ConflictResolverModel, nil), nil
 	}
-	p, err := s.flows.PinPrompt(ctx, role.Prompt)
+	p, err := s.flows.PinSkill(ctx, role.Prompt)
 	if err != nil {
 		return nil, conflictf("the prompt %s of the %s cannot be pinned: %v", role.Prompt, role.Name, err)
 	}
@@ -356,11 +356,11 @@ func (s *Service) pinFlow(ctx context.Context, ideaID string) (*contracts.FlowRe
 	if s.flows == nil {
 		return nil, nil
 	}
-	ref, err := s.flows.PinIdeaFlow(ctx, ideaID)
+	ref, err := s.flows.PinIdeaWorkflow(ctx, ideaID)
 	switch {
-	case errors.Is(err, flows.ErrNotRunnable):
+	case errors.Is(err, workflows.ErrNotRunnable):
 		return nil, fmt.Errorf("%w: %v", ErrFlowNotRunnable, err)
-	case errors.Is(err, flows.ErrConflict), errors.Is(err, flows.ErrNotFound), errors.Is(err, flows.ErrInvalid):
+	case errors.Is(err, workflows.ErrConflict), errors.Is(err, workflows.ErrNotFound), errors.Is(err, workflows.ErrInvalid):
 		return nil, conflictf("the flow of the idea cannot run: %v", err)
 	case err != nil:
 		return nil, err
@@ -375,7 +375,7 @@ func flowModels(flow *contracts.FlowRef, units []contracts.TaskUnit, model strin
 	if flow == nil {
 		return models
 	}
-	def, err := workflow.Parse(flow.Definition)
+	def, err := workflowdef.Parse(flow.Definition)
 	if err != nil {
 		return models // the circuit rejects it with its reason
 	}
@@ -388,7 +388,7 @@ func flowModels(flow *contracts.FlowRef, units []contracts.TaskUnit, model strin
 		units = []contracts.TaskUnit{{Model: model}}
 	}
 	for _, s := range def.Unit {
-		if s.Kind != workflow.KindAgent {
+		if s.Kind != workflowdef.KindAgent {
 			continue
 		}
 		for _, u := range units {
@@ -396,7 +396,7 @@ func flowModels(flow *contracts.FlowRef, units []contracts.TaskUnit, model strin
 		}
 	}
 	for _, s := range def.Final {
-		if s.Kind == workflow.KindAgent {
+		if s.Kind == workflowdef.KindAgent {
 			add(s.ModelFor(model, ""))
 		}
 	}
@@ -424,7 +424,7 @@ func (s *Service) resolveRisk(ctx context.Context, q *db.Queries, idea db.Story,
 		return "", invalidf("the risk %q is not one of %v", risk, contracts.RiskLevels)
 	}
 	if risk == "" && flow != nil {
-		if def, err := workflow.Parse(flow.Definition); err == nil && def.UsesRisk() {
+		if def, err := workflowdef.Parse(flow.Definition); err == nil && def.UsesRisk() {
 			return "", invalidf("the flow %s@%d depends on the risk of the task and none is set: set a default risk on the notebook or approve a plan that proposes one", flow.Name, flow.Version)
 		}
 	}

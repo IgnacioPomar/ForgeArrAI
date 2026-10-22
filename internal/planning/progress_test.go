@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/pkg/contracts"
 )
@@ -31,7 +31,7 @@ func stepStatuses(steps []contracts.ProgressStepView) map[string]string {
 
 func (e *implEnv) withFlows() {
 	e.t.Helper()
-	svc := flows.New(e.pool, nil, time.Now, nil)
+	svc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(svc)
 	publishV3Default(e.t, svc)
 }
@@ -195,7 +195,7 @@ func TestProgressOfATaskWithoutPinnedFlow(t *testing.T) {
 // publishConditionalDefault publishes a version of the default flow with two
 // conditional steps after the review: one for high complexity and one for
 // low complexity.
-func publishConditionalDefault(t *testing.T, svc *flows.Service, deepWhen, lightWhen string) {
+func publishConditionalDefault(t *testing.T, svc *workflows.Service, deepWhen, lightWhen string) {
 	t.Helper()
 	def := json.RawMessage(`{"schema_version": 3, "policy": "development",
 	  "checks": {"unit-tests": {"type": "unit", "scope": "unit", "required": true},
@@ -209,9 +209,9 @@ func publishConditionalDefault(t *testing.T, svc *flows.Service, deepWhen, light
 	           {"id": "light_pass", "kind": "agent", "prompt": "implementer@1", "after": ["review"], "when": "` + lightWhen + `"}],
 	  "final": [{"id": "integrate", "kind": "integrate"}],
 	  "tools": {"unit-tests": {"command": "go test -json ./...", "evaluator": "go-test-json"}}}`)
-	_, err := svc.SaveFlowDraft(context.Background(), seedFlowID, contracts.SaveFlowDraftRequest{Definition: def})
+	_, err := svc.SaveWorkflowDraft(context.Background(), seedFlowID, contracts.SaveFlowDraftRequest{Definition: def})
 	require.NoError(t, err)
-	_, err = svc.PublishFlow(context.Background(), seedFlowID)
+	_, err = svc.PublishWorkflow(context.Background(), seedFlowID)
 	require.NoError(t, err)
 }
 
@@ -221,7 +221,7 @@ func publishConditionalDefault(t *testing.T, svc *flows.Service, deepWhen, light
 // (tasks of the execution task), while the true one stays pending.
 func TestProgressSkipsStepsFromThePlanComplexity(t *testing.T) {
 	e := setupImpl(t)
-	svc := flows.New(e.pool, nil, time.Now, nil)
+	svc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(svc)
 	publishConditionalDefault(t, svc, "complexity:high", "complexity:low")
 	idea := e.approvedUnitsIdea("")
@@ -244,7 +244,7 @@ func TestProgressSkipsStepsFromThePlanComplexity(t *testing.T) {
 // predicate that is false for it shows as skipped in the tasks to come.
 func TestProgressSkipsStepsFromTheRiskOfTheTask(t *testing.T) {
 	e := setupImpl(t)
-	svc := flows.New(e.pool, nil, time.Now, nil)
+	svc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(svc)
 	publishConditionalDefault(t, svc, "risk:high", "risk:low")
 	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add Sub and a CLI.", MaxRounds: 5})

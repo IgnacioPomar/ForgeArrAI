@@ -10,7 +10,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -54,7 +54,7 @@ func TestIntegrationOverrideAcceptsAFailedCandidate(t *testing.T) {
 	assert.Equal(t, "el hallazgo es solo un test que falta", in.Override.Reason)
 	assert.Equal(t, []string{"review"}, in.Override.Checks)
 	assert.Contains(t, in.Override.Failure, "No test pins the complexity")
-	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "review", workflow.ScopeIntegration, "").Status, "an ignored check is never a pass")
+	assert.Equal(t, contracts.CheckFailed, evidenceOf(t, view, "review", workflowdef.ScopeIntegration, "").Status, "an ignored check is never a pass")
 	assert.Equal(t, "ready/checked", strings.Join(ins.statuses()[len(ins.statuses())-1:], ""))
 
 	require.Greater(t, len(pubs.reports), reports, "the report is brought up to date")

@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"dor/internal/store/db"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 )
 
 // The seed flow and prompts are valid for the engine, their addresses match
@@ -80,9 +80,9 @@ func TestFlowsPromptsMigration(t *testing.T) {
 		assert.Nil(t, flow.SpaceID)
 		version, err := q.LatestPublishedWorkflowVersion(ctx, flow.ID)
 		require.NoError(t, err)
-		def, err := workflow.Parse(version.DefinitionJson)
+		def, err := workflowdef.Parse(version.DefinitionJson)
 		require.NoError(t, err)
-		require.NoError(t, workflow.Validate(def))
+		require.NoError(t, workflowdef.Validate(def))
 		assert.True(t, def.HasTests())
 		assert.Nil(t, version.LayoutJson, "the seed has no layout: the editor lays it out")
 		// Every prompt the flow names is a published version of this store.
@@ -90,7 +90,7 @@ func TestFlowsPromptsMigration(t *testing.T) {
 			if s.Prompt == "" {
 				continue
 			}
-			key, n, err := workflow.ParsePromptRef(s.Prompt)
+			key, n, err := workflowdef.ParseSkillRef(s.Prompt)
 			require.NoError(t, err)
 			_, err = q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: key, Version: int32(n)})
 			require.NoError(t, err, s.Prompt)
@@ -103,20 +103,20 @@ func TestFlowsPromptsMigration(t *testing.T) {
 		latest, err := q.LatestPublishedWorkflowVersion(ctx, flow.ID)
 		require.NoError(t, err)
 		assert.EqualValues(t, 3, latest.Version)
-		def, err := workflow.Parse(latest.DefinitionJson)
+		def, err := workflowdef.Parse(latest.DefinitionJson)
 		require.NoError(t, err)
-		assert.Equal(t, workflow.SchemaVersion, def.SchemaVersion)
-		assert.Equal(t, workflow.PolicyDevelopment, def.PolicyOf())
-		require.NoError(t, workflow.ValidatePublishable(def))
+		assert.Equal(t, workflowdef.SchemaVersion, def.SchemaVersion)
+		assert.Equal(t, workflowdef.PolicyDevelopment, def.PolicyOf())
+		require.NoError(t, workflowdef.ValidatePublishable(def))
 		require.NotNil(t, def.Gates, "the seed writes its gates out")
-		for _, gate := range workflow.GateNames {
+		for _, gate := range workflowdef.GateNames {
 			_, declared := def.GateOf(gate)
 			assert.True(t, declared, gate)
 		}
-		for version, schema := range map[int32]int{1: workflow.SchemaVersionFlow, 2: workflow.SchemaVersionChecks} {
+		for version, schema := range map[int32]int{1: workflowdef.SchemaVersionWorkflow, 2: workflowdef.SchemaVersionChecks} {
 			old, err := q.GetWorkflowVersion(ctx, db.GetWorkflowVersionParams{WorkflowID: flow.ID, Version: version})
 			require.NoError(t, err)
-			oldDef, err := workflow.Parse(old.DefinitionJson)
+			oldDef, err := workflowdef.Parse(old.DefinitionJson)
 			require.NoError(t, err)
 			assert.Equal(t, schema, oldDef.SchemaVersion, "version %d", version)
 		}

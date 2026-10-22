@@ -1,5 +1,5 @@
 // Pure conversion between a v2, v3 or v4 flow definition (definition_json,
-// mirrors internal/workflow) and the graph the editor draws. It holds no
+// mirrors internal/workflowdef) and the graph the editor draws. It holds no
 // state: the steps live in the nodes, the edges are derived from "after" and
 // from on_fail / on_findings, and the node positions go to layout_json, never
 // to the definition. The rest of the definition (schema version, policy,

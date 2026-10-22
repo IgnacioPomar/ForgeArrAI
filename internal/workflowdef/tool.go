@@ -1,4 +1,4 @@
-package workflow
+package workflowdef
 
 import (
 	"fmt"
@@ -95,9 +95,9 @@ func SplitCommand(s string) ([]string, error) {
 
 var promptRefRE = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]{0,63})@([1-9][0-9]*)$`)
 
-// ParsePromptRef splits "key@version". The version is mandatory so a flow
+// ParseSkillRef splits "key@version". The version is mandatory so a flow
 // always runs the same prompt text.
-func ParsePromptRef(ref string) (key string, version int, err error) {
+func ParseSkillRef(ref string) (key string, version int, err error) {
 	m := promptRefRE.FindStringSubmatch(ref)
 	if m == nil {
 		return "", 0, fmt.Errorf("prompt %q must be key@version, e.g. implementer@3", ref)

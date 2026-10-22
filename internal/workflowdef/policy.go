@@ -1,4 +1,4 @@
-package workflow
+package workflowdef
 
 import (
 	"crypto/sha256"
@@ -169,7 +169,7 @@ func (d Definition) CheckViews() []CheckView {
 			out = append(out, CheckView{ID: id, Type: c.Type, Scope: c.Scope,
 				Required: c.Required != nil && *c.Required, RequiredWhen: c.RequiredWhen, StepID: producers[id]})
 		}
-	case d.SchemaVersion == SchemaVersionFlow:
+	case d.SchemaVersion == SchemaVersionWorkflow:
 		for _, g := range d.stages() {
 			for _, s := range g.steps {
 				if s.Kind != KindTool {
@@ -202,7 +202,7 @@ func (d Definition) PolicyOf() string {
 	switch {
 	case d.declaresChecks():
 		return d.Policy
-	case d.SchemaVersion == SchemaVersionFlow:
+	case d.SchemaVersion == SchemaVersionWorkflow:
 		return PolicyLegacy
 	}
 	return ""

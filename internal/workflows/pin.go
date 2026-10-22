@@ -1,4 +1,4 @@
-package flows
+package workflows
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 
 	"dor/internal/store"
 	"dor/internal/store/db"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -15,11 +15,11 @@ import (
 // with feedback: "<key>-fix" for the step prompt "<key>@<version>".
 const resumeSuffix = "-fix"
 
-// PinIdeaFlow resolves the flow an idea runs (idea > closest notebook >
+// PinIdeaWorkflow resolves the flow an idea runs (idea > closest notebook >
 // global default) and pins it for a task: the latest published version with
 // the text of every prompt its agent steps use, and of the latest published
 // "<key>-fix" prompt that resumes them with feedback, when there is one.
-func (s *Service) PinIdeaFlow(ctx context.Context, ideaID string) (contracts.FlowRef, error) {
+func (s *Service) PinIdeaWorkflow(ctx context.Context, ideaID string) (contracts.FlowRef, error) {
 	var ref contracts.FlowRef
 	err := s.read(ctx, func(q *db.Queries) error {
 		idea, err := notFound(q.GetStory(ctx, ideaID))
@@ -37,17 +37,17 @@ func (s *Service) PinIdeaFlow(ctx context.Context, ideaID string) (contracts.Flo
 		if err != nil {
 			return err
 		}
-		def, err := workflow.Parse(v.DefinitionJson)
+		def, err := workflowdef.Parse(v.DefinitionJson)
 		if err == nil {
-			err = workflow.Validate(def)
+			err = workflowdef.Validate(def)
 		}
 		if err != nil {
 			return conflictf("flow %s@%d does not validate: %v", res.Name, res.Version, err)
 		}
 		ref = contracts.FlowRef{FlowID: res.FlowID, Name: res.Name, Version: res.Version, Definition: v.DefinitionJson}
 		pinned := map[string]bool{}
-		for _, st := range slices.Concat(def.StageSteps(workflow.StageUnit), def.StageSteps(workflow.StageFinal)) {
-			if st.Kind != workflow.KindAgent || pinned[st.Prompt] {
+		for _, st := range slices.Concat(def.StageSteps(workflowdef.StageUnit), def.StageSteps(workflowdef.StageFinal)) {
+			if st.Kind != workflowdef.KindAgent || pinned[st.Prompt] {
 				continue
 			}
 			pinned[st.Prompt] = true
@@ -56,7 +56,7 @@ func (s *Service) PinIdeaFlow(ctx context.Context, ideaID string) (contracts.Flo
 				return err
 			}
 			ref.Prompts = append(ref.Prompts, p)
-			key, _, _ := workflow.ParsePromptRef(st.Prompt)
+			key, _, _ := workflowdef.ParseSkillRef(st.Prompt)
 			resume, ok, err := latestPublished(ctx, q, key+resumeSuffix)
 			if err != nil {
 				return err
@@ -71,9 +71,9 @@ func (s *Service) PinIdeaFlow(ctx context.Context, ideaID string) (contracts.Flo
 	return ref, err
 }
 
-// PinPrompt pins the published prompt version ref (key@version), such as
+// PinSkill pins the published prompt version ref (key@version), such as
 // the prompt of an agent role of the platform (registry.ConflictResolver).
-func (s *Service) PinPrompt(ctx context.Context, ref string) (contracts.PinnedPrompt, error) {
+func (s *Service) PinSkill(ctx context.Context, ref string) (contracts.PinnedPrompt, error) {
 	var p contracts.PinnedPrompt
 	err := s.read(ctx, func(q *db.Queries) error {
 		var err error
@@ -85,7 +85,7 @@ func (s *Service) PinPrompt(ctx context.Context, ref string) (contracts.PinnedPr
 
 // pinPrompt loads a published prompt version.
 func pinPrompt(ctx context.Context, q *db.Queries, ref string) (contracts.PinnedPrompt, error) {
-	key, version, err := workflow.ParsePromptRef(ref)
+	key, version, err := workflowdef.ParseSkillRef(ref)
 	if err != nil {
 		return contracts.PinnedPrompt{}, conflictf("%v", err)
 	}

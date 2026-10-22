@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dor/internal/circuit"
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/policy"
 	"dor/internal/registry"
@@ -62,7 +62,7 @@ func main() {
 		queue   *work.Queue
 		pool    *pgxpool.Pool
 		plans   *planning.Service
-		flowSvc *flows.Service
+		flowSvc *workflows.Service
 	)
 	if *dbURL == "" {
 		logger.Warn("no DATABASE_URL: queue in memory, planning disabled; state is lost on restart")
@@ -96,7 +96,7 @@ func main() {
 		deps.Planning = plans
 		deps.Selection = plans
 		deps.Spaces = space.New(pool, time.Now, logger)
-		flowSvc = flows.New(pool, nil, time.Now, logger)
+		flowSvc = workflows.New(pool, nil, time.Now, logger)
 		deps.Flows = flowSvc
 		deps.Policy = policy.New(pool, cfg.PlanModels, time.Now, logger)
 		deps.Calibration = policy.CalibrationService{Views: store.NewExecutionStore(pool).Views}

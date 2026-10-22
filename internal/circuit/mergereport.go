@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -80,9 +80,9 @@ func (t *task) publicationChecks() []contracts.MergeReportCheck {
 // settledCheck reads from the ledger how check r stands on the candidate.
 // Evidence on another commit is not evidence of the candidate: the check is
 // pending.
-func (t *task) settledCheck(r workflow.CheckView, cand workflow.Candidate) contracts.MergeReportCheck {
+func (t *task) settledCheck(r workflowdef.CheckView, cand workflowdef.Candidate) contracts.MergeReportCheck {
 	m := contracts.MergeReportCheck{ID: r.ID, Type: r.Type, Scope: r.Scope, Status: contracts.CheckPending, Mode: contracts.CheckModePending}
-	e, ok := workflow.FindEvidence(t.view.Checks, r.ID, r.Scope, cand.Unit)
+	e, ok := workflowdef.FindEvidence(t.view.Checks, r.ID, r.Scope, cand.Unit)
 	if !ok || e.Commit != cand.Commit {
 		return m
 	}

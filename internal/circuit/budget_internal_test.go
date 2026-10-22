@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -16,8 +16,8 @@ import (
 func TestHoldForBudgetOnlyHoldsSelectionSteps(t *testing.T) {
 	steps := agentStep("impl", "") + "," + agentStep("rev", `, "model": "opus", "after": ["impl"]`)
 	tk := flowTaskOf(t, steps, "", contracts.TaskUnit{ID: "a", Selection: budgetSel(true, false)})
-	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflow.StageUnit)}
-	step := func(id string) workflow.Step {
+	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflowdef.StageUnit)}
+	step := func(id string) workflowdef.Step {
 		s, _, ok := tk.flow.def.Step(id)
 		require.True(t, ok)
 		return s

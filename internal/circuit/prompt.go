@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -17,7 +17,7 @@ const handoffPlaceholder = "{{handoff_path}}"
 // template for a fresh run, the "<key>-fix" template that resumes it with
 // feedback. Without a pinned template (the built-in flow, or a step whose
 // resume prompt does not exist) the runner builds its built-in prompt.
-func (t *task) renderPrompt(step workflow.Step, spec *contracts.AgentSpec, fb *feedback) {
+func (t *task) renderPrompt(step workflowdef.Step, spec *contracts.AgentSpec, fb *feedback) {
 	if step.Prompt == "" {
 		return
 	}
@@ -33,11 +33,11 @@ func (t *task) renderPrompt(step workflow.Step, spec *contracts.AgentSpec, fb *f
 	if !ok {
 		return
 	}
-	spec.Prompt, _ = workflow.RenderTemplate(p.Content, t.promptVars(spec, fb))
+	spec.Prompt, _ = workflowdef.RenderTemplate(p.Content, t.promptVars(spec, fb))
 	spec.PromptRef, spec.PromptSha256 = p.Ref, p.Sha256
 }
 
-// promptVars are the values of the template variables (see flows.Variables)
+// promptVars are the values of the template variables (see workflows.Variables)
 // for an agent step. Everything is derived from the task: the render is
 // deterministic.
 func (t *task) promptVars(spec *contracts.AgentSpec, fb *feedback) map[string]string {
@@ -66,7 +66,7 @@ func (t *task) promptVars(spec *contracts.AgentSpec, fb *feedback) map[string]st
 		vars["unit.index"] = strconv.Itoa(u.Index)
 		vars["unit.title"] = u.Title
 		vars["unit.spec"] = strings.TrimSpace(u.Spec)
-	} else if t.stage() == workflow.StageFinal {
+	} else if t.stage() == workflowdef.StageFinal {
 		// The final stage looks back at every unit.
 		previous = previousUnits(t, len(t.view.Units))
 	} else {

@@ -1,4 +1,4 @@
-package flows
+package workflows
 
 import (
 	"errors"
@@ -26,14 +26,14 @@ func conflictf(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrConflict, fmt.Sprintf(format, args...))
 }
 
-// InvalidFlowError is returned when a definition does not validate. It wraps
+// InvalidWorkflowError is returned when a definition does not validate. It wraps
 // ErrInvalid and carries the issues so the editor can mark the nodes.
-type InvalidFlowError struct {
+type InvalidWorkflowError struct {
 	Issues []contracts.FlowIssue
 }
 
-func (e *InvalidFlowError) Error() string {
+func (e *InvalidWorkflowError) Error() string {
 	return fmt.Sprintf("%v: the flow has %d problem(s)", ErrInvalid, len(e.Issues))
 }
 
-func (e *InvalidFlowError) Unwrap() error { return ErrInvalid }
+func (e *InvalidWorkflowError) Unwrap() error { return ErrInvalid }

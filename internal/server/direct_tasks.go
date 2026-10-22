@@ -6,7 +6,7 @@ import (
 	"slices"
 
 	"dor/internal/policy"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -27,7 +27,7 @@ var directTaskEfforts = []string{"", "low", "medium", "high"}
 func checkDirectTask(req contracts.CreateTaskRequest, models []string) error {
 	check := func(field, m string) error {
 		switch {
-		case m == "" || m == workflow.ModelUnit:
+		case m == "" || m == workflowdef.ModelUnit:
 			return nil
 		case m == policy.FableModel:
 			return fmt.Errorf("%s: %s is only allowed as an approved exception of the selection policy", field, m)
@@ -56,12 +56,12 @@ func checkDirectTask(req contracts.CreateTaskRequest, models []string) error {
 		}
 	}
 	if req.Flow != nil {
-		def, err := workflow.Parse(req.Flow.Definition)
+		def, err := workflowdef.Parse(req.Flow.Definition)
 		if err != nil {
 			return nil // the circuit refuses it with its reason
 		}
 		for _, s := range slices.Concat(def.Unit, def.Final) {
-			if s.Kind != workflow.KindAgent {
+			if s.Kind != workflowdef.KindAgent {
 				continue
 			}
 			if err := check(fmt.Sprintf("flow step %s model", s.ID), s.Model); err != nil {

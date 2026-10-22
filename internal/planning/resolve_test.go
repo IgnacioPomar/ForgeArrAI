@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/registry"
 	"dor/internal/work"
@@ -94,25 +94,25 @@ func TestTheConflictResolverOfAnIntegration(t *testing.T) {
 // P3.prompt: @1 stays published for the tasks that pinned it.
 func TestTheConflictResolverPromptIsPinned(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
-	p, err := flowSvc.PinPrompt(e.ctx, registry.ConflictResolver.Prompt)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
+	p, err := flowSvc.PinSkill(e.ctx, registry.ConflictResolver.Prompt)
 	require.NoError(t, err)
 	assert.Equal(t, "conflict-resolver@2", p.Ref)
-	assert.Equal(t, flows.Hash(p.Content), p.Sha256)
+	assert.Equal(t, workflows.Hash(p.Content), p.Sha256)
 	assert.Contains(t, p.Content, "{{merge_context}}")
 	assert.Contains(t, p.Content, "Do NOT commit")
 	assert.Contains(t, p.Content, "the build and the tests of the packages you touched only")
 	assert.Contains(t, p.Content, "the gate of the integration runs the full suite")
-	old, err := flowSvc.PinPrompt(e.ctx, "conflict-resolver@1")
+	old, err := flowSvc.PinSkill(e.ctx, "conflict-resolver@1")
 	require.NoError(t, err)
 	assert.Equal(t, "conflict-resolver@1", old.Ref)
 	assert.NotEqual(t, old.Sha256, p.Sha256, "the v2 text differs from the v1 text")
-	assert.Empty(t, flows.UnknownVariables(p.Content), "the seeded prompt only uses known variables")
-	detail, err := flowSvc.GetPrompt(e.ctx, "conflict-resolver")
+	assert.Empty(t, workflows.UnknownVariables(p.Content), "the seeded prompt only uses known variables")
+	detail, err := flowSvc.GetSkill(e.ctx, "conflict-resolver")
 	require.NoError(t, err)
 	assert.Equal(t, contracts.RoleConflictResolver, detail.Role)
-	_, err = flowSvc.PinPrompt(e.ctx, "conflict-resolver@9")
-	assert.ErrorIs(t, err, flows.ErrConflict)
+	_, err = flowSvc.PinSkill(e.ctx, "conflict-resolver@9")
+	assert.ErrorIs(t, err, workflows.ErrConflict)
 }
 
 // F3.manual: the decision adopt_manual reaches the circuit with the commit and

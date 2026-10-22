@@ -1,4 +1,4 @@
-package flows
+package workflows
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 
 	"dor/internal/store"
 	"dor/internal/store/db"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -46,7 +46,7 @@ func (s *Service) versionDetail(ctx context.Context, q *db.Queries, v db.SkillVe
 	return out, nil
 }
 
-func (s *Service) ListPrompts(ctx context.Context) ([]contracts.PromptTemplateView, error) {
+func (s *Service) ListSkills(ctx context.Context) ([]contracts.PromptTemplateView, error) {
 	out := []contracts.PromptTemplateView{}
 	err := s.read(ctx, func(q *db.Queries) error {
 		ts, err := q.ListSkills(ctx)
@@ -65,7 +65,7 @@ func (s *Service) ListPrompts(ctx context.Context) ([]contracts.PromptTemplateVi
 	return out, err
 }
 
-func (s *Service) GetPrompt(ctx context.Context, key string) (contracts.PromptDetail, error) {
+func (s *Service) GetSkill(ctx context.Context, key string) (contracts.PromptDetail, error) {
 	var d contracts.PromptDetail
 	err := s.read(ctx, func(q *db.Queries) error {
 		t, err := notFound(q.GetSkill(ctx, key))
@@ -113,7 +113,7 @@ func (s *Service) storeBlobs(ctx context.Context, q *db.Queries, key string, ver
 	return sha, &ssha, err
 }
 
-func (s *Service) CreatePrompt(ctx context.Context, req contracts.CreatePromptRequest) (contracts.PromptDetail, error) {
+func (s *Service) CreateSkill(ctx context.Context, req contracts.CreatePromptRequest) (contracts.PromptDetail, error) {
 	if !keyRE.MatchString(req.Key) {
 		return contracts.PromptDetail{}, invalidf("key is lowercase letters, digits, - and _ (up to 64)")
 	}
@@ -140,18 +140,18 @@ func (s *Service) CreatePrompt(ctx context.Context, req contracts.CreatePromptRe
 	if err != nil {
 		return contracts.PromptDetail{}, err
 	}
-	return s.GetPrompt(ctx, req.Key)
+	return s.GetSkill(ctx, req.Key)
 }
 
-// SavePromptDraft replaces the draft of a prompt, creating it as the next
+// SaveSkillDraft replaces the draft of a prompt, creating it as the next
 // version when there is none.
-func (s *Service) SavePromptDraft(ctx context.Context, key string, req contracts.SavePromptDraftRequest) (contracts.PromptVersionView, error) {
+func (s *Service) SaveSkillDraft(ctx context.Context, key string, req contracts.SavePromptDraftRequest) (contracts.PromptVersionView, error) {
 	return s.writePromptDraft(ctx, key, req.Content, req.OutputSchema, false, 0)
 }
 
-// DuplicatePromptVersion copies a version into a new draft; it refuses when a
+// DuplicateSkillVersion copies a version into a new draft; it refuses when a
 // draft exists.
-func (s *Service) DuplicatePromptVersion(ctx context.Context, key string, version int) (contracts.PromptVersionView, error) {
+func (s *Service) DuplicateSkillVersion(ctx context.Context, key string, version int) (contracts.PromptVersionView, error) {
 	return s.writePromptDraft(ctx, key, "", "", true, version)
 }
 
@@ -213,9 +213,9 @@ func (s *Service) writePromptDraft(ctx context.Context, key string, content, sch
 	return out, err
 }
 
-// PublishPrompt makes the draft immutable. Its text may only use the known
+// PublishSkill makes the draft immutable. Its text may only use the known
 // variables, so a typo is caught here and not in the middle of a run.
-func (s *Service) PublishPrompt(ctx context.Context, key string) (contracts.PromptVersionView, error) {
+func (s *Service) PublishSkill(ctx context.Context, key string) (contracts.PromptVersionView, error) {
 	if err := s.authorize(ctx, ActionEditPrompt, ""); err != nil {
 		return contracts.PromptVersionView{}, err
 	}
@@ -250,9 +250,9 @@ func (s *Service) PublishPrompt(ctx context.Context, key string) (contracts.Prom
 	return out, err
 }
 
-// RenderedPrompt is a prompt ready for the agent, with the hash of the
+// RenderedSkill is a prompt ready for the agent, with the hash of the
 // template that produced it so the run can record what the agent received.
-type RenderedPrompt struct {
+type RenderedSkill struct {
 	Text    string
 	Sha256  string
 	Missing []string
@@ -260,12 +260,12 @@ type RenderedPrompt struct {
 
 // RenderRef renders "key@version". Only published versions can run; with
 // allowDraft (the editor preview) drafts render too.
-func (s *Service) RenderRef(ctx context.Context, ref string, vars map[string]string, allowDraft bool) (RenderedPrompt, error) {
-	key, version, err := workflow.ParsePromptRef(ref)
+func (s *Service) RenderRef(ctx context.Context, ref string, vars map[string]string, allowDraft bool) (RenderedSkill, error) {
+	key, version, err := workflowdef.ParseSkillRef(ref)
 	if err != nil {
-		return RenderedPrompt{}, invalidf("%v", err)
+		return RenderedSkill{}, invalidf("%v", err)
 	}
-	var out RenderedPrompt
+	var out RenderedSkill
 	err = s.read(ctx, func(q *db.Queries) error {
 		v, err := notFound(q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: key, Version: int32(version)}))
 		if err != nil {
@@ -285,8 +285,8 @@ func (s *Service) RenderRef(ctx context.Context, ref string, vars map[string]str
 	return out, err
 }
 
-// PreviewPrompt renders a version of the editor with sample values.
-func (s *Service) PreviewPrompt(ctx context.Context, key string, version int, req contracts.RenderPromptRequest) (contracts.RenderPromptResponse, error) {
+// PreviewSkill renders a version of the editor with sample values.
+func (s *Service) PreviewSkill(ctx context.Context, key string, version int, req contracts.RenderPromptRequest) (contracts.RenderPromptResponse, error) {
 	r, err := s.RenderRef(ctx, fmt.Sprintf("%s@%d", key, version), req.Variables, true)
 	if err != nil {
 		return contracts.RenderPromptResponse{}, err

@@ -1,4 +1,4 @@
-package workflow
+package workflowdef
 
 import (
 	"errors"
@@ -19,7 +19,7 @@ func Validate(def Definition) error {
 	switch def.SchemaVersion {
 	case SchemaVersionPhases:
 		v.phases()
-	case SchemaVersionFlow, SchemaVersionChecks, SchemaVersion:
+	case SchemaVersionWorkflow, SchemaVersionChecks, SchemaVersion:
 		v.flow()
 	default:
 		v.add("", IssueUnsupportedSchema, fmt.Sprintf("schema_version %d is not supported (use 1, 2, 3 or 4)", def.SchemaVersion))
@@ -147,7 +147,7 @@ func (v *validator) step(s Step, stage Stage) {
 			v.add(s.ID, IssueUnknownPredicate, err.Error())
 		}
 	}
-	v2 := v.def.SchemaVersion >= SchemaVersionFlow
+	v2 := v.def.SchemaVersion >= SchemaVersionWorkflow
 	switch s.Kind {
 	case KindAgent:
 		if !v2 {
@@ -195,7 +195,7 @@ func (v *validator) step(s Step, stage Stage) {
 func (v *validator) agent(s Step) {
 	if s.Prompt == "" {
 		v.add(s.ID, IssueMissingPrompt, "an agent step needs prompt as key@version")
-	} else if _, _, err := ParsePromptRef(s.Prompt); err != nil {
+	} else if _, _, err := ParseSkillRef(s.Prompt); err != nil {
 		v.add(s.ID, IssueInvalidPrompt, err.Error())
 	}
 	switch s.Session {

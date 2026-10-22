@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -40,7 +40,7 @@ func (t *task) pause(p contracts.TaskPause) {
 
 // askHuman pauses the task on the questions or the redesign request of an
 // agent step. Commit is where the agent stopped: its session resumes there.
-func (t *task) askHuman(step workflow.Step, out contracts.AgentOutput) {
+func (t *task) askHuman(step workflowdef.Step, out contracts.AgentOutput) {
 	p := contracts.TaskPause{Reason: contracts.PauseQuestions, StepID: step.ID, Commit: out.Commit}
 	n := out.NeedsHuman
 	if n != nil && n.Redesign != nil {
@@ -111,9 +111,9 @@ func (c *Circuit) Respond(ctx context.Context, id string, resp contracts.TaskHum
 }
 
 // stepOK finds a step of the flow; false also without a flow.
-func (f *flowRun) stepOK(id string) (workflow.Step, bool) {
+func (f *flowRun) stepOK(id string) (workflowdef.Step, bool) {
 	if f == nil {
-		return workflow.Step{}, false
+		return workflowdef.Step{}, false
 	}
 	return f.step(id)
 }
@@ -161,10 +161,10 @@ func checkResponse(p contracts.TaskPause, resp *contracts.TaskHumanResponse) err
 }
 
 // resume applies a valid response to the task paused at step.
-func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p contracts.TaskPause, resp contracts.TaskHumanResponse) error {
+func (c *Circuit) resume(ctx context.Context, t *task, step workflowdef.Step, p contracts.TaskPause, resp contracts.TaskHumanResponse) error {
 	st := t.flowStep(step.ID)
 	if resp.Decision == contracts.DecisionStop {
-		st.Status = string(workflow.StepFailed)
+		st.Status = string(workflowdef.StepFailed)
 		t.view.Status = contracts.TaskBlockedHumanStep
 		if p.Reason == contracts.PauseLimit {
 			t.view.Status = contracts.TaskBlockedCorrectionLimit
@@ -188,7 +188,7 @@ func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p con
 		} else {
 			fb.decision = rejectionText(p.Redesign, resp.Note)
 		}
-		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
+		st.Status, st.Runs = string(workflowdef.StepRunning), st.Runs+1
 		t.view.Status = contracts.TaskImplementing
 		if u := t.unit(); u != nil {
 			u.Status = contracts.UnitImplementing
@@ -219,8 +219,8 @@ func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p con
 		// A step out of attempts (failed) runs again with all of them; one
 		// out of passes gets a new budget of them, and the checks its last
 		// change reopened run.
-		if st.Status == string(workflow.StepFailed) {
-			st.Status, st.Runs = string(workflow.StepPending), 0
+		if st.Status == string(workflowdef.StepFailed) {
+			st.Status, st.Runs = string(workflowdef.StepPending), 0
 		}
 		st.Passes = 0
 		return c.advance(ctx, t)

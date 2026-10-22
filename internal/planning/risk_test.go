@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/planning"
 	"dor/internal/space"
 	"dor/pkg/contracts"
@@ -17,7 +17,7 @@ import (
 
 // publishRiskFlow publishes a v3 flow whose mutation check is required only for high risk:
 // it cannot run unless the risk of the task is known.
-func publishRiskFlow(t *testing.T, svc *flows.Service) {
+func publishRiskFlow(t *testing.T, svc *workflows.Service) {
 	t.Helper()
 	def := json.RawMessage(`{"schema_version": 3, "policy": "development",
 	  "checks": {"unit-tests": {"type": "unit", "scope": "unit", "required": true},
@@ -33,9 +33,9 @@ func publishRiskFlow(t *testing.T, svc *flows.Service) {
 	  "tools": {"unit-tests": {"command": "go test -json ./...", "evaluator": "go-test-json"},
 	            "mutation": {"command": "make mutation"}}}`)
 	ctx := context.Background()
-	_, err := svc.SaveFlowDraft(ctx, seedFlowID, contracts.SaveFlowDraftRequest{Definition: def})
+	_, err := svc.SaveWorkflowDraft(ctx, seedFlowID, contracts.SaveFlowDraftRequest{Definition: def})
 	require.NoError(t, err)
-	_, err = svc.PublishFlow(ctx, seedFlowID)
+	_, err = svc.PublishWorkflow(ctx, seedFlowID)
 	require.NoError(t, err)
 }
 
@@ -122,7 +122,7 @@ func TestSpaceDefaultRiskIsValidatedAndCleared(t *testing.T) {
 // and runs once the plan or the notebook gives one.
 func TestExecuteRefusesAFlowThatNeedsAnUnknownRisk(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishRiskFlow(t, flowSvc)
 

@@ -10,7 +10,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -61,7 +61,7 @@ func TestCorrectionSyncsTheTargetThenStartsTheUnit(t *testing.T) {
 	require.Len(t, view.Units, 2)
 	assert.Equal(t, "fix-1", view.Units[1].ID)
 	assert.Equal(t, 1, view.CurrentUnit)
-	assert.Equal(t, string(workflow.StageUnit), view.Flow.Stage)
+	assert.Equal(t, string(workflowdef.StageUnit), view.Flow.Stage)
 	assert.Nil(t, view.Finalization)
 	require.NotNil(t, view.Sync)
 	assert.Equal(t, contracts.SyncDone, view.Sync.Status)
@@ -260,7 +260,7 @@ func TestCorrectionRunsTheWholeCycleAndFinalizesAgain(t *testing.T) {
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s2", "t3"))
 	view := get(t, c, id)
 	assert.Equal(t, "s2", view.IdeaTipSHA)
-	assert.Equal(t, string(workflow.StageFinal), view.Flow.Stage)
+	assert.Equal(t, string(workflowdef.StageFinal), view.Flow.Stage)
 	assert.Equal(t, "done", view.Units[1].Status)
 	assert.NotEmpty(t, view.Units[0].Steps, "the earlier unit keeps its copy")
 	assert.NotEmpty(t, view.Units[1].Steps, "the correction unit fills its own when it closes")

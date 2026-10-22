@@ -11,7 +11,7 @@ import (
 	"dor/internal/store"
 	"dor/internal/store/db"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -34,11 +34,11 @@ func stepRole(flow *contracts.FlowRef, kind, stepID string) string {
 	if flow == nil || len(flow.Definition) == 0 {
 		return roleExecutor
 	}
-	def, err := workflow.Parse(flow.Definition)
+	def, err := workflowdef.Parse(flow.Definition)
 	if err != nil {
 		return roleExecutor
 	}
-	if step, _, ok := def.Step(stepID); ok && step.Kind == workflow.KindAgent && step.Output == workflow.OutputFindings {
+	if step, _, ok := def.Step(stepID); ok && step.Kind == workflowdef.KindAgent && step.Output == workflowdef.OutputFindings {
 		return roleAdversary
 	}
 	return roleExecutor

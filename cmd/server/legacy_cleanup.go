@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"dor/internal/circuit"
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/legacycleanup"
 	"dor/internal/planning"
 	"dor/internal/registry"
@@ -59,7 +59,7 @@ func legacyCleanup(args []string) int {
 		}
 		plans := planning.New(pool, queue, planning.DefaultConfig(), time.Now, logger)
 		plans.SetTasks(tasks)
-		plans.SetFlows(flows.New(pool, nil, time.Now, logger))
+		plans.SetFlows(workflows.New(pool, nil, time.Now, logger))
 		return plans, nil
 	}
 

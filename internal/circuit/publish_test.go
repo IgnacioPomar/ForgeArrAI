@@ -13,7 +13,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -140,7 +140,7 @@ func publishedAt(candidate, tree string) contracts.PublishUnitOutput {
 
 func evidenceOf(t *testing.T, v contracts.TaskView, check, scope, unit string) contracts.CheckEvidence {
 	t.Helper()
-	e, ok := workflow.FindEvidence(v.Checks, check, scope, unit)
+	e, ok := workflowdef.FindEvidence(v.Checks, check, scope, unit)
 	require.True(t, ok, "evidence of %s in %s/%s", check, scope, unit)
 	return e
 }
@@ -188,7 +188,7 @@ func TestUnitsArePublishedReusingTheEvidenceOfTheirTree(t *testing.T) {
 	assert.Equal(t, &contracts.UnitPublication{OperationID: op, Phase: contracts.PublicationDone, Outcome: contracts.OutcomePublished, SourceBranch: "agent_1",
 		SourceTip: "c1", ExpectedTip: "b4se", Candidate: "s1", CandidateTree: "t1", PrivateRef: "refs/forge/ideas/I-1/units/" + op, Preparations: 1}, u.Publication)
 	assert.Equal(t, "s1", view.IdeaTipSHA)
-	e := evidenceOf(t, view, circuit.StepTests, workflow.ScopePublish, "sub")
+	e := evidenceOf(t, view, circuit.StepTests, workflowdef.ScopePublish, "sub")
 	assert.Equal(t, contracts.CheckPassed, e.Status)
 	assert.Equal(t, "s1", e.Commit)
 	assert.Equal(t, "t1", e.TreeSHA)
@@ -260,12 +260,12 @@ func TestPublicationChecksACandidateOfAnotherTree(t *testing.T) {
 	assert.Equal(t, &contracts.WorkspaceUnit{Index: 1, ID: "sub", Base: "b4se", Branch: "agent_1", Candidate: "s1"}, action.Workspace.Unit,
 		"it runs in the worktree of the candidate")
 	mid := get(t, c, task.ID)
-	e := evidenceOf(t, mid, circuit.StepTests, workflow.ScopePublish, "sub")
+	e := evidenceOf(t, mid, circuit.StepTests, workflowdef.ScopePublish, "sub")
 	assert.Equal(t, contracts.CheckPassed, e.Status)
 	assert.Equal(t, "s1", e.Commit)
 	assert.Equal(t, "t9", e.TreeSHA)
 	assert.Empty(t, eventsOf(mid, contracts.EventGate), "nothing was reused")
-	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, mid, circuit.StepTests, workflow.ScopeUnit, "sub").Status, "the evidence of the unit stays")
+	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, mid, circuit.StepTests, workflowdef.ScopeUnit, "sub").Status, "the evidence of the unit stays")
 
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t9"))
 	view := get(t, c, task.ID)
@@ -327,13 +327,13 @@ func TestUrgencySkipsTheChecksOfThePublication(t *testing.T) {
 	assert.Equal(t, contracts.TaskDelivered, view.Status, "published without its checks: not green")
 	assert.Empty(t, view.GreenCommit)
 	assert.True(t, view.Units[0].Publication.UrgentSkip)
-	e := evidenceOf(t, view, circuit.StepTests, workflow.ScopePublish, "sub")
+	e := evidenceOf(t, view, circuit.StepTests, workflowdef.ScopePublish, "sub")
 	assert.Equal(t, contracts.CheckSkipped, e.Status)
 	assert.Equal(t, "s1", e.Commit)
 	gate := eventsOf(view, contracts.EventGate)
 	require.Len(t, gate, 1)
 	assert.Equal(t, contracts.ReasonUrgentSkip, gate[0].Reason)
-	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, view, circuit.StepTests, workflow.ScopeUnit, "sub").Status, "the tests of the unit ran")
+	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, view, circuit.StepTests, workflowdef.ScopeUnit, "sub").Status, "the tests of the unit ran")
 }
 
 // A unit that leaves the tree of the idea as it was is not committed: it

@@ -1,4 +1,4 @@
-package flows_test
+package workflows_test
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/flows"
+	"dor/internal/workflows"
 	"dor/internal/space"
 	"dor/pkg/contracts"
 )
@@ -24,7 +24,7 @@ func TestV2FlowIsNotRunnable(t *testing.T) {
 	_, err = e.pool.Exec(ctx, `INSERT INTO workflow_versions (workflow_id, version, status, definition_json, published_at)
 		VALUES ($1, 1, 'published', $2::jsonb, now())`, v2ID, flowV2JSON)
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, &[]string{v2ID}[0]))
+	require.NoError(t, e.svc.SetIdeaWorkflow(ctx, idea, &[]string{v2ID}[0]))
 
 	res, err := e.svc.ResolveIdea(ctx, idea)
 	require.NoError(t, err)
@@ -32,8 +32,8 @@ func TestV2FlowIsNotRunnable(t *testing.T) {
 	assert.Equal(t, "legacy", res.Policy)
 	assert.Equal(t, "the flow Antiguo@1 is v2; publish a v4 version", res.NotRunnableReason)
 
-	_, err = e.svc.PinIdeaFlow(ctx, idea)
-	assert.ErrorIs(t, err, flows.ErrNotRunnable)
+	_, err = e.svc.PinIdeaWorkflow(ctx, idea)
+	assert.ErrorIs(t, err, workflows.ErrNotRunnable)
 
 	// The global default is the v3 seed and runs.
 	g, err := e.svc.ResolveSpace(ctx, space.PersonalID)
@@ -50,7 +50,7 @@ func TestPinIdeaFlow(t *testing.T) {
 	ctx := context.Background()
 	idea := newIdea(t, e, space.PersonalID)
 
-	ref, err := e.svc.PinIdeaFlow(ctx, idea)
+	ref, err := e.svc.PinIdeaWorkflow(ctx, idea)
 	require.NoError(t, err)
 	assert.Equal(t, seedFlowID, ref.FlowID)
 	assert.Equal(t, "Por defecto", ref.Name)
@@ -59,35 +59,35 @@ func TestPinIdeaFlow(t *testing.T) {
 	require.Len(t, ref.Prompts, 3)
 	assert.Equal(t, "implementer@1", ref.Prompts[0].Ref)
 	assert.Empty(t, ref.Prompts[0].ResumeOf)
-	assert.Equal(t, flows.Hash(ref.Prompts[0].Content), ref.Prompts[0].Sha256)
+	assert.Equal(t, workflows.Hash(ref.Prompts[0].Content), ref.Prompts[0].Sha256)
 	assert.Contains(t, ref.Prompts[0].Content, "{{handoff_path}}")
 	assert.Equal(t, contracts.PinnedPrompt{Ref: "implementer-fix@1", ResumeOf: "implementer@1", Sha256: ref.Prompts[1].Sha256, Content: ref.Prompts[1].Content}, ref.Prompts[1])
 	assert.Equal(t, "adversary@1", ref.Prompts[2].Ref, "the reviewer is pinned too")
 	assert.Empty(t, ref.Prompts[2].ResumeOf)
 
 	// A newer published resume prompt is pinned; a draft is not.
-	_, err = e.svc.SavePromptDraft(ctx, "implementer-fix", contracts.SavePromptDraftRequest{Content: "Fix it: {{diagnostics}}"})
+	_, err = e.svc.SaveSkillDraft(ctx, "implementer-fix", contracts.SavePromptDraftRequest{Content: "Fix it: {{diagnostics}}"})
 	require.NoError(t, err)
-	ref, _ = e.svc.PinIdeaFlow(ctx, idea)
+	ref, _ = e.svc.PinIdeaWorkflow(ctx, idea)
 	assert.Equal(t, "implementer-fix@1", ref.Prompts[1].Ref)
-	_, err = e.svc.PublishPrompt(ctx, "implementer-fix")
+	_, err = e.svc.PublishSkill(ctx, "implementer-fix")
 	require.NoError(t, err)
-	ref, _ = e.svc.PinIdeaFlow(ctx, idea)
+	ref, _ = e.svc.PinIdeaWorkflow(ctx, idea)
 	assert.Equal(t, "implementer-fix@2", ref.Prompts[1].Ref)
 	assert.Equal(t, "Fix it: {{diagnostics}}", ref.Prompts[1].Content)
 
 	// A prompt without a "-fix" companion is pinned alone.
-	_, err = e.svc.CreatePrompt(ctx, contracts.CreatePromptRequest{Key: "solo", Name: "Solo", Role: "implementer", Content: "Do {{unit.spec}}"})
+	_, err = e.svc.CreateSkill(ctx, contracts.CreatePromptRequest{Key: "solo", Name: "Solo", Role: "implementer", Content: "Do {{unit.spec}}"})
 	require.NoError(t, err)
-	_, err = e.svc.PublishPrompt(ctx, "solo")
+	_, err = e.svc.PublishSkill(ctx, "solo")
 	require.NoError(t, err)
-	f, err := e.svc.CreateFlow(ctx, contracts.CreateFlowRequest{Name: "Solo", Definition: flowJSON("solo@1")})
+	f, err := e.svc.CreateWorkflow(ctx, contracts.CreateFlowRequest{Name: "Solo", Definition: flowJSON("solo@1")})
 	require.NoError(t, err)
-	_, err = e.svc.PublishFlow(ctx, f.ID)
+	_, err = e.svc.PublishWorkflow(ctx, f.ID)
 	require.NoError(t, err)
-	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, &f.ID))
-	ref, err = e.svc.PinIdeaFlow(ctx, idea)
+	require.NoError(t, e.svc.SetIdeaWorkflow(ctx, idea, &f.ID))
+	ref, err = e.svc.PinIdeaWorkflow(ctx, idea)
 	require.NoError(t, err)
 	assert.Equal(t, f.ID, ref.FlowID)
-	assert.Equal(t, []contracts.PinnedPrompt{{Ref: "solo@1", Sha256: flows.Hash("Do {{unit.spec}}"), Content: "Do {{unit.spec}}"}}, ref.Prompts)
+	assert.Equal(t, []contracts.PinnedPrompt{{Ref: "solo@1", Sha256: workflows.Hash("Do {{unit.spec}}"), Content: "Do {{unit.spec}}"}}, ref.Prompts)
 }

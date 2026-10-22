@@ -10,7 +10,7 @@ import (
 
 	"dor/internal/gitname"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -388,10 +388,10 @@ func (c *Circuit) integrationPrepared(ctx context.Context, t *task, out contract
 		}
 		c.reportIntegration(ctx, t)
 		demand, cand := t.integrationDemand(), t.integrationCandidate()
-		l, _ := workflow.ApplyGate(t.ledger(), demand, cand, t.flow.hashes, c.clock())
+		l, _ := workflowdef.ApplyGate(t.ledger(), demand, cand, t.flow.hashes, c.clock())
 		// The candidate holds exactly the reviewed change when it has the
 		// tree of the idea: no conflict was resolved on a prepared one.
-		l = workflow.KeepGateReviews(l, demand, cand, in.IdeaTip, in.IdeaTree != "" && in.CandidateTree == in.IdeaTree, t.flow.hashes, c.clock())
+		l = workflowdef.KeepGateReviews(l, demand, cand, in.IdeaTip, in.IdeaTree != "" && in.CandidateTree == in.IdeaTree, t.flow.hashes, c.clock())
 		t.setLedger(l)
 		return c.checkIntegration(ctx, t)
 	case contracts.OutcomeNoChanges:
@@ -415,27 +415,27 @@ func (c *Circuit) integrationPrepared(ctx context.Context, t *task, out contract
 // integrationDemand is what the integration gate demands of the candidate.
 // Like the requirements of a stage, a check whose step was skipped by its
 // condition is not demanded.
-func (t *task) integrationDemand() workflow.GateDemand {
-	d := workflow.GateRequirements(t.flow.def, workflow.GateIntegration, t.req.Risk, t.unitComplexities(), false, t.unitSafeties()...)
+func (t *task) integrationDemand() workflowdef.GateDemand {
+	d := workflowdef.GateRequirements(t.flow.def, workflowdef.GateIntegration, t.req.Risk, t.unitComplexities(), false, t.unitSafeties()...)
 	if t.resolvedCandidate() && !t.view.IdeaIntegration.Resolution.ReviewApproved {
 		// An adversary reviews the conflicts an agent resolved.
-		d, _ = workflow.WithReviews(t.flow.def, d)
+		d, _ = workflowdef.WithReviews(t.flow.def, d)
 	} else if t.resolvedCandidate() {
 		// A person accepted the resolution without the review (the flow has
 		// none, or the adversary's findings were weighed): its other checks stay.
-		d.Checks = slices.DeleteFunc(d.Checks, func(r workflow.CheckView) bool { return r.Type == workflow.CheckReview })
+		d.Checks = slices.DeleteFunc(d.Checks, func(r workflowdef.CheckView) bool { return r.Type == workflowdef.CheckReview })
 	}
-	d.Checks = slices.DeleteFunc(d.Checks, func(r workflow.CheckView) bool {
+	d.Checks = slices.DeleteFunc(d.Checks, func(r workflowdef.CheckView) bool {
 		st := t.flowStep(r.StepID)
-		return st != nil && st.Status == string(workflow.StepSkipped)
+		return st != nil && st.Status == string(workflowdef.StepSkipped)
 	})
 	return d
 }
 
 // integrationCandidate is the candidate the gate checks: the merge commit.
-func (t *task) integrationCandidate() workflow.Candidate {
+func (t *task) integrationCandidate() workflowdef.Candidate {
 	in := t.view.IdeaIntegration
-	return workflow.Candidate{Commit: in.Candidate, Tree: in.CandidateTree}
+	return workflowdef.Candidate{Commit: in.Candidate, Tree: in.CandidateTree}
 }
 
 // checkIntegration runs the first check the candidate still lacks, in the
@@ -443,7 +443,7 @@ func (t *task) integrationCandidate() workflow.Candidate {
 // idea; once none is left the candidate is ready.
 func (c *Circuit) checkIntegration(ctx context.Context, t *task) error {
 	in := t.view.IdeaIntegration
-	pending := workflow.GatePending(t.ledger(), t.integrationDemand(), t.integrationCandidate(), t.flow.hashes)
+	pending := workflowdef.GatePending(t.ledger(), t.integrationDemand(), t.integrationCandidate(), t.flow.hashes)
 	if len(pending) == 0 {
 		return c.integrationReady(ctx, t)
 	}
@@ -452,12 +452,12 @@ func (c *Circuit) checkIntegration(ctx context.Context, t *task) error {
 	}
 	step, ok := t.flow.step(pending[0].StepID)
 	switch {
-	case ok && step.Kind == workflow.KindTool:
+	case ok && step.Kind == workflowdef.KindTool:
 		tool := t.flow.tools[step.Tool]
 		tool.Command, tool.TargetCommit, tool.UnitBase = slices.Clone(tool.Command), in.Candidate, ""
 		return c.enqueue(ctx, t, step.ID, "tool", in.Candidate, t.view.OwnerRunner, toolSchema, contracts.RunnerAction{Tool: &tool},
-			execution{gate: workflow.GateIntegration, operation: in.OperationID})
-	case ok && step.Kind == workflow.KindAgent:
+			execution{gate: workflowdef.GateIntegration, operation: in.OperationID})
+	case ok && step.Kind == workflowdef.KindAgent:
 		// The reviewer reviews the candidate in a session of its own.
 		agentType := step.AgentType
 		if agentType == "" {
@@ -473,7 +473,7 @@ func (c *Circuit) checkIntegration(ctx context.Context, t *task) error {
 			spec.Prompt += resolutionReviewNote(in)
 		}
 		return c.enqueue(ctx, t, step.ID, "agent", in.Candidate, t.view.OwnerRunner, agentSchema, contracts.RunnerAction{Agent: spec},
-			execution{gate: workflow.GateIntegration, operation: in.OperationID, promptRef: spec.PromptRef, promptSha256: spec.PromptSha256})
+			execution{gate: workflowdef.GateIntegration, operation: in.OperationID, promptRef: spec.PromptRef, promptSha256: spec.PromptSha256})
 	}
 	c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("check %s of the integration gate has no current evidence on the candidate %s and is not produced by a tool or an agent, so it cannot run on it",
 		pending[0].ID, shortSHA(in.Candidate)), "")
@@ -483,7 +483,7 @@ func (c *Circuit) checkIntegration(ctx context.Context, t *task) error {
 // integrationChecked applies the result of a check of the gate run on the
 // candidate. Only the awaited run counts; one that fails, or that changes
 // the candidate, fails the operation: the target did not move.
-func (c *Circuit) integrationChecked(ctx context.Context, t *task, step workflow.Step, ex *execution, output json.RawMessage) error {
+func (c *Circuit) integrationChecked(ctx context.Context, t *task, step workflowdef.Step, ex *execution, output json.RawMessage) error {
 	var (
 		passed                 bool
 		diag, reported, tree   string
@@ -496,7 +496,7 @@ func (c *Circuit) integrationChecked(ctx context.Context, t *task, step workflow
 			return err
 		}
 		ex.outcome = out.Outcome
-		severities := workflow.DefaultFindingSeverities
+		severities := workflowdef.DefaultFindingSeverities
 		if step.OnFindings != nil {
 			severities = step.OnFindings.SeveritiesOrDefault()
 		}
@@ -537,19 +537,19 @@ func (c *Circuit) integrationChecked(ctx context.Context, t *task, step workflow
 	check := t.flow.checks[step.ID]
 	verdict := c.recordCheckOn(t, step, ex, check, passed, diag, reported, tree, head)
 	switch {
-	case !awaited || verdict == workflow.VerdictDuplicate:
+	case !awaited || verdict == workflowdef.VerdictDuplicate:
 		if !awaited {
 			ex.message = "the integration no longer awaits this check: result ignored"
 		}
 		return nil
-	case verdict == workflow.VerdictRejected:
+	case verdict == workflowdef.VerdictRejected:
 		// Its evidence went stale while it ran: it runs again.
 		return c.checkIntegration(ctx, t)
 	case changed != "":
 		c.stopIntegration(ctx, t, contracts.IntegrationOpFailed, fmt.Sprintf("%s changed the candidate %s of the integration", step.ID, shortSHA(in.Candidate)),
 			fmt.Sprintf("A check of the candidate must not change it: %s committed %s on it.", step.ID, changed))
 		return nil
-	case !passed && t.resolvedCandidate() && check.Type == workflow.CheckReview:
+	case !passed && t.resolvedCandidate() && check.Type == workflowdef.CheckReview:
 		// The resolution merges and its tests pass; only the adversary objects:
 		// keep the candidate and let a person decide (accept it, ask the
 		// resolver again or cancel), instead of looping on it or discarding it.
