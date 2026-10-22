@@ -162,7 +162,7 @@ Una conversación de elaboración por historia. Cada mensaje lanza un turno de s
 | `GET /api/v1/spaces/{id}/elaboration-prompt` | Prompt de elaboración del cuaderno y su origen. |
 | `PUT /api/v1/spaces/{id}/elaboration-prompt` | Fija la clave del prompt del cuaderno (`key`, `null` para heredar). |
 
-Un turno en curso o un run de plan o revisión activo impide lanzar el otro (`conflict`). Diseño, decisiones y verificación manual: [doc/handoffs/fase_elaboracion_idea.md](doc/handoffs/fase_elaboracion_idea.md).
+Un turno en curso o un run de plan o revisión activo impide lanzar el otro (`conflict`). Diseño, decisiones y verificación manual: [doc/handoffs/fase_elaboracion_historia.md](doc/handoffs/fase_elaboracion_historia.md).
 
 ## Puntuación de unidades y selección de modelos
 

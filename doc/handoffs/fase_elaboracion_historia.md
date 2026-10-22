@@ -105,3 +105,16 @@ Comprobación manual con `scripts/demo-plan.sh`, en este orden:
 - **Historial largo.** En v1 se envía completo; la UI avisa a partir de un umbral. Resumir el historial queda fuera de alcance.
 - **Checkout compartido con plan.** La exclusión mutua entre elaboración y plan o revisión de la misma historia evita carreras, pero un turno largo bloquea lanzar rondas.
 - **Fuera de alcance.** Planificar o implementar desde la conversación, varias conversaciones por historia, streaming token a token y pasar el prompt del planificador al sistema versionado.
+
+## Historia completa
+
+La elaboración produce una **historia completa** y solo eso: no la divide en Tasks ni la planifica. Una historia completa contiene:
+
+- **Contexto**: qué situación del producto o del código motiva la historia.
+- **Objetivo**: el resultado que la persona quiere conseguir.
+- **Decisiones**: las decisiones ya tomadas que la implementación debe respetar.
+- **Alcance**: lo que la historia incluye.
+- **Fuera de alcance**: lo que expresamente no incluye.
+- **Criterios de aceptación**: condiciones comprobables que dan por cerrada la historia.
+
+Dividir la historia en Tasks y Subtasks es la fase de planificación, posterior a la elaboración. La conversación de elaboración puede sugerir cambios en la historia, pero el texto que se aplica sigue siendo una historia completa.
