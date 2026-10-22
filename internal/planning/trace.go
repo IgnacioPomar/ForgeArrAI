@@ -192,7 +192,7 @@ func i32int(p *int32) *int {
 
 func attemptTranscript(executionID string, attemptID *int64, runID string) string {
 	if attemptID != nil && executionID != "" {
-		return fmt.Sprintf("/api/v1/tasks/%s/attempts/%d/transcript", executionID, *attemptID)
+		return fmt.Sprintf("/api/v1/executions/%s/attempts/%d/transcript", executionID, *attemptID)
 	}
 	return fmt.Sprintf("/api/v1/runs/%s/transcript", runID)
 }
@@ -258,7 +258,7 @@ func traceCall(c db.LlmCall) contracts.TraceCall {
 	}
 	if c.PromptSha256 != nil {
 		tc.PromptSha256 = *c.PromptSha256
-		tc.Links.Prompt = "/api/v1/prompt-blobs/" + *c.PromptSha256
+		tc.Links.Prompt = "/api/v1/skill-blobs/" + *c.PromptSha256
 	}
 	return tc
 }

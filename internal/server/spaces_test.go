@@ -144,10 +144,10 @@ func TestSpacesAPI(t *testing.T) {
 	assert.Nil(t, decodeAs[contracts.SpaceDetail](t, rec.Body.Bytes()).ParentID)
 
 	// Ideas by notebook, with and without the notebooks below.
-	rec = do(t, h, http.MethodPost, "/api/v1/ideas", `{"body_md":"Roadmap de sdk","space_id":"`+sdk.ID+`"}`, nil)
+	rec = do(t, h, http.MethodPost, "/api/v1/stories", `{"body_md":"Roadmap de sdk","space_id":"`+sdk.ID+`"}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	stories := func(query string) int {
-		rec := do(t, h, http.MethodGet, "/api/v1/ideas?"+query, "", nil)
+		rec := do(t, h, http.MethodGet, "/api/v1/stories?"+query, "", nil)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		return len(decodeAs[[]contracts.StorySummary](t, rec.Body.Bytes()))
 	}

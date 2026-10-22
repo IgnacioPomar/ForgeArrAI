@@ -74,7 +74,7 @@ func TestStoryAndExecutionTrace(t *testing.T) {
 	assert.Equal(t, 1, tk.EstimatedCalls, "only the call with the estimate alone counts; the review has neither")
 	assert.Len(t, v.Calls, 4)
 	for _, c := range v.Calls[1:] {
-		assert.Contains(t, c.Links.Transcript, "/api/v1/tasks/"+execution.ID+"/attempts/")
+		assert.Contains(t, c.Links.Transcript, "/api/v1/executions/"+execution.ID+"/attempts/")
 		assert.Equal(t, "/api/v1/runs/"+c.RunID, c.Links.Run)
 	}
 	assert.NotEmpty(t, v.Calls[1].Links.Prompt)

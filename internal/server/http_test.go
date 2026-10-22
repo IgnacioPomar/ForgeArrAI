@@ -295,29 +295,29 @@ func TestReadOnlyAPIToken(t *testing.T) {
 	runner := map[string]string{"Authorization": "Bearer rt"}
 
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		rec := do(t, h, method, "/api/v1/tasks", "", ro)
+		rec := do(t, h, method, "/api/v1/executions", "", ro)
 		assert.Equal(t, http.StatusOK, rec.Code, method)
 	}
 	assert.Contains(t, logs.String(), "principal=api-token-ro")
 
 	// Unnormalized paths pass the prefix check, but the mux answers them with a
 	// redirect to the clean path and never with API content.
-	for _, path := range []string{"/api/v1/../v1/tasks", "/api/v1//tasks", "/api/v1/./tasks", "/api/v1/tasks/.."} {
+	for _, path := range []string{"/api/v1/../v1/tasks", "/api/v1//tasks", "/api/v1/./tasks", "/api/v1/executions/.."} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			assert.Equal(t, http.StatusTemporaryRedirect, do(t, h, method, path, "", ro).Code, method+" "+path)
 		}
 		assertError(t, do(t, h, http.MethodPost, path, "{}", ro), http.StatusForbidden, server.CodeForbidden)
 	}
-	assert.Contains(t, logs.String(), "path=/api/v1/tasks")
+	assert.Contains(t, logs.String(), "path=/api/v1/executions")
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-		assertError(t, do(t, h, method, "/api/v1/tasks", "{}", ro), http.StatusForbidden, server.CodeForbidden)
+		assertError(t, do(t, h, method, "/api/v1/executions", "{}", ro), http.StatusForbidden, server.CodeForbidden)
 	}
 	assertError(t, do(t, h, http.MethodGet, "/api/x", "", ro), http.StatusForbidden, server.CodeForbidden)
 	assertError(t, do(t, h, http.MethodGet, "/runner/v1/next-action", "", ro), http.StatusUnauthorized, server.CodeUnauthorized)
-	assertError(t, do(t, h, http.MethodPost, "/api/v1/tasks", "{}", map[string]string{"Authorization": "Bearer nope"}), http.StatusUnauthorized, server.CodeUnauthorized)
-	assertError(t, do(t, h, http.MethodPost, "/api/v1/tasks", "{}", nil), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, h, http.MethodPost, "/api/v1/executions", "{}", map[string]string{"Authorization": "Bearer nope"}), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, h, http.MethodPost, "/api/v1/executions", "{}", nil), http.StatusUnauthorized, server.CodeUnauthorized)
 
-	rec := do(t, h, http.MethodPost, "/api/v1/tasks", "{}", full)
+	rec := do(t, h, http.MethodPost, "/api/v1/executions", "{}", full)
 	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rec.Code)
 	rec = do(t, h, http.MethodPost, "/runner/v1/next-action", "{}", runner)
 	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rec.Code)
@@ -328,11 +328,11 @@ func TestReadOnlyAPIToken(t *testing.T) {
 // value never matches an unset token.
 func TestAPIAuthUnsetTokens(t *testing.T) {
 	open := server.NewHandler(server.Deps{NewRequestID: func() string { return "req-1" }})
-	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, do(t, open, http.MethodPost, "/api/v1/tasks", "{}", nil).Code)
+	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, do(t, open, http.MethodPost, "/api/v1/executions", "{}", nil).Code)
 
 	onlyRO := server.NewHandler(server.Deps{ReadOnlyAPIToken: "ro", NewRequestID: func() string { return "req-1" }})
-	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/tasks", "", map[string]string{"Authorization": "Bearer "}), http.StatusUnauthorized, server.CodeUnauthorized)
-	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/tasks", "", nil), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/executions", "", map[string]string{"Authorization": "Bearer "}), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/executions", "", nil), http.StatusUnauthorized, server.CodeUnauthorized)
 }
 
 // fakeExecutions serves an empty task list; the other operations are not reached
@@ -371,7 +371,7 @@ func TestReadOnlyAPITokenWithoutLogger(t *testing.T) {
 		Executions:       fakeExecutions{},
 		NewRequestID:     func() string { return "req-1" },
 	})
-	rec := do(t, h, http.MethodGet, "/api/v1/tasks", "", map[string]string{"Authorization": "Bearer ro"})
+	rec := do(t, h, http.MethodGet, "/api/v1/executions", "", map[string]string{"Authorization": "Bearer ro"})
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
 

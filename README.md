@@ -2,11 +2,13 @@
 
 Procesos Go descritos en `doc/`:
 
-- `cmd/server`: control plane HTTP. Expone la API del runner (`/runner/v1/*`), la fase de planificación (`/api/v1/ideas`, `/api/v1/runs`) y una API mínima de tareas (`/api/v1/tasks`). Con `DATABASE_URL` usa PostgreSQL: todas las tablas, también el historial de migraciones de goose, viven en el esquema `forgearrai` (`--db-schema` o `FORGEARRAI_DB_SCHEMA`), que se crea y migra al arrancar. Sirve la web de `web/dist`; sin ella la cola vive en memoria y la planificación está desactivada. Las tareas de desarrollo se persisten en la tabla `executions` y se restauran al arrancar; sin `DATABASE_URL` viven en memoria.
+- `cmd/server`: control plane HTTP. Expone la API del runner (`/runner/v1/*`), la fase de planificación (`/api/v1/stories`, `/api/v1/runs`) y una API mínima de tareas (`/api/v1/executions`). Con `DATABASE_URL` usa PostgreSQL: todas las tablas, también el historial de migraciones de goose, viven en el esquema `forgearrai` (`--db-schema` o `FORGEARRAI_DB_SCHEMA`), que se crea y migra al arrancar. Sirve la web de `web/dist`; sin ella la cola vive en memoria y la planificación está desactivada. Las tareas de desarrollo se persisten en la tabla `executions` y se restauran al arrancar; sin `DATABASE_URL` viven en memoria.
 - `cmd/runner`: binario con dos modos.
   - `runner worker`: pide trabajo, mantiene el lease y ejecuta agente y herramientas en un worktree por tarea.
   - `runner watch`: visor de terminal con dos paneles (agente y herramientas). Cerrarlo no detiene el worker.
 - `pkg/contracts` y `pkg/client`: tipos de protocolo y cliente compartidos, sin dependencia del servidor.
+
+> **Rutas renombradas, sin alias.** `/api/v1/ideas`, `/flows`, `/prompts`, `/prompt-blobs`, `/tasks` y `/meta/prompt-variables` pasan a `/stories`, `/workflows`, `/skills`, `/skill-blobs`, `/executions` y `/meta/skill-variables`. Las antiguas responden 404: hay que actualizar los scripts que usen el token de lectura (ver `doc/trazabilidad.md`).
 
 ## Idea → plan (modo plan) → revisión adversaria
 
@@ -43,16 +45,16 @@ Todo el trabajo cuelga de un cuaderno (`space` en el código). Los cuadernos for
 - **Unidades de desarrollo**: el planificador divide el plan en `units` ordenadas, sin máximo, cada una con su complejidad (`low|medium|high`) y su motivo, su modelo (uno de los permitidos) y su esfuerzo (`low|medium|high|xhigh|max`), y propone como `split_suggestions` las partes sin relación con el resto (la pestaña del plan permite crearlas como ideas en borrador; nunca se crean solas). Al ejecutar, la tarea recorre las unidades en serie. Cada una se implementa en una sesión nueva con su modelo y esfuerzo (el modelo de la ejecución es el valor por defecto), se prueba y se corrige hasta `max_corrections` veces **por unidad**; la siguiente parte del tip publicado de la idea y va al runner dueño del repositorio, por eso el primer paso exige un runner que tenga **todos** los modelos de la tarea. En el ciclo `idea_branch_v1` cada unidad trabaja en su rama `agent_yyyymmddThhmmss` y se publica en `forge/<slug>` como **un commit** titulado con la unidad (ver más abajo); en el heredado, las unidades comparten la rama y el worktree de la tarea y el runner aplasta sus commits con `git reset --soft`, de modo que la rama termina con N commits para integrarla a mano (con una sola unidad, fast-forward como siempre). El esfuerzo se pasa a Claude Code con `--effort <nivel>` si `claude --help` lo lista y, si no, con `--settings '{"effortLevel":"<nivel>"}'`. Un plan sin unidades se ejecuta como antes, en una sola intervención.
 - **Ciclos**: mover un cuaderno bajo sí mismo o bajo un descendiente se rechaza. Los movimientos se serializan en una transacción. Las consultas recursivas llevan `CYCLE`, así que un ciclo en los datos no las cuelga: se registra como error de integridad.
 
-API: `GET/POST /api/v1/spaces` (filtros `parent_id`, `type`, `status`, `tag`, `tree`, `include_descendants`), `GET/PATCH/DELETE /api/v1/spaces/{id}`, `POST …/move`, `…/archive` (`{"cascade":true}`), `…/unarchive`, `GET/POST …/repositories`, `PATCH/DELETE …/repositories/{repoId}`, `PUT/DELETE …/tags/{tagId}`, `GET/POST /api/v1/tags`, `PATCH/DELETE /api/v1/tags/{id}` y `GET /api/v1/meta/space-types`. `GET /api/v1/ideas?space_id=…&include_descendants=true` filtra las ideas por cuaderno. La migración crea el cuaderno raíz "Personal" y mueve las ideas que ya existían a Personal › Inbox.
+API: `GET/POST /api/v1/spaces` (filtros `parent_id`, `type`, `status`, `tag`, `tree`, `include_descendants`), `GET/PATCH/DELETE /api/v1/spaces/{id}`, `POST …/move`, `…/archive` (`{"cascade":true}`), `…/unarchive`, `GET/POST …/repositories`, `PATCH/DELETE …/repositories/{repoId}`, `PUT/DELETE …/tags/{tagId}`, `GET/POST /api/v1/tags`, `PATCH/DELETE /api/v1/tags/{id}` y `GET /api/v1/meta/space-types`. `GET /api/v1/stories?space_id=…&include_descendants=true` filtra las ideas por cuaderno. La migración crea el cuaderno raíz "Personal" y mueve las ideas que ya existían a Personal › Inbox.
 
 ## Implementación de un plan aprobado: estado, archivado, informes y ejecuciones
 
-- **Estados**: `POST /api/v1/ideas/{id}/execute` pasa la idea de `APPROVED` (o de `IMPLEMENTATION_FAILED`, para reintentar) a `IMPLEMENTING`. En el ciclo heredado, cuando la tarea entrega (sin tests o con tests en verde) pasa a `DELIVERED` y se archiva (`archived_at`). Con una rama por idea la idea pasa a `READY_TO_INTEGRATE` (terminada y comprobada en `forge/<slug>`, sin tocar el destino), a `INTEGRATING` mientras corre una operación de integración y a `INTEGRATED` cuando el destino contiene el merge; solo entonces, o al archivarla a mano, se archiva. Mientras su tarea espera a una persona (`WAITING_HUMAN`) la idea queda en `PAUSED`, con el motivo, y vuelve a `IMPLEMENTING` al responder. Si se bloquea, se cancela o el runner deja de enviar latidos más de `--heartbeat-grace` tras caducar su lease, pasa a `IMPLEMENTATION_FAILED` y no se archiva. Cancelar el run de una idea en pausa detiene la tarea. Las transiciones están centralizadas en `planning.transitionImplementation`.
+- **Estados**: `POST /api/v1/stories/{id}/execute` pasa la idea de `APPROVED` (o de `IMPLEMENTATION_FAILED`, para reintentar) a `IMPLEMENTING`. En el ciclo heredado, cuando la tarea entrega (sin tests o con tests en verde) pasa a `DELIVERED` y se archiva (`archived_at`). Con una rama por idea la idea pasa a `READY_TO_INTEGRATE` (terminada y comprobada en `forge/<slug>`, sin tocar el destino), a `INTEGRATING` mientras corre una operación de integración y a `INTEGRATED` cuando el destino contiene el merge; solo entonces, o al archivarla a mano, se archiva. Mientras su tarea espera a una persona (`WAITING_HUMAN`) la idea queda en `PAUSED`, con el motivo, y vuelve a `IMPLEMENTING` al responder. Si se bloquea, se cancela o el runner deja de enviar latidos más de `--heartbeat-grace` tras caducar su lease, pasa a `IMPLEMENTATION_FAILED` y no se archiva. Cancelar el run de una idea en pausa detiene la tarea. Las transiciones están centralizadas en `planning.transitionImplementation`.
 - **Selección fijada**: todo el camino previo a la ejecución usa la versión **activa** de la política de selección: la vista de las unidades (`GET …/units/selection`), la corrección de puntuaciones, la decisión de excepciones, la aprobación y la ejecución. Si el plan se evaluó con otra versión, la selección se recalcula a partir de las puntuaciones guardadas (con sus ediciones) y se anota la versión evaluada en `assessed_policy_version`; así, lo que se revisa y aprueba es lo que se ejecuta. Al ejecutar, cada unidad de la tarea fija esa selección (`units[].selection`). Una excepción aprobada por una persona se conserva mientras la versión nueva la permita. Si alguna unidad queda sin selección ejecutable, la ejecución se rechaza. Una persona la desbloquea desde la revisión del plan: puntuándola, decidiendo su excepción o retirando una excepción que ya no se permite (`withdraw_exception`). Esto vale también para el plan aprobado de una idea `APPROVED` o `IMPLEMENTATION_FAILED`, pero solo en las unidades bloqueadas y solo con la acción que desbloquea cada estado. Una excepción pendiente solo se decide; una excepción no permitida o rechazada solo se retira, sin tocar puntuaciones ni riesgo; una unidad sin puntuar se puntúa. Si el planificador nunca la evaluó (legacy), una persona fija su riesgo libremente, también en varias ediciones; si la evaluó, el riesgo aprobado solo puede subir. Una corrección que dejaría la unidad `invalid` por sus propias puntuaciones y riesgo (puntuaciones sin un riesgo R0..R3) se rechaza sin guardar nada. Si solo la deja `invalid` su solicitud de excepción, porque la versión activa ya no la permite, la corrección se guarda y después se retira la excepción. La aprobación se mantiene. La auditoría registra la versión y el estado guardados antes del cambio. Publicar una versión nueva no cambia las tareas ya creadas. Las unidades de tareas anteriores a la política se muestran como `legacy`.
-- **Tareas creadas con `POST /api/v1/tasks`**: no pasan por la política y se tratan como unidades legacy. No pueden traer `selection`, que solo fija el servidor. Los modelos que nombren (de la tarea, de las unidades, del resolutor de conflictos o fijados por su flujo) deben estar entre `--plan-models`, nunca `claude-fable-5-1`, y el esfuerzo se limita a `low`, `medium` o `high`.
-- **Archivado**: `GET /api/v1/ideas` excluye las archivadas salvo con `include_archived=true`; `status=A,B` filtra por estado. `POST /api/v1/ideas/{id}/archive` y `…/unarchive` no cambian el estado. En la web, «Mostrar archivadas» se guarda en `?archived=1`.
+- **Tareas creadas con `POST /api/v1/executions`**: no pasan por la política y se tratan como unidades legacy. No pueden traer `selection`, que solo fija el servidor. Los modelos que nombren (de la tarea, de las unidades, del resolutor de conflictos o fijados por su flujo) deben estar entre `--plan-models`, nunca `claude-fable-5-1`, y el esfuerzo se limita a `low`, `medium` o `high`.
+- **Archivado**: `GET /api/v1/stories` excluye las archivadas salvo con `include_archived=true`; `status=A,B` filtra por estado. `POST /api/v1/stories/{id}/archive` y `…/unarchive` no cambian el estado. En la web, «Mostrar archivadas» se guarda en `?archived=1`.
 - **Ejecuciones**: cada implementación es un run `kind=implementation` que sigue a su tarea (`task_id`). La transcripción del agente se publica por `/runner/v1/events` (con credenciales enmascaradas). `GET /api/v1/runs?type=…&idea_id=…`, `GET /api/v1/runs/{id}` (con `implementation`: rama, commit, error e informe) y `GET /api/v1/runs/{id}/transcript?cursor=…`.
-- **Informes**: uno por run, también si falla. El implementador escribe `report_md` en su handoff; si no lo hace, la plataforma lo genera a partir del handoff y de la transcripción. `GET /api/v1/ideas/{id}/reports` (el más reciente primero) y `GET /api/v1/reports/{id}`.
+- **Informes**: uno por run, también si falla. El implementador escribe `report_md` en su handoff; si no lo hace, la plataforma lo genera a partir del handoff y de la transcripción. `GET /api/v1/stories/{id}/reports` (el más reciente primero) y `GET /api/v1/reports/{id}`.
 
 ## Ramas por idea, integración explícita y copia local limpia
 
@@ -75,7 +77,7 @@ main (destino) ─────────────────────�
   1. **Preparar**: crea la rama candidata `forge/integrations/<op>` en un worktree dedicado y la comprueba con el punto de control `integration`. Si la idea ya está en el destino, o el árbol resultante es el del destino, termina en `no_changes`. Ante un **conflicto** lanza al resolutor; un error operativo se registra como diagnóstico sin invocar al LLM.
   2. **Integrar**: publica **exactamente** esa candidata. Recibe `candidate_sha`, `expected_revision` y la cabecera `Idempotency-Key`, y avanza el destino por compare-and-swap. Si el destino o la idea se movieron, la candidata queda `stale` y hay que prepararla de nuevo; si el destino está abierto en un árbol con cambios locales, la publicación se retiene (la candidata sigue lista) y esos cambios no se tocan.
   3. **Cancelar**: borra la candidata y su worktree y conserva la rama de la idea.
-  4. **Ignorar e integrar** (`POST /api/v1/ideas/{id}/integrations/{op}/override`, cuerpo `candidate_sha`, `expected_revision`, `reason` y opcionalmente `author`): una operación `failed` con candidata (por un check del punto de control, p. ej. un review con hallazgos, o por cualquier otra causa) se puede integrar igualmente. El motivo es obligatorio. La operación vuelve a `ready` y, salvo `?publish=false`, se publica por el camino normal (compare-and-swap, lease, `Idempotency-Key`). **Los checks siguen fallidos**: el informe de mergeado queda abierto de nuevo, conserva lo que falló, y añade quién decidió, cuándo, por qué y qué había informado la operación. Nunca se muestra en verde. No es la urgencia: esa solo omite las pruebas de publicación de unidades. Solo no se puede ignorar un fallo anterior a la candidata (sin merge que integrar), p. ej. un error de git.
+  4. **Ignorar e integrar** (`POST /api/v1/stories/{id}/integrations/{op}/override`, cuerpo `candidate_sha`, `expected_revision`, `reason` y opcionalmente `author`): una operación `failed` con candidata (por un check del punto de control, p. ej. un review con hallazgos, o por cualquier otra causa) se puede integrar igualmente. El motivo es obligatorio. La operación vuelve a `ready` y, salvo `?publish=false`, se publica por el camino normal (compare-and-swap, lease, `Idempotency-Key`). **Los checks siguen fallidos**: el informe de mergeado queda abierto de nuevo, conserva lo que falló, y añade quién decidió, cuándo, por qué y qué había informado la operación. Nunca se muestra en verde. No es la urgencia: esa solo omite las pruebas de publicación de unidades. Solo no se puede ignorar un fallo anterior a la candidata (sin merge que integrar), p. ej. un error de git.
   5. **Unidad de corrección** (`POST …/integrations/{op}/correction`, cuerpo `title`, `spec` y opcionalmente `model` y `effort`): para una operación `failed` o `stale` de una idea lista para integrar (una `ready` se cancela antes). Primero se **mezcla el destino en la rama de la idea** con una acción mecánica sin IA (`sync_target`: `git merge-tree` + `commit-tree`, autor y fechas del tip de la idea, compare-and-swap, bajo el lease de la rama), de modo que la unidad parte del estado en el que falló la integración y las pruebas se reproducen. La tarea no se toca hasta que el merge existe; si se detiene en conflictos, la idea ha cambiado o la acción falla, queda el informe `sync_target` y la idea sigue lista para integrar. Si el merge existe, se añade la unidad `fix-N` (máximo 3 por tarea) a la misma tarea y rama, la evidencia de la etapa final y de la integración se invalida y se repite el ciclo normal (pruebas, review, `publish_unit`, `finalize_idea`); la idea vuelve a `IMPLEMENTING` con un run nuevo y, al terminar, se prepara una integración nueva. La fallida queda como historial. En la web, el diálogo trae título y especificación precargados con el fallo y su salida.
   6. **Pruebas fallidas**: si fallaron pruebas (`unit`, `system`, `mutation`) en el candidato, el panel muestra una alerta roja, propone la unidad de corrección y esconde «Ignorar e integrar» tras una confirmación reforzada; el servidor exige `acknowledge_failing_tests` en el override.
   7. **Comentarios** (`GET|POST …/integrations/{op}/comments`): texto libre de una persona sobre la operación, en cualquier estado (las credenciales se enmascaran). El informe final copia los de antes de cerrarse; después se siguen listando en la API.
@@ -108,7 +110,7 @@ Un flujo v4 declara qué tipos de prueba se pasan al publicar una unidad, al fin
 - **`skip_if_tree_tested`**: si el árbol del candidato (`git rev-parse <c>^{tree}`) es el de un commit con evidencia vigente del check y el `config_hash` coincide, la evidencia se reutiliza con el motivo `tree_identical` y la herramienta no se vuelve a ejecutar. En el squash de una unidad es el caso normal (mismo contenido que el tip probado). En la integración solo ocurre si el destino no se movió desde la base de la idea; si se movió, el árbol del merge es otro y las pruebas se ejecutan.
 - Los checks `review` no se repiten en el squash; en la integración se repiten si hubo resolución de conflictos o el árbol cambió.
 - **Integrar sin review cuando no hay conflictos**: declara `"integration": {"check_types": ["unit", "system"], "skip_if_tree_tested": true}` (sin `review`). Una candidata sin conflictos solo pasa las pruebas; si intervino el resolutor, el review se añade siempre, sea cual sea la lista. Se configura desde el editor de gates del flujo, no en cada integración.
-- **Urgencia** (`urgent_skip_publish_checks`, al ejecutar la idea con `POST /api/v1/ideas/{id}/execute` o después con `PATCH /api/v1/tasks/{id}`): omite solo las pruebas de `publish_unit`, y solo si el flujo lo permite (`allow_urgent_skip`). Queda registrado con quién y cuándo, la evidencia es `skipped` con el motivo `urgent_skip` (nunca verde: sin evidencia verde sobre el squash la tarea termina `DELIVERED`, no `TESTS_GREEN`) y el informe lo muestra como «pruebas omitidas por urgencia». No afecta a las pruebas del ciclo de la unidad, a `finalize_idea` ni a la integración.
+- **Urgencia** (`urgent_skip_publish_checks`, al ejecutar la idea con `POST /api/v1/stories/{id}/execute` o después con `PATCH /api/v1/executions/{id}`): omite solo las pruebas de `publish_unit`, y solo si el flujo lo permite (`allow_urgent_skip`). Queda registrado con quién y cuándo, la evidencia es `skipped` con el motivo `urgent_skip` (nunca verde: sin evidencia verde sobre el squash la tarea termina `DELIVERED`, no `TESTS_GREEN`) y el informe lo muestra como «pruebas omitidas por urgencia». No afecta a las pruebas del ciclo de la unidad, a `finalize_idea` ni a la integración.
 
 ### Informes de mergeado
 
@@ -128,14 +130,14 @@ Con el bearer `--api-token`:
 
 | Método y ruta | Para qué |
 |---|---|
-| `POST /api/v1/ideas/{id}/execute` | Ejecuta el plan; admite `urgent_skip_publish_checks`. |
-| `PATCH /api/v1/tasks/{id}` | Activa o desactiva la urgencia (`urgent_skip_publish_checks`, `reason`). |
-| `POST /api/v1/ideas/{id}/integration/prepare` | Prepara la candidata (acepta `Idempotency-Key`). |
-| `GET /api/v1/ideas/{id}/integrations/{integration_id}` | Estado de la operación. |
+| `POST /api/v1/stories/{id}/execute` | Ejecuta el plan; admite `urgent_skip_publish_checks`. |
+| `PATCH /api/v1/executions/{id}` | Activa o desactiva la urgencia (`urgent_skip_publish_checks`, `reason`). |
+| `POST /api/v1/stories/{id}/integration/prepare` | Prepara la candidata (acepta `Idempotency-Key`). |
+| `GET /api/v1/stories/{id}/integrations/{integration_id}` | Estado de la operación. |
 | `POST …/integrations/{integration_id}/publish` | Integra la candidata (`candidate_sha`, `expected_revision`, `Idempotency-Key`). |
 | `POST …/integrations/{integration_id}/cancel` | Cancela y borra la candidata. |
 | `POST …/integrations/{integration_id}/respond` | Respuesta de una persona al resolutor. |
-| `GET /api/v1/ideas/{id}/merge-reports` | Informes de la idea. |
+| `GET /api/v1/stories/{id}/merge-reports` | Informes de la idea. |
 | `GET /api/v1/merge-reports/{id}` | Un informe; `?format=md` lo descarga en Markdown. |
 
 En la web, el panel de integración (preparar, integrar, cancelar, responder al resolutor), los informes de mergeado, el conmutador de urgencia, el editor de `gates` en los flujos v4 y el estado de la limpieza están en el detalle de la idea y de la tarea.
@@ -145,7 +147,7 @@ Los tests de extremo a extremo con repositorios git reales (`internal/runner/ide
 
 ## Trazabilidad de las llamadas
 
-Cada llamada a un LLM y cada comando de herramienta queda en `llm_calls` y `command_runs`, con coste, tokens (los del CLI y una estimación `chars4-v1`, por separado), su rol, su intento y sus referencias. Se consulta por `GET /api/v1/ideas/{id}/trace` y `GET /api/v1/tasks/{id}/trace`, con un token de solo lectura (`--api-read-token`). Solo cubre lo ejecutado tras el despliegue. Detalle, endpoints y límites de la estimación: [doc/trazabilidad.md](doc/trazabilidad.md).
+Cada llamada a un LLM y cada comando de herramienta queda en `llm_calls` y `command_runs`, con coste, tokens (los del CLI y una estimación `chars4-v1`, por separado), su rol, su intento y sus referencias. Se consulta por `GET /api/v1/stories/{id}/trace` y `GET /api/v1/executions/{id}/trace`, con un token de solo lectura (`--api-read-token`). Solo cubre lo ejecutado tras el despliegue. Detalle, endpoints y límites de la estimación: [doc/trazabilidad.md](doc/trazabilidad.md).
 
 ## Elaboración de historias con IA
 
@@ -153,8 +155,8 @@ Una conversación de elaboración por historia. Cada mensaje lanza un turno de s
 
 | Método y ruta | Para qué |
 |---|---|
-| `GET /api/v1/ideas/{id}/chat` | Conversación, mensajes, borradores y prompt efectivo. |
-| `POST /api/v1/ideas/{id}/chat` | Crea la conversación (`tool`, `model`, `prompt_override`). |
+| `GET /api/v1/stories/{id}/chat` | Conversación, mensajes, borradores y prompt efectivo. |
+| `POST /api/v1/stories/{id}/chat` | Crea la conversación (`tool`, `model`, `prompt_override`). |
 | `POST …/chat/messages` | Envía un mensaje y lanza el turno (`content_md`, `tool`, `model`; acepta `Idempotency-Key`). |
 | `POST …/chat/messages/{mid}/retry` | Reintenta un turno fallido o cancelado, solo si es el último de la conversación (acepta `Idempotency-Key`). |
 | `POST …/chat/messages/{mid}/cancel` | Cancela el turno y su run. |
@@ -179,7 +181,7 @@ Lo que realmente imponen el runner y el circuito, y lo que no (por ejemplo, los 
 El diagrama describe el ciclo **heredado** (`legacy_integrate`), con integración automática. En el ciclo `idea_branch_v1` el paso `[integrate]` no existe: la tarea termina con `finalize_idea` y la integración es una operación aparte.
 
 ```text
-POST /api/v1/tasks
+POST /api/v1/executions
   → implement (Claude Code, sesión nueva) → commit + handoff
   → tests sobre el commit entregado
       ├─ tests_passed   → [integrate] → TESTS_GREEN (pendiente de revisión humana)
@@ -214,7 +216,7 @@ Las correcciones van al runner que tiene la sesión.
 La tarea se pausa, sin encolar nada (el runner sigue con otras tareas), cuando el agente escribe un handoff `"outcome": "needs_human"` con `questions` o `redesign_request`, cuando el flujo llega a un paso `human` o cuando se agota un tope de correcciones o intentos. `pause` describe el motivo (`questions`, `redesign`, `limit`, `gate`) y `pause_history` guarda las anteriores con su respuesta.
 
 ```sh
-curl -X POST localhost:$SERVER_API_PORT/api/v1/tasks/<id>/respond -H 'Content-Type: application/json' \
+curl -X POST localhost:$SERVER_API_PORT/api/v1/executions/<id>/respond -H 'Content-Type: application/json' \
   -d '{"answers": ["Postgres", "8080"]}'      # preguntas: una respuesta por pregunta
 # {"decision": "reject", "note": "…"}  rediseño: seguir con el plan
 # {"decision": "continue"}             rediseño: nuevo plan y seguir desde la unidad afectada
@@ -260,14 +262,14 @@ Es idempotente. Antes y después comprueba que cada historia carga (idea, versio
 go run ./cmd/server --listen ":$SERVER_API_PORT"
 go run ./cmd/runner worker --server "$CLIENT_API_URL" --id runner-local
 go run ./cmd/runner watch
-curl -X POST localhost:$SERVER_API_PORT/api/v1/tasks -H 'Content-Type: application/json' -d '{
+curl -X POST localhost:$SERVER_API_PORT/api/v1/executions -H 'Content-Type: application/json' -d '{
   "repo_path": "/ruta/al/repo",
   "spec": "Qué implementar",
   "test_command": ["go", "test", "-json", "-count=1", "./..."],
   "evaluator": "go-test-json",
   "max_corrections": 3
 }'
-curl localhost:$SERVER_API_PORT/api/v1/tasks/<id>
+curl localhost:$SERVER_API_PORT/api/v1/executions/<id>
 ```
 
 Sin `spec`, la tarea solo ejecuta `test_command` sobre `base_ref`.

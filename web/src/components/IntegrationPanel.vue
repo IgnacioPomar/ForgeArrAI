@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { integrationStatusLabel, shortSha } from '../format'
-import type { IdeaView, TaskView } from '../types'
+import type { StoryView, ExecutionView } from '../types'
 
 // State of the integration of an idea into its target branch: what was
 // merged, the candidate, the result and what went wrong. It only reports; the
 // actions (prepare, answer, override, publish, cancel, correct, comment) are in
 // the call or the operation of the integration, in Llamadas.
-const props = defineProps<{ idea: IdeaView; task: TaskView }>()
+const props = defineProps<{ idea: StoryView; task: ExecutionView }>()
 
 const op = computed(() => props.task.story_integration)
 const target = computed(() => op.value?.target || props.task.base_ref || 'el destino')

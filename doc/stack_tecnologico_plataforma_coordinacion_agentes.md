@@ -338,7 +338,7 @@ API principal:
 
 ```text
 /api/v1/projects
-/api/v1/tasks
+/api/v1/executions
 /api/v1/executions
 /api/v1/handoffs
 /api/v1/reviews

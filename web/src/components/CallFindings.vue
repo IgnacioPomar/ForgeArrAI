@@ -3,11 +3,11 @@ import { computed, reactive, ref } from 'vue'
 import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { triageLabel } from '../format'
-import type { Finding, IdeaView, Review, Triage } from '../types'
+import type { Finding, StoryView, Review, Triage } from '../types'
 
 // The findings of a review: triage them while the call waits for it (fixed
 // afterwards) and send the ones for the planner in a new round.
-const props = defineProps<{ idea: IdeaView; review: Review; busy: boolean; editable: boolean }>()
+const props = defineProps<{ idea: StoryView; review: Review; busy: boolean; editable: boolean }>()
 const roundKey = useIdempotencyKey()
 const emit = defineEmits<{ changed: [] }>()
 const notes = reactive<Record<string, string>>({})

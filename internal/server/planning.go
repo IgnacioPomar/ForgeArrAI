@@ -124,7 +124,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		planningRunners(w, r)
 	})
-	mux.HandleFunc("POST /api/v1/ideas", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.CreateStoryRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -135,7 +135,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		// Archived ideas are left out unless include_archived=true; status
 		// keeps the given statuses (comma separated).
 		filter := contracts.StoryFilter{IncludeArchived: r.URL.Query().Get("include_archived") == "true"}
@@ -166,7 +166,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 	// One page of the archived ideas of a notebook (and, with
 	// include_descendants, of the notebooks below it), most recently archived
 	// first. Cancelled ideas are included.
-	mux.HandleFunc("GET /api/v1/ideas/archived", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/archived", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		query := r.URL.Query()
 		spaceID := query.Get("space_id")
 		if spaceID == "" {
@@ -206,14 +206,14 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		view, err := a.deps.Planning.GetStory(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, view)
 		}
 		return err
 	}))
-	mux.HandleFunc("PATCH /api/v1/ideas/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("PATCH /api/v1/stories/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.UpdateStoryRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -224,21 +224,21 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		view, err := a.deps.Planning.CancelStory(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, view)
 		}
 		return err
 	}))
-	mux.HandleFunc("DELETE /api/v1/ideas/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("DELETE /api/v1/stories/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		if err := a.deps.Planning.DeleteStory(r.Context(), r.PathValue("id")); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/versions", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/versions", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.NewStoryVersionRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -249,7 +249,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/rounds", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/rounds", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.StartRoundRequest
 		if err := decodeOptional(r, &req); err != nil {
 			return badRequest(err)
@@ -260,7 +260,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/answers", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/answers", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.AnswersRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -277,7 +277,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return a.writeStory(w, r, id)
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/force-ready", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/force-ready", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.PlanVersionRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -287,7 +287,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return a.writeStory(w, r, r.PathValue("id"))
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/approve", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/approve", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.PlanVersionRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -297,7 +297,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return a.writeStory(w, r, r.PathValue("id"))
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/execute", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/execute", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.ExecuteRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -308,7 +308,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/reviews", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/reviews", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.StartReviewRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -357,7 +357,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		return err
 	}))
 	// The transcript of one attempt of a step of a task, paged by cursor.
-	mux.HandleFunc("GET /api/v1/tasks/{id}/attempts/{attempt_id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/executions/{id}/attempts/{attempt_id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		attemptID, err := strconv.ParseInt(r.PathValue("attempt_id"), 10, 64)
 		if err != nil || attemptID <= 0 {
 			return planning.ErrNotFound
@@ -371,7 +371,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		return err
 	}))
 	// How far the development of the idea is: tasks, steps, attempts.
-	mux.HandleFunc("GET /api/v1/ideas/{id}/progress", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/progress", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		progress, err := a.deps.Planning.StoryProgress(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, progress)
@@ -386,42 +386,42 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/archive", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/archive", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		view, err := a.deps.Planning.ArchiveStory(r.Context(), r.PathValue("id"), true)
 		if err == nil {
 			writeJSON(w, http.StatusOK, view)
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/unarchive", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/unarchive", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		view, err := a.deps.Planning.ArchiveStory(r.Context(), r.PathValue("id"), false)
 		if err == nil {
 			writeJSON(w, http.StatusOK, view)
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}/reports", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/reports", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		reports, err := a.deps.Planning.ListReports(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, reports)
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integration/prepare", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integration/prepare", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		op, err := a.deps.Planning.PrepareIntegration(r.Context(), r.PathValue("id"), r.Header.Get("Idempotency-Key"))
 		if err == nil {
 			writeJSON(w, http.StatusAccepted, op)
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}/integrations/{integration_id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/integrations/{integration_id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		op, err := a.deps.Planning.IntegrationOperation(r.Context(), r.PathValue("id"), r.PathValue("integration_id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, op)
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}/integrations/{integration_id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/integrations/{integration_id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		cursor, _ := strconv.ParseInt(r.URL.Query().Get("cursor"), 10, 64)
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		page, err := a.deps.Planning.IntegrationTranscript(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), cursor, limit)
@@ -430,14 +430,14 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}/integrations/{integration_id}/comments", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/integrations/{integration_id}/comments", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		comments, err := a.deps.Planning.IntegrationComments(r.Context(), r.PathValue("id"), r.PathValue("integration_id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, comments)
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/comments", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/comments", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.AddIntegrationCommentRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -448,7 +448,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/publish", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/publish", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.PublishIntegrationRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -460,7 +460,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		return err
 	}))
 	// Integrates the candidate of a failed operation although its checks failed; ?publish=false only accepts it.
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/override", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/override", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.OverrideIntegrationRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -472,7 +472,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		return err
 	}))
 	// Appends a correction unit to the idea after bringing the target into its branch.
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/correction", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/correction", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.CorrectionRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -483,14 +483,14 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		op, err := a.deps.Planning.CancelIntegration(r.Context(), r.PathValue("id"), r.PathValue("integration_id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, op)
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/respond", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/respond", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var resp contracts.IntegrationResponse
 		if err := decode(r, &resp); err != nil {
 			return badRequest(err)
@@ -501,7 +501,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}/merge-reports", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/merge-reports", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		reports, err := a.deps.Planning.MergeReports(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, reports)
@@ -524,7 +524,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, report)
 		return nil
 	}))
-	mux.HandleFunc("PATCH /api/v1/tasks/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("PATCH /api/v1/executions/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.UpdateExecutionRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)

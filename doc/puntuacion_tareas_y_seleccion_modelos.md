@@ -97,7 +97,7 @@ Una persona puede corregir las puntuaciones de una unidad (`PATCH …/plans/{ver
 
 Una excepción se decide con `POST …/units/{unit}/exception` (aprobar o rechazar, con motivo). Aprobarla usa el modelo y el esfuerzo de la solicitud (la banda, si no los indica) y suma el presupuesto extra.
 
-La UI muestra por unidad las puntuaciones con sus motivos, el total, la banda, el modelo y el esfuerzo asignados, la versión de la política, el riesgo, las salvaguardas y el estado; y permite corregir puntuaciones y decidir excepciones. `GET /api/v1/ideas/{id}/units/selection` devuelve esa vista.
+La UI muestra por unidad las puntuaciones con sus motivos, el total, la banda, el modelo y el esfuerzo asignados, la versión de la política, el riesgo, las salvaguardas y el estado; y permite corregir puntuaciones y decidir excepciones. `GET /api/v1/stories/{id}/units/selection` devuelve esa vista.
 
 ### Simulador
 
@@ -133,7 +133,7 @@ Consecuencias:
 
 - **Publicar una política nueva no cambia las tareas en curso ni las ya creadas.** Solo afecta a la siguiente ejecución.
 - **Cambiar la selección de una unidad en curso** requiere pausar y reanudar con una corrección explícita (un presupuesto ampliado, por ejemplo). No hay otro camino.
-- La API `POST /api/v1/tasks` **no acepta** `selection`: lo fija solo el servidor. Ver «Compatibilidad».
+- La API `POST /api/v1/executions` **no acepta** `selection`: lo fija solo el servidor. Ver «Compatibilidad».
 
 ## Presupuesto
 
@@ -164,7 +164,7 @@ La política puede fijar `legacy: run_as_planned`. En ese caso se ejecutan con e
 
 Un paso con `model` explícito o `model_by_complexity` es configuración publicada por personas, no decisión del LLM. Se respeta (por ejemplo, un revisor con modelo fijo). La instantánea lo registra en `step_overrides`: ese paso sobrescribe la selección de la unidad. Los pasos con `model: unit` usan la selección de la política.
 
-### Tareas creadas con `POST /api/v1/tasks`
+### Tareas creadas con `POST /api/v1/executions`
 
 No pasan por la política y se tratan como unidades legacy. No pueden traer `selection`. Los modelos que nombren deben estar entre `--plan-models`, nunca `claude-fable-5-1`, y el esfuerzo se limita a `low`, `medium` o `high`.
 

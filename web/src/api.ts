@@ -1,46 +1,46 @@
 import type {
   CorrectionRequest,
-  IdeaChatView,
+  StoryChatView,
   PostChatMessageRequest,
   RetryChatMessageRequest,
-  SetChatPromptRequest,
+  SetChatSkillRequest,
   StartChatRequest,
   IntegrationComment,
-  TaskSync,
+  ExecutionSync,
   AbsorbRunnerResponse,
   AnswerInput,
-  FlowDetail,
-  FlowIssue,
-  FlowVersionView,
-  FlowView,
-  IdeaPage,
-  IdeaSummary,
-  IdeaTraceView,
-  IdeaView,
+  WorkflowDetail,
+  WorkflowIssue,
+  WorkflowVersionView,
+  WorkflowView,
+  StoryPage,
+  StorySummary,
+  StoryTraceView,
+  StoryView,
   IntegrationOperation,
   IntegrationResponse,
   MergeReport,
   ImplementationReport,
   PlanningConfig,
-  PromptBlobView,
-  TaskTraceView,
+  SkillBlobView,
+  ExecutionTraceView,
   TraceFilter,
   ProjectRunners,
-  PromptDetail,
-  PromptTemplateView,
-  PromptVersionView,
-  RenderPromptResponse,
-  ResolvedFlow,
+  SkillDetail,
+  SkillTemplateView,
+  SkillVersionView,
+  RenderSkillResponse,
+  ResolvedWorkflow,
   RoundMode,
   RunDetail,
-  IdeaProgressView,
+  StoryProgressView,
   RunEventsPage,
   RunListItem,
   RunnerList,
   RunnerView,
   RunSummary,
   SpaceDetail,
-  SpaceElaborationPromptView,
+  SpaceElaborationSkillView,
   SpaceFilter,
   SpaceRef,
   SpaceRepositoryView,
@@ -48,17 +48,17 @@ import type {
   SpaceView,
   TagView,
   Triage,
-  TaskHumanResponse,
-  TaskView,
-  ValidateFlowResponse,
+  ExecutionHumanResponse,
+  ExecutionView,
+  ValidateWorkflowResponse,
   SelectionPolicy,
   SelectionPolicyPreviewResponse,
   SelectionPolicyVersionView,
-  UnitAssessment,
-  UnitSelectionsResponse,
-  UnitSelectionView,
-  EditUnitScoresRequest,
-  DecideUnitExceptionRequest,
+  TaskAssessment,
+  TaskSelectionsResponse,
+  TaskSelectionView,
+  EditTaskScoresRequest,
+  DecideTaskExceptionRequest,
 } from './types'
 
 import { selectionRoutes } from './selectionRoutes'
@@ -89,7 +89,7 @@ export class ApiError extends Error {
     public code: string,
     message: string,
     // Issues of a flow that does not validate (422 invalid_flow).
-    public issues: FlowIssue[] = [],
+    public issues: WorkflowIssue[] = [],
     // Problems of a selection policy that cannot be published (422 invalid_policy).
     public problems: string[] = [],
   ) {
@@ -118,7 +118,7 @@ async function request<T>(method: string, path: string, body?: unknown, headers:
   if (!res.ok) {
     let code = 'http_' + res.status
     let message = res.statusText
-    let issues: FlowIssue[] = []
+    let issues: WorkflowIssue[] = []
     let problems: string[] = []
     try {
       const e = await res.json()
@@ -145,23 +145,23 @@ export const api = {
   config: () => request<PlanningConfig>('GET', '/api/v1/config'),
   runners: () => request<RunnerView[]>('GET', '/api/v1/runners'),
   ideas: (includeCancelled = false, spaceId = '', includeDescendants = false, includeArchived = false, status = '') =>
-    request<IdeaSummary[]>(
+    request<StorySummary[]>(
       'GET',
-      `/api/v1/ideas${query({ include_cancelled: includeCancelled, space_id: spaceId, include_descendants: includeDescendants, include_archived: includeArchived, status })}`,
+      `/api/v1/stories${query({ include_cancelled: includeCancelled, space_id: spaceId, include_descendants: includeDescendants, include_archived: includeArchived, status })}`,
     ),
   // One page of the archived ideas of a notebook, most recently archived first.
-  archivedIdeas: (spaceId: string, includeDescendants = false, limit = 20, offset = 0) =>
-    request<IdeaPage>(
+  archivedStories: (spaceId: string, includeDescendants = false, limit = 20, offset = 0) =>
+    request<StoryPage>(
       'GET',
-      '/api/v1/ideas/archived' + query({ space_id: spaceId, include_descendants: includeDescendants, limit: String(limit), offset: offset ? String(offset) : undefined }),
+      '/api/v1/stories/archived' + query({ space_id: spaceId, include_descendants: includeDescendants, limit: String(limit), offset: offset ? String(offset) : undefined }),
     ),
-  archiveIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/archive`),
-  unarchiveIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/unarchive`),
-  reports: (ideaId: string) => request<ImplementationReport[]>('GET', `/api/v1/ideas/${ideaId}/reports`),
+  archiveStory: (id: string) => request<StoryView>('POST', `/api/v1/stories/${id}/archive`),
+  unarchiveStory: (id: string) => request<StoryView>('POST', `/api/v1/stories/${id}/unarchive`),
+  reports: (storyId: string) => request<ImplementationReport[]>('GET', `/api/v1/stories/${storyId}/reports`),
   report: (id: string) => request<ImplementationReport>('GET', `/api/v1/reports/${id}`),
-  runs: (type = '', ideaId = '', taskId = '') => request<RunListItem[]>('GET', `/api/v1/runs${query({ type, idea_id: ideaId, task_id: taskId })}`),
-  idea: (id: string) => request<IdeaView>('GET', `/api/v1/ideas/${id}`),
-  createIdea: (req: {
+  runs: (type = '', storyId = '', executionId = '') => request<RunListItem[]>('GET', `/api/v1/runs${query({ type, idea_id: storyId, task_id: executionId })}`),
+  idea: (id: string) => request<StoryView>('GET', `/api/v1/stories/${id}`),
+  createStory: (req: {
     title: string
     body_md: string
     space_id?: string
@@ -171,64 +171,64 @@ export const api = {
     review_model?: string
     round_mode?: RoundMode
     max_rounds?: number
-  }) => request<IdeaView>('POST', '/api/v1/ideas', req),
-  updateIdea: (id: string, req: { title?: string; space_id?: string; model?: string; review_model?: string; round_mode?: RoundMode; max_rounds?: number }) =>
-    request<IdeaView>('PATCH', `/api/v1/ideas/${id}`, req),
-  addVersion: (id: string, body_md: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/versions`, { body_md }),
+  }) => request<StoryView>('POST', '/api/v1/stories', req),
+  updateStory: (id: string, req: { title?: string; space_id?: string; model?: string; review_model?: string; round_mode?: RoundMode; max_rounds?: number }) =>
+    request<StoryView>('PATCH', `/api/v1/stories/${id}`, req),
+  addVersion: (id: string, body_md: string) => request<StoryView>('POST', `/api/v1/stories/${id}/versions`, { body_md }),
   startRound: (id: string, key: string, req: { model?: string; mode?: RoundMode } = {}) =>
-    request<RunSummary>('POST', `/api/v1/ideas/${id}/rounds`, req, idem(key)),
+    request<RunSummary>('POST', `/api/v1/stories/${id}/rounds`, req, idem(key)),
   // Opens the story's elaboration conversation; the server defaults the tool and model.
-  startChat: (id: string, req: StartChatRequest = {}) => request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat`, req),
+  startChat: (id: string, req: StartChatRequest = {}) => request<StoryChatView>('POST', `/api/v1/stories/${id}/chat`, req),
   // The conversation, or null while the story has none (404).
-  chat: (id: string) => chatOrNull(() => request<IdeaChatView>('GET', `/api/v1/ideas/${id}/chat`)),
+  chat: (id: string) => chatOrNull(() => request<StoryChatView>('GET', `/api/v1/stories/${id}/chat`)),
   postChatMessage: (id: string, key: string, req: PostChatMessageRequest) =>
-    request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat/messages`, req, idem(key)),
+    request<StoryChatView>('POST', `/api/v1/stories/${id}/chat/messages`, req, idem(key)),
   retryChatMessage: (id: string, messageId: string, key: string, req: RetryChatMessageRequest = {}) =>
-    request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat/messages/${messageId}/retry`, req, idem(key)),
-  cancelChatMessage: (id: string, messageId: string) => request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat/messages/${messageId}/cancel`),
+    request<StoryChatView>('POST', `/api/v1/stories/${id}/chat/messages/${messageId}/retry`, req, idem(key)),
+  cancelChatMessage: (id: string, messageId: string) => request<StoryChatView>('POST', `/api/v1/stories/${id}/chat/messages/${messageId}/cancel`),
   // Stores the text the user edited as the current draft.
-  saveChatDraft: (id: string, content_md: string) => request<IdeaChatView>('POST', `/api/v1/ideas/${id}/chat/drafts`, { content_md }),
+  saveChatDraft: (id: string, content_md: string) => request<StoryChatView>('POST', `/api/v1/stories/${id}/chat/drafts`, { content_md }),
   // Applies a draft as the next version of the story; plans nothing.
   applyChatDraft: (id: string, draftId: string, expected_version?: number) =>
-    request<IdeaView>('POST', `/api/v1/ideas/${id}/chat/drafts/${draftId}/apply`, expected_version ? { expected_version } : {}),
-  setChatPrompt: (id: string, req: SetChatPromptRequest) => request<IdeaChatView>('PUT', `/api/v1/ideas/${id}/chat/prompt`, req),
+    request<StoryView>('POST', `/api/v1/stories/${id}/chat/drafts/${draftId}/apply`, expected_version ? { expected_version } : {}),
+  setChatSkill: (id: string, req: SetChatSkillRequest) => request<StoryChatView>('PUT', `/api/v1/stories/${id}/chat/prompt`, req),
   answer: (id: string, key: string, round: number, answers: AnswerInput[], startNextRound: boolean, notes: string[] = []) =>
-    request<IdeaView>('POST', `/api/v1/ideas/${id}/answers`, { round, answers, notes, start_next_round: startNextRound }, idem(key)),
-  forceReady: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/force-ready`, { plan_version }),
-  approve: (id: string, plan_version: number) => request<IdeaView>('POST', `/api/v1/ideas/${id}/approve`, { plan_version }),
+    request<StoryView>('POST', `/api/v1/stories/${id}/answers`, { round, answers, notes, start_next_round: startNextRound }, idem(key)),
+  forceReady: (id: string, plan_version: number) => request<StoryView>('POST', `/api/v1/stories/${id}/force-ready`, { plan_version }),
+  approve: (id: string, plan_version: number) => request<StoryView>('POST', `/api/v1/stories/${id}/approve`, { plan_version }),
   execute: (id: string, model: string, urgentSkipPublishChecks = false, resumeFailedItem?: string, acceptBaseChange = false) =>
-    request<TaskView>('POST', `/api/v1/ideas/${id}/execute`, {
+    request<ExecutionView>('POST', `/api/v1/stories/${id}/execute`, {
       model, urgent_skip_publish_checks: urgentSkipPublishChecks || undefined, resume_failed_item: resumeFailedItem, accept_base_change: acceptBaseChange || undefined,
     }),
   // Switches the checks of the publish_unit gate off (urgency) or on again.
-  setUrgentSkip: (taskId: string, on: boolean, reason = '') =>
-    request<TaskView>('PATCH', `/api/v1/tasks/${taskId}`, { urgent_skip_publish_checks: on, reason: reason || undefined }),
-  prepareIntegration: (ideaId: string, key: string) =>
-    request<IntegrationOperation>('POST', `/api/v1/ideas/${ideaId}/integration/prepare`, undefined, idem(key)),
-  integration: (ideaId: string, opId: string) => request<IntegrationOperation>('GET', `/api/v1/ideas/${ideaId}/integrations/${opId}`),
-  publishIntegration: (ideaId: string, op: IntegrationOperation, key: string) =>
+  setUrgentSkip: (executionId: string, on: boolean, reason = '') =>
+    request<ExecutionView>('PATCH', `/api/v1/executions/${executionId}`, { urgent_skip_publish_checks: on, reason: reason || undefined }),
+  prepareIntegration: (storyId: string, key: string) =>
+    request<IntegrationOperation>('POST', `/api/v1/stories/${storyId}/integration/prepare`, undefined, idem(key)),
+  integration: (storyId: string, opId: string) => request<IntegrationOperation>('GET', `/api/v1/stories/${storyId}/integrations/${opId}`),
+  publishIntegration: (storyId: string, op: IntegrationOperation, key: string) =>
     request<IntegrationOperation>(
       'POST',
-      `/api/v1/ideas/${ideaId}/integrations/${op.id}/publish`,
+      `/api/v1/stories/${storyId}/integrations/${op.id}/publish`,
       { candidate_sha: op.candidate_sha, expected_revision: op.revision },
       idem(key),
     ),
   // Integrates the candidate of a failed operation although its checks failed (they stay failed in the report).
-  overrideIntegration: (ideaId: string, op: { operation_id: string; candidate?: string }, revision: number, reason: string, key: string, acknowledgeFailingTests = false) =>
+  overrideIntegration: (storyId: string, op: { operation_id: string; candidate?: string }, revision: number, reason: string, key: string, acknowledgeFailingTests = false) =>
     request<IntegrationOperation>(
       'POST',
-      `/api/v1/ideas/${ideaId}/integrations/${op.operation_id}/override`,
+      `/api/v1/stories/${storyId}/integrations/${op.operation_id}/override`,
       { candidate_sha: op.candidate, expected_revision: revision, reason, acknowledge_failing_tests: acknowledgeFailingTests || undefined },
       idem(key),
     ),
   // Appends a correction unit to the idea once the target has been merged into its branch.
-  createCorrection: (ideaId: string, opId: string, req: CorrectionRequest) =>
-    request<TaskSync>('POST', `/api/v1/ideas/${ideaId}/integrations/${opId}/correction`, req),
-  cancelIntegration: (ideaId: string, opId: string) =>
-    request<IntegrationOperation>('POST', `/api/v1/ideas/${ideaId}/integrations/${opId}/cancel`),
-  respondIntegration: (ideaId: string, opId: string, resp: IntegrationResponse) =>
-    request<IntegrationOperation>('POST', `/api/v1/ideas/${ideaId}/integrations/${opId}/respond`, resp),
-  mergeReports: (ideaId: string) => request<MergeReport[]>('GET', `/api/v1/ideas/${ideaId}/merge-reports`),
+  createCorrection: (storyId: string, opId: string, req: CorrectionRequest) =>
+    request<ExecutionSync>('POST', `/api/v1/stories/${storyId}/integrations/${opId}/correction`, req),
+  cancelIntegration: (storyId: string, opId: string) =>
+    request<IntegrationOperation>('POST', `/api/v1/stories/${storyId}/integrations/${opId}/cancel`),
+  respondIntegration: (storyId: string, opId: string, resp: IntegrationResponse) =>
+    request<IntegrationOperation>('POST', `/api/v1/stories/${storyId}/integrations/${opId}/respond`, resp),
+  mergeReports: (storyId: string) => request<MergeReport[]>('GET', `/api/v1/stories/${storyId}/merge-reports`),
   // The Markdown of a merge report (the download needs the bearer token, so it is fetched, not linked).
   mergeReportMd: async (id: string): Promise<string> => {
     const token = getToken()
@@ -237,28 +237,28 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, 'http_' + res.status, res.statusText)
     return res.text()
   },
-  task: (id: string) => request<TaskView>('GET', `/api/v1/tasks/${id}`),
-  respondTask: (id: string, resp: TaskHumanResponse) => request<TaskView>('POST', `/api/v1/tasks/${id}/respond`, resp),
+  task: (id: string) => request<ExecutionView>('GET', `/api/v1/executions/${id}`),
+  respondExecution: (id: string, resp: ExecutionHumanResponse) => request<ExecutionView>('POST', `/api/v1/executions/${id}/respond`, resp),
   startReview: (id: string, key: string, plan_version: number, model?: string) =>
-    request<RunSummary>('POST', `/api/v1/ideas/${id}/reviews`, { plan_version, model }, idem(key)),
+    request<RunSummary>('POST', `/api/v1/stories/${id}/reviews`, { plan_version, model }, idem(key)),
   triage: (findingId: string, decision: Exclude<Triage, 'pending'>, note?: string) =>
     request<void>('POST', `/api/v1/findings/${findingId}/triage`, { decision, note }),
   run: (id: string) => request<RunDetail>('GET', `/api/v1/runs/${id}`),
   runEvents: (id: string, cursor: number, limit = 500) => request<RunEventsPage>('GET', `/api/v1/runs/${id}/transcript?cursor=${cursor}&limit=${limit}`),
-  attemptTranscript: (taskId: string, attemptId: number, cursor: number, limit = 500) =>
-    request<RunEventsPage>('GET', `/api/v1/tasks/${taskId}/attempts/${attemptId}/transcript?cursor=${cursor}&limit=${limit}`),
-  ideaTrace: (id: string, filter: TraceFilter = {}) => request<IdeaTraceView>('GET', `/api/v1/ideas/${id}/trace${query({ ...filter })}`),
-  taskTrace: (id: string, filter: TraceFilter = {}) => request<TaskTraceView>('GET', `/api/v1/tasks/${id}/trace${query({ ...filter })}`),
-  promptBlob: (sha: string) => request<PromptBlobView>('GET', `/api/v1/prompt-blobs/${sha}`),
-  ideaProgress: (id: string) => request<IdeaProgressView>('GET', `/api/v1/ideas/${id}/progress`),
-  integrationComments: (ideaId: string, opId: string) => request<IntegrationComment[]>('GET', `/api/v1/ideas/${ideaId}/integrations/${opId}/comments`),
-  addIntegrationComment: (ideaId: string, opId: string, body: string, author?: string) =>
-    request<IntegrationComment>('POST', `/api/v1/ideas/${ideaId}/integrations/${opId}/comments`, { body, author: author || undefined }),
-  integrationTranscript: (ideaId: string, operationId: string, cursor: number, limit = 500) =>
-    request<RunEventsPage>('GET', `/api/v1/ideas/${ideaId}/integrations/${operationId}/transcript?cursor=${cursor}&limit=${limit}`),
+  attemptTranscript: (executionId: string, attemptId: number, cursor: number, limit = 500) =>
+    request<RunEventsPage>('GET', `/api/v1/executions/${executionId}/attempts/${attemptId}/transcript?cursor=${cursor}&limit=${limit}`),
+  storyTrace: (id: string, filter: TraceFilter = {}) => request<StoryTraceView>('GET', `/api/v1/stories/${id}/trace${query({ ...filter })}`),
+  executionTrace: (id: string, filter: TraceFilter = {}) => request<ExecutionTraceView>('GET', `/api/v1/executions/${id}/trace${query({ ...filter })}`),
+  skillBlob: (sha: string) => request<SkillBlobView>('GET', `/api/v1/skill-blobs/${sha}`),
+  storyProgress: (id: string) => request<StoryProgressView>('GET', `/api/v1/stories/${id}/progress`),
+  integrationComments: (storyId: string, opId: string) => request<IntegrationComment[]>('GET', `/api/v1/stories/${storyId}/integrations/${opId}/comments`),
+  addIntegrationComment: (storyId: string, opId: string, body: string, author?: string) =>
+    request<IntegrationComment>('POST', `/api/v1/stories/${storyId}/integrations/${opId}/comments`, { body, author: author || undefined }),
+  integrationTranscript: (storyId: string, operationId: string, cursor: number, limit = 500) =>
+    request<RunEventsPage>('GET', `/api/v1/stories/${storyId}/integrations/${operationId}/transcript?cursor=${cursor}&limit=${limit}`),
   cancelRun: (id: string) => request<void>('POST', `/api/v1/runs/${id}/cancel`),
-  cancelIdea: (id: string) => request<IdeaView>('POST', `/api/v1/ideas/${id}/cancel`),
-  deleteIdea: (id: string) => request<void>('DELETE', `/api/v1/ideas/${id}`),
+  cancelStory: (id: string) => request<StoryView>('POST', `/api/v1/stories/${id}/cancel`),
+  deleteStory: (id: string) => request<void>('DELETE', `/api/v1/stories/${id}`),
 }
 
 // query builds a query string from the set values (false and '' are left out).
@@ -327,39 +327,39 @@ export const runnersApi = {
 
 // Flows: versioned definitions (one draft, immutable published versions) and
 // the prompts their agent steps reference.
-export const flowsApi = {
-  list: (spaceId = '') => request<FlowView[]>('GET', `/api/v1/flows${query({ space_id: spaceId })}`),
-  get: (id: string) => request<FlowDetail>('GET', `/api/v1/flows/${id}`),
+export const workflowsApi = {
+  list: (spaceId = '') => request<WorkflowView[]>('GET', `/api/v1/workflows${query({ space_id: spaceId })}`),
+  get: (id: string) => request<WorkflowDetail>('GET', `/api/v1/workflows/${id}`),
   create: (req: { name: string; space_id?: string | null; definition: unknown; layout?: unknown }) =>
-    request<FlowDetail>('POST', '/api/v1/flows', req),
-  rename: (id: string, name: string) => request<FlowDetail>('PATCH', `/api/v1/flows/${id}`, { name }),
+    request<WorkflowDetail>('POST', '/api/v1/workflows', req),
+  rename: (id: string, name: string) => request<WorkflowDetail>('PATCH', `/api/v1/workflows/${id}`, { name }),
   saveDraft: (id: string, definition: unknown, layout?: unknown) =>
-    request<FlowVersionView>('PUT', `/api/v1/flows/${id}/draft`, { definition, layout }),
-  discardDraft: (id: string) => request<void>('DELETE', `/api/v1/flows/${id}/draft`),
-  publish: (id: string) => request<FlowVersionView>('POST', `/api/v1/flows/${id}/publish`),
-  duplicate: (id: string, version: number) => request<FlowVersionView>('POST', `/api/v1/flows/${id}/versions/${version}/duplicate`),
-  makeDefault: (id: string) => request<void>('POST', `/api/v1/flows/${id}/make-default`),
-  validate: (definition: unknown) => request<ValidateFlowResponse>('POST', '/api/v1/flows/validate', { definition }),
-  prompts: () => request<PromptTemplateView[]>('GET', '/api/v1/prompts'),
-  prompt: (key: string) => request<PromptDetail>('GET', `/api/v1/prompts/${key}`),
-  createPrompt: (req: { key: string; name: string; role: string; content: string; output_schema?: string }) =>
-    request<PromptDetail>('POST', '/api/v1/prompts', req),
-  savePromptDraft: (key: string, content: string, output_schema?: string) =>
-    request<PromptVersionView>('PUT', `/api/v1/prompts/${key}/draft`, { content, output_schema }),
-  publishPrompt: (key: string) => request<PromptVersionView>('POST', `/api/v1/prompts/${key}/publish`),
-  duplicatePrompt: (key: string, version: number) =>
-    request<PromptVersionView>('POST', `/api/v1/prompts/${key}/versions/${version}/duplicate`),
-  renderPrompt: (key: string, version: number, variables: Record<string, string>) =>
-    request<RenderPromptResponse>('POST', `/api/v1/prompts/${key}/versions/${version}/render`, { variables }),
+    request<WorkflowVersionView>('PUT', `/api/v1/workflows/${id}/draft`, { definition, layout }),
+  discardDraft: (id: string) => request<void>('DELETE', `/api/v1/workflows/${id}/draft`),
+  publish: (id: string) => request<WorkflowVersionView>('POST', `/api/v1/workflows/${id}/publish`),
+  duplicate: (id: string, version: number) => request<WorkflowVersionView>('POST', `/api/v1/workflows/${id}/versions/${version}/duplicate`),
+  makeDefault: (id: string) => request<void>('POST', `/api/v1/workflows/${id}/make-default`),
+  validate: (definition: unknown) => request<ValidateWorkflowResponse>('POST', '/api/v1/workflows/validate', { definition }),
+  prompts: () => request<SkillTemplateView[]>('GET', '/api/v1/skills'),
+  prompt: (key: string) => request<SkillDetail>('GET', `/api/v1/skills/${key}`),
+  createSkill: (req: { key: string; name: string; role: string; content: string; output_schema?: string }) =>
+    request<SkillDetail>('POST', '/api/v1/skills', req),
+  saveSkillDraft: (key: string, content: string, output_schema?: string) =>
+    request<SkillVersionView>('PUT', `/api/v1/skills/${key}/draft`, { content, output_schema }),
+  publishSkill: (key: string) => request<SkillVersionView>('POST', `/api/v1/skills/${key}/publish`),
+  duplicateSkill: (key: string, version: number) =>
+    request<SkillVersionView>('POST', `/api/v1/skills/${key}/versions/${version}/duplicate`),
+  renderSkill: (key: string, version: number, variables: Record<string, string>) =>
+    request<RenderSkillResponse>('POST', `/api/v1/skills/${key}/versions/${version}/render`, { variables }),
   // Flow assignment: a notebook's default and an idea's override (null clears).
-  spaceFlow: (id: string) => request<ResolvedFlow>('GET', `/api/v1/spaces/${id}/flow`),
-  setSpaceFlow: (id: string, flowId: string | null) => request<ResolvedFlow>('PUT', `/api/v1/spaces/${id}/flow`, { flow_id: flowId }),
-  ideaFlow: (id: string) => request<ResolvedFlow>('GET', `/api/v1/ideas/${id}/flow`),
-  setIdeaFlow: (id: string, flowId: string | null) => request<ResolvedFlow>('PUT', `/api/v1/ideas/${id}/flow`, { flow_id: flowId }),
+  spaceWorkflow: (id: string) => request<ResolvedWorkflow>('GET', `/api/v1/spaces/${id}/flow`),
+  setSpaceWorkflow: (id: string, workflowId: string | null) => request<ResolvedWorkflow>('PUT', `/api/v1/spaces/${id}/flow`, { flow_id: workflowId }),
+  storyWorkflow: (id: string) => request<ResolvedWorkflow>('GET', `/api/v1/stories/${id}/flow`),
+  setStoryWorkflow: (id: string, workflowId: string | null) => request<ResolvedWorkflow>('PUT', `/api/v1/stories/${id}/flow`, { flow_id: workflowId }),
   // Elaboration prompt of a notebook (null inherits).
-  spaceElaborationPrompt: (id: string) => request<SpaceElaborationPromptView>('GET', `/api/v1/spaces/${id}/elaboration-prompt`),
-  setSpaceElaborationPrompt: (id: string, key: string | null) =>
-    request<SpaceElaborationPromptView>('PUT', `/api/v1/spaces/${id}/elaboration-prompt`, { key }),
+  spaceElaborationSkill: (id: string) => request<SpaceElaborationSkillView>('GET', `/api/v1/spaces/${id}/elaboration-prompt`),
+  setSpaceElaborationSkill: (id: string, key: string | null) =>
+    request<SpaceElaborationSkillView>('PUT', `/api/v1/spaces/${id}/elaboration-prompt`, { key }),
 }
 
 // Selection policy: one global policy, a draft and immutable published versions.
@@ -371,22 +371,22 @@ export const policyApi = {
     request<SelectionPolicyVersionView>('PUT', '/api/v1/selection-policy/draft', { policy, author }),
   discardDraft: () => request<void>('DELETE', '/api/v1/selection-policy/draft'),
   publish: (author?: string) => request<SelectionPolicyVersionView>('POST', '/api/v1/selection-policy/publish', { author }),
-  preview: (assessment: UnitAssessment, policy?: SelectionPolicy) =>
+  preview: (assessment: TaskAssessment, policy?: SelectionPolicy) =>
     request<SelectionPolicyPreviewResponse>('POST', '/api/v1/selection-policy/preview', { policy, assessment }),
 }
 
 // Selection of the units of a plan: scores, corrections and exceptions.
 export const selectionApi = {
-  units: (ideaId: string, version: number) => {
-    const r = selectionRoutes.units(ideaId, version)
-    return request<UnitSelectionsResponse>(r.method, r.path)
+  units: (storyId: string, version: number) => {
+    const r = selectionRoutes.units(storyId, version)
+    return request<TaskSelectionsResponse>(r.method, r.path)
   },
-  editScores: (ideaId: string, version: number, unit: string, req: EditUnitScoresRequest) => {
-    const r = selectionRoutes.editScores(ideaId, version, unit, req)
-    return request<UnitSelectionView>(r.method, r.path, r.body)
+  editScores: (storyId: string, version: number, unit: string, req: EditTaskScoresRequest) => {
+    const r = selectionRoutes.editScores(storyId, version, unit, req)
+    return request<TaskSelectionView>(r.method, r.path, r.body)
   },
-  decideException: (ideaId: string, version: number, unit: string, req: DecideUnitExceptionRequest) => {
-    const r = selectionRoutes.decideException(ideaId, version, unit, req)
-    return request<UnitSelectionView>(r.method, r.path, r.body)
+  decideException: (storyId: string, version: number, unit: string, req: DecideTaskExceptionRequest) => {
+    const r = selectionRoutes.decideException(storyId, version, unit, req)
+    return request<TaskSelectionView>(r.method, r.path, r.body)
   },
 }

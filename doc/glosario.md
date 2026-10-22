@@ -6,7 +6,7 @@ Vocabulario de ForgeArrAI. Define los términos que usan la web, la API, la docu
 
 | Término | Definición | Nombre actual |
 |---|---|---|
-| **Historia** (*story*) | Lo que una persona escribe y elabora: contexto, objetivo, decisiones, alcance, fuera de alcance y criterios de aceptación. Se ejecuta traduciéndola en Tasks. | Idea (`idea`, `/api/v1/ideas`, JSON y código). La base de datos ya usa `stories`, `story_*` y `story_id` |
+| **Historia** (*story*) | Lo que una persona escribe y elabora: contexto, objetivo, decisiones, alcance, fuera de alcance y criterios de aceptación. Se ejecuta traduciéndola en Tasks. | Idea (`idea`, `/api/v1/stories`, JSON y código). La base de datos ya usa `stories`, `story_*` y `story_id` |
 | **Historia completa** | Historia elaborada en su totalidad, sin dividir ni planificar. Es el texto que la fase de elaboración produce. Ver [fase de elaboración](handoffs/fase_elaboracion_historia.md#historia-completa). | — |
 | **Task** | Unidad de trabajo que un agente ejecuta en una sola sesión. Tiene su propio `.md` de especificación y produce, al cerrarse, un informe de Task. | Unidad (`unit`, `PlanUnit`, `TaskUnit`, rutas y JSON). La base de datos ya usa `task_branches`, `task_selections`, `task_budget_events` y `task_id` |
 | **Subtask** | Paso opcional dentro de una Task. Cada Subtask se publica como un commit en la rama de su Task. Una Task sin Subtasks se ejecuta como una sola unidad. | — |
@@ -34,7 +34,7 @@ Los nombres en git y en disco usan el vocabulario nuevo para lo que se crea nuev
 
 ## Variables de plantilla
 
-Las skills se escriben con las variables nuevas. Las antiguas siguen valiendo como alias: las versiones publicadas son inmutables y conservan los marcadores con los que se escribieron, y el motor da a ambos nombres el mismo valor (`workflowdef.VariableAliases`). `GET …/meta/prompt-variables` lista las antiguas con `alias_of`.
+Las skills se escriben con las variables nuevas. Las antiguas siguen valiendo como alias: las versiones publicadas son inmutables y conservan los marcadores con los que se escribieron, y el motor da a ambos nombres el mismo valor (`workflowdef.VariableAliases`). `GET …/meta/skill-variables` lista las antiguas con `alias_of`.
 
 | Nueva | Antigua (alias) | Estado |
 |---|---|---|

@@ -34,7 +34,7 @@ La migración `00029` es aditiva y no hace backfill: las filas anteriores tienen
 
 La migración `00032` renombra `unit_id` a `task_id`, admite el rol `reporter` y renombra las tablas de skills (`skills`, `skill_versions`, `skill_blobs`) y de workflows (`workflows`, `workflow_versions`). Las columnas `prompt_sha256`, `prompt_ref` y `prompt_sent` conservan su nombre: describen el prompt enviado al modelo, no la skill.
 
-`input_refs` guarda **referencias, no copias** de lo que recibió cada llamada. Según la fase, trae: `idea_version`, `round`, `plan_version` y `previous_plan_version`; `answer_ids` y `note_rounds`; `chat_id`, `message_id` y `message_seq` (elaboración); `findings_count` (revisión); `draft_id` y `resume`; `mode`; y los hashes `prompt_sha256` y `schema_sha256`. Las claves que no aplican a una fase no aparecen. El texto del prompt y del esquema se consulta por hash en `GET /api/v1/prompt-blobs/{sha}`. El texto completo de la entrada sigue en `runs.input`.
+`input_refs` guarda **referencias, no copias** de lo que recibió cada llamada. Según la fase, trae: `idea_version`, `round`, `plan_version` y `previous_plan_version`; `answer_ids` y `note_rounds`; `chat_id`, `message_id` y `message_seq` (elaboración); `findings_count` (revisión); `draft_id` y `resume`; `mode`; y los hashes `prompt_sha256` y `schema_sha256`. Las claves que no aplican a una fase no aparecen. El texto del prompt y del esquema se consulta por hash en `GET /api/v1/skill-blobs/{sha}`. El texto completo de la entrada sigue en `runs.input`.
 
 **Invocation (opcional).** Los runners pueden devolver un bloque `contracts.Invocation` en su salida: `family` (`claude` | `codex`), `session_id`, `requested_resume`, `resumed`, `fallback`, `fallback_reason`, `session_lost`, `repaired`, `prompt_sent` (`full` | `delta`) e `invocations[]`, una entrada por invocación del CLI (`label`: `main` | `fallback-stateless` | `repair`, con su sesión, si retomó, el prompt enviado y el error). Los campos legados (`ModeUsed`, `Fallback`, `Repaired`, `SessionID`) se siguen rellenando. Un runner sin `Invocation` también sirve: el servidor deduce los datos de `ModeUsed` y `Resume`.
 
@@ -61,19 +61,34 @@ Los agregados (`totals`, `by_*`) usan el valor del CLI cuando existe y, si no, l
 
 **Límites de `chars4-v1`.** Mide el contenido que entra y sale de cada llamada, no los tokens facturados: no cuenta las relecturas de caché ni el razonamiento interno del modelo, y la heurística de 4 caracteres por token es aproximada (sobre todo con texto no latino o código). Sirve para comparar llamadas entre sí y para detectar desviaciones, no para calcular una factura. La diferencia entre el CLI y la estimación aparece en `deviations.token_gap`, con el signo y el alcance explicados en la guía.
 
+## Rutas renombradas (sin alias)
+
+Las rutas antiguas responden 404; los scripts que usen el token de lectura deben actualizarlas:
+
+| Antes | Después |
+|---|---|
+| `/api/v1/ideas` | `/api/v1/stories` |
+| `/api/v1/flows` | `/api/v1/workflows` |
+| `/api/v1/prompts` | `/api/v1/skills` |
+| `/api/v1/prompt-blobs` | `/api/v1/skill-blobs` |
+| `/api/v1/tasks` | `/api/v1/executions` |
+| `/api/v1/meta/prompt-variables` | `/api/v1/meta/skill-variables` |
+
+Los nombres de los campos JSON no cambian en esta entrega.
+
 ## Endpoints de lectura
 
 Todos son `GET`. Si hay tokens configurados, requieren el token de API (`APIToken`) o el token de solo lectura (ver abajo).
 
 | Endpoint | Devuelve |
 |---|---|
-| `GET /api/v1/ideas/{id}/trace` | `IdeaTraceView` de la historia |
-| `GET /api/v1/tasks/{id}/trace` | Lo mismo para una tarea, más `plan`: el resumen del plan y la parte de su unidad (título, goal, `scope_md`, assessment). En tareas directas, `plan` es la especificación de la tarea |
-| `GET /api/v1/prompt-blobs/{sha}` | Nombre y contenido de una plantilla o esquema (`sha256`, `name`, `content`) |
+| `GET /api/v1/stories/{id}/trace` | `StoryTraceView` de la historia |
+| `GET /api/v1/executions/{id}/trace` | Lo mismo para una tarea, más `plan`: el resumen del plan y la parte de su unidad (título, goal, `scope_md`, assessment). En tareas directas, `plan` es la especificación de la tarea |
+| `GET /api/v1/skill-blobs/{sha}` | Nombre y contenido de una plantilla o esquema (`sha256`, `name`, `content`) |
 
 Filtros de los dos endpoints de traza: `?task_id=`, `?phase=`, `?role=` y `?pending=true`. Cualquier otro valor de `pending` no filtra. Los filtros acotan `calls[]` y `commands[]`; las unidades del plan de `TaskTrace` se calculan siempre con todas las llamadas y comandos de la tarea. `?pending=true` devuelve solo las llamadas que esperan a una persona.
 
-### Forma de `IdeaTraceView`
+### Forma de `StoryTraceView`
 
 - `totals`: `cost_usd`, `tokens` (con `cli_*`, `est_*` y los combinados `input_tokens`/`output_tokens`, más `cache_read_tokens`, `cache_creation_tokens` y `estimated_calls`), `calls`, `commands` y `duration_ms`.
 - `pending_summary`: `count` (llamadas que esperan a una persona), `oldest_call_id` (la más antigua; 0 si es una operación) y `oldest_operation_id`.
@@ -87,7 +102,7 @@ Filtros de los dos endpoints de traza: `?task_id=`, `?phase=`, `?role=` y `?pend
   - `read_only`: la llamada está respondida o superada, así que sus respuestas y notas están fijas;
   - `links`:
     - `transcript`: la transcripción del intento, si la llamada tiene intento y tarea; si no, `/api/v1/runs/{run}/transcript`;
-    - `prompt`: `/api/v1/prompt-blobs/{sha}`, solo si la plantilla está en la biblioteca;
+    - `prompt`: `/api/v1/skill-blobs/{sha}`, solo si la plantilla está en la biblioteca;
     - `run`: `/api/v1/runs/{run}`.
 - `commands[]`: las ejecuciones de herramientas, con su `classification` y `exit_code`.
 - `deviations`: por tarea (`by_task`) y por paso (`by_step`):
@@ -115,18 +130,18 @@ Para un analista o una herramienta de análisis hace falta un acceso que no pued
 
 ```sh
 curl -sH "Authorization: Bearer $FORGE_API_READ_TOKEN" \
-  "$SERVER/api/v1/ideas/$IDEA/trace" | jq '.totals'
+  "$SERVER/api/v1/stories/$IDEA/trace" | jq '.totals'
 ```
 
 ## Cómo investigar una historia
 
-1. **Totales.** `GET /api/v1/ideas/{id}/trace` y mirar `totals`. Si hay entradas en `untracked`, revisar sus fechas y, con `GET /api/v1/runs/{run_id}`, su `status`: anteriores al despliegue, cancelados sin ejecución o cerrados por un rediseño es lo esperado; un run posterior, `succeeded` o `failed`, sin filas, es lo que hay que investigar (ver `untracked[]` arriba).
+1. **Totales.** `GET /api/v1/stories/{id}/trace` y mirar `totals`. Si hay entradas en `untracked`, revisar sus fechas y, con `GET /api/v1/runs/{run_id}`, su `status`: anteriores al despliegue, cancelados sin ejecución o cerrados por un rediseño es lo esperado; un run posterior, `succeeded` o `failed`, sin filas, es lo que hay que investigar (ver `untracked[]` arriba).
 2. **Llamadas pendientes.** `pending_summary` y `?pending=true` muestran qué espera a una persona. Una llamada `running` que lleva demasiado tiempo abierta puede ser un intento que no se cerró: comprobar su run y su intento.
 3. **Dónde se gasta.** `by_phase` y `by_role`. Un coste alto en `resolver` o `adversary` suele indicar conflictos o revisiones con muchos hallazgos.
 4. **Desviaciones.** `deviations.by_task` y `deviations.by_step` vienen ordenados por `task_id` y `step_id`, no por gravedad: ordénalos tú por `cost_ratio`, `retries` o `failures` según la pregunta. Después, mirar el paso concreto en `by_step`.
 5. **Comandos.** `commands[]` filtrado por `classification`. Un `exit_code` 127 casi siempre es un ejecutable que no está en el `PATH` del runner.
 6. **Una llamada concreta.** Desde `calls[]`, seguir `links.transcript` para lo que hizo el agente y `links.prompt` para la plantilla exacta con la que se llamó. `input_refs` dice qué versión del plan, qué ronda y qué feedback recibió; `previous_call_id` enlaza con la llamada que continúa y `resumed`/`fallback` dicen si retomó la sesión o cayó a una nueva.
-7. **Una tarea.** `GET /api/v1/tasks/{id}/trace` o `?task_id=`: incluye `plan`, es decir, lo que la tarea debía implementar.
+7. **Una tarea.** `GET /api/v1/executions/{id}/trace` o `?task_id=`: incluye `plan`, es decir, lo que la tarea debía implementar.
 8. **Lo que no cuadra.** Un `token_gap.diff` positivo es lo normal con caché (ver arriba). Lo que merece revisión es un `diff` negativo: la estimación cuenta menos que el CLI en su tramo no cacheado. Mirar entonces si la llamada tiene `est_method` y si el CLI informó tokens (`cli_reported`). Una llamada con `cli_reported: false` no entra en `token_gap`.
 
 ## Interfaz

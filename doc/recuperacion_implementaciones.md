@@ -27,7 +27,7 @@ Inspeccionado mediante lecturas de la API y Git el 15 de octubre de 2026:
 
 Una vez disponibles de nuevo las cuotas, reiniciar servidor y runner con esta versión, abrir la idea y pulsar **Reanudar desde la unidad fallida**. No usar **Relanzar desde cero** si se quiere conservar el avance. El runner debe usar su identidad y directorio de trabajo originales.
 
-La API equivalente es `POST /api/v1/ideas/I-79f453c19d/execute`, con cuerpo:
+La API equivalente es `POST /api/v1/stories/I-79f453c19d/execute`, con cuerpo:
 
 ```json
 {"resume_failed_item":"T-51cedc4b-u11-implement-r0"}

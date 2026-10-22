@@ -8,7 +8,7 @@ import Markdown from './Markdown.vue'
 
 // One report per implementation run, newest first; the latest is shown
 // unless ?report= picks another. reloadKey changes when a run ends.
-const props = defineProps<{ ideaId: string; reloadKey: string }>()
+const props = defineProps<{ storyId: string; reloadKey: string }>()
 const route = useRoute()
 const reports = ref<ImplementationReport[] | null>(null)
 const selected = ref('')
@@ -18,7 +18,7 @@ const outcomeLabel: Record<string, string> = { delivered: 'entregado', failed: '
 
 async function load() {
   try {
-    reports.value = await api.reports(props.ideaId)
+    reports.value = await api.reports(props.storyId)
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
@@ -36,7 +36,7 @@ async function load() {
   }
 }
 let scrolled = false
-watch(() => [props.ideaId, props.reloadKey], load, { immediate: true })
+watch(() => [props.storyId, props.reloadKey], load, { immediate: true })
 watch(() => route.query.report, (id) => {
   if (typeof id === 'string' && reports.value?.some((r) => r.id === id)) selected.value = id
 })

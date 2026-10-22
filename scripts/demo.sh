@@ -43,7 +43,7 @@ trap 'kill $worker_pid 2>/dev/null; wait $worker_pid 2>/dev/null; kill $server_p
 for _ in $(seq 50); do curl -sf "http://localhost:$port/healthz" >/dev/null && break; sleep 0.1; done
 
 spec='Implement Reverse in textutil.go so that it reverses the characters (Unicode code points) of a string. Keep the tests unchanged.'
-task=$(curl -sf -X POST "http://localhost:$port/api/v1/tasks" -H 'Content-Type: application/json' -d "$(cat <<JSON
+task=$(curl -sf -X POST "http://localhost:$port/api/v1/executions" -H 'Content-Type: application/json' -d "$(cat <<JSON
 {"repo_path":"$repo","spec":"$spec","test_command":$test_command,"evaluator":"go-test-json","max_corrections":3,"timeout_seconds":300}
 JSON
 )")
@@ -52,7 +52,7 @@ echo "task $id created — watch it with: bin/runner watch --workdir $workdir"
 echo "logs: $logs"
 
 while :; do
-  view=$(curl -sf "http://localhost:$port/api/v1/tasks/$id")
+  view=$(curl -sf "http://localhost:$port/api/v1/executions/$id")
   status=$(sed -E 's/^\{"id":"[^"]+","status":"([^"]+)".*/\1/' <<<"$view")
   case "$status" in
     IMPLEMENTING|TESTING|CORRECTING) sleep 2 ;;

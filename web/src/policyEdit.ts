@@ -1,6 +1,6 @@
 // Pure helpers of the selection policy editor. The server validates on
 // publication; these checks only give early feedback while editing.
-import type { PolicyBand, SelectionPolicy, UnitAssessment } from './types'
+import type { PolicyBand, SelectionPolicy, TaskAssessment } from './types'
 
 export const MAX_TOTAL = 8
 // Efforts a band may use; xhigh and max exist only as approved exceptions.
@@ -52,7 +52,7 @@ export function parseThresholds(text: string): number[] {
 }
 
 // Assessment for the simulator: only scores, risk and, optionally, an exception.
-export function simAssessment(points: Array<number | null>, risk: string): UnitAssessment {
+export function simAssessment(points: Array<number | null>, risk: string): TaskAssessment {
   const f = (i: number) => ({ points: points[i], reason: 'simulación' })
   return {
     outcome: 'simulación',

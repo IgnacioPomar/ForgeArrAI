@@ -37,7 +37,7 @@ func TestRespondExecutionRoutesRedesignDecisions(t *testing.T) {
 	require.NoError(t, executions.ResultAccepted(ctx, lease.WorkItemID, raw))
 
 	h := server.NewHandler(server.Deps{Executions: executions, NewRequestID: func() string { return "req-1" }})
-	path := "/api/v1/tasks/" + execution.ID + "/respond"
+	path := "/api/v1/executions/" + execution.ID + "/respond"
 	for _, d := range []string{"continue", " Restart "} {
 		rec := do(t, h, http.MethodPost, path, `{"decision":"`+d+`"}`, nil)
 		assert.Equal(t, http.StatusNotImplemented, rec.Code, d)
@@ -75,7 +75,7 @@ func TestRespondExecutionAuditsWhoExtendsTheBudget(t *testing.T) {
 	require.NoError(t, executions.FailureRecorded(ctx, sub, "cap"))
 
 	h := server.NewHandler(server.Deps{Executions: executions, APIToken: "tok", NewRequestID: func() string { return "req-1" }})
-	path := "/api/v1/tasks/" + execution.ID + "/respond"
+	path := "/api/v1/executions/" + execution.ID + "/respond"
 	auth := map[string]string{"Authorization": "Bearer tok"}
 	rec := do(t, h, http.MethodPost, path, `{"decision":"retry"}`, auth)
 	assert.Equal(t, http.StatusBadRequest, rec.Code, "a retry of a budget pause needs an extension")

@@ -1,6 +1,6 @@
 // Mirrors pkg/contracts/ideas.go and planning.go (JSON names).
 
-export type IdeaStatus =
+export type StoryStatus =
   | 'DRAFT'
   | 'PLANNING'
   | 'AWAITING_ANSWERS'
@@ -71,7 +71,7 @@ export interface ChatDraftView {
 
 // The elaboration prompt a notebook uses: its own choice (key, null to
 // inherit) and the version its stories use now.
-export interface ElaborationPromptRef {
+export interface ElaborationSkillRef {
   key: string
   version: number
   sha256: string
@@ -79,12 +79,12 @@ export interface ElaborationPromptRef {
   source_space_id?: string
 }
 
-export interface SpaceElaborationPromptView {
+export interface SpaceElaborationSkillView {
   key: string | null
-  effective: ElaborationPromptRef
+  effective: ElaborationSkillRef
 }
 
-export interface ChatPromptView {
+export interface ChatSkillView {
   key: string
   version: number
   sha256: string
@@ -98,12 +98,12 @@ export interface ChatPromptView {
 }
 
 // The conversation of a story.
-export interface IdeaChatView {
+export interface StoryChatView {
   id: string
   idea_id: string
   tool: string
   model: string
-  prompt: ChatPromptView
+  prompt: ChatSkillView
   messages: ChatMessageView[]
   drafts: ChatDraftView[]
   draft?: ChatDraftView
@@ -126,7 +126,7 @@ export interface RetryChatMessageRequest {
   model?: string
 }
 
-export interface SetChatPromptRequest {
+export interface SetChatSkillRequest {
   update_to_version?: number
   override_md?: string
   clear_override?: boolean
@@ -166,10 +166,10 @@ export interface RunSummary {
   ended_at?: string
 }
 
-export interface IdeaSummary {
+export interface StorySummary {
   id: string
   title: string
-  status: IdeaStatus
+  status: StoryStatus
   status_reason?: string
   round: number
   max_rounds: number
@@ -186,12 +186,12 @@ export interface IdeaSummary {
 }
 
 // One page of a list of ideas; total counts every match.
-export interface IdeaPage {
-  items: IdeaSummary[]
+export interface StoryPage {
+  items: StorySummary[]
   total: number
 }
 
-export interface IdeaVersion {
+export interface StoryVersion {
   version: number
   body_md: string
   created_at: string
@@ -213,22 +213,22 @@ export interface PlanVersion {
   proposed_branch: string // slug, without the forge/ prefix
   proposed_risk?: string
   // Units of development (one commit each) and parts proposed as separate ideas.
-  units?: PlanUnit[] | null
+  units?: PlanTask[] | null
   split_suggestions?: SplitSuggestion[] | null
   created_at: string
 }
 
-export type UnitComplexity = 'low' | 'medium' | 'high' | ''
+export type TaskComplexity = 'low' | 'medium' | 'high' | ''
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | ''
 
 // A unit of development of a plan. An empty model is the model of the
 // execution; an empty effort the default of the CLI.
-export interface PlanUnit {
+export interface PlanTask {
   id: string
   title: string
   goal: string
   scope_md: string
-  complexity: UnitComplexity
+  complexity: TaskComplexity
   complexity_reason: string
   model: string
   effort: EffortLevel
@@ -310,7 +310,7 @@ export interface Review {
   findings: Finding[]
 }
 
-export interface IdeaView extends IdeaSummary {
+export interface StoryView extends StorySummary {
   branch?: string
   base_commit?: string
   branch_head?: string
@@ -323,7 +323,7 @@ export interface IdeaView extends IdeaSummary {
   approved_at?: string
   execution_task_id?: string
   execution_model?: string
-  versions: IdeaVersion[]
+  versions: StoryVersion[]
   plans: PlanVersion[]
   questions: Question[]
   notes: Note[]
@@ -333,7 +333,7 @@ export interface IdeaView extends IdeaSummary {
   cleanup?: CleanupState
 }
 
-export interface PromptView {
+export interface SkillView {
   name: string
   sha256: string
   content: string
@@ -359,8 +359,8 @@ export interface RunDetail extends RunSummary {
   session_id?: string
   base_commit?: string
   branch_head?: string
-  prompt: PromptView
-  schema: PromptView
+  prompt: SkillView
+  schema: SkillView
   input: unknown
   output?: unknown
   usage?: unknown
@@ -446,7 +446,7 @@ export interface ProgressStepView {
   has_transcript: boolean
 }
 
-export interface ProgressTaskView {
+export interface ProgressExecutionView {
   id: string
   title: string
   model?: string
@@ -457,7 +457,7 @@ export interface ProgressTaskView {
   round?: number
   selection?: SelectionSnapshot
   legacy?: boolean
-  budget?: UnitBudgetView
+  budget?: TaskBudgetView
   steps: ProgressStepView[]
 }
 
@@ -466,7 +466,7 @@ export interface ProgressStageView {
   steps: ProgressStepView[]
 }
 
-export interface ProgressFlow {
+export interface ProgressWorkflow {
   flow_id?: string
   name?: string
   version?: number
@@ -490,20 +490,20 @@ export interface ProgressIntegration {
   steps: ProgressStepView[]
 }
 
-// How far the development of a story is (GET /api/v1/ideas/{id}/progress).
-export interface IdeaProgressView {
+// How far the development of a story is (GET /api/v1/stories/{id}/progress).
+export interface StoryProgressView {
   idea_id: string
   task_id?: string
   has_tasks: boolean
-  flow: ProgressFlow
-  tasks: ProgressTaskView[]
+  flow: ProgressWorkflow
+  tasks: ProgressExecutionView[]
   final?: ProgressStageView
   summary: { done: number; total: number }
   current?: ProgressCurrent
   integration?: ProgressIntegration
 }
 
-export interface TaskView {
+export interface ExecutionView {
   id: string
   story_id?: string
   model?: string
@@ -519,14 +519,14 @@ export interface TaskView {
   green_commit?: string
   last_commit?: string
   integration?: IntegrateOutput
-  integration_state?: TaskIntegration
+  integration_state?: ExecutionIntegration
   // legacy_integrate when absent (tasks that predate the branch per idea).
   lifecycle?: Lifecycle
   story_branch_id?: string
   story_base_sha?: string
   story_tip_sha?: string
   // Latest integration of the idea into its target branch (story_branch_v1).
-  story_integration?: TaskIdeaIntegration
+  story_integration?: ExecutionStoryIntegration
   // Urgent skip of the publish_unit checks, with who switched it and when.
   urgent_skip_publish_checks?: boolean
   urgent_skip_by?: string
@@ -536,25 +536,25 @@ export interface TaskView {
   policy?: string
   checks?: CheckEvidence[] | null
   // Sync of the target into the branch of the idea that a correction unit asked for.
-  sync?: TaskSync
+  sync?: ExecutionSync
   check_attempts?: CheckAttempt[] | null
-  events?: TaskEvent[] | null
+  events?: ExecutionEvent[] | null
   // Units of development, when the task has them, and the current one.
-  tasks?: TaskUnit[] | null
+  tasks?: ExecutionTask[] | null
   current_task?: number
   // Set while the task is WAITING_HUMAN; earlier pauses with their responses.
-  pause?: TaskPause
-  pause_history?: TaskPause[] | null
+  pause?: ExecutionPause
+  pause_history?: ExecutionPause[] | null
   // Thresholds, pauses, extensions and violations of the unit budgets.
-  budget_events?: UnitBudgetEvent[] | null
+  budget_events?: TaskBudgetEvent[] | null
   // After an accepted redesign: the choice (continue | restart), each new
   // plan the task continued with and the task that replaced it.
   redesign_mode?: PauseDecision
-  replans?: TaskReplan[] | null
+  replans?: ExecutionReplan[] | null
   superseded_by?: string
   created_at: string
   updated_at: string
-  attempts?: TaskExecution[] | null
+  attempts?: ExecutionExecution[] | null
 }
 
 export type CheckStatus = 'pending' | 'running' | 'passed' | 'failed' | 'stale' | 'not_required' | 'skipped'
@@ -582,7 +582,7 @@ export interface CheckAttempt extends CheckEvidence {
   stale_reason?: string
 }
 
-export interface TaskEvent {
+export interface ExecutionEvent {
   at: string
   kind: 'transition' | 'invalidation' | 'result_rejected' | 'integration'
   task?: string
@@ -594,7 +594,7 @@ export interface TaskEvent {
 }
 
 // Checked integration: preparing → checking → advancing → done.
-export interface TaskIntegration {
+export interface ExecutionIntegration {
   phase: 'preparing' | 'checking' | 'advancing' | 'done'
   commit: string
   commit_patch_id?: string
@@ -610,8 +610,8 @@ export type PauseReason = 'questions' | 'redesign' | 'limit' | 'gate'
 // continue and restart accept a redesign: the idea gets a new plan first.
 export type PauseDecision = 'approve' | 'reject' | 'retry' | 'stop' | 'continue' | 'restart'
 
-// A new plan a task continued with after a redesign (pkg/contracts/tasks.go TaskReplan).
-export interface TaskReplan {
+// A new plan a task continued with after a redesign (pkg/contracts/tasks.go ExecutionReplan).
+export interface ExecutionReplan {
   from_task?: string
   kept: number
   tasks: number
@@ -620,8 +620,8 @@ export interface TaskReplan {
   at: string
 }
 
-// Why a task waits for a person (pkg/contracts/tasks.go TaskPause).
-export interface TaskPause {
+// Why a task waits for a person (pkg/contracts/tasks.go ExecutionPause).
+export interface ExecutionPause {
   reason: PauseReason
   stage: string
   step_id: string
@@ -637,26 +637,26 @@ export interface TaskPause {
   // Set when the budget of the unit ran out: a retry needs an extension.
   budget?: BudgetPause
   created_at: string
-  response?: TaskHumanResponse
+  response?: ExecutionHumanResponse
   responded_at?: string
 }
 
 // Answers (one per question) or a decision; stop is valid on any pause.
-export interface TaskHumanResponse {
+export interface ExecutionHumanResponse {
   answers?: string[]
   decision?: PauseDecision
   note?: string
   budget?: BudgetExtension
 }
 
-export type UnitStatus = 'pending' | 'implementing' | 'testing' | 'correcting' | 'publishing' | 'waiting' | 'done' | 'failed'
+export type TaskStatus = 'pending' | 'implementing' | 'testing' | 'correcting' | 'publishing' | 'waiting' | 'done' | 'failed'
 
-export interface TaskUnit {
+export interface ExecutionTask {
   id: string
   title: string
   model?: string
   effort?: EffortLevel
-  status: UnitStatus
+  status: TaskStatus
   base_commit?: string
   commit?: string
   session_id?: string
@@ -669,11 +669,11 @@ export interface TaskUnit {
   // Selection pinned at creation; absent in tasks that predate the policy.
   selection?: SelectionSnapshot
   legacy?: boolean
-  budget?: UnitBudgetView
+  budget?: TaskBudgetView
 }
 
 // One step (work item) of a task with its latest attempt.
-export interface TaskExecution {
+export interface ExecutionExecution {
   operation?: string
   work_item_id: string
   step_id: string
@@ -890,7 +890,7 @@ export interface AbsorbRunnerResponse {
 // Mirrors pkg/contracts/flows.go.
 export type VersionStatus = 'draft' | 'published'
 
-export interface FlowView {
+export interface WorkflowView {
   id: string
   space_id: string | null
   name: string
@@ -904,7 +904,7 @@ export interface FlowView {
 }
 
 // definition is definition_json; layout holds the editor's node positions.
-export interface FlowVersionView {
+export interface WorkflowVersionView {
   flow_id: string
   version: number
   status: VersionStatus
@@ -916,11 +916,11 @@ export interface FlowVersionView {
   published_at?: string
 }
 
-export interface FlowDetail extends FlowView {
-  versions: FlowVersionView[]
+export interface WorkflowDetail extends WorkflowView {
+  versions: WorkflowVersionView[]
 }
 
-export interface FlowIssue {
+export interface WorkflowIssue {
   step_id?: string
   tool?: string
   check?: string
@@ -929,14 +929,14 @@ export interface FlowIssue {
   detail?: string
 }
 
-export interface ValidateFlowResponse {
+export interface ValidateWorkflowResponse {
   valid: boolean
   has_tests: boolean
   policy?: string
-  issues: FlowIssue[]
+  issues: WorkflowIssue[]
 }
 
-export interface ResolvedFlow {
+export interface ResolvedWorkflow {
   flow_id: string
   name: string
   version: number
@@ -949,7 +949,7 @@ export interface ResolvedFlow {
   not_runnable_reason?: string
 }
 
-export interface PromptTemplateView {
+export interface SkillTemplateView {
   key: string
   name: string
   role: string
@@ -958,7 +958,7 @@ export interface PromptTemplateView {
   created_at: string
 }
 
-export interface PromptVersionView {
+export interface SkillVersionView {
   key: string
   version: number
   status: VersionStatus
@@ -970,11 +970,11 @@ export interface PromptVersionView {
   published_at?: string
 }
 
-export interface PromptDetail extends PromptTemplateView {
-  versions: PromptVersionView[]
+export interface SkillDetail extends SkillTemplateView {
+  versions: SkillVersionView[]
 }
 
-export interface RenderPromptResponse {
+export interface RenderSkillResponse {
   text: string
   sha256: string
   missing: string[]
@@ -1031,8 +1031,8 @@ export interface IntegrationResolution {
 export type IntegrationStatus =
   | 'preparing' | 'resolving' | 'ready' | 'publishing' | 'integrated' | 'no_changes' | 'stale' | 'cancelled' | 'failed'
 
-// Mirrors pkg/contracts/tasks.go TaskIdeaIntegration.
-export interface TaskIdeaIntegration {
+// Mirrors pkg/contracts/tasks.go ExecutionStoryIntegration.
+export interface ExecutionStoryIntegration {
   operation_id: string
   title?: string
   status: IntegrationStatus
@@ -1130,8 +1130,8 @@ export interface MergeReportSHAs {
   commit?: string
 }
 
-// Mirrors pkg/contracts/sync.go TaskSync.
-export interface TaskSync {
+// Mirrors pkg/contracts/sync.go ExecutionSync.
+export interface ExecutionSync {
   operation_id: string
   integration?: string
   task: string
@@ -1216,7 +1216,7 @@ export interface MergeReport {
 }
 
 // Selection policy (mirrors pkg/contracts/selection.go).
-export interface UnitBudget {
+export interface TaskBudget {
   max_cost_usd: number
   max_minutes: number
 }
@@ -1226,7 +1226,7 @@ export interface PolicyBand {
   max: number
   model: string
   effort: string
-  budget: UnitBudget
+  budget: TaskBudget
   warn?: string
 }
 
@@ -1276,14 +1276,14 @@ export interface FactorScore {
   reason: string
 }
 
-export interface UnitScores {
+export interface TaskScores {
   uncertainty: FactorScore
   coupling: FactorScore
   coordination: FactorScore
   verification: FactorScore
 }
 
-export interface UnitRisk {
+export interface TaskRisk {
   level: string
   reason: string
   environment?: string
@@ -1302,7 +1302,7 @@ export interface ExceptionRequest {
   extra_budget_usd?: number
 }
 
-export interface UnitAssessment {
+export interface TaskAssessment {
   outcome: string
   acceptance_criteria: string[]
   in_scope: string[]
@@ -1310,8 +1310,8 @@ export interface UnitAssessment {
   entry_points: string[]
   fixed_decisions: string[]
   open_questions: string[]
-  scores: UnitScores
-  risk: UnitRisk
+  scores: TaskScores
+  risk: TaskRisk
   exception_request: ExceptionRequest | null
 }
 
@@ -1327,25 +1327,25 @@ export interface SelectionException {
   decision?: { approved: boolean; approver: string; reason: string }
 }
 
-export interface UnitSelection {
+export interface TaskSelection {
   policy_version: number
-  scores: UnitScores
+  scores: TaskScores
   edits?: ScoreEdit[]
   exception?: SelectionException
   total: number
   band?: PolicyBand
   model?: string
   effort?: string
-  budget: UnitBudget
+  budget: TaskBudget
   delegation: PolicyDelegation
-  risk: UnitRisk
+  risk: TaskRisk
   required_checks?: string[]
   status: string
   problems?: string[]
 }
 
 export interface SelectionPolicyPreviewResponse {
-  selection: UnitSelection
+  selection: TaskSelection
   complexity?: string
 }
 
@@ -1355,31 +1355,31 @@ export interface ProposedSelection {
 }
 
 // A unit of a plan version with the selection the active policy gives it.
-export interface UnitSelectionView {
+export interface TaskSelectionView {
   unit_id: string
   plan_version: number
   position: number
-  assessment?: UnitAssessment
-  selection: UnitSelection
+  assessment?: TaskAssessment
+  selection: TaskSelection
   assessed_policy_version?: number
   proposed_ignored?: ProposedSelection
   updated_at: string
 }
 
-export interface UnitSelectionsResponse {
+export interface TaskSelectionsResponse {
   plan_version: number
-  units: UnitSelectionView[]
+  units: TaskSelectionView[]
 }
 
-export interface EditUnitScoresRequest {
+export interface EditTaskScoresRequest {
   scores: { factor: string; points: number }[]
-  risk?: UnitRisk
+  risk?: TaskRisk
   withdraw_exception?: boolean
   reason: string
   author?: string
 }
 
-export interface DecideUnitExceptionRequest {
+export interface DecideTaskExceptionRequest {
   approved: boolean
   reason: string
   author?: string
@@ -1391,7 +1391,7 @@ export interface StepModelOverride {
 }
 
 // Selection pinned in a unit when the task was created.
-export interface SelectionSnapshot extends UnitSelection {
+export interface SelectionSnapshot extends TaskSelection {
   assessed_policy_version?: number
   budget_enforce: boolean
   thresholds?: number[]
@@ -1402,7 +1402,7 @@ export interface SelectionSnapshot extends UnitSelection {
 
 // Consumption of a unit against its budget; the cost is the estimate of the
 // provider, not the amount billed.
-export interface UnitBudgetView {
+export interface TaskBudgetView {
   spent_usd: number
   elapsed_ms: number
   limit_usd?: number
@@ -1415,7 +1415,7 @@ export interface UnitBudgetView {
   violations?: number
 }
 
-export interface UnitBudgetEvent {
+export interface TaskBudgetEvent {
   seq: number
   at: string
   task: string
@@ -1448,7 +1448,7 @@ export interface BudgetExtension {
   extra_minutes?: number
 }
 
-// Trace of an idea or a task (GET /api/v1/{ideas,tasks}/{id}/trace).
+// Trace of an idea or a task (GET /api/v1/{stories,executions}/{id}/trace).
 export interface TraceTokens {
   cli_input_tokens: number
   cli_output_tokens: number
@@ -1614,12 +1614,12 @@ export interface TraceDeviation {
   token_gap: TraceTokenGap
 }
 
-export interface TracePlanUnit {
+export interface TracePlanTask {
   id: string
   title: string
   goal?: string
   scope_md?: string
-  assessment?: UnitAssessment
+  assessment?: TaskAssessment
 }
 
 export interface TracePlan {
@@ -1627,7 +1627,7 @@ export interface TracePlan {
   plan_version?: number
   summary?: string
   spec?: string
-  units?: TracePlanUnit[]
+  units?: TracePlanTask[]
 }
 
 export interface TraceUntracked {
@@ -1640,7 +1640,7 @@ export interface TraceUntracked {
   ended_at?: string
 }
 
-export interface IdeaTraceView {
+export interface StoryTraceView {
   idea_id?: string
   task_id?: string
   plan?: TracePlan
@@ -1657,7 +1657,7 @@ export interface IdeaTraceView {
   untracked: TraceUntracked[]
 }
 
-export type TaskTraceView = IdeaTraceView
+export type ExecutionTraceView = StoryTraceView
 
 export interface TraceFilter {
   task_id?: string
@@ -1666,7 +1666,7 @@ export interface TraceFilter {
   pending?: boolean
 }
 
-export interface PromptBlobView {
+export interface SkillBlobView {
   sha256: string
   name: string
   content: string

@@ -3,13 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 import { draftBlock, draftState, incomingDraftAction } from '../elaboration'
 import { dateTime } from '../format'
-import type { IdeaChatView, IdeaView } from '../types'
+import type { StoryChatView, StoryView } from '../types'
 import DiffView from './DiffView.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 
-const props = defineProps<{ idea: IdeaView; chat: IdeaChatView }>()
+const props = defineProps<{ idea: StoryView; chat: StoryChatView }>()
 // adjust: ask the assistant to rework the draft; finished: the story was saved.
-const emit = defineEmits<{ chat: [IdeaChatView]; changed: []; adjust: []; finished: [] }>()
+const emit = defineEmits<{ chat: [StoryChatView]; changed: []; adjust: []; finished: [] }>()
 
 const story = computed(() => props.idea.versions.find((v) => v.version === props.idea.current_version)?.body_md ?? '')
 const edited = ref(props.chat.draft?.content_md ?? story.value)

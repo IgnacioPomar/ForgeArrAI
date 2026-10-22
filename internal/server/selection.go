@@ -34,7 +34,7 @@ func (a *api) selectionRoutes(mux *http.ServeMux) {
 			}
 		}
 	}
-	mux.HandleFunc("GET /api/v1/ideas/{id}/units/selection", handle(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/units/selection", handle(func(w http.ResponseWriter, r *http.Request) error {
 		if v := r.URL.Query().Get("version"); v != "" {
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 {
@@ -46,7 +46,7 @@ func (a *api) selectionRoutes(mux *http.ServeMux) {
 		resp, err := a.deps.Selection.LatestTaskSelections(r.Context(), r.PathValue("id"))
 		return reply(w, http.StatusOK, resp, err)
 	}))
-	mux.HandleFunc("PATCH /api/v1/ideas/{id}/plans/{version}/units/{unit}/scores", handle(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("PATCH /api/v1/stories/{id}/plans/{version}/units/{unit}/scores", handle(func(w http.ResponseWriter, r *http.Request) error {
 		version, err := strconv.Atoi(r.PathValue("version"))
 		if err != nil || version < 1 {
 			return badRequest(errBadVersion)
@@ -59,7 +59,7 @@ func (a *api) selectionRoutes(mux *http.ServeMux) {
 		v, err := a.deps.Selection.EditTaskScores(r.Context(), r.PathValue("id"), version, r.PathValue("unit"), req)
 		return reply(w, http.StatusOK, v, err)
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/plans/{version}/units/{unit}/exception", handle(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/plans/{version}/units/{unit}/exception", handle(func(w http.ResponseWriter, r *http.Request) error {
 		version, err := strconv.Atoi(r.PathValue("version"))
 		if err != nil || version < 1 {
 			return badRequest(errBadVersion)

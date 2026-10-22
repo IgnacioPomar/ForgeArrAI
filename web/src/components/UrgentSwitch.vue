@@ -2,14 +2,14 @@
 import { ref } from 'vue'
 import { api } from '../api'
 import { dateTime } from '../format'
-import type { TaskView } from '../types'
+import type { ExecutionView } from '../types'
 
 // Urgent skip of the checks of the publish_unit gate: the units published
 // from now on skip them. It does not touch the checks of the unit cycle,
 // finalize_idea or the integration, and the merge reports never show the
 // skipped checks as green.
-const props = defineProps<{ task: TaskView }>()
-const emit = defineEmits<{ changed: [task: TaskView] }>()
+const props = defineProps<{ task: ExecutionView }>()
+const emit = defineEmits<{ changed: [task: ExecutionView] }>()
 const busy = ref(false)
 const error = ref('')
 

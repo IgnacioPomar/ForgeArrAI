@@ -34,13 +34,13 @@ func elaborationHandler(t *testing.T) http.Handler {
 
 func TestElaborationChatAPI(t *testing.T) {
 	h := elaborationHandler(t)
-	rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
+	rec := do(t, h, http.MethodPost, "/api/v1/stories", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	story := decodeAs[contracts.StoryView](t, rec.Body.Bytes())
-	base := "/api/v1/ideas/" + story.ID + "/chat"
+	base := "/api/v1/stories/" + story.ID + "/chat"
 
 	assertError(t, do(t, h, http.MethodGet, base, "", nil), http.StatusNotFound, server.CodeNotFound)
-	assertError(t, do(t, h, http.MethodGet, "/api/v1/ideas/nope/chat", "", nil), http.StatusNotFound, server.CodeNotFound)
+	assertError(t, do(t, h, http.MethodGet, "/api/v1/stories/nope/chat", "", nil), http.StatusNotFound, server.CodeNotFound)
 
 	rec = do(t, h, http.MethodPost, base, "", nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
@@ -153,12 +153,12 @@ func TestElaborationChatAPIErrorsAndReplay(t *testing.T) {
 	svc.RunnerSeen(ctx, "runner-1", []string{"elaborate:claude/claude-opus-5-5", contracts.CapabilityPlanClaude, "plan:claude/claude-opus-5-5"}, nil)
 	h := server.NewHandler(server.Deps{Planning: svc, NewRequestID: func() string { return "req-1" }})
 	newStory := func() (string, string) {
-		rec := do(t, h, http.MethodPost, "/api/v1/ideas", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
+		rec := do(t, h, http.MethodPost, "/api/v1/stories", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 		id := decodeAs[contracts.StoryView](t, rec.Body.Bytes()).ID
-		rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+id+"/chat", "", nil)
+		rec = do(t, h, http.MethodPost, "/api/v1/stories/"+id+"/chat", "", nil)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-		return id, "/api/v1/ideas/" + id + "/chat"
+		return id, "/api/v1/stories/" + id + "/chat"
 	}
 	id, base := newStory()
 
@@ -174,7 +174,7 @@ func TestElaborationChatAPIErrorsAndReplay(t *testing.T) {
 	assert.Equal(t, first.Messages[1].ID, again.Messages[1].ID)
 	assert.Equal(t, first.Messages[1].RunID, again.Messages[1].RunID)
 	// A plan round cannot start while a turn runs.
-	assertError(t, do(t, h, http.MethodPost, "/api/v1/ideas/"+id+"/rounds", `{}`, map[string]string{"Idempotency-Key": "r"}), http.StatusConflict, server.CodeConflict)
+	assertError(t, do(t, h, http.MethodPost, "/api/v1/stories/"+id+"/rounds", `{}`, map[string]string{"Idempotency-Key": "r"}), http.StatusConflict, server.CodeConflict)
 	failed := first.Messages[1]
 	rec = do(t, h, http.MethodPost, base+"/messages/"+failed.ID+"/cancel", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -208,7 +208,7 @@ func TestElaborationChatAPIErrorsAndReplay(t *testing.T) {
 
 	// A running plan blocks a turn.
 	pid, pbase := newStory()
-	rec = do(t, h, http.MethodPost, "/api/v1/ideas/"+pid+"/rounds", `{}`, map[string]string{"Idempotency-Key": "p"})
+	rec = do(t, h, http.MethodPost, "/api/v1/stories/"+pid+"/rounds", `{}`, map[string]string{"Idempotency-Key": "p"})
 	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
 	assertError(t, do(t, h, http.MethodPost, pbase+"/messages", `{"content_md":"hi"}`, map[string]string{"Idempotency-Key": "m"}), http.StatusConflict, server.CodeConflict)
 
@@ -217,7 +217,7 @@ func TestElaborationChatAPIErrorsAndReplay(t *testing.T) {
 	rec = do(t, h, http.MethodPost, cbase+"/drafts", `{"content_md":"Closed text"}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	draft := decodeAs[contracts.StoryChatView](t, rec.Body.Bytes()).Draft
-	require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/api/v1/ideas/"+cid+"/cancel", "", nil).Code)
+	require.Equal(t, http.StatusOK, do(t, h, http.MethodPost, "/api/v1/stories/"+cid+"/cancel", "", nil).Code)
 	assertError(t, do(t, h, http.MethodPost, cbase+"/messages", `{"content_md":"hi"}`, map[string]string{"Idempotency-Key": "c"}), http.StatusConflict, server.CodeConflict)
 	assertError(t, do(t, h, http.MethodPost, cbase+"/drafts/"+draft.ID+"/apply", "", nil), http.StatusConflict, server.CodeConflict)
 	rec = do(t, h, http.MethodGet, cbase, "", nil)

@@ -3,13 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { api, selectionApi } from '../api'
 import { dateTime } from '../format'
 import { forPlanVersion } from '../trace'
-import type { IdeaTraceView, IdeaView, SplitSuggestion, UnitSelectionView } from '../types'
-import { STATUS_CLASS, STATUS_LABEL } from '../unitSelection'
+import type { StoryTraceView, StoryView, SplitSuggestion, TaskSelectionView } from '../types'
+import { STATUS_CLASS, STATUS_LABEL } from '../taskSelection'
 import DiffView from './DiffView.vue'
 import Markdown from './Markdown.vue'
-import UnitSelectionPanel from './UnitSelectionPanel.vue'
+import TaskSelectionPanel from './TaskSelectionPanel.vue'
 
-const props = defineProps<{ idea: IdeaView; trace?: IdeaTraceView | null }>()
+const props = defineProps<{ idea: StoryView; trace?: StoryTraceView | null }>()
 const emit = defineEmits<{ changed: []; 'go-calls': [version: number] }>()
 const selected = ref(0)
 const compare = ref(false)
@@ -37,14 +37,14 @@ const error = ref('')
 // Units of development: a compact table, folded beyond UNITS_FOLD rows.
 const UNITS_FOLD = 10
 const units = computed(() => plan.value?.units ?? [])
-const showAllUnits = ref(false)
-watch(selected, () => { showAllUnits.value = false })
-const visibleUnits = computed(() => (showAllUnits.value ? units.value : units.value.slice(0, UNITS_FOLD)))
+const showAllTasks = ref(false)
+watch(selected, () => { showAllTasks.value = false })
+const visibleTasks = computed(() => (showAllTasks.value ? units.value : units.value.slice(0, UNITS_FOLD)))
 const complexityLabel: Record<string, string> = { low: 'baja', medium: 'media', high: 'alta' }
 const complexityClass: Record<string, string> = { low: 'ok', medium: 'warn', high: 'bad' }
 
 // Selection the active policy gives each unit, by unit id.
-const selections = ref<Record<string, UnitSelectionView>>({})
+const selections = ref<Record<string, TaskSelectionView>>({})
 watch(
   () => [props.idea.id, selected.value, props.idea.updated_at, units.value.length] as const,
   async ([id, version]) => {
@@ -61,7 +61,7 @@ watch(
   },
   { immediate: true },
 )
-function selectionUpdated(v: UnitSelectionView) {
+function selectionUpdated(v: TaskSelectionView) {
   selections.value = { ...selections.value, [v.unit_id]: v }
   emit('changed')
 }
@@ -79,7 +79,7 @@ async function createSplit(s: SplitSuggestion) {
   creating.value[k] = true
   error.value = ''
   try {
-    const idea = await api.createIdea({
+    const idea = await api.createStory({
       title: s.title,
       body_md: s.body_md,
       space_id: props.idea.space_id || undefined,
@@ -102,7 +102,7 @@ async function adoptTitle() {
   adopting.value = true
   error.value = ''
   try {
-    await api.updateIdea(props.idea.id, { title: plan.value!.proposed_title })
+    await api.updateStory(props.idea.id, { title: plan.value!.proposed_title })
     emit('changed')
   } catch (e) {
     error.value = (e as Error).message
@@ -163,14 +163,14 @@ async function adoptTitle() {
             <tr><th>N.º</th><th>Task</th><th>Complejidad</th><th>Modelo</th><th>Esfuerzo</th></tr>
           </thead>
           <tbody>
-            <tr v-for="(u, i) in visibleUnits" :key="u.id">
+            <tr v-for="(u, i) in visibleTasks" :key="u.id">
               <td class="small muted">{{ i + 1 }}</td>
               <td>
                 <details>
                   <summary>{{ u.title }}</summary>
                   <p v-if="u.goal" class="small">{{ u.goal }}</p>
                   <Markdown v-if="u.scope_md" :source="u.scope_md" />
-                  <UnitSelectionPanel v-if="selections[u.id]" :idea-id="idea.id" :version="selected" :view="selections[u.id]" @updated="selectionUpdated" />
+                  <TaskSelectionPanel v-if="selections[u.id]" :story-id="idea.id" :version="selected" :view="selections[u.id]" @updated="selectionUpdated" />
                 </details>
               </td>
               <td>
@@ -188,8 +188,8 @@ async function adoptTitle() {
         </table>
       </div>
       <div v-if="units.length > UNITS_FOLD" class="units-head">
-        <button class="small" @click="showAllUnits = !showAllUnits">
-          {{ showAllUnits ? 'Mostrar menos' : `Mostrar las ${units.length} tasks` }}
+        <button class="small" @click="showAllTasks = !showAllTasks">
+          {{ showAllTasks ? 'Mostrar menos' : `Mostrar las ${units.length} tasks` }}
         </button>
       </div>
     </div>
@@ -199,7 +199,7 @@ async function adoptTitle() {
       <div v-for="s in splits" :key="s.title" class="split stack">
         <div class="row spread">
           <strong>{{ s.title }}</strong>
-          <router-link v-if="created[splitKey(s)]" :to="`/ideas/${created[splitKey(s)]}`">Historia creada</router-link>
+          <router-link v-if="created[splitKey(s)]" :to="`/stories/${created[splitKey(s)]}`">Historia creada</router-link>
           <button v-else class="small" :disabled="creating[splitKey(s)]" @click="createSplit(s)">Crear historia</button>
         </div>
         <p v-if="s.reason" class="small muted">{{ s.reason }}</p>

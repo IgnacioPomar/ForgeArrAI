@@ -58,7 +58,7 @@ func TestTraceAPI(t *testing.T) {
 		PromptSha256: &p, StartedAt: now, CreatedAt: now,
 	}))
 
-	rec := do(t, h, http.MethodGet, "/api/v1/ideas/I-1/trace", "", nil)
+	rec := do(t, h, http.MethodGet, "/api/v1/stories/I-1/trace", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	v := decodeAs[contracts.StoryTraceView](t, rec.Body.Bytes())
 	assert.Equal(t, "I-1", v.StoryID)
@@ -67,8 +67,8 @@ func TestTraceAPI(t *testing.T) {
 	assert.EqualValues(t, 10, v.Totals.Tokens.Input)
 	assert.EqualValues(t, 12, v.Totals.Tokens.EstInput)
 	require.Len(t, v.Calls, 1)
-	assert.Equal(t, "/api/v1/tasks/T-1/attempts/"+strconv.FormatInt(a.ID, 10)+"/transcript", v.Calls[0].Links.Transcript)
-	assert.Equal(t, "/api/v1/prompt-blobs/p", v.Calls[0].Links.Prompt)
+	assert.Equal(t, "/api/v1/executions/T-1/attempts/"+strconv.FormatInt(a.ID, 10)+"/transcript", v.Calls[0].Links.Transcript)
+	assert.Equal(t, "/api/v1/skill-blobs/p", v.Calls[0].Links.Prompt)
 	assert.JSONEq(t, `[]`, string(mustField(t, rec.Body.Bytes(), "commands")))
 	assert.JSONEq(t, `{"count":0}`, string(mustField(t, rec.Body.Bytes(), "pending_summary")))
 	assert.Equal(t, contracts.TraceKindCall, v.Calls[0].Kind)
@@ -76,12 +76,12 @@ func TestTraceAPI(t *testing.T) {
 	assert.JSONEq(t, `[]`, string(mustField(t, rec.Body.Bytes(), "untracked")))
 
 	for query, want := range map[string]int{"?role=executor": 1, "?role=adversary": 0, "?phase=plan": 0, "?task_id=T-1": 1, "?task_id=T-2": 0, "?pending=true": 0, "?pending=false": 1} {
-		rec = do(t, h, http.MethodGet, "/api/v1/ideas/I-1/trace"+query, "", nil)
+		rec = do(t, h, http.MethodGet, "/api/v1/stories/I-1/trace"+query, "", nil)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		assert.Len(t, decodeAs[contracts.StoryTraceView](t, rec.Body.Bytes()).Calls, want, query)
 	}
 
-	rec = do(t, h, http.MethodGet, "/api/v1/tasks/T-1/trace", "", nil)
+	rec = do(t, h, http.MethodGet, "/api/v1/executions/T-1/trace", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	tv := decodeAs[contracts.ExecutionTraceView](t, rec.Body.Bytes())
 	assert.Equal(t, "T-1", tv.ExecutionID)
@@ -89,14 +89,14 @@ func TestTraceAPI(t *testing.T) {
 	assert.Equal(t, 1, tv.Totals.Calls)
 	require.NotNil(t, tv.Plan)
 
-	rec = do(t, h, http.MethodGet, "/api/v1/prompt-blobs/p", "", nil)
+	rec = do(t, h, http.MethodGet, "/api/v1/skill-blobs/p", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	blob := decodeAs[contracts.PromptBlobView](t, rec.Body.Bytes())
 	assert.Equal(t, contracts.PromptBlobView{SHA256: "p", Name: "implementer@1", Content: "Implementa {{.Spec}}"}, blob)
 
-	for _, path := range []string{"/api/v1/ideas/I-nope/trace", "/api/v1/tasks/T-nope/trace", "/api/v1/prompt-blobs/nope"} {
+	for _, path := range []string{"/api/v1/stories/I-nope/trace", "/api/v1/executions/T-nope/trace", "/api/v1/skill-blobs/nope"} {
 		assertError(t, do(t, h, http.MethodGet, path, "", nil), http.StatusNotFound, server.CodeNotFound)
 	}
-	rec = do(t, h, http.MethodPost, "/api/v1/ideas/I-1/trace", "", nil)
+	rec = do(t, h, http.MethodPost, "/api/v1/stories/I-1/trace", "", nil)
 	assert.Equal(t, http.StatusMethodNotAllowed, rec.Code, "the trace is read-only")
 }

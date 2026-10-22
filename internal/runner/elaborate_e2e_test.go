@@ -26,7 +26,7 @@ func startElaboration(t *testing.T) *planEnv {
 
 func (e *planEnv) chat(id string) contracts.StoryChatView {
 	var v contracts.StoryChatView
-	e.call(http.MethodGet, "/api/v1/ideas/"+id+"/chat", nil, &v, http.StatusOK)
+	e.call(http.MethodGet, "/api/v1/stories/"+id+"/chat", nil, &v, http.StatusOK)
 	return v
 }
 
@@ -47,7 +47,7 @@ func (e *planEnv) waitTurn(id string) contracts.StoryChatView {
 func (e *planEnv) say(id, text, model string) contracts.StoryChatView {
 	e.t.Helper()
 	var v contracts.StoryChatView
-	e.call(http.MethodPost, "/api/v1/ideas/"+id+"/chat/messages", contracts.PostChatMessageRequest{ContentMD: text, Model: model}, &v, http.StatusOK)
+	e.call(http.MethodPost, "/api/v1/stories/"+id+"/chat/messages", contracts.PostChatMessageRequest{ContentMD: text, Model: model}, &v, http.StatusOK)
 	return e.waitTurn(id)
 }
 
@@ -72,7 +72,7 @@ func (e *planEnv) startChat(withRepo bool) (string, contracts.StoryChatView) {
 	}
 	story := e.create(req)
 	var v contracts.StoryChatView
-	e.call(http.MethodPost, "/api/v1/ideas/"+story.ID+"/chat", contracts.StartChatRequest{Tool: "claude", Model: "claude-opus-5-5"}, &v, http.StatusCreated)
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/chat", contracts.StartChatRequest{Tool: "claude", Model: "claude-opus-5-5"}, &v, http.StatusCreated)
 	return story.ID, v
 }
 
@@ -191,7 +191,7 @@ func TestCancelRunningElaborateTurn(t *testing.T) {
 	id, _ := e.startChat(true)
 	t.Setenv("FAKE_ELAB_MODE", "slow")
 	var v contracts.StoryChatView
-	e.call(http.MethodPost, "/api/v1/ideas/"+id+"/chat/messages", contracts.PostChatMessageRequest{ContentMD: "Go."}, &v, http.StatusOK)
+	e.call(http.MethodPost, "/api/v1/stories/"+id+"/chat/messages", contracts.PostChatMessageRequest{ContentMD: "Go."}, &v, http.StatusOK)
 	m := lastMessage(t, v)
 	deadline := time.Now().Add(10 * time.Second)
 	for lastMessage(t, e.chat(id)).Status != contracts.ChatRunning {
@@ -199,7 +199,7 @@ func TestCancelRunningElaborateTurn(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	start := time.Now()
-	e.call(http.MethodPost, "/api/v1/ideas/"+id+"/chat/messages/"+m.ID+"/cancel", nil, nil, http.StatusOK)
+	e.call(http.MethodPost, "/api/v1/stories/"+id+"/chat/messages/"+m.ID+"/cancel", nil, nil, http.StatusOK)
 	v = e.waitTurn(id)
 	assert.Less(t, time.Since(start), 10*time.Second)
 	assert.Equal(t, contracts.ChatCancelled, lastMessage(t, v).Status)
@@ -248,7 +248,7 @@ func startCodexElaboration(t *testing.T, timeout time.Duration) (*planEnv, strin
 	cfg := planning.Config{PlanModels: []string{"claude-opus-5-5"}, ElaborateModels: map[string][]string{contracts.ChatToolCodex: {"gpt-5"}}, ElaborateTimeout: timeout}
 	e := startPlanningCodex(t, "fake-claude-elaborate.sh", cfg, []string{"claude-opus-5-5"}, []string{"gpt-5"})
 	story := e.create(contracts.CreateStoryRequest{Body: "Add Sub(a, b) to the demo package.", RepoPath: e.repo, Branch: "main"})
-	e.call(http.MethodPost, "/api/v1/ideas/"+story.ID+"/chat", contracts.StartChatRequest{Tool: "codex", Model: "gpt-5"}, nil, http.StatusCreated)
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/chat", contracts.StartChatRequest{Tool: "codex", Model: "gpt-5"}, nil, http.StatusCreated)
 	return e, story.ID
 }
 

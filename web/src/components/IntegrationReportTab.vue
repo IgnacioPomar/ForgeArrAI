@@ -2,8 +2,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { integrationHasActions } from '../callList'
-import { isStaleLoad, seedIntegration, showLegacyTranscript, type IntegrationSeed } from '../tasksView'
-import type { IdeaProgressView, IdeaView, TaskView } from '../types'
+import { isStaleLoad, seedIntegration, showLegacyTranscript, type IntegrationSeed } from '../executionsView'
+import type { StoryProgressView, StoryView, ExecutionView } from '../types'
 import IntegrationPanel from './IntegrationPanel.vue'
 import MergeReports from './MergeReports.vue'
 import StepList from './StepList.vue'
@@ -13,11 +13,11 @@ import Transcript from './Transcript.vue'
 // steps of the operation with their attempts, and the merge reports. Its
 // actions are in the call of the integration, in Llamadas. Integration is not
 // a task: its steps come apart from the tasks.
-const props = defineProps<{ idea: IdeaView; task: TaskView | null }>()
+const props = defineProps<{ idea: StoryView; task: ExecutionView | null }>()
 defineEmits<{ 'go-actions': [] }>()
 const hasActions = computed(() => integrationHasActions(props.task, props.idea.status))
 
-const progress = ref<IdeaProgressView | null>(null)
+const progress = ref<StoryProgressView | null>(null)
 // Choices live in openSteps (StepList writes them); seen only drives the defaults.
 const openSteps = reactive<Record<string, Record<string, boolean>>>({})
 const openAttempts = reactive<Record<number, boolean>>({})
@@ -28,19 +28,19 @@ let generation = 0
 
 async function load() {
   const mine = ++generation
-  const ideaId = props.idea.id
-  let loaded: IdeaProgressView | null
+  const storyId = props.idea.id
+  let loaded: StoryProgressView | null
   try {
-    loaded = await api.ideaProgress(ideaId)
+    loaded = await api.storyProgress(storyId)
   } catch {
     // The panel still works without the steps; the previous ones stay.
     loaded = null
   }
   // Unmounted, or a newer load / another story took over: drop the answer.
-  if (isStaleLoad(disposed, mine, generation, ideaId, props.idea.id)) return
+  if (isStaleLoad(disposed, mine, generation, storyId, props.idea.id)) return
   // A failed poll keeps what is shown; only another story clears it.
   if (loaded) progress.value = loaded
-  else if (progress.value?.idea_id !== ideaId) progress.value = null
+  else if (progress.value?.idea_id !== storyId) progress.value = null
   if (loaded?.integration) seedIntegration(seed, loaded.idea_id, loaded.integration.operation_id, loaded.integration.steps, openSteps, openAttempts)
   window.clearTimeout(timer)
   if (props.idea.status === 'INTEGRATING') timer = window.setTimeout(load, 3000)
@@ -70,7 +70,7 @@ const legacy = computed(() => showLegacyTranscript(!!props.task?.story_integrati
   <!-- Operations from before the attempts were recorded only have the legacy transcript. -->
   <details v-if="task?.story_integration && legacy" class="card" style="margin-top: 12px" :open="task.story_integration.status === 'failed'">
     <summary class="small">Transcripción de la integración</summary>
-    <Transcript :key="task.story_integration.operation_id" :integration="{ ideaId: idea.id, operationId: task.story_integration.operation_id }" />
+    <Transcript :key="task.story_integration.operation_id" :integration="{ storyId: idea.id, operationId: task.story_integration.operation_id }" />
   </details>
   <MergeReports v-if="task?.lifecycle === 'story_branch_v1'" :idea="idea" :reload-key="`${idea.status}:${idea.updated_at}:${idea.cleanup?.state ?? ''}`" />
 </template>

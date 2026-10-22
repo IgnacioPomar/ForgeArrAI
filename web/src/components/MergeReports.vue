@@ -2,13 +2,13 @@
 import { ref, watch } from 'vue'
 import { api } from '../api'
 import { checkModeLabel, cleanupLabel, dateTime, mergeOperationLabel, mergeOutcomeLabel, shortSha } from '../format'
-import type { IdeaView, MergeReport } from '../types'
+import type { StoryView, MergeReport } from '../types'
 import Markdown from './Markdown.vue'
 
 // Merge reports of the idea: one per squash, repair, integration and
 // cleanup, including failed, cancelled or empty ones. The content is built
 // by the platform; what an agent said is shown apart and marked as such.
-const props = defineProps<{ idea: IdeaView; reloadKey: string }>()
+const props = defineProps<{ idea: StoryView; reloadKey: string }>()
 const reports = ref<MergeReport[] | null>(null)
 const error = ref('')
 const open = ref('')

@@ -33,13 +33,13 @@ func TestCreateExecutionRefusesASelectionSnapshot(t *testing.T) {
 		body := `{"repo_path": "/repo", "spec": "the plan", "tasks": [
 			{"id": "a", "title": "A", "spec": "a"},
 			{"id": "b", "title": "B", "spec": "b", "selection": ` + sel + `}]}`
-		rec := do(t, h, http.MethodPost, "/api/v1/tasks", body, nil)
+		rec := do(t, h, http.MethodPost, "/api/v1/executions", body, nil)
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 		assert.Contains(t, rec.Body.String(), "tasks[1].selection is pinned by the server")
 	}
 	assert.Empty(t, executions.List(ctx), "no task was created")
 
-	rec := do(t, h, http.MethodPost, "/api/v1/tasks", `{"repo_path": "/repo", "spec": "the plan", "tasks": [{"id": "a", "title": "A", "spec": "a", "model": "claude-haiku-5-5"}]}`, nil)
+	rec := do(t, h, http.MethodPost, "/api/v1/executions", `{"repo_path": "/repo", "spec": "the plan", "tasks": [{"id": "a", "title": "A", "spec": "a", "model": "claude-haiku-5-5"}]}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	var view contracts.ExecutionView
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
@@ -70,7 +70,7 @@ func TestCreateExecutionRestrictsTasksWithoutSelection(t *testing.T) {
 		"fable in the flow":   {`"flow": ` + fableFlow, "flow step implement model_by_complexity.high: claude-fable-5-1"},
 	}
 	for name, tc := range cases {
-		rec := do(t, h, http.MethodPost, "/api/v1/tasks", `{"repo_path": "/repo", "spec": "the plan", `+tc.body+`}`, nil)
+		rec := do(t, h, http.MethodPost, "/api/v1/executions", `{"repo_path": "/repo", "spec": "the plan", `+tc.body+`}`, nil)
 		require.Equal(t, http.StatusBadRequest, rec.Code, name+": "+rec.Body.String())
 		var body struct{ Message string }
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
@@ -78,7 +78,7 @@ func TestCreateExecutionRestrictsTasksWithoutSelection(t *testing.T) {
 	}
 	assert.Empty(t, executions.List(ctx), "no task was created")
 
-	rec := do(t, h, http.MethodPost, "/api/v1/tasks", `{"repo_path": "/repo", "spec": "the plan", "model": "claude-opus-5-5",
+	rec := do(t, h, http.MethodPost, "/api/v1/executions", `{"repo_path": "/repo", "spec": "the plan", "model": "claude-opus-5-5",
 		"tasks": [{"id": "a", "title": "A", "spec": "a", "model": "claude-haiku-5-5", "effort": "high"}]}`, nil)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 }
@@ -97,7 +97,7 @@ func TestCreateExecutionRejectsUnknownAndOldKeys(t *testing.T) {
 		"old branch":   `"idea_branch_id": "IB-1"`,
 		"old base key": `"idea_expected_base": "abc"`,
 	} {
-		rec := do(t, h, http.MethodPost, "/api/v1/tasks", `{"repo_path": "/repo", "spec": "the plan", `+extra+`}`, nil)
+		rec := do(t, h, http.MethodPost, "/api/v1/executions", `{"repo_path": "/repo", "spec": "the plan", `+extra+`}`, nil)
 		assert.Equal(t, http.StatusBadRequest, rec.Code, name+": "+rec.Body.String())
 	}
 	assert.Empty(t, executions.List(context.Background()), "nothing was created")

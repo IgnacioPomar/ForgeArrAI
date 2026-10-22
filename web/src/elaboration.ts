@@ -1,6 +1,6 @@
 // Pure logic of the elaboration tab: what can be sent, with which tool and
 // model, and how a turn and its checks are shown.
-import type { ChatMessageView, IdeaChatView, PlanningConfig, VerificationStatus } from './types'
+import type { ChatMessageView, StoryChatView, PlanningConfig, VerificationStatus } from './types'
 
 export const toolLabel: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
 
@@ -18,7 +18,7 @@ export const messageStatusLabel: Record<string, string> = {
   cancelled: 'Cancelado',
 }
 
-export const promptSourceLabel: Record<string, string> = {
+export const skillSourceLabel: Record<string, string> = {
   override: 'sustituto de esta historia',
   pinned: 'versión fijada por la conversación',
   space: 'el cuaderno',
@@ -57,17 +57,17 @@ export const canRunWith = (cfg: ElaborationConfig, tool: string, model: string):
   modelOptions(cfg, tool).some((o) => o.model === model && o.available)
 
 // The assistant message of the turn in flight, if any.
-export const activeTurn = (chat: IdeaChatView | null | undefined): ChatMessageView | undefined =>
+export const activeTurn = (chat: StoryChatView | null | undefined): ChatMessageView | undefined =>
   chat?.messages.find((m) => m.role === 'assistant' && (m.status === 'pending' || m.status === 'running'))
 
 // The turn that can be retried: the last assistant message, if it did not finish.
-export function retryable(chat: IdeaChatView): ChatMessageView | undefined {
+export function retryable(chat: StoryChatView): ChatMessageView | undefined {
   const last = [...chat.messages].reverse().find((m) => m.role === 'assistant')
   return last && (last.status === 'failed' || last.status === 'cancelled') ? last : undefined
 }
 
 export interface SendInput {
-  chat: IdeaChatView
+  chat: StoryChatView
   text: string
   runnable: boolean
   // Another run of the story (plan, review) is active.
@@ -85,15 +85,15 @@ export function sendBlock(i: SendInput): string {
 }
 
 // Milliseconds until the conversation is read again.
-export const pollInterval = (chat: IdeaChatView | null | undefined, runActive: boolean): number => (chat?.busy || runActive ? 2000 : 10000)
+export const pollInterval = (chat: StoryChatView | null | undefined, runActive: boolean): number => (chat?.busy || runActive ? 2000 : 10000)
 
-export const isLongHistory = (chat: IdeaChatView): boolean => chat.messages.length >= longHistoryMessages
+export const isLongHistory = (chat: StoryChatView): boolean => chat.messages.length >= longHistoryMessages
 
 // «path:lines» as shown in a reference.
 export const referenceText = (r: { path: string; lines: string }): string => (r.lines ? `${r.path}:${r.lines}` : r.path)
 
 // Whether the prompt can be moved to a newer published version.
-export const canUpdatePrompt = (chat: IdeaChatView): boolean => !chat.read_only && chat.prompt.latest_version > chat.prompt.version
+export const canUpdateSkill = (chat: StoryChatView): boolean => !chat.read_only && chat.prompt.latest_version > chat.prompt.version
 
 // Runs a read of the conversation: a 404 (the story has none) is null.
 export async function chatOrNull<T>(read: () => Promise<T>): Promise<T | null> {
@@ -126,7 +126,7 @@ export function draftState(story: string, latest: string | undefined, edited: st
 }
 
 // Why the draft cannot be applied or saved now; '' when it can.
-export function draftBlock(chat: IdeaChatView, edited: string, state: DraftState): string {
+export function draftBlock(chat: StoryChatView, edited: string, state: DraftState): string {
   if (chat.read_only) return 'La historia está cerrada: no se puede cambiar.'
   if (chat.busy) return 'Hay un turno en curso: espera a que termine.'
   if (!edited.trim()) return 'La redacción está vacía.'

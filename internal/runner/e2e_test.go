@@ -129,7 +129,7 @@ func createExecution(t *testing.T, e env, req contracts.CreateExecutionRequest) 
 	t.Helper()
 	body, err := json.Marshal(req)
 	require.NoError(t, err)
-	resp, err := http.Post(e.url+"/api/v1/tasks", "application/json", bytes.NewReader(body))
+	resp, err := http.Post(e.url+"/api/v1/executions", "application/json", bytes.NewReader(body))
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
@@ -143,7 +143,7 @@ func waitFor(t *testing.T, e env, id string, statuses ...string) contracts.Execu
 	deadline := time.Now().Add(60 * time.Second)
 	var view contracts.ExecutionView
 	for time.Now().Before(deadline) {
-		resp, err := http.Get(e.url + "/api/v1/tasks/" + id)
+		resp, err := http.Get(e.url + "/api/v1/executions/" + id)
 		require.NoError(t, err)
 		view = contracts.ExecutionView{}
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&view))
@@ -465,7 +465,7 @@ func respond(t *testing.T, e env, id string, resp contracts.ExecutionHumanRespon
 	t.Helper()
 	body, err := json.Marshal(resp)
 	require.NoError(t, err)
-	r, err := http.Post(e.url+"/api/v1/tasks/"+id+"/respond", "application/json", bytes.NewReader(body))
+	r, err := http.Post(e.url+"/api/v1/executions/"+id+"/respond", "application/json", bytes.NewReader(body))
 	require.NoError(t, err)
 	defer r.Body.Close()
 	var view contracts.ExecutionView

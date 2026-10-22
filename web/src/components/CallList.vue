@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import {
-  callKey, clearedFilter, distinctOf, filterCalls, focusRowKey, focusUnhandled, INTEGRATION_FOCUS, integrationBoxVisible, integrationHostKey, integrationNeedsAttention, needsLooseQuestions, pendingNoticeText, storyTimeline, type CallFilter, type TaskBlock,
+  callKey, clearedFilter, distinctOf, filterCalls, focusRowKey, focusUnhandled, INTEGRATION_FOCUS, integrationBoxVisible, integrationHostKey, integrationNeedsAttention, needsLooseQuestions, pendingNoticeText, storyTimeline, type CallFilter, type ExecutionBlock,
 } from '../callList'
 import { dateTime } from '../format'
 import { UNTRACKED_TEXT, costText, phaseLabel, roleLabel } from '../trace'
-import type { IdeaChatView, IdeaTraceView, IdeaView, TaskView } from '../types'
+import type { StoryChatView, StoryTraceView, StoryView, ExecutionView } from '../types'
 import CallChatComposer from './CallChatComposer.vue'
 import CallFindings from './CallFindings.vue'
 import CallIntegrationActions from './CallIntegrationActions.vue'
@@ -16,12 +16,12 @@ import CallRow from './CallRow.vue'
 // integration. The calls that execute a task come as one block per task that
 // leads to Tasks, where they are listed.
 const props = defineProps<{
-  idea: IdeaView
-  trace: IdeaTraceView | null
-  chat: IdeaChatView | null
+  idea: StoryView
+  trace: StoryTraceView | null
+  chat: StoryChatView | null
   busy: boolean
   // The execution of the story: the integration it holds is acted on from its call.
-  task?: TaskView | null
+  task?: ExecutionView | null
   // Row to open and scroll to; the nonce makes the same row work twice.
   focus?: { key: string; nonce: number }
   // Filter to apply from outside (a link from the plan).
@@ -29,9 +29,9 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   changed: []
-  chat: [IdeaChatView]
+  chat: [StoryChatView]
   finished: []
-  'open-task': [target: { taskId: string; unitId?: string }]
+  'open-execution': [target: { executionId: string; taskId?: string }]
 }>()
 
 const filter = reactive<CallFilter>(clearedFilter())
@@ -48,7 +48,7 @@ const shown = computed(() => storyTimeline(filtered.value))
 const phases = computed(() => distinctOf(calls.value, 'phase'))
 const roles = computed(() => distinctOf(calls.value, 'role'))
 const tasks = computed(() => distinctOf(calls.value, 'task_id'))
-const filtering = computed(() => !!(filter.phase || filter.role || filter.taskId || filter.pending || filter.planVersion))
+const filtering = computed(() => !!(filter.phase || filter.role || filter.executionId || filter.pending || filter.planVersion))
 function clear() {
   Object.assign(filter, clearedFilter())
 }
@@ -77,7 +77,7 @@ const integrationHost = computed(() => integrationHostKey(calls.value, props.tas
 const integrationBox = computed(() => integrationBoxVisible(calls.value, filtered.value, props.task, props.idea.status))
 const integrationOpen = computed(() => integrationNeedsAttention(props.task, props.idea.status))
 
-const blockTitle = (b: TaskBlock) => `Tarea ${b.unitId ?? b.taskId}`
+const blockTitle = (b: ExecutionBlock) => `Tarea ${b.taskId ?? b.executionId}`
 // The focus is applied once (see focusUnhandled): the row or the box that acts on it says so.
 let handledFocus = 0
 const focusOf = (key: string) => (focusRowKey(props.focus?.key, integrationHost.value) === key ? focusUnhandled(props.focus?.nonce, handledFocus) : 0)
@@ -105,7 +105,7 @@ watch(boxFocus, async (n) => {
         <select v-model="filter.role"><option value="">todos</option><option v-for="r in roles" :key="r" :value="r">{{ roleLabel(r) }}</option></select>
       </label>
       <label>Tarea
-        <select v-model="filter.taskId"><option value="">todas</option><option v-for="t in tasks" :key="t" :value="t">{{ t }}</option></select>
+        <select v-model="filter.executionId"><option value="">todas</option><option v-for="t in tasks" :key="t" :value="t">{{ t }}</option></select>
       </label>
       <label class="row" style="gap: 4px"><input v-model="filter.pending" type="checkbox" /> Pendientes</label>
       <span v-if="filter.planVersion" class="badge accent">plan v{{ filter.planVersion }}</span>
@@ -124,7 +124,7 @@ watch(boxFocus, async (n) => {
     <p v-if="!trace" class="muted">Cargando…</p>
     <p v-else-if="!shown.length" class="small muted">{{ filtering ? 'Ninguna llamada cumple los filtros.' : calls.length ? '' : UNTRACKED_TEXT }}</p>
     <ul v-else class="calls">
-      <template v-for="e in shown" :key="e.kind === 'call' ? callKey(e.call) : `t${e.block.taskId}`">
+      <template v-for="e in shown" :key="e.kind === 'call' ? callKey(e.call) : `t${e.block.executionId}`">
         <CallRow
           v-if="e.kind === 'call'"
           :call="e.call"
@@ -148,7 +148,7 @@ watch(boxFocus, async (n) => {
             <span class="small">{{ e.block.calls.length }} {{ e.block.calls.length === 1 ? 'llamada' : 'llamadas' }} · {{ costText(e.block.cost) }}</span>
             <span v-if="e.block.running" class="badge accent">en curso</span>
             <span v-if="e.block.pending" class="badge bad">{{ e.block.pending }} pendiente{{ e.block.pending === 1 ? '' : 's' }}</span>
-            <button class="small" @click="emit('open-task', { taskId: e.block.taskId, unitId: e.block.unitId })">Abrir en Tasks</button>
+            <button class="small" @click="emit('open-execution', { executionId: e.block.executionId, taskId: e.block.taskId })">Abrir en Tasks</button>
           </div>
         </li>
       </template>

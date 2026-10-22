@@ -40,7 +40,7 @@ export function integrationText(i: IntegrateOutput | undefined, base?: string): 
   return i.reason ? `${text} — ${i.reason}` : text
 }
 
-export const ideaStatusLabel: Record<string, string> = {
+export const storyStatusLabel: Record<string, string> = {
   DRAFT: 'Borrador',
   PLANNING: 'Planificando',
   AWAITING_ANSWERS: 'Esperando respuestas',
@@ -70,7 +70,7 @@ export const ideaStatusLabel: Record<string, string> = {
 }
 
 // Statuses offered in the status filter of the idea list.
-export const ideaStatusFilter = [
+export const storyStatusFilter = [
   'DRAFT', 'PLANNING', 'AWAITING_ANSWERS', 'PLAN_READY', 'ROUND_LIMIT', 'FAILED', 'APPROVED',
   'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'READY_TO_INTEGRATE', 'IMPLEMENTATION_FAILED', 'CANCELLED',
 ]

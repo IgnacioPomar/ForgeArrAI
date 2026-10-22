@@ -61,9 +61,9 @@ test('long history, references and prompt update', () => {
   assert.equal(el.isLongHistory(chat(Array(el.longHistoryMessages).fill(msg('user', 'done')))), true)
   assert.equal(el.referenceText({ path: 'a.go', lines: '3-5' }), 'a.go:3-5')
   assert.equal(el.referenceText({ path: 'a.go', lines: '' }), 'a.go')
-  assert.equal(el.canUpdatePrompt(chat([], { prompt: { version: 1, latest_version: 2 } })), true)
-  assert.equal(el.canUpdatePrompt(chat([], { prompt: { version: 2, latest_version: 2 } })), false)
-  assert.equal(el.canUpdatePrompt(chat([], { read_only: true, prompt: { version: 1, latest_version: 2 } })), false)
+  assert.equal(el.canUpdateSkill(chat([], { prompt: { version: 1, latest_version: 2 } })), true)
+  assert.equal(el.canUpdateSkill(chat([], { prompt: { version: 2, latest_version: 2 } })), false)
+  assert.equal(el.canUpdateSkill(chat([], { read_only: true, prompt: { version: 1, latest_version: 2 } })), false)
 })
 
 test('a missing conversation is null, other errors propagate', async () => {

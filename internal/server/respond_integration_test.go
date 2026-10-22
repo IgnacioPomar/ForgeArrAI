@@ -33,7 +33,7 @@ func (r *respondRecorder) RespondIntegration(_ context.Context, storyID, id stri
 func TestRespondingToAnIntegrationWithAManualResolution(t *testing.T) {
 	rec := &respondRecorder{}
 	h := server.NewHandler(server.Deps{Planning: rec, NewRequestID: func() string { return "req-1" }})
-	path := "/api/v1/ideas/I-1/integrations/IO-1/respond"
+	path := "/api/v1/stories/I-1/integrations/IO-1/respond"
 
 	out := do(t, h, http.MethodPost, path, `{"decision":"adopt_manual","commit":"abc1234","branch":"ana/merge","by":"ana","note":"a mano"}`, nil)
 	require.Equal(t, http.StatusOK, out.Code, out.Body.String())

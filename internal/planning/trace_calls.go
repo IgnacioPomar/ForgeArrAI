@@ -404,7 +404,7 @@ func traceSource(storyID string, raw json.RawMessage) *contracts.TraceSource {
 	if len(raw) == 0 || json.Unmarshal(raw, &cs) != nil || cs.Kind == "" {
 		return nil
 	}
-	return &contracts.TraceSource{Kind: cs.Kind, Version: int(cs.Version), Sent: cs.Sent, Link: fmt.Sprintf("/api/v1/ideas/%s", storyID)}
+	return &contracts.TraceSource{Kind: cs.Kind, Version: int(cs.Version), Sent: cs.Sent, Link: fmt.Sprintf("/api/v1/stories/%s", storyID)}
 }
 
 // summarizePending counts the calls that wait for a person and names the

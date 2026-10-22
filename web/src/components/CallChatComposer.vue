@@ -7,24 +7,24 @@ import {
   elaborationMessage,
   adjustPrefix,
   canRunWith,
-  canUpdatePrompt,
+  canUpdateSkill,
   isLongHistory,
-  promptSourceLabel,
+  skillSourceLabel,
   retryable,
   sendBlock,
 } from '../elaboration'
 import { dateTime } from '../format'
 import { useSession } from '../stores/session'
-import type { IdeaChatView, IdeaView } from '../types'
+import type { StoryChatView, StoryView } from '../types'
 import ElaborationDraft from './ElaborationDraft.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 import ModelPicker from './ModelPicker.vue'
 
 // The next message of the conversation: the prompt in force, the draft of the
 // story and the box that sends the next call.
-const props = defineProps<{ idea: IdeaView; chat: IdeaChatView }>()
+const props = defineProps<{ idea: StoryView; chat: StoryChatView }>()
 // Every call answers with the whole conversation.
-const emit = defineEmits<{ chat: [IdeaChatView]; changed: []; finished: [] }>()
+const emit = defineEmits<{ chat: [StoryChatView]; changed: []; finished: [] }>()
 
 const cfg = useSession().config!
 const sendKey = useIdempotencyKey()
@@ -36,7 +36,7 @@ const tool = ref(props.chat.tool)
 const model = ref(props.chat.model)
 const error = ref('')
 const acting = ref(false)
-const showPrompt = ref(false)
+const showSkill = ref(false)
 const overrideText = ref('')
 const editingOverride = ref(false)
 
@@ -53,7 +53,7 @@ const block = computed(() =>
   sendBlock({ chat: props.chat, text: text.value, runnable: canRunWith(cfg, tool.value, model.value), otherRunActive: otherRun.value }),
 )
 
-async function act(fn: () => Promise<IdeaChatView>) {
+async function act(fn: () => Promise<StoryChatView>) {
   error.value = ''
   acting.value = true
   try {
@@ -79,10 +79,10 @@ const retry = () => act(async () => {
   return v
 })
 const cancel = () => act(() => api.cancelChatMessage(props.idea.id, turn.value!.id))
-const updatePrompt = () => act(() => api.setChatPrompt(props.idea.id, { update_to_version: props.chat.prompt.latest_version }))
-const clearOverride = () => act(() => api.setChatPrompt(props.idea.id, { clear_override: true }))
+const updateSkill = () => act(() => api.setChatSkill(props.idea.id, { update_to_version: props.chat.prompt.latest_version }))
+const clearOverride = () => act(() => api.setChatSkill(props.idea.id, { clear_override: true }))
 const saveOverride = () => act(async () => {
-  const v = await api.setChatPrompt(props.idea.id, { override_md: overrideText.value })
+  const v = await api.setChatSkill(props.idea.id, { override_md: overrideText.value })
   editingOverride.value = false
   return v
 })
@@ -108,15 +108,15 @@ function startOverride() {
       <div class="row spread">
         <div class="small">
           Prompt: <span class="mono">{{ chat.prompt.key }}@v{{ chat.prompt.version }}</span>
-          <span class="muted"> · {{ promptSourceLabel[chat.prompt.source] ?? chat.prompt.source }}</span>
+          <span class="muted"> · {{ skillSourceLabel[chat.prompt.source] ?? chat.prompt.source }}</span>
           <span v-if="chat.prompt.overridden" class="badge warn" style="margin-left: 6px">sustituto</span>
         </div>
         <div class="row">
-          <button v-if="canUpdatePrompt(chat)" class="small" :disabled="acting" @click="updatePrompt">Actualizar a v{{ chat.prompt.latest_version }}</button>
-          <button class="small link" @click="showPrompt = !showPrompt">{{ showPrompt ? 'Ocultar prompt' : 'Ver prompt' }}</button>
+          <button v-if="canUpdateSkill(chat)" class="small" :disabled="acting" @click="updateSkill">Actualizar a v{{ chat.prompt.latest_version }}</button>
+          <button class="small link" @click="showSkill = !showSkill">{{ showSkill ? 'Ocultar prompt' : 'Ver prompt' }}</button>
         </div>
       </div>
-      <template v-if="showPrompt">
+      <template v-if="showSkill">
         <template v-if="editingOverride">
           <p class="small muted">El texto sustituye al prompt fijado solo en esta historia; las demás no cambian.</p>
           <MarkdownEditor v-model="overrideText" :rows="14" />

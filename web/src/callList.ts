@@ -1,6 +1,6 @@
 import type { ProgressStepView, TraceCall, TraceCommand, TracePendingSummary } from './types'
 import { planVersionOf, roleLabel, sortedCalls } from './trace.ts'
-import { attemptIds, orphanCalls } from './tasksView.ts'
+import { attemptIds, orphanCalls } from './executionsView.ts'
 
 // Pure logic of the list of calls: chronological order, grouping by task and
 // round, the block per task of the story list, titles, filters and the oldest
@@ -13,12 +13,12 @@ export function isExecutionCall(c: TraceCall): boolean {
   return c.kind !== 'operation' && !!c.task_id && c.phase === 'implementation'
 }
 
-export type TimelineEntry = { kind: 'call'; call: TraceCall } | { kind: 'task'; block: TaskBlock }
+export type TimelineEntry = { kind: 'call'; call: TraceCall } | { kind: 'task'; block: ExecutionBlock }
 
-export interface TaskBlock {
-  taskId: string
+export interface ExecutionBlock {
+  executionId: string
   // unit of the plan the task runs: how Tasks finds it.
-  unitId?: string
+  taskId?: string
   calls: TraceCall[]
   startedAt: string
   cost: number
@@ -28,12 +28,12 @@ export interface TaskBlock {
 
 const startOf = (e: TimelineEntry) => (e.kind === 'call' ? e.call.started_at : e.block.startedAt)
 
-// taskBlock summarizes the execution calls of one task.
-export function taskBlock(taskId: string, calls: TraceCall[]): TaskBlock {
+// executionBlock summarizes the execution calls of one task.
+export function executionBlock(executionId: string, calls: TraceCall[]): ExecutionBlock {
   const sorted = sortedCalls(calls)
   return {
-    taskId,
-    unitId: sorted.find(c => c.unit_id)?.unit_id,
+    executionId,
+    taskId: sorted.find(c => c.unit_id)?.unit_id,
     calls: sorted,
     startedAt: sorted[0]?.started_at ?? '',
     cost: sorted.reduce((s, c) => s + (c.cost_usd ?? 0), 0),
@@ -47,17 +47,17 @@ export function taskBlock(taskId: string, calls: TraceCall[]): TaskBlock {
 // started.
 export function storyTimeline(calls: TraceCall[]): TimelineEntry[] {
   const own: TimelineEntry[] = []
-  const byTask = new Map<string, TraceCall[]>()
+  const byExecution = new Map<string, TraceCall[]>()
   for (const c of sortedCalls(calls)) {
     if (isExecutionCall(c)) {
-      const list = byTask.get(c.task_id!) ?? []
+      const list = byExecution.get(c.task_id!) ?? []
       list.push(c)
-      byTask.set(c.task_id!, list)
+      byExecution.set(c.task_id!, list)
     } else {
       own.push({ kind: 'call', call: c })
     }
   }
-  const blocks: TimelineEntry[] = [...byTask].map(([id, list]) => ({ kind: 'task', block: taskBlock(id, list) }))
+  const blocks: TimelineEntry[] = [...byExecution].map(([id, list]) => ({ kind: 'task', block: executionBlock(id, list) }))
   // Stable: own calls were already in order, and Array.sort keeps ties.
   return [...own, ...blocks].sort((a, b) => Date.parse(startOf(a)) - Date.parse(startOf(b)))
 }
@@ -74,10 +74,10 @@ export interface RoundGroup {
 const entryStart = (e: RoundEntry) => Date.parse(e.kind === 'call' ? e.call.started_at : e.command.started_at)
 const entryId = (e: RoundEntry) => (e.kind === 'call' ? e.call.id : e.command.id)
 
-// roundsOfTask groups the calls and commands of one task by round, in order.
+// roundsOfExecution groups the calls and commands of one task by round, in order.
 // A command has no round of its own: it takes the one of a call of its step
 // attempt, or else the one of the last call before it.
-export function roundsOfTask(calls: TraceCall[], commands: TraceCommand[]): RoundGroup[] {
+export function roundsOfExecution(calls: TraceCall[], commands: TraceCommand[]): RoundGroup[] {
   const attemptRound = new Map<number, number>()
   for (const c of calls) if (c.step_attempt_id != null && c.round != null) attemptRound.set(c.step_attempt_id, c.round)
   const sortedC = sortedCalls(calls)
@@ -123,9 +123,9 @@ export function callTitle(c: TraceCall): string {
   return `Nueva llamada a ${role}`
 }
 
-// promptText says what prompt went in the call: "clave@versión", or "no
+// skillText says what prompt went in the call: "clave@versión", or "no
 // reenviado" when a resumed session did not get the phase prompt again.
-export function promptText(c: TraceCall): string {
+export function skillText(c: TraceCall): string {
   if (c.prompt_sent === 'delta' || c.prompt_sent === 'none') return 'no reenviado'
   return c.prompt_ref || '—'
 }
@@ -141,7 +141,7 @@ export function sourceText(c: TraceCall): string {
 export interface CallFilter {
   phase?: string
   role?: string
-  taskId?: string
+  executionId?: string
   pending?: boolean
   // plan and review calls of one version of the plan
   planVersion?: number
@@ -154,7 +154,7 @@ export function filterCalls(calls: TraceCall[], f: CallFilter): TraceCall[] {
     c =>
       (!f.phase || c.phase === f.phase) &&
       (!f.role || c.role === f.role) &&
-      (!f.taskId || c.task_id === f.taskId) &&
+      (!f.executionId || c.task_id === f.executionId) &&
       (!f.pending || !!c.pending) &&
       (!f.planVersion || ofVersion(c, f.planVersion)),
   )
@@ -168,8 +168,8 @@ export function distinctOf(calls: TraceCall[], field: 'phase' | 'role' | 'task_i
 export interface PendingTarget {
   callId?: number
   operationId?: string
+  executionId?: string
   taskId?: string
-  unitId?: string
   // tab the notice leads to: a task opens in Tasks, anything else in Llamadas.
   tab: 'tasks' | 'calls'
 }
@@ -188,8 +188,8 @@ export function oldestPending(calls: TraceCall[], summary?: TracePendingSummary)
   if (!call) return undefined
   const target: PendingTarget = call.kind === 'operation' ? { operationId: call.operation_id, tab: 'calls' } : { callId: call.id, tab: 'calls' }
   if (call.task_id && call.phase === 'implementation') {
-    target.taskId = call.task_id
-    if (call.unit_id) target.unitId = call.unit_id
+    target.executionId = call.task_id
+    if (call.unit_id) target.taskId = call.unit_id
     target.tab = 'tasks'
   }
   return target
@@ -205,31 +205,31 @@ export function canAddNote(status: string, plans: number): boolean {
 
 // clearedFilter is the filter that shows every call.
 export function clearedFilter(): CallFilter {
-  return { phase: '', role: '', taskId: '', pending: false, planVersion: undefined }
+  return { phase: '', role: '', executionId: '', pending: false, planVersion: undefined }
 }
 
-interface FocusTask {
+interface FocusExecution {
   id: string
   status: string
   current: boolean
   steps: { attempts: { task_id: string }[] }[]
 }
 
-// findFocusTask picks the task of Tasks a call leads to: the one of its unit,
+// findFocusExecution picks the task of Tasks a call leads to: the one of its unit,
 // or else the one with an attempt of its task. Only when the call names
 // neither does it fall to the task in progress; a named task that is not there
 // opens nothing, rather than another one.
-export function findFocusTask<T extends FocusTask>(tasks: T[], unitId?: string, taskId?: string): T | undefined {
-  if (unitId || taskId) {
+export function findFocusExecution<T extends FocusExecution>(tasks: T[], taskId?: string, executionId?: string): T | undefined {
+  if (taskId || executionId) {
     return (
-      (unitId ? tasks.find(t => t.id === unitId) : undefined) ??
-      (taskId ? tasks.find(t => t.steps.some(s => s.attempts.some(a => a.task_id === taskId))) : undefined)
+      (taskId ? tasks.find(t => t.id === taskId) : undefined) ??
+      (executionId ? tasks.find(t => t.steps.some(s => s.attempts.some(a => a.task_id === executionId))) : undefined)
     )
   }
   return tasks.find(t => t.current) ?? tasks.find(t => ['implementing', 'testing', 'correcting', 'publishing', 'waiting'].includes(t.status))
 }
 
-interface AskIdea {
+interface AskStory {
   status: string
   plans: { version: number }[]
   questions: { round: number; status: string }[]
@@ -238,7 +238,7 @@ interface AskIdea {
 // needsLooseQuestions says whether the questions and notes of the planner
 // come apart from the list: there are open questions no call carries, or the
 // latest plan has no call and the story still takes notes.
-export function needsLooseQuestions(calls: TraceCall[], idea: AskIdea): boolean {
+export function needsLooseQuestions(calls: TraceCall[], idea: AskStory): boolean {
   const latest = idea.plans.at(-1)?.version ?? 0
   const hasOpen = idea.questions.some(q => q.round === latest && q.status === 'open')
   const hosted = calls.some(c => c.pending?.kind === 'questions')
@@ -276,21 +276,21 @@ export function integrationHostKey(calls: TraceCall[], operationId?: string): st
   return host ? callKey(host) : undefined
 }
 
-type IntegrationTask = { lifecycle?: string; story_integration?: { operation_id: string; status: string } | null } | null | undefined
+type IntegrationExecution = { lifecycle?: string; story_integration?: { operation_id: string; status: string } | null } | null | undefined
 
 // integrationHasActions says whether the integration of the story can be acted
 // on: it has an operation, or it is ready to integrate and none exists yet.
 // Mirrors what CallIntegrationActions shows.
-export function integrationHasActions(task: IntegrationTask, ideaStatus: string): boolean {
-  return !!task && task.lifecycle === 'story_branch_v1' && (ideaStatus === 'READY_TO_INTEGRATE' || !!task.story_integration)
+export function integrationHasActions(task: IntegrationExecution, storyStatus: string): boolean {
+  return !!task && task.lifecycle === 'story_branch_v1' && (storyStatus === 'READY_TO_INTEGRATE' || !!task.story_integration)
 }
 
 // integrationBoxVisible: the actions come in a box of their own when no row
 // shown holds them: the trace has not arrived, fails or is behind the task (a
 // new operation), or a filter hides the row. `shown` are the calls that pass
 // the filters, `calls` all of them (the host is the latest call of the whole trace).
-export function integrationBoxVisible(calls: TraceCall[], shown: TraceCall[], task: IntegrationTask, ideaStatus: string): boolean {
-  if (!integrationHasActions(task, ideaStatus)) return false
+export function integrationBoxVisible(calls: TraceCall[], shown: TraceCall[], task: IntegrationExecution, storyStatus: string): boolean {
+  if (!integrationHasActions(task, storyStatus)) return false
   const host = integrationHostKey(calls, task?.story_integration?.operation_id)
   return host === undefined || !shown.some(c => callKey(c) === host)
 }
@@ -304,7 +304,7 @@ export function focusRowKey(key: string | undefined, hostKey: string | undefined
   return key === INTEGRATION_FOCUS ? hostKey : key
 }
 
-// focusUnhandled: a focus (its nonce) is applied once. IdeaDetail keeps it until
+// focusUnhandled: a focus (its nonce) is applied once. StoryDetail keeps it until
 // the tab is left, so a row that remounts, or a box that appears when a filter
 // changes, must not act on one the list already handled. 0 means nothing to do.
 export function focusUnhandled(nonce: number | undefined, handled: number): number {
@@ -325,8 +325,8 @@ export function readOnlyBadge(c: TraceCall, hostsIntegration: boolean): boolean 
 // integrationNeedsAttention: the story waits to be integrated and the operation
 // is in a state the person acts on. Its row comes open, as a pending one does,
 // even if the server does not mark it (a failed or stale operation is not pending).
-export function integrationNeedsAttention(task: IntegrationTask, ideaStatus: string): boolean {
-  return integrationHasActions(task, ideaStatus) && ideaStatus === 'READY_TO_INTEGRATE' && ['failed', 'stale', 'cancelled', 'ready', 'resolving'].includes(task?.story_integration?.status ?? '')
+export function integrationNeedsAttention(task: IntegrationExecution, storyStatus: string): boolean {
+  return integrationHasActions(task, storyStatus) && storyStatus === 'READY_TO_INTEGRATE' && ['failed', 'stale', 'cancelled', 'ready', 'resolving'].includes(task?.story_integration?.status ?? '')
 }
 
 const PHASE_ICONS: Record<string, string> = { elaboration: '✎', plan: '▤', review: '⚖', implementation: '⚙', integration: '⇄' }
@@ -395,15 +395,15 @@ export function pendingKey(t: PendingTarget): string {
   return t.callId != null ? `c${t.callId}` : `op:${t.operationId ?? ''}`
 }
 
-// taskCalls are the calls of one task of the progress: the ones of its step
+// executionCalls are the calls of one task of the progress: the ones of its step
 // attempts plus the ones of its unit that have no attempt.
-export function taskCalls(calls: TraceCall[], steps: ProgressStepView[], unitId = '', taskId = ''): TraceCall[] {
+export function executionCalls(calls: TraceCall[], steps: ProgressStepView[], taskId = '', executionId = ''): TraceCall[] {
   const ids = attemptIds(steps)
-  return [...calls.filter(c => c.step_attempt_id != null && ids.has(c.step_attempt_id)), ...orphanCalls(calls, steps, unitId, taskId)]
+  return [...calls.filter(c => c.step_attempt_id != null && ids.has(c.step_attempt_id)), ...orphanCalls(calls, steps, taskId, executionId)]
 }
 
-// taskCommands are the commands run in the step attempts of a task.
-export function taskCommands(commands: TraceCommand[], steps: ProgressStepView[]): TraceCommand[] {
+// executionCommands are the commands run in the step attempts of a task.
+export function executionCommands(commands: TraceCommand[], steps: ProgressStepView[]): TraceCommand[] {
   const ids = attemptIds(steps)
   return commands.filter(k => ids.has(k.step_attempt_id))
 }
@@ -417,14 +417,14 @@ export function pauseHosted(calls: TraceCall[]): boolean {
 // hostsPause says whether the Tasks tab shows a call that holds the pause of
 // a task: one of the tasks listed (they open when they hold it) or the final
 // stage, which is always in view.
-export function hostsPause(taskCallLists: TraceCall[][], finalCalls: TraceCall[], hasFinal: boolean): boolean {
-  return taskCallLists.some(pauseHosted) || (hasFinal && pauseHosted(finalCalls))
+export function hostsPause(executionCallLists: TraceCall[][], finalCalls: TraceCall[], hasFinal: boolean): boolean {
+  return executionCallLists.some(pauseHosted) || (hasFinal && pauseHosted(finalCalls))
 }
 
 // pauseHeaderVisible: the page keeps its own pause panel unless the Tasks tab
 // is the one in view and it shows the call that holds the pause.
-export function pauseHeaderVisible(tab: string, tasksHostPause: boolean): boolean {
-  return !(tab === 'tasks' && tasksHostPause)
+export function pauseHeaderVisible(tab: string, executionsHostPause: boolean): boolean {
+  return !(tab === 'tasks' && executionsHostPause)
 }
 
 // pauseForcesOpen: a task whose call holds a pause is open whatever was

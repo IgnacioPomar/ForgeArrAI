@@ -43,7 +43,7 @@ func TestSelectionAPI(t *testing.T) {
 	f := &fakeSelection{}
 	h := server.NewHandler(server.Deps{Selection: f, APIToken: "tok", NewRequestID: func() string { return "r" }})
 	auth := map[string]string{"Authorization": "Bearer tok"}
-	const story = "/api/v1/ideas/i1"
+	const story = "/api/v1/stories/i1"
 
 	assert.Equal(t, http.StatusUnauthorized, do(t, h, http.MethodGet, story+"/units/selection", "", nil).Code)
 	rec := do(t, h, http.MethodGet, story+"/units/selection", "", auth)
@@ -75,5 +75,5 @@ func TestSelectionAPI(t *testing.T) {
 
 func TestSelectionAPINotConfigured(t *testing.T) {
 	h := server.NewHandler(server.Deps{})
-	assert.Equal(t, http.StatusNotImplemented, do(t, h, http.MethodGet, "/api/v1/ideas/i1/units/selection", "", nil).Code)
+	assert.Equal(t, http.StatusNotImplemented, do(t, h, http.MethodGet, "/api/v1/stories/i1/units/selection", "", nil).Code)
 }

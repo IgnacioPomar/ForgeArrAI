@@ -61,14 +61,14 @@ Todas las rutas requieren el bearer `--api-token`. Las respuestas de la conversa
 
 | Método y ruta | Para qué |
 |---|---|
-| `GET /api/v1/ideas/{id}/chat` | Conversación, mensajes, borradores y prompt efectivo. |
-| `POST /api/v1/ideas/{id}/chat` | Crea la conversación (`tool`, `model`, `prompt_override`) y fija el prompt. |
-| `POST /api/v1/ideas/{id}/chat/messages` | Envía un mensaje y lanza el turno (`content_md`, `tool`, `model`); acepta `Idempotency-Key`. |
+| `GET /api/v1/stories/{id}/chat` | Conversación, mensajes, borradores y prompt efectivo. |
+| `POST /api/v1/stories/{id}/chat` | Crea la conversación (`tool`, `model`, `prompt_override`) y fija el prompt. |
+| `POST /api/v1/stories/{id}/chat/messages` | Envía un mensaje y lanza el turno (`content_md`, `tool`, `model`); acepta `Idempotency-Key`. |
 | `POST …/chat/messages/{mid}/retry` | Reintenta un turno fallido o cancelado, solo si es el último turno de la conversación (`tool`, `model`); acepta `Idempotency-Key`. |
 | `POST …/chat/messages/{mid}/cancel` | Cancela el turno y su run. |
-| `POST /api/v1/ideas/{id}/chat/drafts` | Guarda el borrador editado por el usuario (`content_md`). |
+| `POST /api/v1/stories/{id}/chat/drafts` | Guarda el borrador editado por el usuario (`content_md`). |
 | `POST …/chat/drafts/{did}/apply` | Aplica el borrador como nueva versión (`expected_version` opcional, protege contra cambios no vistos). |
-| `PUT /api/v1/ideas/{id}/chat/prompt` | Cambia el prompt: exactamente uno de `update_to_version`, `override_md` o `clear_override`. |
+| `PUT /api/v1/stories/{id}/chat/prompt` | Cambia el prompt: exactamente uno de `update_to_version`, `override_md` o `clear_override`. |
 | `GET /api/v1/spaces/{id}/elaboration-prompt` | Clave configurada y prompt efectivo del cuaderno, con su origen. |
 | `PUT /api/v1/spaces/{id}/elaboration-prompt` | Fija la clave del prompt de elaboración del cuaderno (`key`, `null` para heredar). |
 

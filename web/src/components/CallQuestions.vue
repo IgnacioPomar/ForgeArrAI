@@ -3,14 +3,14 @@ import { computed, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { canAddNote } from '../callList'
-import type { IdeaView, Question } from '../types'
+import type { StoryView, Question } from '../types'
 
 // What a planner call asked and was given: the questions of its round (to
 // answer, with a free note, while the call is the one that waits; fixed
 // otherwise) and the answers and notes it received.
 // editable: the answers can still be given. current: the call is the one of the
 // latest plan, which still takes notes and the next round once all is answered.
-const props = defineProps<{ idea: IdeaView; busy: boolean; round: number; editable: boolean; current: boolean }>()
+const props = defineProps<{ idea: StoryView; busy: boolean; round: number; editable: boolean; current: boolean }>()
 const answerKey = useIdempotencyKey()
 const roundKey = useIdempotencyKey()
 const emit = defineEmits<{ changed: [] }>()

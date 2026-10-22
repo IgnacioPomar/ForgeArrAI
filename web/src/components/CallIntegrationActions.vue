@@ -5,14 +5,14 @@ import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { dateTime, shortSha } from '../format'
 import { BAND_EFFORTS, FABLE } from '../policyEdit'
 import { useSession } from '../stores/session'
-import type { IdeaView, IntegrationComment, TaskView } from '../types'
+import type { StoryView, IntegrationComment, ExecutionView } from '../types'
 
 // What a person can do with the integration of a story, from the call (or the
 // operation) that holds it: prepare creates the candidate (merge --no-ff,
 // checked, conflicts resolved if any) without touching the target; integrate
 // publishes exactly that candidate. Everything is local: nothing is pushed or
 // deployed. The state of the operation is read in the integration report.
-const props = defineProps<{ idea: IdeaView; task: TaskView }>()
+const props = defineProps<{ idea: StoryView; task: ExecutionView }>()
 const emit = defineEmits<{ changed: [] }>()
 const prepareKey = useIdempotencyKey()
 const publishKey = useIdempotencyKey()
