@@ -1,8 +1,8 @@
 -- Conversations of elaboration of a story, their messages and drafts.
 
 -- name: InsertStoryChat :exec
-INSERT INTO story_chats (id, story_id, tool, model, prompt_key, prompt_version, prompt_sha256, override_sha256, session_id, created_at, updated_at)
-VALUES (@id, @story_id, @tool, @model, @prompt_key, @prompt_version, @prompt_sha256, sqlc.narg(override_sha256), '', @now, @now);
+INSERT INTO story_chats (id, story_id, tool, model, skill_key, skill_version, skill_sha256, override_sha256, session_id, created_at, updated_at)
+VALUES (@id, @story_id, @tool, @model, @skill_key, @skill_version, @skill_sha256, sqlc.narg(override_sha256), '', @now, @now);
 
 -- name: GetStoryChatByStory :one
 SELECT * FROM story_chats WHERE story_id = @story_id;
@@ -16,8 +16,8 @@ UPDATE story_chats SET tool = @tool, model = @model, session_id = @session_id, u
 -- name: SetStoryChatSession :exec
 UPDATE story_chats SET session_id = @session_id, updated_at = @updated_at WHERE id = @id;
 
--- name: SetStoryChatPrompt :exec
-UPDATE story_chats SET prompt_version = @prompt_version, prompt_sha256 = @prompt_sha256, updated_at = @updated_at WHERE id = @id;
+-- name: SetStoryChatSkill :exec
+UPDATE story_chats SET skill_version = @skill_version, skill_sha256 = @skill_sha256, updated_at = @updated_at WHERE id = @id;
 
 -- name: SetStoryChatOverride :exec
 UPDATE story_chats SET override_sha256 = sqlc.narg(override_sha256), updated_at = @updated_at WHERE id = @id;

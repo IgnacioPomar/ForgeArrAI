@@ -42,7 +42,7 @@ func TestStepAttemptsAreRegisteredPerLease(t *testing.T) {
 	require.Len(t, got, 1)
 	first := got[0]
 	assert.Equal(t, task.ID, first.ExecutionID)
-	assert.Equal(t, "sub", first.UnitID)
+	assert.Equal(t, "sub", first.TaskID)
 	assert.Equal(t, "implement", first.StepID)
 	assert.Empty(t, first.OperationID)
 	assert.Equal(t, lease.WorkItemID, first.WorkItemID)
@@ -143,7 +143,7 @@ func TestStepsWithoutTranscriptRegisterTheirAttempt(t *testing.T) {
 	}
 	require.NotEmpty(t, publish)
 	for _, a := range publish {
-		assert.Equal(t, "sub", a.UnitID)
+		assert.Equal(t, "sub", a.TaskID)
 		assert.NotNil(t, a.EndedAt)
 		page, err := e.svc.StepAttemptTranscript(e.ctx, task.ID, a.ID, 0, 100)
 		require.NoError(t, err)
@@ -159,7 +159,7 @@ func TestStepsWithoutTranscriptRegisterTheirAttempt(t *testing.T) {
 			next = a
 		}
 	}
-	assert.Equal(t, "cli", next.UnitID)
+	assert.Equal(t, "cli", next.TaskID)
 	assert.Equal(t, "implement", next.StepID)
 	assert.EqualValues(t, 1, next.Number)
 }
@@ -176,7 +176,7 @@ func TestAppendEventsRegistersTheAttemptWhenTheClaimDidNot(t *testing.T) {
 	require.NoError(t, e.svc.AppendEvents(e.ctx, lease.WorkItemID, lease.Attempt, []contracts.RunEvent{{Seq: 1, Time: e.now, Stream: "claude", Line: "hello"}}))
 	got := e.attemptsOf(task.ID)
 	require.Len(t, got, 1)
-	assert.Equal(t, "sub", got[0].UnitID)
+	assert.Equal(t, "sub", got[0].TaskID)
 	page, err := e.svc.StepAttemptTranscript(e.ctx, task.ID, got[0].ID, 0, 10)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"hello"}, lines(page))
@@ -209,7 +209,7 @@ func TestIntegrationStepsKeepTheirOperation(t *testing.T) {
 	}
 	require.NotNil(t, found)
 	assert.Equal(t, op.ID, found.OperationID)
-	assert.Empty(t, found.UnitID)
+	assert.Empty(t, found.TaskID)
 	assert.NotNil(t, found.EndedAt)
 }
 

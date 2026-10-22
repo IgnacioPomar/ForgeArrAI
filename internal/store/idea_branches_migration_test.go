@@ -53,7 +53,7 @@ func tableExists(t *testing.T, ctx context.Context, pool *pgxpool.Pool, name str
 // The tables of the branches per idea roll back and apply again.
 func TestIdeaBranchesMigrationRollsBack(t *testing.T) {
 	ctx, pool, provider := openIdeaBranchesSchema(t)
-	tables := []string{"story_branches", "unit_branches", "integration_operations", "merge_reports", "story_cleanups", "execution_urgent_skips"}
+	tables := []string{"story_branches", "task_branches", "integration_operations", "merge_reports", "story_cleanups", "execution_urgent_skips"}
 	for _, name := range tables {
 		assert.True(t, tableExists(t, ctx, pool, name), name)
 	}

@@ -26,7 +26,7 @@ func runningCall(lease int32) db.InsertRunningLLMCallParams {
 func TestLLMCallsLifecycleMigration(t *testing.T) {
 	ctx, pool, provider := openIdeaBranchesSchema(t)
 	q := db.New(pool)
-	_, err := pool.Exec(ctx, `INSERT INTO prompt_blobs (sha256, name, content) VALUES ('p-trace', 'prompt', 'x')`)
+	_, err := pool.Exec(ctx, `INSERT INTO skill_blobs (sha256, name, content) VALUES ('p-trace', 'prompt', 'x')`)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO work_items (id, kind, status, available_at, output_schema)
 		VALUES ('W-1', 'plan', 'LEASED', now(), '{}')`)

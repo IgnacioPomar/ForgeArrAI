@@ -90,11 +90,11 @@ func mapUnique(err error) error {
 		return err
 	}
 	switch pg.ConstraintName {
-	case "flows_name":
+	case "workflows_name":
 		return conflictf("there is already a flow with that name in that scope")
-	case "flow_versions_draft", "prompt_versions_draft":
+	case "workflow_versions_draft", "skill_versions_draft":
 		return conflictf("there is already a draft")
-	case "prompt_templates_pkey":
+	case "skills_pkey":
 		return conflictf("there is already a prompt with that key")
 	}
 	return conflictf("duplicate value (%s)", pg.ConstraintName)
@@ -128,12 +128,12 @@ func hasTests(def json.RawMessage) (bool, string) {
 
 // ---- Flows ----
 
-func (s *Service) flowView(ctx context.Context, q *db.Queries, f db.Flow) (contracts.FlowView, error) {
+func (s *Service) flowView(ctx context.Context, q *db.Queries, f db.Workflow) (contracts.FlowView, error) {
 	v := contracts.FlowView{
 		ID: f.ID, SpaceID: f.SpaceID, Name: f.Name, GlobalDefault: f.GlobalDefault,
 		CreatedAt: f.CreatedAt, UpdatedAt: f.UpdatedAt,
 	}
-	versions, err := q.ListFlowVersions(ctx, f.ID)
+	versions, err := q.ListWorkflowVersions(ctx, f.ID)
 	if err != nil {
 		return v, err
 	}
@@ -148,10 +148,10 @@ func (s *Service) flowView(ctx context.Context, q *db.Queries, f db.Flow) (contr
 	return v, nil
 }
 
-func versionView(v db.FlowVersion) contracts.FlowVersionView {
+func versionView(v db.WorkflowVersion) contracts.FlowVersionView {
 	has, policy := hasTests(v.DefinitionJson)
 	return contracts.FlowVersionView{
-		FlowID: v.FlowID, Version: int(v.Version), Status: v.Status,
+		FlowID: v.WorkflowID, Version: int(v.Version), Status: v.Status,
 		Definition: v.DefinitionJson, Layout: v.LayoutJson, HasTests: has, Policy: policy,
 		CreatedAt: v.CreatedAt, PublishedAt: v.PublishedAt,
 	}
@@ -162,10 +162,10 @@ func versionView(v db.FlowVersion) contracts.FlowVersionView {
 func (s *Service) ListFlows(ctx context.Context, spaceID string) ([]contracts.FlowView, error) {
 	out := []contracts.FlowView{}
 	err := s.read(ctx, func(q *db.Queries) error {
-		var flows []db.Flow
+		var flows []db.Workflow
 		if spaceID == "" {
 			var err error
-			if flows, err = q.ListAllFlows(ctx); err != nil {
+			if flows, err = q.ListAllWorkflows(ctx); err != nil {
 				return err
 			}
 		} else {
@@ -179,7 +179,7 @@ func (s *Service) ListFlows(ctx context.Context, spaceID string) ([]contracts.Fl
 				ids = append(ids, &id)
 			}
 			for _, id := range ids {
-				part, err := q.ListFlowsForSpace(ctx, id)
+				part, err := q.ListWorkflowsForSpace(ctx, id)
 				if err != nil {
 					return err
 				}
@@ -208,7 +208,7 @@ func (s *Service) GetFlow(ctx context.Context, id string) (contracts.FlowDetail,
 		if d.FlowView, err = s.flowView(ctx, q, f); err != nil {
 			return err
 		}
-		versions, err := q.ListFlowVersions(ctx, id)
+		versions, err := q.ListWorkflowVersions(ctx, id)
 		d.Versions = []contracts.FlowVersionView{}
 		for _, v := range versions {
 			d.Versions = append(d.Versions, versionView(v))
@@ -218,14 +218,14 @@ func (s *Service) GetFlow(ctx context.Context, id string) (contracts.FlowDetail,
 	return d, err
 }
 
-func getFlow(ctx context.Context, q *db.Queries, id string, forUpdate bool) (db.Flow, error) {
+func getFlow(ctx context.Context, q *db.Queries, id string, forUpdate bool) (db.Workflow, error) {
 	if !uuid.Valid(id) {
-		return db.Flow{}, ErrNotFound
+		return db.Workflow{}, ErrNotFound
 	}
 	if forUpdate {
-		return notFound(q.GetFlowForUpdate(ctx, id))
+		return notFound(q.GetWorkflowForUpdate(ctx, id))
 	}
-	return notFound(q.GetFlow(ctx, id))
+	return notFound(q.GetWorkflow(ctx, id))
 }
 
 // CreateFlow creates a flow with its first version as a draft.
@@ -262,11 +262,11 @@ func (s *Service) CreateFlow(ctx context.Context, req contracts.CreateFlowReques
 				return err
 			}
 		}
-		if err := q.InsertFlow(ctx, db.InsertFlowParams{ID: id, SpaceID: spaceID, Name: name, CreatedAt: now}); err != nil {
+		if err := q.InsertWorkflow(ctx, db.InsertWorkflowParams{ID: id, SpaceID: spaceID, Name: name, CreatedAt: now}); err != nil {
 			return mapUnique(err)
 		}
-		return mapUnique(q.InsertFlowVersion(ctx, db.InsertFlowVersionParams{
-			FlowID: id, Version: 1, Status: contracts.VersionDraft, DefinitionJson: def, LayoutJson: layout, CreatedAt: now,
+		return mapUnique(q.InsertWorkflowVersion(ctx, db.InsertWorkflowVersionParams{
+			WorkflowID: id, Version: 1, Status: contracts.VersionDraft, DefinitionJson: def, LayoutJson: layout, CreatedAt: now,
 		}))
 	})
 	if err != nil {
@@ -288,7 +288,7 @@ func (s *Service) RenameFlow(ctx context.Context, id string, req contracts.Updat
 		if err := s.authorize(ctx, ActionEditFlow, deref(f.SpaceID)); err != nil {
 			return err
 		}
-		return mapUnique(q.RenameFlow(ctx, db.RenameFlowParams{ID: id, Name: name, UpdatedAt: s.now()}))
+		return mapUnique(q.RenameWorkflow(ctx, db.RenameWorkflowParams{ID: id, Name: name, UpdatedAt: s.now()}))
 	})
 	if err != nil {
 		return contracts.FlowDetail{}, err
@@ -313,13 +313,13 @@ func (s *Service) SaveFlowDraft(ctx context.Context, id string, req contracts.Sa
 // DuplicateFlowVersion copies a version into a new draft. It refuses when a
 // draft already exists, so work in progress is never overwritten.
 func (s *Service) DuplicateFlowVersion(ctx context.Context, id string, version int) (contracts.FlowVersionView, error) {
-	var src db.FlowVersion
+	var src db.WorkflowVersion
 	err := s.read(ctx, func(q *db.Queries) error {
 		if _, err := getFlow(ctx, q, id, false); err != nil {
 			return err
 		}
 		var err error
-		src, err = notFound(q.GetFlowVersion(ctx, db.GetFlowVersionParams{FlowID: id, Version: int32(version)}))
+		src, err = notFound(q.GetWorkflowVersion(ctx, db.GetWorkflowVersionParams{WorkflowID: id, Version: int32(version)}))
 		return err
 	})
 	if err != nil {
@@ -329,7 +329,7 @@ func (s *Service) DuplicateFlowVersion(ctx context.Context, id string, version i
 }
 
 func (s *Service) writeFlowDraft(ctx context.Context, id string, def, layout json.RawMessage, mustCreate bool) (contracts.FlowVersionView, error) {
-	var out db.FlowVersion
+	var out db.WorkflowVersion
 	err := s.tx(ctx, func(q *db.Queries) error {
 		f, err := getFlow(ctx, q, id, true)
 		if err != nil {
@@ -339,23 +339,23 @@ func (s *Service) writeFlowDraft(ctx context.Context, id string, def, layout jso
 			return err
 		}
 		now := s.now()
-		draft, err := q.GetDraftFlowVersion(ctx, id)
+		draft, err := q.GetDraftWorkflowVersion(ctx, id)
 		switch {
 		case err == nil && mustCreate:
 			return conflictf("the flow already has a draft (version %d)", draft.Version)
 		case err == nil:
-			if err := q.UpdateFlowDraft(ctx, db.UpdateFlowDraftParams{FlowID: id, Version: draft.Version, DefinitionJson: def, LayoutJson: layout}); err != nil {
+			if err := q.UpdateWorkflowDraft(ctx, db.UpdateWorkflowDraftParams{WorkflowID: id, Version: draft.Version, DefinitionJson: def, LayoutJson: layout}); err != nil {
 				return err
 			}
 			out = draft
 		case store.IsNoRows(err):
-			n, err := q.LatestFlowVersionNumber(ctx, id)
+			n, err := q.LatestWorkflowVersionNumber(ctx, id)
 			if err != nil {
 				return err
 			}
-			out = db.FlowVersion{FlowID: id, Version: n + 1, Status: contracts.VersionDraft, CreatedAt: now}
-			if err := q.InsertFlowVersion(ctx, db.InsertFlowVersionParams{
-				FlowID: id, Version: out.Version, Status: out.Status, DefinitionJson: def, LayoutJson: layout, CreatedAt: now,
+			out = db.WorkflowVersion{WorkflowID: id, Version: n + 1, Status: contracts.VersionDraft, CreatedAt: now}
+			if err := q.InsertWorkflowVersion(ctx, db.InsertWorkflowVersionParams{
+				WorkflowID: id, Version: out.Version, Status: out.Status, DefinitionJson: def, LayoutJson: layout, CreatedAt: now,
 			}); err != nil {
 				return mapUnique(err)
 			}
@@ -363,7 +363,7 @@ func (s *Service) writeFlowDraft(ctx context.Context, id string, def, layout jso
 			return err
 		}
 		out.DefinitionJson, out.LayoutJson = def, layout
-		return q.TouchFlow(ctx, db.TouchFlowParams{ID: id, UpdatedAt: now})
+		return q.TouchWorkflow(ctx, db.TouchWorkflowParams{ID: id, UpdatedAt: now})
 	})
 	if err != nil {
 		return contracts.FlowVersionView{}, err
@@ -399,7 +399,7 @@ func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (
 					if perr != nil {
 						continue // already reported by Validate
 					}
-					pv, err := q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: key, Version: int32(version)})
+					pv, err := q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: key, Version: int32(version)})
 					switch {
 					case store.IsNoRows(err):
 						resp.Issues = append(resp.Issues, contracts.FlowIssue{StepID: st.ID, Code: "unknown_prompt", Detail: fmt.Sprintf("prompt %s does not exist", st.Prompt)})
@@ -424,7 +424,7 @@ func (s *Service) ValidateDefinition(ctx context.Context, raw json.RawMessage) (
 // PublishFlow validates the draft and makes it an immutable published
 // version. An invalid draft returns *InvalidFlowError and stays a draft.
 func (s *Service) PublishFlow(ctx context.Context, id string) (contracts.FlowVersionView, error) {
-	var out db.FlowVersion
+	var out db.WorkflowVersion
 	err := s.tx(ctx, func(q *db.Queries) error {
 		f, err := getFlow(ctx, q, id, true)
 		if err != nil {
@@ -433,7 +433,7 @@ func (s *Service) PublishFlow(ctx context.Context, id string) (contracts.FlowVer
 		if err := s.authorize(ctx, ActionEditFlow, deref(f.SpaceID)); err != nil {
 			return err
 		}
-		draft, err := q.GetDraftFlowVersion(ctx, id)
+		draft, err := q.GetDraftWorkflowVersion(ctx, id)
 		if store.IsNoRows(err) {
 			return conflictf("the flow has no draft to publish")
 		}
@@ -448,13 +448,13 @@ func (s *Service) PublishFlow(ctx context.Context, id string) (contracts.FlowVer
 			return &InvalidFlowError{Issues: resp.Issues}
 		}
 		now := s.now()
-		if err := q.PublishFlowVersion(ctx, db.PublishFlowVersionParams{FlowID: id, Version: draft.Version, PublishedAt: &now}); err != nil {
+		if err := q.PublishWorkflowVersion(ctx, db.PublishWorkflowVersionParams{WorkflowID: id, Version: draft.Version, PublishedAt: &now}); err != nil {
 			return err
 		}
 		out = draft
 		out.Status, out.PublishedAt = contracts.VersionPublished, &now
 		s.log.Info("flow published", "flow", id, "version", draft.Version)
-		return q.TouchFlow(ctx, db.TouchFlowParams{ID: id, UpdatedAt: now})
+		return q.TouchWorkflow(ctx, db.TouchWorkflowParams{ID: id, UpdatedAt: now})
 	})
 	if err != nil {
 		return contracts.FlowVersionView{}, err
@@ -472,10 +472,10 @@ func (s *Service) DiscardFlowDraft(ctx context.Context, id string) error {
 		if err := s.authorize(ctx, ActionEditFlow, deref(f.SpaceID)); err != nil {
 			return err
 		}
-		if _, err := notFound(q.GetDraftFlowVersion(ctx, id)); err != nil {
+		if _, err := notFound(q.GetDraftWorkflowVersion(ctx, id)); err != nil {
 			return err
 		}
-		return q.DeleteFlowDraft(ctx, id)
+		return q.DeleteWorkflowDraft(ctx, id)
 	})
 }
 
@@ -487,7 +487,7 @@ func (s *Service) Definition(ctx context.Context, flowID string, version int) (w
 		if !uuid.Valid(flowID) {
 			return ErrNotFound
 		}
-		v, err := notFound(q.GetFlowVersion(ctx, db.GetFlowVersionParams{FlowID: flowID, Version: int32(version)}))
+		v, err := notFound(q.GetWorkflowVersion(ctx, db.GetWorkflowVersionParams{WorkflowID: flowID, Version: int32(version)}))
 		if err != nil {
 			return err
 		}

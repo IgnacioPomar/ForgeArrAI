@@ -353,7 +353,7 @@ func pickPauseCall(calls []db.LlmCall, p *contracts.TaskPause) *db.LlmCall {
 		if last == nil || c.ID > last.ID {
 			last = &calls[i]
 		}
-		if c.StepID == p.StepID && (p.Unit == "" || c.UnitID == p.Unit) && (pick == nil || c.ID > pick.ID) {
+		if c.StepID == p.StepID && (p.Unit == "" || c.TaskID == p.Unit) && (pick == nil || c.ID > pick.ID) {
 			pick = &calls[i]
 		}
 	}

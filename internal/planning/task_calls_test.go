@@ -72,7 +72,7 @@ func TestTaskExecutionsWriteTheirCalls(t *testing.T) {
 	assert.Equal(t, "executor", c.Role)
 	assert.Equal(t, "succeeded", c.Status)
 	assert.Equal(t, "implement", c.StepID)
-	assert.Equal(t, attempts[0].UnitID, c.UnitID)
+	assert.Equal(t, attempts[0].TaskID, c.TaskID)
 	assert.Equal(t, lease.WorkItemID, c.WorkItemID)
 	assert.EqualValues(t, lease.Attempt, c.LeaseAttempt)
 	assert.Equal(t, attempts[0].RunID, derefStr(c.RunID))
@@ -115,7 +115,7 @@ func TestTaskExecutionsWriteTheirCalls(t *testing.T) {
 	cmd := cmds[0]
 	assert.Equal(t, "go test -json ./...", cmd.Command)
 	assert.Equal(t, "unit_tests", cmd.StepID)
-	assert.Equal(t, e.attemptsOf(task.ID)[1].UnitID, cmd.UnitID)
+	assert.Equal(t, e.attemptsOf(task.ID)[1].TaskID, cmd.TaskID)
 	require.NotNil(t, cmd.ExitCode)
 	assert.EqualValues(t, 1, *cmd.ExitCode)
 	assert.Equal(t, contracts.OutcomeTestsFailed, cmd.Outcome)

@@ -162,22 +162,22 @@ func lockChat(ctx context.Context, q *db.Queries, ideaID string) (db.StoryChat, 
 // (the override of the story when there is one, else the pinned version) and
 // the output schema of the pinned version.
 func promptBlobs(ctx context.Context, q *db.Queries, chat db.StoryChat) (system, schema blob, err error) {
-	sha, name := chat.PromptSha256, fmt.Sprintf("%s@%d", chat.PromptKey, chat.PromptVersion)
+	sha, name := chat.SkillSha256, fmt.Sprintf("%s@%d", chat.SkillKey, chat.SkillVersion)
 	if chat.OverrideSha256 != nil {
 		sha, name = *chat.OverrideSha256, name+"+override"
 	}
-	b, err := q.GetPromptBlob(ctx, sha)
+	b, err := q.GetSkillBlob(ctx, sha)
 	if err != nil {
 		return blob{}, blob{}, err
 	}
 	system = blob{name, b.Content}
 	schema = elaborationSchemaBlob
-	v, err := q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: chat.PromptKey, Version: chat.PromptVersion})
+	v, err := q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: chat.SkillKey, Version: chat.SkillVersion})
 	if err != nil {
 		return blob{}, blob{}, err
 	}
 	if v.SchemaSha256 != nil {
-		sb, err := q.GetPromptBlob(ctx, *v.SchemaSha256)
+		sb, err := q.GetSkillBlob(ctx, *v.SchemaSha256)
 		if err != nil {
 			return blob{}, blob{}, err
 		}
@@ -191,7 +191,7 @@ func promptBlobs(ctx context.Context, q *db.Queries, chat db.StoryChat) (system,
 func storeOverride(ctx context.Context, q *db.Queries, key string, version int32, text string) (string, error) {
 	b := blob{fmt.Sprintf("%s@%d+override", key, version), text}
 	sha := b.ref().SHA256
-	if err := q.UpsertPromptBlob(ctx, db.UpsertPromptBlobParams{Sha256: sha, Name: b.name, Content: b.content}); err != nil {
+	if err := q.UpsertSkillBlob(ctx, db.UpsertSkillBlobParams{Sha256: sha, Name: b.name, Content: b.content}); err != nil {
 		return "", err
 	}
 	return sha, nil
@@ -234,10 +234,10 @@ func (s *Service) StartChat(ctx context.Context, ideaID string, req contracts.St
 		}
 		chat := db.InsertStoryChatParams{
 			ID: newUUID(), StoryID: ideaID, Tool: tool, Model: model,
-			PromptKey: ref.Key, PromptVersion: int32(ref.Version), PromptSha256: ref.Sha256, Now: s.now(),
+			SkillKey: ref.Key, SkillVersion: int32(ref.Version), SkillSha256: ref.Sha256, Now: s.now(),
 		}
 		if text := strings.TrimSpace(req.PromptOverride); text != "" {
-			sha, err := storeOverride(ctx, q, ref.Key, chat.PromptVersion, req.PromptOverride)
+			sha, err := storeOverride(ctx, q, ref.Key, chat.SkillVersion, req.PromptOverride)
 			if err != nil {
 				return err
 			}
@@ -540,23 +540,23 @@ func (s *Service) SetChatPrompt(ctx context.Context, ideaID string, req contract
 		var note string
 		switch {
 		case req.UpdateToVersion != 0:
-			v, err := q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: chat.PromptKey, Version: int32(req.UpdateToVersion)})
+			v, err := q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: chat.SkillKey, Version: int32(req.UpdateToVersion)})
 			if store.IsNoRows(err) {
-				return invalidf("prompt %s has no version %d", chat.PromptKey, req.UpdateToVersion)
+				return invalidf("prompt %s has no version %d", chat.SkillKey, req.UpdateToVersion)
 			}
 			if err != nil {
 				return err
 			}
 			if v.Status != contracts.VersionPublished {
-				return invalidf("prompt %s@%d is not published", chat.PromptKey, v.Version)
+				return invalidf("prompt %s@%d is not published", chat.SkillKey, v.Version)
 			}
-			if v.Version == chat.PromptVersion {
-				return conflictf("the conversation already uses %s@%d", chat.PromptKey, v.Version)
+			if v.Version == chat.SkillVersion {
+				return conflictf("the conversation already uses %s@%d", chat.SkillKey, v.Version)
 			}
-			if err := q.SetStoryChatPrompt(ctx, db.SetStoryChatPromptParams{ID: chat.ID, PromptVersion: v.Version, PromptSha256: v.Sha256, UpdatedAt: now}); err != nil {
+			if err := q.SetStoryChatSkill(ctx, db.SetStoryChatSkillParams{ID: chat.ID, SkillVersion: v.Version, SkillSha256: v.Sha256, UpdatedAt: now}); err != nil {
 				return err
 			}
-			note = fmt.Sprintf("The conversation moved from %s@%d to %s@%d.", chat.PromptKey, chat.PromptVersion, chat.PromptKey, v.Version)
+			note = fmt.Sprintf("The conversation moved from %s@%d to %s@%d.", chat.SkillKey, chat.SkillVersion, chat.SkillKey, v.Version)
 			if chat.OverrideSha256 != nil {
 				note += " The own prompt of the story still applies."
 			}
@@ -565,7 +565,7 @@ func (s *Service) SetChatPrompt(ctx context.Context, ideaID string, req contract
 			if text == "" {
 				return invalidf("override_md is empty: use clear_override to remove it")
 			}
-			sha, err := storeOverride(ctx, q, chat.PromptKey, chat.PromptVersion, *req.OverrideMD)
+			sha, err := storeOverride(ctx, q, chat.SkillKey, chat.SkillVersion, *req.OverrideMD)
 			if err != nil {
 				return err
 			}
@@ -576,7 +576,7 @@ func (s *Service) SetChatPrompt(ctx context.Context, ideaID string, req contract
 			if err := q.SetStoryChatOverride(ctx, db.SetStoryChatOverrideParams{ID: chat.ID, OverrideSha256: &sha, UpdatedAt: now}); err != nil {
 				return err
 			}
-			note = fmt.Sprintf("The story uses its own elaboration prompt instead of %s@%d.", chat.PromptKey, chat.PromptVersion)
+			note = fmt.Sprintf("The story uses its own elaboration prompt instead of %s@%d.", chat.SkillKey, chat.SkillVersion)
 		default:
 			if chat.OverrideSha256 == nil {
 				return conflictf("the story has no own prompt to remove")
@@ -584,7 +584,7 @@ func (s *Service) SetChatPrompt(ctx context.Context, ideaID string, req contract
 			if err := q.SetStoryChatOverride(ctx, db.SetStoryChatOverrideParams{ID: chat.ID, UpdatedAt: now}); err != nil {
 				return err
 			}
-			note = fmt.Sprintf("The own prompt of the story was removed: back to %s@%d.", chat.PromptKey, chat.PromptVersion)
+			note = fmt.Sprintf("The own prompt of the story was removed: back to %s@%d.", chat.SkillKey, chat.SkillVersion)
 		}
 		if err := q.SetStoryChatSession(ctx, db.SetStoryChatSessionParams{ID: chat.ID, SessionID: "", UpdatedAt: now}); err != nil {
 			return err
@@ -778,7 +778,7 @@ func (s *Service) enqueueTurn(ctx context.Context, q *db.Queries, idea db.Story,
 	action := contracts.RunnerAction{IdeaID: idea.ID, Round: int(seq), Elaborate: spec, Workspace: workspaceAt("", src)}
 	input := map[string]any{
 		"context": tc, "resume": resume, "session_id": sessionID, "prompt": prompt, "stateless_prompt": stateless,
-		"draft_id": draftID, "has_code": src.hasCode(), "prompt_ref": fmt.Sprintf("%s@%d", chat.PromptKey, chat.PromptVersion),
+		"draft_id": draftID, "has_code": src.hasCode(), "prompt_ref": fmt.Sprintf("%s@%d", chat.SkillKey, chat.SkillVersion),
 		"prompt_overridden": chat.OverrideSha256 != nil,
 	}
 	run, err := s.enqueueRun(ctx, q, idea, action, db.InsertRunParams{
@@ -963,25 +963,25 @@ func (s *Service) chatViewOf(ctx context.Context, q *db.Queries, idea db.Story) 
 }
 
 func (s *Service) chatPromptView(ctx context.Context, q *db.Queries, idea db.Story, chat db.StoryChat) (contracts.ChatPromptView, error) {
-	pinned, err := q.GetPromptBlob(ctx, chat.PromptSha256)
+	pinned, err := q.GetSkillBlob(ctx, chat.SkillSha256)
 	if err != nil {
 		return contracts.ChatPromptView{}, err
 	}
 	v := contracts.ChatPromptView{
-		Key: chat.PromptKey, Version: int(chat.PromptVersion), Sha256: chat.PromptSha256, Content: pinned.Content,
+		Key: chat.SkillKey, Version: int(chat.SkillVersion), Sha256: chat.SkillSha256, Content: pinned.Content,
 		Source: contracts.ElaborationPromptPinned,
 	}
-	if latest, err := q.LatestPublishedPromptVersion(ctx, chat.PromptKey); err == nil {
+	if latest, err := q.LatestPublishedSkillVersion(ctx, chat.SkillKey); err == nil {
 		v.LatestVersion = int(latest.Version)
 	} else if !store.IsNoRows(err) {
 		return v, err
 	}
 	// Where the notebook gets the key from now, when it is still the pinned one.
-	if ref, err := flows.ResolveElaborationPrompt(ctx, q, idea.SpaceID); err == nil && ref.Key == chat.PromptKey {
+	if ref, err := flows.ResolveElaborationPrompt(ctx, q, idea.SpaceID); err == nil && ref.Key == chat.SkillKey {
 		v.Source, v.SourceSpaceID = ref.Source, ref.SourceSpaceID
 	}
 	if chat.OverrideSha256 != nil {
-		o, err := q.GetPromptBlob(ctx, *chat.OverrideSha256)
+		o, err := q.GetSkillBlob(ctx, *chat.OverrideSha256)
 		if err != nil {
 			return v, err
 		}

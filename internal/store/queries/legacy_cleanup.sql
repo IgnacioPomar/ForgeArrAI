@@ -99,7 +99,7 @@ SELECT count(*) FROM work_items WHERE id = ANY(@ids::text[]) AND status IN ('REA
 SELECT (SELECT count(*) FROM runs) AS runs, (SELECT count(*) FROM plan_versions) AS plan_versions,
        (SELECT count(*) FROM questions) AS questions, (SELECT count(*) FROM answers) AS answers,
        (SELECT count(*) FROM implementation_reports) AS reports, (SELECT count(*) FROM merge_reports) AS merge_reports,
-       (SELECT count(*) FROM unit_selections) AS unit_selections, (SELECT count(*) FROM stories) AS stories;
+       (SELECT count(*) FROM task_selections) AS task_selections, (SELECT count(*) FROM stories) AS stories;
 
 -- name: LockLegacyCleanup :exec
 -- Two cleanups never run at once.

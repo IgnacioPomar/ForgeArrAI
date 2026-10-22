@@ -11,17 +11,17 @@ import (
 	"time"
 )
 
-const insertUnitBudgetEvent = `-- name: InsertUnitBudgetEvent :exec
-INSERT INTO unit_budget_events (execution_id, seq, story_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at)
+const insertTaskBudgetEvent = `-- name: InsertTaskBudgetEvent :exec
+INSERT INTO task_budget_events (execution_id, seq, story_id, task_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (execution_id, seq) DO NOTHING
 `
 
-type InsertUnitBudgetEventParams struct {
+type InsertTaskBudgetEventParams struct {
 	ExecutionID  string
 	Seq          int32
 	StoryID      string
-	UnitID       string
+	TaskID       string
 	Kind         string
 	Dimension    string
 	Threshold    float64
@@ -34,12 +34,12 @@ type InsertUnitBudgetEventParams struct {
 	CreatedAt    time.Time
 }
 
-func (q *Queries) InsertUnitBudgetEvent(ctx context.Context, arg InsertUnitBudgetEventParams) error {
-	_, err := q.db.Exec(ctx, insertUnitBudgetEvent,
+func (q *Queries) InsertTaskBudgetEvent(ctx context.Context, arg InsertTaskBudgetEventParams) error {
+	_, err := q.db.Exec(ctx, insertTaskBudgetEvent,
 		arg.ExecutionID,
 		arg.Seq,
 		arg.StoryID,
-		arg.UnitID,
+		arg.TaskID,
 		arg.Kind,
 		arg.Dimension,
 		arg.Threshold,
@@ -54,7 +54,7 @@ func (q *Queries) InsertUnitBudgetEvent(ctx context.Context, arg InsertUnitBudge
 	return err
 }
 
-const listExecutionUnitViews = `-- name: ListExecutionUnitViews :many
+const listExecutionTaskViews = `-- name: ListExecutionTaskViews :many
 SELECT id, story_id, jsonb_build_object('id', id, 'units', COALESCE(view->'units', '[]'::jsonb))::jsonb AS view
 FROM executions
 WHERE ($1::text = '' OR story_id = $1::text)
@@ -62,12 +62,12 @@ WHERE ($1::text = '' OR story_id = $1::text)
 ORDER BY created_at, id
 `
 
-type ListExecutionUnitViewsParams struct {
+type ListExecutionTaskViewsParams struct {
 	StoryID string
 	Since   time.Time
 }
 
-type ListExecutionUnitViewsRow struct {
+type ListExecutionTaskViewsRow struct {
 	ID      string
 	StoryID string
 	View    json.RawMessage
@@ -75,15 +75,15 @@ type ListExecutionUnitViewsRow struct {
 
 // Only the units of the view (the calibration needs no more), optionally of
 // one story and of the executions created since a date.
-func (q *Queries) ListExecutionUnitViews(ctx context.Context, arg ListExecutionUnitViewsParams) ([]ListExecutionUnitViewsRow, error) {
-	rows, err := q.db.Query(ctx, listExecutionUnitViews, arg.StoryID, arg.Since)
+func (q *Queries) ListExecutionTaskViews(ctx context.Context, arg ListExecutionTaskViewsParams) ([]ListExecutionTaskViewsRow, error) {
+	rows, err := q.db.Query(ctx, listExecutionTaskViews, arg.StoryID, arg.Since)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListExecutionUnitViewsRow
+	var items []ListExecutionTaskViewsRow
 	for rows.Next() {
-		var i ListExecutionUnitViewsRow
+		var i ListExecutionTaskViewsRow
 		if err := rows.Scan(&i.ID, &i.StoryID, &i.View); err != nil {
 			return nil, err
 		}
@@ -127,24 +127,24 @@ func (q *Queries) ListExecutions(ctx context.Context) ([]Execution, error) {
 	return items, nil
 }
 
-const listUnitBudgetEvents = `-- name: ListUnitBudgetEvents :many
-SELECT execution_id, seq, story_id, unit_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at FROM unit_budget_events WHERE execution_id = $1 ORDER BY seq
+const listTaskBudgetEvents = `-- name: ListTaskBudgetEvents :many
+SELECT execution_id, seq, story_id, task_id, kind, dimension, threshold, spent_usd, limit_usd, elapsed_ms, limit_minutes, author, payload, created_at FROM task_budget_events WHERE execution_id = $1 ORDER BY seq
 `
 
-func (q *Queries) ListUnitBudgetEvents(ctx context.Context, executionID string) ([]UnitBudgetEvent, error) {
-	rows, err := q.db.Query(ctx, listUnitBudgetEvents, executionID)
+func (q *Queries) ListTaskBudgetEvents(ctx context.Context, executionID string) ([]TaskBudgetEvent, error) {
+	rows, err := q.db.Query(ctx, listTaskBudgetEvents, executionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []UnitBudgetEvent
+	var items []TaskBudgetEvent
 	for rows.Next() {
-		var i UnitBudgetEvent
+		var i TaskBudgetEvent
 		if err := rows.Scan(
 			&i.ExecutionID,
 			&i.Seq,
 			&i.StoryID,
-			&i.UnitID,
+			&i.TaskID,
 			&i.Kind,
 			&i.Dimension,
 			&i.Threshold,

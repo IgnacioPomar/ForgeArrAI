@@ -152,11 +152,15 @@ func tableBeforeStories(table string) string {
 // the rename both ways, and no object keeps "idea" in its name.
 func TestStoriesMigration(t *testing.T) {
 	ctx, pool, provider := openIdeaBranchesSchema(t)
+	seedTraceRun(t, ctx, pool)
+	// The names this migration leaves are those of version 31: the next one
+	// renames the units, prompts and flows.
+	_, err := provider.DownTo(ctx, 31)
+	require.NoError(t, err)
 	checkStoryNames(t, pool, true)
 	assert.Empty(t, ideaNamed(t, pool), "nothing keeps \"idea\" in its name")
-	seedTraceRun(t, ctx, pool)
 
-	_, err := provider.DownTo(ctx, 30)
+	_, err = provider.DownTo(ctx, 30)
 	require.NoError(t, err)
 	checkStoryNames(t, pool, false)
 	for _, sql := range []string{
@@ -208,7 +212,7 @@ func TestStoriesMigration(t *testing.T) {
 	assert.Equal(t, 1, n)
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM unit_branches WHERE idea_branch_id = 'IB-1'`).Scan(&n))
 	assert.Equal(t, 1, n)
-	_, err = provider.Up(ctx)
+	_, err = provider.UpTo(ctx, 31)
 	require.NoError(t, err)
 	checkStoryNames(t, pool, true)
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM stories`).Scan(&n))

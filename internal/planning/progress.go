@@ -167,7 +167,7 @@ func (s *Service) progressUnits(ctx context.Context, q *db.Queries, idea db.Stor
 			return nil, err
 		}
 		if err == nil {
-			planned = planUnits(plan.Units)
+			planned = planUnits(plan.Tasks)
 		}
 	}
 	complexity := map[string]string{}
@@ -224,7 +224,7 @@ func attemptsOf(list []db.StepAttempt, unit, step string) []db.StepAttempt {
 		if a.StepID != step {
 			continue
 		}
-		if a.UnitID == unit || (unit == "" && a.UnitID == contracts.FinalUnitID) {
+		if a.TaskID == unit || (unit == "" && a.TaskID == contracts.FinalUnitID) {
 			out = append(out, a)
 		}
 	}

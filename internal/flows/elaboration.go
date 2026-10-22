@@ -37,10 +37,10 @@ func ResolveElaborationPrompt(ctx context.Context, q *db.Queries, spaceID string
 			return contracts.ElaborationPromptRef{}, err
 		}
 		for _, sp := range chain {
-			if sp.ElaborationPromptKey == nil {
+			if sp.ElaborationSkillKey == nil {
 				continue
 			}
-			v, err := q.LatestPublishedPromptVersion(ctx, *sp.ElaborationPromptKey)
+			v, err := q.LatestPublishedSkillVersion(ctx, *sp.ElaborationSkillKey)
 			if store.IsNoRows(err) {
 				continue
 			}
@@ -50,7 +50,7 @@ func ResolveElaborationPrompt(ctx context.Context, q *db.Queries, spaceID string
 			return elaborationRef(v, contracts.ElaborationPromptSpace, sp.ID), nil
 		}
 	}
-	v, err := q.LatestPublishedPromptVersion(ctx, contracts.ElaborationPromptKey)
+	v, err := q.LatestPublishedSkillVersion(ctx, contracts.ElaborationPromptKey)
 	if store.IsNoRows(err) {
 		return contracts.ElaborationPromptRef{}, conflictf("the global elaboration prompt %q has no published version", contracts.ElaborationPromptKey)
 	}
@@ -60,7 +60,7 @@ func ResolveElaborationPrompt(ctx context.Context, q *db.Queries, spaceID string
 	return elaborationRef(v, contracts.ElaborationPromptGlobal, ""), nil
 }
 
-func elaborationRef(v db.PromptVersion, source, spaceID string) contracts.ElaborationPromptRef {
+func elaborationRef(v db.SkillVersion, source, spaceID string) contracts.ElaborationPromptRef {
 	return contracts.ElaborationPromptRef{Key: v.Key, Version: int(v.Version), Sha256: v.Sha256, Source: source, SourceSpaceID: spaceID}
 }
 
@@ -73,7 +73,7 @@ func (s *Service) ResolveSpaceElaborationPrompt(ctx context.Context, spaceID str
 		if err != nil {
 			return err
 		}
-		out.Key = chain[0].ElaborationPromptKey
+		out.Key = chain[0].ElaborationSkillKey
 		out.Effective, err = ResolveElaborationPrompt(ctx, q, spaceID)
 		return err
 	})
@@ -92,7 +92,7 @@ func (s *Service) SetSpaceElaborationPrompt(ctx context.Context, spaceID string,
 			return err
 		}
 		if key != nil {
-			t, err := notFound(q.GetPromptTemplate(ctx, *key))
+			t, err := notFound(q.GetSkill(ctx, *key))
 			if err == ErrNotFound {
 				return invalidf("unknown prompt %q", *key)
 			}
@@ -102,12 +102,12 @@ func (s *Service) SetSpaceElaborationPrompt(ctx context.Context, spaceID string,
 			if t.Role != elaboratorRole {
 				return invalidf("prompt %q has role %q, not %q", t.Key, t.Role, elaboratorRole)
 			}
-			if _, err := q.LatestPublishedPromptVersion(ctx, t.Key); store.IsNoRows(err) {
+			if _, err := q.LatestPublishedSkillVersion(ctx, t.Key); store.IsNoRows(err) {
 				return invalidf("prompt %q has no published version", t.Key)
 			} else if err != nil {
 				return err
 			}
 		}
-		return q.SetSpaceElaborationPrompt(ctx, db.SetSpaceElaborationPromptParams{ID: spaceID, ElaborationPromptKey: key, UpdatedAt: s.now()})
+		return q.SetSpaceElaborationSkill(ctx, db.SetSpaceElaborationSkillParams{ID: spaceID, ElaborationSkillKey: key, UpdatedAt: s.now()})
 	})
 }

@@ -90,7 +90,7 @@ func (s *Service) IdeaBranchTaken(name string) bool {
 // already recorded for another unit or base is refused. The circuit calls
 // it.
 func (s *Service) RecordUnitBranch(ctx context.Context, ideaBranchID, taskID, unitID string, created contracts.UnitBranchCreated) error {
-	rows, err := s.q().ListExecutionUnitBranches(ctx, taskID)
+	rows, err := s.q().ListExecutionTaskBranches(ctx, taskID)
 	if err != nil {
 		return err
 	}
@@ -98,18 +98,18 @@ func (s *Service) RecordUnitBranch(ctx context.Context, ideaBranchID, taskID, un
 		if b.Name != created.Name {
 			continue
 		}
-		if b.UnitID != unitID || b.BaseSha != created.BaseSHA || b.StoryBranchID != ideaBranchID {
-			return fmt.Errorf("the unit branch %s was recorded for unit %s at %s, not for unit %s at %s", b.Name, b.UnitID, b.BaseSha, unitID, created.BaseSHA)
+		if b.TaskID != unitID || b.BaseSha != created.BaseSHA || b.StoryBranchID != ideaBranchID {
+			return fmt.Errorf("the unit branch %s was recorded for unit %s at %s, not for unit %s at %s", b.Name, b.TaskID, b.BaseSha, unitID, created.BaseSHA)
 		}
 		if b.Status == contracts.UnitBranchDiscarded {
 			// A unit replanned after a redesign that kept its id works on
 			// its branch again, taken back to the published tip.
-			return s.q().SetUnitBranchStatus(ctx, db.SetUnitBranchStatusParams{ID: b.ID, Status: contracts.UnitBranchActive, UpdatedAt: s.now()})
+			return s.q().SetTaskBranchStatus(ctx, db.SetTaskBranchStatusParams{ID: b.ID, Status: contracts.UnitBranchActive, UpdatedAt: s.now()})
 		}
 		return nil
 	}
-	return s.q().InsertUnitBranch(ctx, db.InsertUnitBranchParams{
-		ID: newID("UB"), StoryBranchID: ideaBranchID, ExecutionID: taskID, UnitID: unitID, Name: created.Name,
+	return s.q().InsertTaskBranch(ctx, db.InsertTaskBranchParams{
+		ID: newID("UB"), StoryBranchID: ideaBranchID, ExecutionID: taskID, TaskID: unitID, Name: created.Name,
 		BaseSha: created.BaseSHA, TipSha: created.BaseSHA, Status: contracts.UnitBranchActive, CreatedAt: s.now(),
 	})
 }
@@ -162,13 +162,13 @@ func (s *Service) RecordUnitPublication(ctx context.Context, p circuit.Published
 				return fmt.Errorf("the branch %s of the idea is recorded at %s, not at %s where unit %s was published", b.Name, b.TipSha, p.ExpectedTip, p.UnitID)
 			}
 		}
-		units, err := q.ListExecutionUnitBranches(ctx, p.TaskID)
+		units, err := q.ListExecutionTaskBranches(ctx, p.TaskID)
 		if err != nil {
 			return err
 		}
 		for _, u := range units {
-			if u.Name == p.UnitBranch && u.UnitID == p.UnitID {
-				return q.PublishUnitBranch(ctx, db.PublishUnitBranchParams{ID: u.ID, Status: status, TipSha: p.SourceTip, SquashCommit: p.Commit,
+			if u.Name == p.UnitBranch && u.TaskID == p.UnitID {
+				return q.PublishTaskBranch(ctx, db.PublishTaskBranchParams{ID: u.ID, Status: status, TipSha: p.SourceTip, SquashCommit: p.Commit,
 					PrivateRef: p.PrivateRef, UpdatedAt: now})
 			}
 		}

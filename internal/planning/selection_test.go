@@ -35,9 +35,9 @@ func (e *env) selections(ideaID string, version int) []contracts.UnitSelectionVi
 	return sels
 }
 
-func (e *env) selectionEvents(ideaID string, version int) []db.UnitSelectionEvent {
+func (e *env) selectionEvents(ideaID string, version int) []db.TaskSelectionEvent {
 	e.t.Helper()
-	evs, err := db.New(e.pool).ListUnitSelectionEvents(e.ctx, db.ListUnitSelectionEventsParams{StoryID: ideaID, PlanVersion: int32(version)})
+	evs, err := db.New(e.pool).ListTaskSelectionEvents(e.ctx, db.ListTaskSelectionEventsParams{StoryID: ideaID, PlanVersion: int32(version)})
 	require.NoError(e.t, err)
 	return evs
 }
@@ -320,7 +320,7 @@ func TestExecuteRefusesUnitsWithoutRunnableSelection(t *testing.T) {
 	e := setupImpl(t)
 	idea := e.planWithUnits(planning.ScoredUnits("a", "b"))
 	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
-	_, err := e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = 'exception_pending' WHERE story_id = $1 AND unit_id = 'b'`, idea.ID)
+	_, err := e.pool.Exec(e.ctx, `UPDATE task_selections SET status = 'exception_pending' WHERE story_id = $1 AND task_id = 'b'`, idea.ID)
 	require.NoError(t, err)
 	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrConflict)
@@ -336,8 +336,8 @@ func (e *env) predatePolicy(ideaID string, version int) {
 	for _, stmt := range []string{
 		`DELETE FROM findings WHERE review_id IN (SELECT v.id FROM reviews v JOIN runs r ON r.id = v.run_id WHERE v.story_id = $1 AND v.plan_version = $2 AND r.kind = 'plan')`,
 		`DELETE FROM reviews v USING runs r WHERE r.id = v.run_id AND v.story_id = $1 AND v.plan_version = $2 AND r.kind = 'plan'`,
-		`DELETE FROM unit_selection_events WHERE story_id = $1 AND plan_version = $2`,
-		`DELETE FROM unit_selections WHERE story_id = $1 AND plan_version = $2`,
+		`DELETE FROM task_selection_events WHERE story_id = $1 AND plan_version = $2`,
+		`DELETE FROM task_selections WHERE story_id = $1 AND plan_version = $2`,
 		`UPDATE plan_versions SET selection_policy_version = NULL WHERE story_id = $1 AND version = $2`,
 	} {
 		_, err := e.pool.Exec(e.ctx, stmt, ideaID, version)
@@ -347,7 +347,7 @@ func (e *env) predatePolicy(ideaID string, version int) {
 
 func (e *env) setSelectionStatus(ideaID, unitID, status string) {
 	e.t.Helper()
-	_, err := e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = $3 WHERE story_id = $1 AND unit_id = $2`, ideaID, unitID, status)
+	_, err := e.pool.Exec(e.ctx, `UPDATE task_selections SET status = $3 WHERE story_id = $1 AND task_id = $2`, ideaID, unitID, status)
 	require.NoError(e.t, err)
 }
 
@@ -424,7 +424,7 @@ func (e *env) legacyPlan(ideaID string, units []contracts.PlanUnit) {
 	e.predatePolicy(ideaID, 1)
 	raw, err := json.Marshal(units)
 	require.NoError(e.t, err)
-	_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET units = $2 WHERE story_id = $1 AND version = 1`, ideaID, raw)
+	_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET tasks = $2 WHERE story_id = $1 AND version = 1`, ideaID, raw)
 	require.NoError(e.t, err)
 }
 

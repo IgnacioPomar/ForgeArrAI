@@ -182,8 +182,8 @@ func TestPlanThatPredatesThePolicyGetsLegacySnapshots(t *testing.T) {
 // and in its content.
 func (e *env) setStoredStatus(ideaID, unitID, status string) {
 	e.t.Helper()
-	_, err := e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = $3, selection = jsonb_set(selection, '{status}', to_jsonb($3::text))
-		WHERE story_id = $1 AND unit_id = $2`, ideaID, unitID, status)
+	_, err := e.pool.Exec(e.ctx, `UPDATE task_selections SET status = $3, selection = jsonb_set(selection, '{status}', to_jsonb($3::text))
+		WHERE story_id = $1 AND task_id = $2`, ideaID, unitID, status)
 	require.NoError(e.t, err)
 }
 
@@ -313,7 +313,7 @@ func (e *env) lastEventPayload(ideaID, unitID, kind string) map[string]any {
 	e.t.Helper()
 	var payload map[string]any
 	for _, ev := range e.selectionEvents(ideaID, 1) {
-		if ev.UnitID == unitID && ev.Kind == kind {
+		if ev.TaskID == unitID && ev.Kind == kind {
 			payload = nil
 			require.NoError(e.t, json.Unmarshal(ev.Payload, &payload))
 		}
@@ -505,9 +505,9 @@ func TestUnitReviewEdgeCases(t *testing.T) {
 // version could leave unscored, which no other path produces today.
 func (e *env) unscoreStored(ideaID, unitID string) {
 	e.t.Helper()
-	_, err := e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = 'unscored',
+	_, err := e.pool.Exec(e.ctx, `UPDATE task_selections SET status = 'unscored',
 		selection = jsonb_set(jsonb_set(selection, '{status}', '"unscored"'), '{scores,uncertainty,points}', 'null')
-		WHERE story_id = $1 AND unit_id = $2`, ideaID, unitID)
+		WHERE story_id = $1 AND task_id = $2`, ideaID, unitID)
 	require.NoError(e.t, err)
 }
 
@@ -578,9 +578,9 @@ func TestApprovedEditRules(t *testing.T) {
 	// that guard) is still scored: a risk and the scores unblock it.
 	_, err = edit(legacy2.ID, "a", contracts.EditUnitScoresRequest{Scores: pts(contracts.FactorUncertainty, 0), Risk: &contracts.UnitRisk{Level: "R0", Reason: "local"}})
 	require.NoError(t, err)
-	_, err = e.pool.Exec(e.ctx, `UPDATE unit_selections SET status = 'invalid',
+	_, err = e.pool.Exec(e.ctx, `UPDATE task_selections SET status = 'invalid',
 		selection = jsonb_set(jsonb_set(selection, '{status}', '"invalid"'), '{risk,level}', '""')
-		WHERE story_id = $1 AND unit_id = 'a'`, legacy2.ID)
+		WHERE story_id = $1 AND task_id = 'a'`, legacy2.ID)
 	require.NoError(t, err)
 	require.Equal(t, contracts.SelectionInvalid, e.selections(legacy2.ID, 1)[0].Selection.Status)
 	v, err = edit(legacy2.ID, "a", contracts.EditUnitScoresRequest{Risk: &contracts.UnitRisk{Level: "R1", Reason: "local"}, Scores: []contracts.ScoreChange{

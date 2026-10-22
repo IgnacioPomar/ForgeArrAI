@@ -17,7 +17,7 @@ import (
 // returns the step attempt of task T-1 on that run; the traces point to them.
 func seedTraceRun(t *testing.T, ctx context.Context, pool *pgxpool.Pool) db.InsertStepAttemptParams {
 	t.Helper()
-	_, err := pool.Exec(ctx, `INSERT INTO prompt_blobs (sha256, name, content) VALUES ('p-trace', 'prompt', 'x')`)
+	_, err := pool.Exec(ctx, `INSERT INTO skill_blobs (sha256, name, content) VALUES ('p-trace', 'prompt', 'x')`)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO work_items (id, kind, status, available_at, output_schema)
 		VALUES ('W-1', 'plan', 'DONE', now(), '{}')`)

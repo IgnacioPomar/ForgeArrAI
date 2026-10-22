@@ -1,19 +1,19 @@
 -- name: InsertLLMCall :exec
 -- The write is an upsert by lease. A resend overwrites the fields it carries
 -- and keeps the stored value where it carries NULL or the empty default: a
--- nullable field, an empty text field (execution, step, unit, operation, provider,
+-- nullable field, an empty text field (execution, step, task, operation, provider,
 -- model, error kind, estimate method), an empty models_used or an empty
 -- input_refs. So a complete result written after an incomplete one is not lost.
 -- The start keeps the earliest of the two writes (LEAST), so a later resend
 -- cannot move it forward.
 INSERT INTO llm_calls (story_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role,
-    step_id, unit_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd,
+    step_id, task_id, operation_id, round, provider, model, models_used, status, error_kind, cost_usd,
     num_turns, duration_ms, started_at, ended_at, created_at, usage, model_usage, input_tokens, output_tokens,
     cache_read_tokens, cache_creation_tokens, est_input_tokens, est_output_tokens, est_method, prompt_sha256,
     input_refs, findings_count, agent_session_id, previous_call_id, resumed, fallback, prompt_sent, prompt_ref,
     skill_ref, source_ref, responds_to_call_id)
 VALUES (@story_id, @execution_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @phase, @role,
-    @step_id, @unit_id, @operation_id, @round, @provider, @model, COALESCE(@models_used::text[], '{}'),
+    @step_id, @task_id, @operation_id, @round, @provider, @model, COALESCE(@models_used::text[], '{}'),
     @status, @error_kind, @cost_usd, @num_turns, @duration_ms, @started_at, @ended_at, @created_at, @usage,
     @model_usage, @input_tokens, @output_tokens, @cache_read_tokens, @cache_creation_tokens, @est_input_tokens,
     @est_output_tokens, @est_method, @prompt_sha256, COALESCE(@input_refs::jsonb, '{}'), @findings_count,
@@ -27,7 +27,7 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     phase = EXCLUDED.phase,
     role = EXCLUDED.role,
     step_id = COALESCE(NULLIF(EXCLUDED.step_id, ''), llm_calls.step_id),
-    unit_id = COALESCE(NULLIF(EXCLUDED.unit_id, ''), llm_calls.unit_id),
+    task_id = COALESCE(NULLIF(EXCLUDED.task_id, ''), llm_calls.task_id),
     operation_id = COALESCE(NULLIF(EXCLUDED.operation_id, ''), llm_calls.operation_id),
     round = COALESCE(EXCLUDED.round, llm_calls.round),
     provider = COALESCE(NULLIF(EXCLUDED.provider, ''), llm_calls.provider),
@@ -70,10 +70,10 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
 -- of the call, so the next call can point to it. The step of an execution already
 -- has its run and attempt at the lease, and its row carries them from the
 -- start (so the transcript of the call can be read while it runs).
-INSERT INTO llm_calls (story_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, unit_id,
+INSERT INTO llm_calls (story_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, phase, role, step_id, task_id,
     operation_id, round, provider, model, status, started_at, created_at, agent_session_id, previous_call_id,
     prompt_ref, skill_ref, source_ref, responds_to_call_id)
-VALUES (@story_id, @execution_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @phase, @role, @step_id, @unit_id,
+VALUES (@story_id, @execution_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @phase, @role, @step_id, @task_id,
     @operation_id, @round, @provider, @model, 'running', @started_at, @created_at, @agent_session_id,
     @previous_call_id, @prompt_ref, @skill_ref, COALESCE(@source_ref::jsonb, '{}'), @responds_to_call_id)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
@@ -151,13 +151,13 @@ DELETE FROM llm_calls WHERE llm_calls.story_id = @story_id::text OR run_id IN (S
 -- name: InsertCommandRun :exec
 -- The write is an upsert by lease. A resend overwrites command, outcome and
 -- classification, and keeps the stored value where it carries NULL (exit code)
--- or the empty default (execution, step, unit, operation, dir, target commit and
+-- or the empty default (execution, step, task, operation, dir, target commit and
 -- diagnostic), and keeps the earliest start, as InsertLLMCall does.
 INSERT INTO command_runs (story_id, execution_id, run_id, step_attempt_id, work_item_id, lease_attempt, step_id,
-    unit_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic,
+    task_id, operation_id, command, dir, target_commit, exit_code, outcome, classification, diagnostic,
     started_at, ended_at)
 VALUES (@story_id, @execution_id, @run_id, @step_attempt_id, @work_item_id, @lease_attempt, @step_id,
-    @unit_id, @operation_id, @command, @dir, @target_commit, @exit_code, @outcome, @classification, @diagnostic,
+    @task_id, @operation_id, @command, @dir, @target_commit, @exit_code, @outcome, @classification, @diagnostic,
     @started_at, @ended_at)
 ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     story_id = EXCLUDED.story_id,
@@ -165,7 +165,7 @@ ON CONFLICT (work_item_id, lease_attempt) DO UPDATE SET
     run_id = EXCLUDED.run_id,
     step_attempt_id = EXCLUDED.step_attempt_id,
     step_id = COALESCE(NULLIF(EXCLUDED.step_id, ''), command_runs.step_id),
-    unit_id = COALESCE(NULLIF(EXCLUDED.unit_id, ''), command_runs.unit_id),
+    task_id = COALESCE(NULLIF(EXCLUDED.task_id, ''), command_runs.task_id),
     operation_id = COALESCE(NULLIF(EXCLUDED.operation_id, ''), command_runs.operation_id),
     command = EXCLUDED.command,
     dir = COALESCE(NULLIF(EXCLUDED.dir, ''), command_runs.dir),
@@ -201,8 +201,8 @@ WHERE r.story_id = @story_id AND (@execution_id::text = '' OR r.execution_id = @
   AND NOT EXISTS (SELECT 1 FROM command_runs c WHERE c.run_id = r.id)
 ORDER BY r.created_at, r.id;
 
--- name: ListUnitBudgetEventsByStory :many
-SELECT * FROM unit_budget_events WHERE story_id = @story_id ORDER BY execution_id, seq;
+-- name: ListTaskBudgetEventsByStory :many
+SELECT * FROM task_budget_events WHERE story_id = @story_id ORDER BY execution_id, seq;
 
 -- name: GetExecutionReq :one
 SELECT req FROM executions WHERE id = @id;

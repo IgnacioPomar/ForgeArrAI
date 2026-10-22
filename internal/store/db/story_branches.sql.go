@@ -485,18 +485,18 @@ func (q *Queries) GetStoryCleanupForUpdate(ctx context.Context, storyID string) 
 	return i, err
 }
 
-const getUnitBranch = `-- name: GetUnitBranch :one
-SELECT id, story_branch_id, execution_id, unit_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM unit_branches WHERE id = $1
+const getTaskBranch = `-- name: GetTaskBranch :one
+SELECT id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM task_branches WHERE id = $1
 `
 
-func (q *Queries) GetUnitBranch(ctx context.Context, id string) (UnitBranch, error) {
-	row := q.db.QueryRow(ctx, getUnitBranch, id)
-	var i UnitBranch
+func (q *Queries) GetTaskBranch(ctx context.Context, id string) (TaskBranch, error) {
+	row := q.db.QueryRow(ctx, getTaskBranch, id)
+	var i TaskBranch
 	err := row.Scan(
 		&i.ID,
 		&i.StoryBranchID,
 		&i.ExecutionID,
-		&i.UnitID,
+		&i.TaskID,
 		&i.Name,
 		&i.BaseSha,
 		&i.TipSha,
@@ -679,16 +679,16 @@ func (q *Queries) InsertStoryBranch(ctx context.Context, arg InsertStoryBranchPa
 	return err
 }
 
-const insertUnitBranch = `-- name: InsertUnitBranch :exec
-INSERT INTO unit_branches (id, story_branch_id, execution_id, unit_id, name, base_sha, tip_sha, status, created_at, updated_at)
+const insertTaskBranch = `-- name: InsertTaskBranch :exec
+INSERT INTO task_branches (id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, status, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
 `
 
-type InsertUnitBranchParams struct {
+type InsertTaskBranchParams struct {
 	ID            string
 	StoryBranchID string
 	ExecutionID   string
-	UnitID        string
+	TaskID        string
 	Name          string
 	BaseSha       string
 	TipSha        string
@@ -696,12 +696,12 @@ type InsertUnitBranchParams struct {
 	CreatedAt     time.Time
 }
 
-func (q *Queries) InsertUnitBranch(ctx context.Context, arg InsertUnitBranchParams) error {
-	_, err := q.db.Exec(ctx, insertUnitBranch,
+func (q *Queries) InsertTaskBranch(ctx context.Context, arg InsertTaskBranchParams) error {
+	_, err := q.db.Exec(ctx, insertTaskBranch,
 		arg.ID,
 		arg.StoryBranchID,
 		arg.ExecutionID,
-		arg.UnitID,
+		arg.TaskID,
 		arg.Name,
 		arg.BaseSha,
 		arg.TipSha,
@@ -725,24 +725,24 @@ func (q *Queries) LatestPlanRunner(ctx context.Context, storyID string) (string,
 	return runner_id, err
 }
 
-const listExecutionUnitBranches = `-- name: ListExecutionUnitBranches :many
-SELECT id, story_branch_id, execution_id, unit_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM unit_branches WHERE execution_id = $1 ORDER BY created_at, id
+const listExecutionTaskBranches = `-- name: ListExecutionTaskBranches :many
+SELECT id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM task_branches WHERE execution_id = $1 ORDER BY created_at, id
 `
 
-func (q *Queries) ListExecutionUnitBranches(ctx context.Context, executionID string) ([]UnitBranch, error) {
-	rows, err := q.db.Query(ctx, listExecutionUnitBranches, executionID)
+func (q *Queries) ListExecutionTaskBranches(ctx context.Context, executionID string) ([]TaskBranch, error) {
+	rows, err := q.db.Query(ctx, listExecutionTaskBranches, executionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []UnitBranch
+	var items []TaskBranch
 	for rows.Next() {
-		var i UnitBranch
+		var i TaskBranch
 		if err := rows.Scan(
 			&i.ID,
 			&i.StoryBranchID,
 			&i.ExecutionID,
-			&i.UnitID,
+			&i.TaskID,
 			&i.Name,
 			&i.BaseSha,
 			&i.TipSha,
@@ -1065,25 +1065,25 @@ func (q *Queries) ListStoryExecutionIDs(ctx context.Context, storyID string) ([]
 	return items, nil
 }
 
-const listUnitBranches = `-- name: ListUnitBranches :many
-SELECT id, story_branch_id, execution_id, unit_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM unit_branches WHERE story_branch_id = $1 ORDER BY created_at, id
+const listTaskBranches = `-- name: ListTaskBranches :many
+SELECT id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM task_branches WHERE story_branch_id = $1 ORDER BY created_at, id
 `
 
-// Unit branches of a story branch, oldest first.
-func (q *Queries) ListUnitBranches(ctx context.Context, storyBranchID string) ([]UnitBranch, error) {
-	rows, err := q.db.Query(ctx, listUnitBranches, storyBranchID)
+// Task branches of a story branch, oldest first.
+func (q *Queries) ListTaskBranches(ctx context.Context, storyBranchID string) ([]TaskBranch, error) {
+	rows, err := q.db.Query(ctx, listTaskBranches, storyBranchID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []UnitBranch
+	var items []TaskBranch
 	for rows.Next() {
-		var i UnitBranch
+		var i TaskBranch
 		if err := rows.Scan(
 			&i.ID,
 			&i.StoryBranchID,
 			&i.ExecutionID,
-			&i.UnitID,
+			&i.TaskID,
 			&i.Name,
 			&i.BaseSha,
 			&i.TipSha,
@@ -1140,13 +1140,13 @@ func (q *Queries) OverrideIntegrationOperation(ctx context.Context, arg Override
 	return result.RowsAffected(), nil
 }
 
-const publishUnitBranch = `-- name: PublishUnitBranch :exec
-UPDATE unit_branches SET status = $1, tip_sha = $2, squash_commit = $3,
+const publishTaskBranch = `-- name: PublishTaskBranch :exec
+UPDATE task_branches SET status = $1, tip_sha = $2, squash_commit = $3,
     private_ref = $4, updated_at = $5
 WHERE id = $6
 `
 
-type PublishUnitBranchParams struct {
+type PublishTaskBranchParams struct {
 	Status       string
 	TipSha       string
 	SquashCommit string
@@ -1155,10 +1155,10 @@ type PublishUnitBranchParams struct {
 	ID           string
 }
 
-// The unit was squashed into the story (or changed nothing): it keeps its
+// The task was squashed into the story (or changed nothing): it keeps its
 // private tip and the resulting commit.
-func (q *Queries) PublishUnitBranch(ctx context.Context, arg PublishUnitBranchParams) error {
-	_, err := q.db.Exec(ctx, publishUnitBranch,
+func (q *Queries) PublishTaskBranch(ctx context.Context, arg PublishTaskBranchParams) error {
+	_, err := q.db.Exec(ctx, publishTaskBranch,
 		arg.Status,
 		arg.TipSha,
 		arg.SquashCommit,
@@ -1281,33 +1281,33 @@ func (q *Queries) SetStoryBranchStatus(ctx context.Context, arg SetStoryBranchSt
 	return err
 }
 
-const setUnitBranchStatus = `-- name: SetUnitBranchStatus :exec
-UPDATE unit_branches SET status = $1, updated_at = $2 WHERE id = $3
+const setTaskBranchStatus = `-- name: SetTaskBranchStatus :exec
+UPDATE task_branches SET status = $1, updated_at = $2 WHERE id = $3
 `
 
-type SetUnitBranchStatusParams struct {
+type SetTaskBranchStatusParams struct {
 	Status    string
 	UpdatedAt time.Time
 	ID        string
 }
 
-func (q *Queries) SetUnitBranchStatus(ctx context.Context, arg SetUnitBranchStatusParams) error {
-	_, err := q.db.Exec(ctx, setUnitBranchStatus, arg.Status, arg.UpdatedAt, arg.ID)
+func (q *Queries) SetTaskBranchStatus(ctx context.Context, arg SetTaskBranchStatusParams) error {
+	_, err := q.db.Exec(ctx, setTaskBranchStatus, arg.Status, arg.UpdatedAt, arg.ID)
 	return err
 }
 
-const setUnitBranchTip = `-- name: SetUnitBranchTip :exec
-UPDATE unit_branches SET tip_sha = $1, updated_at = $2 WHERE id = $3
+const setTaskBranchTip = `-- name: SetTaskBranchTip :exec
+UPDATE task_branches SET tip_sha = $1, updated_at = $2 WHERE id = $3
 `
 
-type SetUnitBranchTipParams struct {
+type SetTaskBranchTipParams struct {
 	TipSha    string
 	UpdatedAt time.Time
 	ID        string
 }
 
-func (q *Queries) SetUnitBranchTip(ctx context.Context, arg SetUnitBranchTipParams) error {
-	_, err := q.db.Exec(ctx, setUnitBranchTip, arg.TipSha, arg.UpdatedAt, arg.ID)
+func (q *Queries) SetTaskBranchTip(ctx context.Context, arg SetTaskBranchTipParams) error {
+	_, err := q.db.Exec(ctx, setTaskBranchTip, arg.TipSha, arg.UpdatedAt, arg.ID)
 	return err
 }
 
@@ -1380,6 +1380,17 @@ func (q *Queries) StoryBranchNameTaken(ctx context.Context, name string) (bool, 
 	return taken, err
 }
 
+const taskBranchNameTaken = `-- name: TaskBranchNameTaken :one
+SELECT EXISTS (SELECT 1 FROM task_branches WHERE name = $1 AND status <> 'cleaned') AS taken
+`
+
+func (q *Queries) TaskBranchNameTaken(ctx context.Context, name string) (bool, error) {
+	row := q.db.QueryRow(ctx, taskBranchNameTaken, name)
+	var taken bool
+	err := row.Scan(&taken)
+	return taken, err
+}
+
 const undoIntegrationOverride = `-- name: UndoIntegrationOverride :execrows
 UPDATE integration_operations SET status = 'failed', checkpoint = $1, reason = $2, completed_at = $3,
     override_by = '', override_at = NULL, override_reason = '', revision = revision + 1, updated_at = $4
@@ -1407,17 +1418,6 @@ func (q *Queries) UndoIntegrationOverride(ctx context.Context, arg UndoIntegrati
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const unitBranchNameTaken = `-- name: UnitBranchNameTaken :one
-SELECT EXISTS (SELECT 1 FROM unit_branches WHERE name = $1 AND status <> 'cleaned') AS taken
-`
-
-func (q *Queries) UnitBranchNameTaken(ctx context.Context, name string) (bool, error) {
-	row := q.db.QueryRow(ctx, unitBranchNameTaken, name)
-	var taken bool
-	err := row.Scan(&taken)
-	return taken, err
 }
 
 const updateIntegrationOperation = `-- name: UpdateIntegrationOperation :execrows

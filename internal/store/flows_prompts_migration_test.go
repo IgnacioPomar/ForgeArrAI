@@ -43,7 +43,7 @@ func TestFlowsPromptsMigration(t *testing.T) {
 
 	tables := func() []string {
 		rows, err := pool.Query(ctx, `SELECT table_name FROM information_schema.tables
-			WHERE table_schema = current_schema() AND table_name IN ('flows', 'flow_versions', 'prompt_templates', 'prompt_versions')
+			WHERE table_schema = current_schema() AND table_name IN ('workflows', 'workflow_versions', 'skills', 'skill_versions')
 			ORDER BY table_name`)
 		require.NoError(t, err)
 		defer rows.Close()
@@ -56,16 +56,16 @@ func TestFlowsPromptsMigration(t *testing.T) {
 		require.NoError(t, rows.Err())
 		return got
 	}
-	all := []string{"flow_versions", "flows", "prompt_templates", "prompt_versions"}
+	all := []string{"skill_versions", "skills", "workflow_versions", "workflows"}
 	assert.Equal(t, all, tables())
 
 	q := db.New(pool)
 	t.Run("seed prompts match their content", func(t *testing.T) {
 		for _, ref := range []struct{ key, name string }{{"implementer", "implementer@1"}, {"implementer-fix", "implementer-fix@1"}} {
-			v, err := q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: ref.key, Version: 1})
+			v, err := q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: ref.key, Version: 1})
 			require.NoError(t, err)
 			assert.Equal(t, "published", v.Status)
-			blob, err := q.GetPromptBlob(ctx, v.Sha256)
+			blob, err := q.GetSkillBlob(ctx, v.Sha256)
 			require.NoError(t, err)
 			assert.Equal(t, ref.name, blob.Name)
 			sum := sha256.Sum256([]byte(blob.Content))
@@ -74,11 +74,11 @@ func TestFlowsPromptsMigration(t *testing.T) {
 	})
 
 	t.Run("seed flow is valid and has tests", func(t *testing.T) {
-		flow, err := q.GetGlobalDefaultFlow(ctx)
+		flow, err := q.GetGlobalDefaultWorkflow(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, "Por defecto", flow.Name)
 		assert.Nil(t, flow.SpaceID)
-		version, err := q.LatestPublishedFlowVersion(ctx, flow.ID)
+		version, err := q.LatestPublishedWorkflowVersion(ctx, flow.ID)
 		require.NoError(t, err)
 		def, err := workflow.Parse(version.DefinitionJson)
 		require.NoError(t, err)
@@ -92,15 +92,15 @@ func TestFlowsPromptsMigration(t *testing.T) {
 			}
 			key, n, err := workflow.ParsePromptRef(s.Prompt)
 			require.NoError(t, err)
-			_, err = q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: key, Version: int32(n)})
+			_, err = q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: key, Version: int32(n)})
 			require.NoError(t, err, s.Prompt)
 		}
 	})
 
 	t.Run("seed flow v4 is the current version and v1 and v2 stay as history", func(t *testing.T) {
-		flow, err := q.GetGlobalDefaultFlow(ctx)
+		flow, err := q.GetGlobalDefaultWorkflow(ctx)
 		require.NoError(t, err)
-		latest, err := q.LatestPublishedFlowVersion(ctx, flow.ID)
+		latest, err := q.LatestPublishedWorkflowVersion(ctx, flow.ID)
 		require.NoError(t, err)
 		assert.EqualValues(t, 3, latest.Version)
 		def, err := workflow.Parse(latest.DefinitionJson)
@@ -114,44 +114,44 @@ func TestFlowsPromptsMigration(t *testing.T) {
 			assert.True(t, declared, gate)
 		}
 		for version, schema := range map[int32]int{1: workflow.SchemaVersionFlow, 2: workflow.SchemaVersionChecks} {
-			old, err := q.GetFlowVersion(ctx, db.GetFlowVersionParams{FlowID: flow.ID, Version: version})
+			old, err := q.GetWorkflowVersion(ctx, db.GetWorkflowVersionParams{WorkflowID: flow.ID, Version: version})
 			require.NoError(t, err)
 			oldDef, err := workflow.Parse(old.DefinitionJson)
 			require.NoError(t, err)
 			assert.Equal(t, schema, oldDef.SchemaVersion, "version %d", version)
 		}
-		v, err := q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: "adversary", Version: 1})
+		v, err := q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: "adversary", Version: 1})
 		require.NoError(t, err)
 		assert.Equal(t, "published", v.Status)
 	})
 
 	t.Run("published versions are immutable, drafts change", func(t *testing.T) {
-		flow, err := q.GetGlobalDefaultFlow(ctx)
+		flow, err := q.GetGlobalDefaultWorkflow(ctx)
 		require.NoError(t, err)
-		_, err = pool.Exec(ctx, `UPDATE flow_versions SET definition_json = '{}' WHERE flow_id = $1 AND version = 1`, flow.ID)
+		_, err = pool.Exec(ctx, `UPDATE workflow_versions SET definition_json = '{}' WHERE workflow_id = $1 AND version = 1`, flow.ID)
 		assert.Error(t, err)
-		_, err = pool.Exec(ctx, `DELETE FROM flow_versions WHERE flow_id = $1`, flow.ID)
+		_, err = pool.Exec(ctx, `DELETE FROM workflow_versions WHERE workflow_id = $1`, flow.ID)
 		assert.Error(t, err)
 
 		now := time.Now().UTC()
-		require.NoError(t, q.InsertFlowVersion(ctx, db.InsertFlowVersionParams{
-			FlowID: flow.ID, Version: 4, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
+		require.NoError(t, q.InsertWorkflowVersion(ctx, db.InsertWorkflowVersionParams{
+			WorkflowID: flow.ID, Version: 4, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
 		}))
-		require.NoError(t, q.UpdateFlowDraft(ctx, db.UpdateFlowDraftParams{
-			FlowID: flow.ID, Version: 4, DefinitionJson: []byte(`{"schema_version":2}`),
+		require.NoError(t, q.UpdateWorkflowDraft(ctx, db.UpdateWorkflowDraftParams{
+			WorkflowID: flow.ID, Version: 4, DefinitionJson: []byte(`{"schema_version":2}`),
 		}))
 		// One draft per flow.
-		assert.Error(t, q.InsertFlowVersion(ctx, db.InsertFlowVersionParams{
-			FlowID: flow.ID, Version: 5, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
+		assert.Error(t, q.InsertWorkflowVersion(ctx, db.InsertWorkflowVersionParams{
+			WorkflowID: flow.ID, Version: 5, Status: "draft", DefinitionJson: []byte(`{}`), CreatedAt: now,
 		}))
 	})
 
 	t.Run("one global default flow and unique names per scope", func(t *testing.T) {
 		now := time.Now().UTC()
-		assert.Error(t, q.InsertFlow(ctx, db.InsertFlowParams{
+		assert.Error(t, q.InsertWorkflow(ctx, db.InsertWorkflowParams{
 			ID: "01900000-0000-7000-8000-0000000000f2", Name: "Otro", GlobalDefault: true, CreatedAt: now,
 		}))
-		assert.Error(t, q.InsertFlow(ctx, db.InsertFlowParams{
+		assert.Error(t, q.InsertWorkflow(ctx, db.InsertWorkflowParams{
 			ID: "01900000-0000-7000-8000-0000000000f3", Name: "POR DEFECTO", CreatedAt: now,
 		}))
 	})
@@ -159,13 +159,13 @@ func TestFlowsPromptsMigration(t *testing.T) {
 	_, err = provider.DownTo(ctx, 10)
 	require.NoError(t, err)
 	assert.Empty(t, tables())
-	assert.Empty(t, columnsOf(t, pool, "space", "default_flow_id"))
-	assert.Empty(t, columnsOf(t, pool, "ideas", "flow_id"))
+	assert.Empty(t, columnsOf(t, pool, "space", "default_workflow_id"))
+	assert.Empty(t, columnsOf(t, pool, "stories", "workflow_id"))
 	_, err = provider.Up(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, all, tables())
-	assert.NotEmpty(t, columnsOf(t, pool, "stories", "flow_id"))
-	flow, err := q.GetGlobalDefaultFlow(ctx)
+	assert.NotEmpty(t, columnsOf(t, pool, "stories", "workflow_id"))
+	flow, err := q.GetGlobalDefaultWorkflow(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "01900000-0000-7000-8000-0000000000f1", flow.ID)
 }

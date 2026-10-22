@@ -176,7 +176,7 @@ type CommandRun struct {
 	WorkItemID     string
 	LeaseAttempt   int32
 	StepID         string
-	UnitID         string
+	TaskID         string
 	OperationID    string
 	Command        string
 	Dir            string
@@ -229,25 +229,6 @@ type Finding struct {
 	TriagedAt   *time.Time
 	SentInRound *int32
 	Position    int32
-}
-
-type Flow struct {
-	ID            string
-	SpaceID       *string
-	Name          string
-	GlobalDefault bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-}
-
-type FlowVersion struct {
-	FlowID         string
-	Version        int32
-	Status         string
-	DefinitionJson json.RawMessage
-	LayoutJson     json.RawMessage
-	CreatedAt      time.Time
-	PublishedAt    *time.Time
 }
 
 type ImplementationReport struct {
@@ -305,7 +286,7 @@ type LlmCall struct {
 	Phase               string
 	Role                string
 	StepID              string
-	UnitID              string
+	TaskID              string
 	OperationID         string
 	Round               *int32
 	Provider            string
@@ -370,34 +351,10 @@ type PlanVersion struct {
 	CreatedAt              time.Time
 	ProposedTitle          string
 	ProposedBranch         string
-	Units                  json.RawMessage
+	Tasks                  json.RawMessage
 	SplitSuggestions       json.RawMessage
 	ProposedRisk           string
 	SelectionPolicyVersion *int32
-}
-
-type PromptBlob struct {
-	Sha256    string
-	Name      string
-	Content   string
-	CreatedAt time.Time
-}
-
-type PromptTemplate struct {
-	Key       string
-	Name      string
-	Role      string
-	CreatedAt time.Time
-}
-
-type PromptVersion struct {
-	Key          string
-	Version      int32
-	Status       string
-	Sha256       string
-	SchemaSha256 *string
-	CreatedAt    time.Time
-	PublishedAt  *time.Time
 }
 
 type Question struct {
@@ -527,21 +484,45 @@ type SelectionPolicyVersion struct {
 	PublishedAt *time.Time
 }
 
+type Skill struct {
+	Key       string
+	Name      string
+	Role      string
+	CreatedAt time.Time
+}
+
+type SkillBlob struct {
+	Sha256    string
+	Name      string
+	Content   string
+	CreatedAt time.Time
+}
+
+type SkillVersion struct {
+	Key          string
+	Version      int32
+	Status       string
+	Sha256       string
+	SchemaSha256 *string
+	CreatedAt    time.Time
+	PublishedAt  *time.Time
+}
+
 type Space struct {
-	ID                   string
-	ParentID             *string
-	Type                 SpaceType
-	Name                 string
-	Slug                 string
-	Description          *string
-	Status               SpaceStatus
-	Color                *string
-	Icon                 *string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-	DefaultFlowID        *string
-	DefaultRisk          *string
-	ElaborationPromptKey *string
+	ID                  string
+	ParentID            *string
+	Type                SpaceType
+	Name                string
+	Slug                string
+	Description         *string
+	Status              SpaceStatus
+	Color               *string
+	Icon                *string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	DefaultWorkflowID   *string
+	DefaultRisk         *string
+	ElaborationSkillKey *string
 }
 
 type SpaceRepository struct {
@@ -563,7 +544,7 @@ type StepAttempt struct {
 	ID           int64
 	RunID        string
 	ExecutionID  string
-	UnitID       string
+	TaskID       string
 	StepID       string
 	OperationID  string
 	WorkItemID   string
@@ -597,7 +578,7 @@ type Story struct {
 	SpaceID             string
 	ArchivedAt          *time.Time
 	LastRunID           string
-	FlowID              *string
+	WorkflowID          *string
 }
 
 type StoryBranch struct {
@@ -621,9 +602,9 @@ type StoryChat struct {
 	StoryID        string
 	Tool           string
 	Model          string
-	PromptKey      string
-	PromptVersion  int32
-	PromptSha256   string
+	SkillKey       string
+	SkillVersion   int32
+	SkillSha256    string
 	OverrideSha256 *string
 	SessionID      string
 	CreatedAt      time.Time
@@ -691,11 +672,11 @@ type Tag struct {
 	CreatedAt time.Time
 }
 
-type UnitBranch struct {
+type TaskBranch struct {
 	ID            string
 	StoryBranchID string
 	ExecutionID   string
-	UnitID        string
+	TaskID        string
 	Name          string
 	BaseSha       string
 	TipSha        string
@@ -706,11 +687,11 @@ type UnitBranch struct {
 	UpdatedAt     time.Time
 }
 
-type UnitBudgetEvent struct {
+type TaskBudgetEvent struct {
 	ExecutionID  string
 	Seq          int32
 	StoryID      string
-	UnitID       string
+	TaskID       string
 	Kind         string
 	Dimension    string
 	Threshold    float64
@@ -723,10 +704,10 @@ type UnitBudgetEvent struct {
 	CreatedAt    time.Time
 }
 
-type UnitSelection struct {
+type TaskSelection struct {
 	StoryID         string
 	PlanVersion     int32
-	UnitID          string
+	TaskID          string
 	Position        int32
 	Assessment      json.RawMessage
 	Selection       json.RawMessage
@@ -737,11 +718,11 @@ type UnitSelection struct {
 	UpdatedAt       time.Time
 }
 
-type UnitSelectionEvent struct {
+type TaskSelectionEvent struct {
 	ID          int64
 	StoryID     string
 	PlanVersion int32
-	UnitID      string
+	TaskID      string
 	Kind        string
 	Author      string
 	Reason      string
@@ -775,4 +756,23 @@ type WorkResult struct {
 	ResultVersion  int32
 	Output         json.RawMessage
 	CreatedAt      time.Time
+}
+
+type Workflow struct {
+	ID            string
+	SpaceID       *string
+	Name          string
+	GlobalDefault bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type WorkflowVersion struct {
+	WorkflowID     string
+	Version        int32
+	Status         string
+	DefinitionJson json.RawMessage
+	LayoutJson     json.RawMessage
+	CreatedAt      time.Time
+	PublishedAt    *time.Time
 }

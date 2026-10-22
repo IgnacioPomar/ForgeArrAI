@@ -104,7 +104,7 @@ func (s *Service) insertImplementationRun(ctx context.Context, q *db.Queries, id
 	}
 	prompt := blob{"implement/spec.md", spec}
 	for _, b := range []blob{prompt, implementSchemaBlob} {
-		if err := q.UpsertPromptBlob(ctx, db.UpsertPromptBlobParams{Sha256: b.ref().SHA256, Name: b.name, Content: b.content}); err != nil {
+		if err := q.UpsertSkillBlob(ctx, db.UpsertSkillBlobParams{Sha256: b.ref().SHA256, Name: b.name, Content: b.content}); err != nil {
 			return db.Run{}, err
 		}
 	}

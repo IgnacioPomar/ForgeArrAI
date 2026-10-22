@@ -168,7 +168,7 @@ func (q *Queries) GetLatestChatDraft(ctx context.Context, chatID string) (StoryC
 }
 
 const getStoryChatByStory = `-- name: GetStoryChatByStory :one
-SELECT id, story_id, tool, model, prompt_key, prompt_version, prompt_sha256, override_sha256, session_id, created_at, updated_at FROM story_chats WHERE story_id = $1
+SELECT id, story_id, tool, model, skill_key, skill_version, skill_sha256, override_sha256, session_id, created_at, updated_at FROM story_chats WHERE story_id = $1
 `
 
 func (q *Queries) GetStoryChatByStory(ctx context.Context, storyID string) (StoryChat, error) {
@@ -179,9 +179,9 @@ func (q *Queries) GetStoryChatByStory(ctx context.Context, storyID string) (Stor
 		&i.StoryID,
 		&i.Tool,
 		&i.Model,
-		&i.PromptKey,
-		&i.PromptVersion,
-		&i.PromptSha256,
+		&i.SkillKey,
+		&i.SkillVersion,
+		&i.SkillSha256,
 		&i.OverrideSha256,
 		&i.SessionID,
 		&i.CreatedAt,
@@ -191,7 +191,7 @@ func (q *Queries) GetStoryChatByStory(ctx context.Context, storyID string) (Stor
 }
 
 const getStoryChatForUpdate = `-- name: GetStoryChatForUpdate :one
-SELECT id, story_id, tool, model, prompt_key, prompt_version, prompt_sha256, override_sha256, session_id, created_at, updated_at FROM story_chats WHERE story_id = $1 FOR UPDATE
+SELECT id, story_id, tool, model, skill_key, skill_version, skill_sha256, override_sha256, session_id, created_at, updated_at FROM story_chats WHERE story_id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetStoryChatForUpdate(ctx context.Context, storyID string) (StoryChat, error) {
@@ -202,9 +202,9 @@ func (q *Queries) GetStoryChatForUpdate(ctx context.Context, storyID string) (St
 		&i.StoryID,
 		&i.Tool,
 		&i.Model,
-		&i.PromptKey,
-		&i.PromptVersion,
-		&i.PromptSha256,
+		&i.SkillKey,
+		&i.SkillVersion,
+		&i.SkillSha256,
 		&i.OverrideSha256,
 		&i.SessionID,
 		&i.CreatedAt,
@@ -297,7 +297,7 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 
 const insertStoryChat = `-- name: InsertStoryChat :exec
 
-INSERT INTO story_chats (id, story_id, tool, model, prompt_key, prompt_version, prompt_sha256, override_sha256, session_id, created_at, updated_at)
+INSERT INTO story_chats (id, story_id, tool, model, skill_key, skill_version, skill_sha256, override_sha256, session_id, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '', $9, $9)
 `
 
@@ -306,9 +306,9 @@ type InsertStoryChatParams struct {
 	StoryID        string
 	Tool           string
 	Model          string
-	PromptKey      string
-	PromptVersion  int32
-	PromptSha256   string
+	SkillKey       string
+	SkillVersion   int32
+	SkillSha256    string
 	OverrideSha256 *string
 	Now            time.Time
 }
@@ -320,9 +320,9 @@ func (q *Queries) InsertStoryChat(ctx context.Context, arg InsertStoryChatParams
 		arg.StoryID,
 		arg.Tool,
 		arg.Model,
-		arg.PromptKey,
-		arg.PromptVersion,
-		arg.PromptSha256,
+		arg.SkillKey,
+		arg.SkillVersion,
+		arg.SkillSha256,
 		arg.OverrideSha256,
 		arg.Now,
 	)
@@ -501,27 +501,6 @@ func (q *Queries) SetStoryChatOverride(ctx context.Context, arg SetStoryChatOver
 	return err
 }
 
-const setStoryChatPrompt = `-- name: SetStoryChatPrompt :exec
-UPDATE story_chats SET prompt_version = $1, prompt_sha256 = $2, updated_at = $3 WHERE id = $4
-`
-
-type SetStoryChatPromptParams struct {
-	PromptVersion int32
-	PromptSha256  string
-	UpdatedAt     time.Time
-	ID            string
-}
-
-func (q *Queries) SetStoryChatPrompt(ctx context.Context, arg SetStoryChatPromptParams) error {
-	_, err := q.db.Exec(ctx, setStoryChatPrompt,
-		arg.PromptVersion,
-		arg.PromptSha256,
-		arg.UpdatedAt,
-		arg.ID,
-	)
-	return err
-}
-
 const setStoryChatSession = `-- name: SetStoryChatSession :exec
 UPDATE story_chats SET session_id = $1, updated_at = $2 WHERE id = $3
 `
@@ -534,6 +513,27 @@ type SetStoryChatSessionParams struct {
 
 func (q *Queries) SetStoryChatSession(ctx context.Context, arg SetStoryChatSessionParams) error {
 	_, err := q.db.Exec(ctx, setStoryChatSession, arg.SessionID, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setStoryChatSkill = `-- name: SetStoryChatSkill :exec
+UPDATE story_chats SET skill_version = $1, skill_sha256 = $2, updated_at = $3 WHERE id = $4
+`
+
+type SetStoryChatSkillParams struct {
+	SkillVersion int32
+	SkillSha256  string
+	UpdatedAt    time.Time
+	ID           string
+}
+
+func (q *Queries) SetStoryChatSkill(ctx context.Context, arg SetStoryChatSkillParams) error {
+	_, err := q.db.Exec(ctx, setStoryChatSkill,
+		arg.SkillVersion,
+		arg.SkillSha256,
+		arg.UpdatedAt,
+		arg.ID,
+	)
 	return err
 }
 

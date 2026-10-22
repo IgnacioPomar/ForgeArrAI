@@ -263,7 +263,7 @@ func (c *Cleaner) checkAfter(ctx context.Context, legacy []string, cutoff time.T
 		{"answers", before.Answers, after.Answers, false},
 		{"implementation reports", before.Reports, after.Reports, true},
 		{"merge reports", before.MergeReports, after.MergeReports, false},
-		{"unit selections", before.UnitSelections, after.UnitSelections, false},
+		{"task selections", before.TaskSelections, after.TaskSelections, false},
 		{"ideas", before.Stories, after.Stories, false},
 		{"work items", before.workItems, after.workItems, false},
 	} {

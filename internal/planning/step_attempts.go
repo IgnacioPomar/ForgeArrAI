@@ -17,7 +17,7 @@ func attemptID(p *int64) int64 {
 
 func stepAttemptView(a db.StepAttempt) contracts.StepAttemptView {
 	return contracts.StepAttemptView{
-		ID: a.ID, RunID: a.RunID, TaskID: a.ExecutionID, UnitID: a.UnitID, StepID: a.StepID, OperationID: a.OperationID,
+		ID: a.ID, RunID: a.RunID, TaskID: a.ExecutionID, UnitID: a.TaskID, StepID: a.StepID, OperationID: a.OperationID,
 		WorkItemID: a.WorkItemID, LeaseAttempt: int(a.LeaseAttempt), Number: int(a.Number), StartedAt: a.StartedAt, EndedAt: a.EndedAt,
 	}
 }
@@ -80,7 +80,7 @@ func (s *Service) registerStepAttempt(ctx context.Context, q *db.Queries, workIt
 		return nil, err
 	}
 	created, err := q.InsertStepAttempt(ctx, db.InsertStepAttemptParams{
-		RunID: run.ID, ExecutionID: taskID, UnitID: ex.Unit, StepID: ex.StepID, OperationID: ex.Operation,
+		RunID: run.ID, ExecutionID: taskID, TaskID: ex.Unit, StepID: ex.StepID, OperationID: ex.Operation,
 		WorkItemID: workItemID, LeaseAttempt: int32(leaseAttempt), StartedAt: s.now(),
 	})
 	if store.IsNoRows(err) { // registered meanwhile by another request

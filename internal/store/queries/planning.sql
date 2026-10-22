@@ -50,12 +50,12 @@ SELECT * FROM story_versions WHERE story_id = @story_id ORDER BY version;
 -- name: GetStoryVersion :one
 SELECT * FROM story_versions WHERE story_id = @story_id AND version = @version;
 
--- name: UpsertPromptBlob :exec
-INSERT INTO prompt_blobs (sha256, name, content) VALUES (@sha256, @name, @content)
+-- name: UpsertSkillBlob :exec
+INSERT INTO skill_blobs (sha256, name, content) VALUES (@sha256, @name, @content)
 ON CONFLICT (sha256) DO NOTHING;
 
--- name: GetPromptBlob :one
-SELECT * FROM prompt_blobs WHERE sha256 = @sha256;
+-- name: GetSkillBlob :one
+SELECT * FROM skill_blobs WHERE sha256 = @sha256;
 
 -- name: InsertRun :exec
 INSERT INTO runs (id, story_id, kind, round, work_item_id, request_key, status, provider, model, mode,
@@ -113,8 +113,8 @@ SELECT * FROM run_events WHERE run_id = @run_id ORDER BY id DESC LIMIT @max_rows
 SELECT * FROM run_events WHERE run_id = @run_id AND id > @after ORDER BY id LIMIT @max_rows;
 
 -- name: InsertPlanVersion :exec
-INSERT INTO plan_versions (story_id, version, run_id, status, summary, plan_md, assumptions, proposed_title, proposed_branch, proposed_risk, units, split_suggestions, created_at)
-VALUES (@story_id, @version, @run_id, @status, @summary, @plan_md, @assumptions, @proposed_title, @proposed_branch, @proposed_risk, @units, @split_suggestions, @created_at);
+INSERT INTO plan_versions (story_id, version, run_id, status, summary, plan_md, assumptions, proposed_title, proposed_branch, proposed_risk, tasks, split_suggestions, created_at)
+VALUES (@story_id, @version, @run_id, @status, @summary, @plan_md, @assumptions, @proposed_title, @proposed_branch, @proposed_risk, @tasks, @split_suggestions, @created_at);
 
 -- name: ListPlanVersions :many
 SELECT p.*, r.story_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
@@ -246,9 +246,9 @@ SELECT * FROM run_events WHERE work_item_id = ANY(@work_item_ids::text[]) AND id
 SELECT pg_advisory_xact_lock(hashtextextended('step_attempts:' || @execution_id::text, 0));
 
 -- name: InsertStepAttempt :one
-INSERT INTO step_attempts (run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at)
-VALUES (@run_id, @execution_id, @unit_id, @step_id, @operation_id, @work_item_id, @lease_attempt,
-    (SELECT COALESCE(MAX(number), 0) + 1 FROM step_attempts WHERE execution_id = @execution_id AND unit_id = @unit_id AND step_id = @step_id),
+INSERT INTO step_attempts (run_id, execution_id, task_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at)
+VALUES (@run_id, @execution_id, @task_id, @step_id, @operation_id, @work_item_id, @lease_attempt,
+    (SELECT COALESCE(MAX(number), 0) + 1 FROM step_attempts WHERE execution_id = @execution_id AND task_id = @task_id AND step_id = @step_id),
     @started_at)
 ON CONFLICT (work_item_id, lease_attempt) DO NOTHING
 RETURNING *;

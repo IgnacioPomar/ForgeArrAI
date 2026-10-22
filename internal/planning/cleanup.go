@@ -189,7 +189,7 @@ func (s *Service) cleanupPlan(ctx context.Context, q *db.Queries, idea db.Story)
 			continue
 		}
 		addBranch(b.Name, b.Target)
-		units, err := q.ListUnitBranches(ctx, b.ID)
+		units, err := q.ListTaskBranches(ctx, b.ID)
 		if err != nil {
 			return p, "", err
 		}
@@ -292,13 +292,13 @@ func (s *Service) markCleaned(ctx context.Context, q *db.Queries, ideaID string,
 				return err
 			}
 		}
-		units, err := q.ListUnitBranches(ctx, b.ID)
+		units, err := q.ListTaskBranches(ctx, b.ID)
 		if err != nil {
 			return err
 		}
 		for _, u := range units {
 			if gone[u.Name] && u.Status != contracts.UnitBranchCleaned {
-				if err := q.SetUnitBranchStatus(ctx, db.SetUnitBranchStatusParams{ID: u.ID, Status: contracts.UnitBranchCleaned, UpdatedAt: now}); err != nil {
+				if err := q.SetTaskBranchStatus(ctx, db.SetTaskBranchStatusParams{ID: u.ID, Status: contracts.UnitBranchCleaned, UpdatedAt: now}); err != nil {
 					return err
 				}
 			}

@@ -42,22 +42,22 @@ func spaceChain(ctx context.Context, q *db.Queries, spaceID string) ([]db.Space,
 }
 
 // usable returns the latest published version of a flow, 0 if it has none.
-func usable(ctx context.Context, q *db.Queries, flowID string) (db.Flow, db.FlowVersion, bool, error) {
-	f, err := q.GetFlow(ctx, flowID)
+func usable(ctx context.Context, q *db.Queries, flowID string) (db.Workflow, db.WorkflowVersion, bool, error) {
+	f, err := q.GetWorkflow(ctx, flowID)
 	if store.IsNoRows(err) {
-		return f, db.FlowVersion{}, false, nil
+		return f, db.WorkflowVersion{}, false, nil
 	}
 	if err != nil {
-		return f, db.FlowVersion{}, false, err
+		return f, db.WorkflowVersion{}, false, err
 	}
-	v, err := q.LatestPublishedFlowVersion(ctx, flowID)
+	v, err := q.LatestPublishedWorkflowVersion(ctx, flowID)
 	if store.IsNoRows(err) {
 		return f, v, false, nil
 	}
 	return f, v, err == nil, err
 }
 
-func resolved(f db.Flow, v db.FlowVersion, source, spaceID string) contracts.ResolvedFlow {
+func resolved(f db.Workflow, v db.WorkflowVersion, source, spaceID string) contracts.ResolvedFlow {
 	has, policy := hasTests(v.DefinitionJson)
 	r := contracts.ResolvedFlow{
 		FlowID: f.ID, Name: f.Name, Version: int(v.Version), Source: source,
@@ -96,17 +96,17 @@ func resolve(ctx context.Context, q *db.Queries, ideaFlow *string, spaceID strin
 			return contracts.ResolvedFlow{}, err
 		}
 		for _, sp := range chain {
-			if sp.DefaultFlowID == nil {
+			if sp.DefaultWorkflowID == nil {
 				continue
 			}
-			if f, v, ok, err := usable(ctx, q, *sp.DefaultFlowID); err != nil {
+			if f, v, ok, err := usable(ctx, q, *sp.DefaultWorkflowID); err != nil {
 				return contracts.ResolvedFlow{}, err
 			} else if ok {
 				return resolved(f, v, contracts.FlowSourceSpace, sp.ID), nil
 			}
 		}
 	}
-	g, err := q.GetGlobalDefaultFlow(ctx)
+	g, err := q.GetGlobalDefaultWorkflow(ctx)
 	if store.IsNoRows(err) {
 		return contracts.ResolvedFlow{}, conflictf("there is no global default flow")
 	}
@@ -132,7 +132,7 @@ func (s *Service) ResolveIdea(ctx context.Context, ideaID string) (contracts.Res
 		if err != nil {
 			return err
 		}
-		out, err = resolve(ctx, q, idea.FlowID, idea.SpaceID)
+		out, err = resolve(ctx, q, idea.WorkflowID, idea.SpaceID)
 		return err
 	})
 	return out, err
@@ -198,7 +198,7 @@ func (s *Service) SetSpaceFlow(ctx context.Context, spaceID string, flowID *stri
 				return err
 			}
 		}
-		return q.SetSpaceDefaultFlow(ctx, db.SetSpaceDefaultFlowParams{ID: spaceID, DefaultFlowID: flowID, UpdatedAt: s.now()})
+		return q.SetSpaceDefaultWorkflow(ctx, db.SetSpaceDefaultWorkflowParams{ID: spaceID, DefaultWorkflowID: flowID, UpdatedAt: s.now()})
 	})
 }
 
@@ -217,7 +217,7 @@ func (s *Service) SetIdeaFlow(ctx context.Context, ideaID string, flowID *string
 				return err
 			}
 		}
-		return q.SetStoryFlow(ctx, db.SetStoryFlowParams{ID: ideaID, FlowID: flowID})
+		return q.SetStoryWorkflow(ctx, db.SetStoryWorkflowParams{ID: ideaID, WorkflowID: flowID})
 	})
 }
 
@@ -241,9 +241,9 @@ func (s *Service) SetGlobalDefault(ctx context.Context, flowID string) error {
 			return invalidf("the flow has no published version")
 		}
 		now := s.now()
-		if err := q.ClearGlobalDefaultFlow(ctx, now); err != nil {
+		if err := q.ClearGlobalDefaultWorkflow(ctx, now); err != nil {
 			return err
 		}
-		return q.SetGlobalDefaultFlow(ctx, db.SetGlobalDefaultFlowParams{ID: flowID, UpdatedAt: now})
+		return q.SetGlobalDefaultWorkflow(ctx, db.SetGlobalDefaultWorkflowParams{ID: flowID, UpdatedAt: now})
 	})
 }

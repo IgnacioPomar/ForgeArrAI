@@ -225,7 +225,7 @@ func TestStepAttemptTranscriptAPI(t *testing.T) {
 	_, err := pool.Exec(ctx, `INSERT INTO stories (id, title, status, model, round_mode, max_rounds, space_id)
 		VALUES ('I-1', 't', 'IMPLEMENTING', 'm', 'resume', 3, '01900000-0000-7000-8000-000000000001')`)
 	require.NoError(t, err)
-	_, err = pool.Exec(ctx, `INSERT INTO prompt_blobs (sha256, name, content) VALUES ('p', 'p', 'p')`)
+	_, err = pool.Exec(ctx, `INSERT INTO skill_blobs (sha256, name, content) VALUES ('p', 'p', 'p')`)
 	require.NoError(t, err)
 	q := db.New(pool)
 	require.NoError(t, queue.Enqueue(ctx, work.WorkItem{ID: "T-1-u1-implement-r0", Kind: "agent"}))
@@ -236,7 +236,7 @@ func TestStepAttemptTranscriptAPI(t *testing.T) {
 	attempt := func(lease int) int64 {
 		t.Helper()
 		a, err := q.InsertStepAttempt(ctx, db.InsertStepAttemptParams{
-			RunID: "R-1", ExecutionID: "T-1", UnitID: "u1", StepID: "implement", WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: int32(lease), StartedAt: now,
+			RunID: "R-1", ExecutionID: "T-1", TaskID: "u1", StepID: "implement", WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: int32(lease), StartedAt: now,
 		})
 		require.NoError(t, err)
 		return a.ID

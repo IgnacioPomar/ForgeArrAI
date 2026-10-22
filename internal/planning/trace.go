@@ -32,7 +32,7 @@ func (s *Service) IdeaTrace(ctx context.Context, ideaID string, f contracts.Trac
 	if err != nil {
 		return contracts.IdeaTraceView{}, err
 	}
-	events, err := q.ListUnitBudgetEventsByStory(ctx, ideaID)
+	events, err := q.ListTaskBudgetEventsByStory(ctx, ideaID)
 	if err != nil {
 		return contracts.IdeaTraceView{}, err
 	}
@@ -68,7 +68,7 @@ func (s *Service) TaskTrace(ctx context.Context, taskID string, f contracts.Trac
 	if err != nil {
 		return contracts.TaskTraceView{}, err
 	}
-	events, err := q.ListUnitBudgetEvents(ctx, taskID)
+	events, err := q.ListTaskBudgetEvents(ctx, taskID)
 	if err != nil {
 		return contracts.TaskTraceView{}, err
 	}
@@ -83,7 +83,7 @@ func (s *Service) TaskTrace(ctx context.Context, taskID string, f contracts.Trac
 
 // PromptBlob is a template or schema of the library, by hash.
 func (s *Service) PromptBlob(ctx context.Context, sha string) (contracts.PromptBlobView, error) {
-	b, err := s.q().GetPromptBlob(ctx, sha)
+	b, err := s.q().GetSkillBlob(ctx, sha)
 	if store.IsNoRows(err) {
 		return contracts.PromptBlobView{}, ErrNotFound
 	}
@@ -107,13 +107,13 @@ func (s *Service) taskUnitIDs(ctx context.Context, taskID string, calls []db.Llm
 	}
 	if len(ids) == 0 {
 		for _, c := range calls {
-			if c.UnitID != "" {
-				ids[c.UnitID] = true
+			if c.TaskID != "" {
+				ids[c.TaskID] = true
 			}
 		}
 		for _, c := range cmds {
-			if c.UnitID != "" {
-				ids[c.UnitID] = true
+			if c.TaskID != "" {
+				ids[c.TaskID] = true
 			}
 		}
 	}
@@ -152,8 +152,8 @@ func (s *Service) taskPlan(ctx context.Context, q *db.Queries, ideaID, taskID st
 	v := int(pv.Version)
 	plan.PlanVersion, plan.Summary = &v, pv.Summary
 	var units []contracts.PlanUnit
-	if len(pv.Units) > 0 {
-		_ = json.Unmarshal(pv.Units, &units)
+	if len(pv.Tasks) > 0 {
+		_ = json.Unmarshal(pv.Tasks, &units)
 	}
 	for _, u := range units {
 		if !unitIDs[u.ID] {
@@ -243,7 +243,7 @@ func traceCall(c db.LlmCall) contracts.TraceCall {
 	}
 	tc := contracts.TraceCall{
 		Kind: contracts.TraceKindCall, ID: c.ID, TaskID: c.ExecutionID, RunID: runID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID, LeaseAttempt: int(c.LeaseAttempt),
-		Phase: c.Phase, Role: c.Role, StepID: c.StepID, UnitID: c.UnitID, OperationID: c.OperationID, Round: i32int(c.Round),
+		Phase: c.Phase, Role: c.Role, StepID: c.StepID, UnitID: c.TaskID, OperationID: c.OperationID, Round: i32int(c.Round),
 		Provider: c.Provider, Model: c.Model, ModelsUsed: c.ModelsUsed, Status: c.Status, ErrorKind: c.ErrorKind, CostUSD: c.CostUsd,
 		NumTurns: i32int(c.NumTurns), DurationMS: c.DurationMs, StartedAt: c.StartedAt, EndedAt: c.EndedAt, Usage: c.Usage, ModelUsage: c.ModelUsage,
 		Tokens: callTokens(c), CLIReported: c.InputTokens != nil || c.OutputTokens != nil, EstMethod: c.EstMethod,
@@ -267,7 +267,7 @@ func traceCommand(c db.CommandRun) contracts.TraceCommand {
 	attempt := c.StepAttemptID
 	return contracts.TraceCommand{
 		ID: c.ID, IdeaID: c.StoryID, TaskID: c.ExecutionID, RunID: c.RunID, StepAttemptID: c.StepAttemptID, WorkItemID: c.WorkItemID,
-		LeaseAttempt: int(c.LeaseAttempt), StepID: c.StepID, UnitID: c.UnitID, OperationID: c.OperationID, Command: c.Command, Dir: c.Dir,
+		LeaseAttempt: int(c.LeaseAttempt), StepID: c.StepID, UnitID: c.TaskID, OperationID: c.OperationID, Command: c.Command, Dir: c.Dir,
 		TargetCommit: c.TargetCommit, ExitCode: i32int(c.ExitCode), Outcome: c.Outcome, Classification: c.Classification,
 		Diagnostic: c.Diagnostic, StartedAt: c.StartedAt, EndedAt: c.EndedAt,
 		Links: contracts.TraceLinks{Transcript: attemptTranscript(c.ExecutionID, &attempt, c.RunID), Run: "/api/v1/runs/" + c.RunID},
@@ -323,7 +323,7 @@ func addCommand(t *contracts.TraceTotals, c contracts.TraceCommand) {
 	}
 }
 
-func (s *Service) buildTrace(ctx context.Context, q *db.Queries, ideaID string, f contracts.TraceFilter, calls []db.LlmCall, cmds []db.CommandRun, events []db.UnitBudgetEvent) (contracts.IdeaTraceView, error) {
+func (s *Service) buildTrace(ctx context.Context, q *db.Queries, ideaID string, f contracts.TraceFilter, calls []db.LlmCall, cmds []db.CommandRun, events []db.TaskBudgetEvent) (contracts.IdeaTraceView, error) {
 	v := contracts.IdeaTraceView{Calls: []contracts.TraceCall{}, Commands: []contracts.TraceCommand{}, Untracked: []contracts.TraceUntracked{}}
 	ann, err := s.annotateCalls(ctx, q, ideaID, calls)
 	if err != nil {
@@ -435,7 +435,7 @@ func exitOf(p *int) int {
 // adversary, the commands that failed, the events of the budget, the cost
 // against the median of the tasks and the gap between the tokens of the CLI
 // and the estimate.
-func deviations(calls []contracts.TraceCall, cmds []contracts.TraceCommand, events []db.UnitBudgetEvent, f contracts.TraceFilter) contracts.TraceDeviations {
+func deviations(calls []contracts.TraceCall, cmds []contracts.TraceCommand, events []db.TaskBudgetEvent, f contracts.TraceFilter) contracts.TraceDeviations {
 	tasks, steps := map[string]*devAcc{}, map[string]*devAcc{}
 	acc := func(m map[string]*devAcc, k, task, step string) *devAcc {
 		if m[k] == nil {

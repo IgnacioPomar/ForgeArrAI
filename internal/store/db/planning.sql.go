@@ -319,7 +319,7 @@ func (q *Queries) GetFindingForUpdate(ctx context.Context, id string) (Finding, 
 }
 
 const getPlanVersion = `-- name: GetPlanVersion :one
-SELECT p.story_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, p.units, p.split_suggestions, p.proposed_risk, p.selection_policy_version, r.story_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+SELECT p.story_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, p.tasks, p.split_suggestions, p.proposed_risk, p.selection_policy_version, r.story_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
 WHERE p.story_id = $1 AND p.version = $2
 `
 
@@ -340,7 +340,7 @@ type GetPlanVersionRow struct {
 	CreatedAt              time.Time
 	ProposedTitle          string
 	ProposedBranch         string
-	Units                  json.RawMessage
+	Tasks                  json.RawMessage
 	SplitSuggestions       json.RawMessage
 	ProposedRisk           string
 	SelectionPolicyVersion *int32
@@ -362,27 +362,11 @@ func (q *Queries) GetPlanVersion(ctx context.Context, arg GetPlanVersionParams) 
 		&i.CreatedAt,
 		&i.ProposedTitle,
 		&i.ProposedBranch,
-		&i.Units,
+		&i.Tasks,
 		&i.SplitSuggestions,
 		&i.ProposedRisk,
 		&i.SelectionPolicyVersion,
 		&i.StoryVersion,
-	)
-	return i, err
-}
-
-const getPromptBlob = `-- name: GetPromptBlob :one
-SELECT sha256, name, content, created_at FROM prompt_blobs WHERE sha256 = $1
-`
-
-func (q *Queries) GetPromptBlob(ctx context.Context, sha256 string) (PromptBlob, error) {
-	row := q.db.QueryRow(ctx, getPromptBlob, sha256)
-	var i PromptBlob
-	err := row.Scan(
-		&i.Sha256,
-		&i.Name,
-		&i.Content,
-		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -584,8 +568,24 @@ func (q *Queries) GetRunByWorkItemForUpdate(ctx context.Context, workItemID stri
 	return i, err
 }
 
+const getSkillBlob = `-- name: GetSkillBlob :one
+SELECT sha256, name, content, created_at FROM skill_blobs WHERE sha256 = $1
+`
+
+func (q *Queries) GetSkillBlob(ctx context.Context, sha256 string) (SkillBlob, error) {
+	row := q.db.QueryRow(ctx, getSkillBlob, sha256)
+	var i SkillBlob
+	err := row.Scan(
+		&i.Sha256,
+		&i.Name,
+		&i.Content,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getStepAttempt = `-- name: GetStepAttempt :one
-SELECT id, run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE id = $1
+SELECT id, run_id, execution_id, task_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE id = $1
 `
 
 func (q *Queries) GetStepAttempt(ctx context.Context, id int64) (StepAttempt, error) {
@@ -595,7 +595,7 @@ func (q *Queries) GetStepAttempt(ctx context.Context, id int64) (StepAttempt, er
 		&i.ID,
 		&i.RunID,
 		&i.ExecutionID,
-		&i.UnitID,
+		&i.TaskID,
 		&i.StepID,
 		&i.OperationID,
 		&i.WorkItemID,
@@ -608,7 +608,7 @@ func (q *Queries) GetStepAttempt(ctx context.Context, id int64) (StepAttempt, er
 }
 
 const getStepAttemptByLease = `-- name: GetStepAttemptByLease :one
-SELECT id, run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 AND lease_attempt = $2
+SELECT id, run_id, execution_id, task_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 AND lease_attempt = $2
 `
 
 type GetStepAttemptByLeaseParams struct {
@@ -623,7 +623,7 @@ func (q *Queries) GetStepAttemptByLease(ctx context.Context, arg GetStepAttemptB
 		&i.ID,
 		&i.RunID,
 		&i.ExecutionID,
-		&i.UnitID,
+		&i.TaskID,
 		&i.StepID,
 		&i.OperationID,
 		&i.WorkItemID,
@@ -636,7 +636,7 @@ func (q *Queries) GetStepAttemptByLease(ctx context.Context, arg GetStepAttemptB
 }
 
 const getStory = `-- name: GetStory :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM stories WHERE id = $1
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, workflow_id FROM stories WHERE id = $1
 `
 
 func (q *Queries) GetStory(ctx context.Context, id string) (Story, error) {
@@ -666,13 +666,13 @@ func (q *Queries) GetStory(ctx context.Context, id string) (Story, error) {
 		&i.SpaceID,
 		&i.ArchivedAt,
 		&i.LastRunID,
-		&i.FlowID,
+		&i.WorkflowID,
 	)
 	return i, err
 }
 
 const getStoryForUpdate = `-- name: GetStoryForUpdate :one
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM stories WHERE id = $1 FOR NO KEY UPDATE
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, workflow_id FROM stories WHERE id = $1 FOR NO KEY UPDATE
 `
 
 // Serializes the changes of a story. FOR NO KEY UPDATE, as an UPDATE that
@@ -706,7 +706,7 @@ func (q *Queries) GetStoryForUpdate(ctx context.Context, id string) (Story, erro
 		&i.SpaceID,
 		&i.ArchivedAt,
 		&i.LastRunID,
-		&i.FlowID,
+		&i.WorkflowID,
 	)
 	return i, err
 }
@@ -822,7 +822,7 @@ func (q *Queries) InsertNote(ctx context.Context, arg InsertNoteParams) error {
 }
 
 const insertPlanVersion = `-- name: InsertPlanVersion :exec
-INSERT INTO plan_versions (story_id, version, run_id, status, summary, plan_md, assumptions, proposed_title, proposed_branch, proposed_risk, units, split_suggestions, created_at)
+INSERT INTO plan_versions (story_id, version, run_id, status, summary, plan_md, assumptions, proposed_title, proposed_branch, proposed_risk, tasks, split_suggestions, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 `
 
@@ -837,7 +837,7 @@ type InsertPlanVersionParams struct {
 	ProposedTitle    string
 	ProposedBranch   string
 	ProposedRisk     string
-	Units            json.RawMessage
+	Tasks            json.RawMessage
 	SplitSuggestions json.RawMessage
 	CreatedAt        time.Time
 }
@@ -854,7 +854,7 @@ func (q *Queries) InsertPlanVersion(ctx context.Context, arg InsertPlanVersionPa
 		arg.ProposedTitle,
 		arg.ProposedBranch,
 		arg.ProposedRisk,
-		arg.Units,
+		arg.Tasks,
 		arg.SplitSuggestions,
 		arg.CreatedAt,
 	)
@@ -1005,18 +1005,18 @@ func (q *Queries) InsertRunEvent(ctx context.Context, arg InsertRunEventParams) 
 }
 
 const insertStepAttempt = `-- name: InsertStepAttempt :one
-INSERT INTO step_attempts (run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at)
+INSERT INTO step_attempts (run_id, execution_id, task_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
-    (SELECT COALESCE(MAX(number), 0) + 1 FROM step_attempts WHERE execution_id = $2 AND unit_id = $3 AND step_id = $4),
+    (SELECT COALESCE(MAX(number), 0) + 1 FROM step_attempts WHERE execution_id = $2 AND task_id = $3 AND step_id = $4),
     $8)
 ON CONFLICT (work_item_id, lease_attempt) DO NOTHING
-RETURNING id, run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at
+RETURNING id, run_id, execution_id, task_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at
 `
 
 type InsertStepAttemptParams struct {
 	RunID        string
 	ExecutionID  string
-	UnitID       string
+	TaskID       string
 	StepID       string
 	OperationID  string
 	WorkItemID   string
@@ -1028,7 +1028,7 @@ func (q *Queries) InsertStepAttempt(ctx context.Context, arg InsertStepAttemptPa
 	row := q.db.QueryRow(ctx, insertStepAttempt,
 		arg.RunID,
 		arg.ExecutionID,
-		arg.UnitID,
+		arg.TaskID,
 		arg.StepID,
 		arg.OperationID,
 		arg.WorkItemID,
@@ -1040,7 +1040,7 @@ func (q *Queries) InsertStepAttempt(ctx context.Context, arg InsertStepAttemptPa
 		&i.ID,
 		&i.RunID,
 		&i.ExecutionID,
-		&i.UnitID,
+		&i.TaskID,
 		&i.StepID,
 		&i.OperationID,
 		&i.WorkItemID,
@@ -1110,7 +1110,7 @@ func (q *Queries) InsertStoryVersion(ctx context.Context, arg InsertStoryVersion
 }
 
 const latestPlanVersion = `-- name: LatestPlanVersion :one
-SELECT p.story_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, p.units, p.split_suggestions, p.proposed_risk, p.selection_policy_version, r.story_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+SELECT p.story_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, p.tasks, p.split_suggestions, p.proposed_risk, p.selection_policy_version, r.story_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
 WHERE p.story_id = $1 ORDER BY p.version DESC LIMIT 1
 `
 
@@ -1126,7 +1126,7 @@ type LatestPlanVersionRow struct {
 	CreatedAt              time.Time
 	ProposedTitle          string
 	ProposedBranch         string
-	Units                  json.RawMessage
+	Tasks                  json.RawMessage
 	SplitSuggestions       json.RawMessage
 	ProposedRisk           string
 	SelectionPolicyVersion *int32
@@ -1148,7 +1148,7 @@ func (q *Queries) LatestPlanVersion(ctx context.Context, storyID string) (Latest
 		&i.CreatedAt,
 		&i.ProposedTitle,
 		&i.ProposedBranch,
-		&i.Units,
+		&i.Tasks,
 		&i.SplitSuggestions,
 		&i.ProposedRisk,
 		&i.SelectionPolicyVersion,
@@ -1253,7 +1253,7 @@ func (q *Queries) ListAnswers(ctx context.Context, storyID string) ([]Answer, er
 }
 
 const listArchivedStories = `-- name: ListArchivedStories :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM stories
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, workflow_id FROM stories
 WHERE archived_at IS NOT NULL AND space_id = ANY($1::uuid[])
 ORDER BY archived_at DESC, id
 LIMIT $3 OFFSET $2
@@ -1299,7 +1299,7 @@ func (q *Queries) ListArchivedStories(ctx context.Context, arg ListArchivedStori
 			&i.SpaceID,
 			&i.ArchivedAt,
 			&i.LastRunID,
-			&i.FlowID,
+			&i.WorkflowID,
 		); err != nil {
 			return nil, err
 		}
@@ -1423,7 +1423,7 @@ func (q *Queries) ListNotes(ctx context.Context, storyID string) ([]StoryNote, e
 }
 
 const listPlanVersions = `-- name: ListPlanVersions :many
-SELECT p.story_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, p.units, p.split_suggestions, p.proposed_risk, p.selection_policy_version, r.story_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
+SELECT p.story_id, p.version, p.run_id, p.status, p.forced_ready, p.summary, p.plan_md, p.assumptions, p.created_at, p.proposed_title, p.proposed_branch, p.tasks, p.split_suggestions, p.proposed_risk, p.selection_policy_version, r.story_version FROM plan_versions p JOIN runs r ON r.id = p.run_id
 WHERE p.story_id = $1 ORDER BY p.version
 `
 
@@ -1439,7 +1439,7 @@ type ListPlanVersionsRow struct {
 	CreatedAt              time.Time
 	ProposedTitle          string
 	ProposedBranch         string
-	Units                  json.RawMessage
+	Tasks                  json.RawMessage
 	SplitSuggestions       json.RawMessage
 	ProposedRisk           string
 	SelectionPolicyVersion *int32
@@ -1467,7 +1467,7 @@ func (q *Queries) ListPlanVersions(ctx context.Context, storyID string) ([]ListP
 			&i.CreatedAt,
 			&i.ProposedTitle,
 			&i.ProposedBranch,
-			&i.Units,
+			&i.Tasks,
 			&i.SplitSuggestions,
 			&i.ProposedRisk,
 			&i.SelectionPolicyVersion,
@@ -1732,7 +1732,7 @@ func (q *Queries) ListStepAttemptEvents(ctx context.Context, arg ListStepAttempt
 }
 
 const listStepAttemptsOfExecution = `-- name: ListStepAttemptsOfExecution :many
-SELECT id, run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE execution_id = $1 ORDER BY id
+SELECT id, run_id, execution_id, task_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE execution_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListStepAttemptsOfExecution(ctx context.Context, executionID string) ([]StepAttempt, error) {
@@ -1748,7 +1748,7 @@ func (q *Queries) ListStepAttemptsOfExecution(ctx context.Context, executionID s
 			&i.ID,
 			&i.RunID,
 			&i.ExecutionID,
-			&i.UnitID,
+			&i.TaskID,
 			&i.StepID,
 			&i.OperationID,
 			&i.WorkItemID,
@@ -1768,7 +1768,7 @@ func (q *Queries) ListStepAttemptsOfExecution(ctx context.Context, executionID s
 }
 
 const listStepAttemptsOfItem = `-- name: ListStepAttemptsOfItem :many
-SELECT id, run_id, execution_id, unit_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 ORDER BY lease_attempt
+SELECT id, run_id, execution_id, task_id, step_id, operation_id, work_item_id, lease_attempt, number, started_at, ended_at FROM step_attempts WHERE work_item_id = $1 ORDER BY lease_attempt
 `
 
 func (q *Queries) ListStepAttemptsOfItem(ctx context.Context, workItemID string) ([]StepAttempt, error) {
@@ -1784,7 +1784,7 @@ func (q *Queries) ListStepAttemptsOfItem(ctx context.Context, workItemID string)
 			&i.ID,
 			&i.RunID,
 			&i.ExecutionID,
-			&i.UnitID,
+			&i.TaskID,
 			&i.StepID,
 			&i.OperationID,
 			&i.WorkItemID,
@@ -1804,7 +1804,7 @@ func (q *Queries) ListStepAttemptsOfItem(ctx context.Context, workItemID string)
 }
 
 const listStepAttemptsOfStory = `-- name: ListStepAttemptsOfStory :many
-SELECT a.id, a.run_id, a.execution_id, a.unit_id, a.step_id, a.operation_id, a.work_item_id, a.lease_attempt, a.number, a.started_at, a.ended_at FROM step_attempts a JOIN runs r ON r.id = a.run_id WHERE r.story_id = $1 ORDER BY a.id
+SELECT a.id, a.run_id, a.execution_id, a.task_id, a.step_id, a.operation_id, a.work_item_id, a.lease_attempt, a.number, a.started_at, a.ended_at FROM step_attempts a JOIN runs r ON r.id = a.run_id WHERE r.story_id = $1 ORDER BY a.id
 `
 
 func (q *Queries) ListStepAttemptsOfStory(ctx context.Context, storyID string) ([]StepAttempt, error) {
@@ -1820,7 +1820,7 @@ func (q *Queries) ListStepAttemptsOfStory(ctx context.Context, storyID string) (
 			&i.ID,
 			&i.RunID,
 			&i.ExecutionID,
-			&i.UnitID,
+			&i.TaskID,
 			&i.StepID,
 			&i.OperationID,
 			&i.WorkItemID,
@@ -1865,7 +1865,7 @@ func (q *Queries) ListStepAttemptsWithEvents(ctx context.Context, ids []int64) (
 }
 
 const listStories = `-- name: ListStories :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM stories
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, workflow_id FROM stories
 WHERE ($1::boolean OR archived_at IS NULL)
   AND (cardinality($2::text[]) = 0 OR status = ANY($2::text[]))
 ORDER BY updated_at DESC
@@ -1911,7 +1911,7 @@ func (q *Queries) ListStories(ctx context.Context, arg ListStoriesParams) ([]Sto
 			&i.SpaceID,
 			&i.ArchivedAt,
 			&i.LastRunID,
-			&i.FlowID,
+			&i.WorkflowID,
 		); err != nil {
 			return nil, err
 		}
@@ -2201,18 +2201,18 @@ func (q *Queries) UpdateStory(ctx context.Context, arg UpdateStoryParams) error 
 	return err
 }
 
-const upsertPromptBlob = `-- name: UpsertPromptBlob :exec
-INSERT INTO prompt_blobs (sha256, name, content) VALUES ($1, $2, $3)
+const upsertSkillBlob = `-- name: UpsertSkillBlob :exec
+INSERT INTO skill_blobs (sha256, name, content) VALUES ($1, $2, $3)
 ON CONFLICT (sha256) DO NOTHING
 `
 
-type UpsertPromptBlobParams struct {
+type UpsertSkillBlobParams struct {
 	Sha256  string
 	Name    string
 	Content string
 }
 
-func (q *Queries) UpsertPromptBlob(ctx context.Context, arg UpsertPromptBlobParams) error {
-	_, err := q.db.Exec(ctx, upsertPromptBlob, arg.Sha256, arg.Name, arg.Content)
+func (q *Queries) UpsertSkillBlob(ctx context.Context, arg UpsertSkillBlobParams) error {
+	_, err := q.db.Exec(ctx, upsertSkillBlob, arg.Sha256, arg.Name, arg.Content)
 	return err
 }

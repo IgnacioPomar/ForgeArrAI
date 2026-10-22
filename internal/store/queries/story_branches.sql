@@ -38,35 +38,35 @@ WHERE id = @id AND (lease_owner = '' OR lease_owner = @owner OR lease_expires_at
 UPDATE story_branches SET lease_owner = '', lease_expires_at = NULL, updated_at = @now
 WHERE id = @id AND lease_owner = @owner;
 
--- name: InsertUnitBranch :exec
-INSERT INTO unit_branches (id, story_branch_id, execution_id, unit_id, name, base_sha, tip_sha, status, created_at, updated_at)
-VALUES (@id, @story_branch_id, @execution_id, @unit_id, @name, @base_sha, @tip_sha, @status, @created_at, @created_at);
+-- name: InsertTaskBranch :exec
+INSERT INTO task_branches (id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, status, created_at, updated_at)
+VALUES (@id, @story_branch_id, @execution_id, @task_id, @name, @base_sha, @tip_sha, @status, @created_at, @created_at);
 
--- name: GetUnitBranch :one
-SELECT * FROM unit_branches WHERE id = @id;
+-- name: GetTaskBranch :one
+SELECT * FROM task_branches WHERE id = @id;
 
--- name: ListUnitBranches :many
--- Unit branches of a story branch, oldest first.
-SELECT * FROM unit_branches WHERE story_branch_id = @story_branch_id ORDER BY created_at, id;
+-- name: ListTaskBranches :many
+-- Task branches of a story branch, oldest first.
+SELECT * FROM task_branches WHERE story_branch_id = @story_branch_id ORDER BY created_at, id;
 
--- name: ListExecutionUnitBranches :many
-SELECT * FROM unit_branches WHERE execution_id = @execution_id ORDER BY created_at, id;
+-- name: ListExecutionTaskBranches :many
+SELECT * FROM task_branches WHERE execution_id = @execution_id ORDER BY created_at, id;
 
--- name: UnitBranchNameTaken :one
-SELECT EXISTS (SELECT 1 FROM unit_branches WHERE name = @name AND status <> 'cleaned') AS taken;
+-- name: TaskBranchNameTaken :one
+SELECT EXISTS (SELECT 1 FROM task_branches WHERE name = @name AND status <> 'cleaned') AS taken;
 
--- name: SetUnitBranchTip :exec
-UPDATE unit_branches SET tip_sha = @tip_sha, updated_at = @updated_at WHERE id = @id;
+-- name: SetTaskBranchTip :exec
+UPDATE task_branches SET tip_sha = @tip_sha, updated_at = @updated_at WHERE id = @id;
 
--- name: PublishUnitBranch :exec
--- The unit was squashed into the story (or changed nothing): it keeps its
+-- name: PublishTaskBranch :exec
+-- The task was squashed into the story (or changed nothing): it keeps its
 -- private tip and the resulting commit.
-UPDATE unit_branches SET status = @status, tip_sha = @tip_sha, squash_commit = @squash_commit,
+UPDATE task_branches SET status = @status, tip_sha = @tip_sha, squash_commit = @squash_commit,
     private_ref = @private_ref, updated_at = @updated_at
 WHERE id = @id;
 
--- name: SetUnitBranchStatus :exec
-UPDATE unit_branches SET status = @status, updated_at = @updated_at WHERE id = @id;
+-- name: SetTaskBranchStatus :exec
+UPDATE task_branches SET status = @status, updated_at = @updated_at WHERE id = @id;
 
 -- name: InsertIntegrationOperation :exec
 INSERT INTO integration_operations (id, story_id, story_branch_id, strategy, target, story_tip, target_tip,

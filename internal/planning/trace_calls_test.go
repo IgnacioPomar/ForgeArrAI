@@ -182,7 +182,7 @@ func TestTracePendingTaskPause(t *testing.T) {
 
 // A pause that names no step of the task falls back to its latest call.
 func TestPickPauseCall(t *testing.T) {
-	calls := []db.LlmCall{{ID: 1, StepID: "implement", UnitID: "u1"}, {ID: 2, StepID: "implement", UnitID: "u1"}, {ID: 3, StepID: "adversary", UnitID: "u1"}}
+	calls := []db.LlmCall{{ID: 1, StepID: "implement", TaskID: "u1"}, {ID: 2, StepID: "implement", TaskID: "u1"}, {ID: 3, StepID: "adversary", TaskID: "u1"}}
 	assert.EqualValues(t, 2, planning.PickPauseCall(calls, &contracts.TaskPause{StepID: "implement", Unit: "u1"}), "the latest of the step")
 	assert.EqualValues(t, 3, planning.PickPauseCall(calls, &contracts.TaskPause{StepID: "unknown"}), "no step matches: the latest of the task")
 	assert.EqualValues(t, 3, planning.PickPauseCall(calls, &contracts.TaskPause{StepID: "implement", Unit: "u9"}))

@@ -230,11 +230,11 @@ func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	require.NoError(t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
 	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
 
-	rows, err := db.New(e.pool).ListExecutionUnitBranches(e.ctx, task.ID)
+	rows, err := db.New(e.pool).ListExecutionTaskBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, task.IdeaBranchID, rows[0].StoryBranchID)
-	assert.Equal(t, "sub", rows[0].UnitID)
+	assert.Equal(t, "sub", rows[0].TaskID)
 	assert.Equal(t, branch, rows[0].Name)
 	assert.Equal(t, base, rows[0].BaseSha)
 	assert.Equal(t, contracts.UnitBranchActive, rows[0].Status)
@@ -259,7 +259,7 @@ func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	assert.Equal(t, squash, ib.TipSha)
 	assert.Equal(t, base, ib.BaseSha)
 	assert.Empty(t, ib.LeaseOwner, "the lease is given back")
-	rows, err = db.New(e.pool).ListExecutionUnitBranches(e.ctx, task.ID)
+	rows, err = db.New(e.pool).ListExecutionTaskBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, contracts.UnitBranchPublished, rows[0].Status)
@@ -277,7 +277,7 @@ func TestTheUnitBranchReportedByTheRunnerIsRecorded(t *testing.T) {
 	created := contracts.UnitBranchCreated{Name: branch, BaseSHA: base}
 	require.NoError(t, e.svc.RecordUnitBranch(e.ctx, task.IdeaBranchID, task.ID, "sub", created))
 	assert.Error(t, e.svc.RecordUnitBranch(e.ctx, task.IdeaBranchID, task.ID, "cli", created))
-	rows, err = db.New(e.pool).ListExecutionUnitBranches(e.ctx, task.ID)
+	rows, err = db.New(e.pool).ListExecutionTaskBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
 }
@@ -380,7 +380,7 @@ func TestRecordUnitPublicationIsACompareAndSwap(t *testing.T) {
 	none := p
 	none.Outcome, none.Commit = contracts.OutcomeNoChanges, ""
 	require.NoError(t, e.svc.RecordUnitPublication(e.ctx, none))
-	rows, err := db.New(e.pool).ListExecutionUnitBranches(e.ctx, task.ID)
+	rows, err := db.New(e.pool).ListExecutionTaskBranches(e.ctx, task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.UnitBranchNoChanges, rows[0].Status)
 }

@@ -168,7 +168,7 @@ func completedOf(view contracts.TaskView) []completedUnit {
 // replaced. The branches stay in the repository, with what they hold, until
 // the idea is archived.
 func (s *Service) discardUnitBranches(ctx context.Context, q *db.Queries, taskID string) error {
-	rows, err := q.ListExecutionUnitBranches(ctx, taskID)
+	rows, err := q.ListExecutionTaskBranches(ctx, taskID)
 	if err != nil {
 		return err
 	}
@@ -177,7 +177,7 @@ func (s *Service) discardUnitBranches(ctx context.Context, q *db.Queries, taskID
 		if b.Status != contracts.UnitBranchActive {
 			continue
 		}
-		if err := q.SetUnitBranchStatus(ctx, db.SetUnitBranchStatusParams{ID: b.ID, Status: contracts.UnitBranchDiscarded, UpdatedAt: now}); err != nil {
+		if err := q.SetTaskBranchStatus(ctx, db.SetTaskBranchStatusParams{ID: b.ID, Status: contracts.UnitBranchDiscarded, UpdatedAt: now}); err != nil {
 			return err
 		}
 	}

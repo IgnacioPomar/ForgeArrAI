@@ -69,7 +69,7 @@ const countRows = `-- name: CountRows :one
 SELECT (SELECT count(*) FROM runs) AS runs, (SELECT count(*) FROM plan_versions) AS plan_versions,
        (SELECT count(*) FROM questions) AS questions, (SELECT count(*) FROM answers) AS answers,
        (SELECT count(*) FROM implementation_reports) AS reports, (SELECT count(*) FROM merge_reports) AS merge_reports,
-       (SELECT count(*) FROM unit_selections) AS unit_selections, (SELECT count(*) FROM stories) AS stories
+       (SELECT count(*) FROM task_selections) AS task_selections, (SELECT count(*) FROM stories) AS stories
 `
 
 type CountRowsRow struct {
@@ -79,7 +79,7 @@ type CountRowsRow struct {
 	Answers        int64
 	Reports        int64
 	MergeReports   int64
-	UnitSelections int64
+	TaskSelections int64
 	Stories        int64
 }
 
@@ -94,7 +94,7 @@ func (q *Queries) CountRows(ctx context.Context) (CountRowsRow, error) {
 		&i.Answers,
 		&i.Reports,
 		&i.MergeReports,
-		&i.UnitSelections,
+		&i.TaskSelections,
 		&i.Stories,
 	)
 	return i, err
@@ -476,7 +476,7 @@ func (q *Queries) ListRunWorkItemsOfExecutions(ctx context.Context, executionIds
 }
 
 const listStoriesOfExecutionsInStatus = `-- name: ListStoriesOfExecutionsInStatus :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM stories
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, workflow_id FROM stories
 WHERE status = ANY($1::text[]) AND execution_id = ANY($2::text[])
 ORDER BY created_at, id
 FOR UPDATE
@@ -520,7 +520,7 @@ func (q *Queries) ListStoriesOfExecutionsInStatus(ctx context.Context, arg ListS
 			&i.SpaceID,
 			&i.ArchivedAt,
 			&i.LastRunID,
-			&i.FlowID,
+			&i.WorkflowID,
 		); err != nil {
 			return nil, err
 		}
@@ -533,7 +533,7 @@ func (q *Queries) ListStoriesOfExecutionsInStatus(ctx context.Context, arg ListS
 }
 
 const listStoriesOfLastRunsInStatus = `-- name: ListStoriesOfLastRunsInStatus :many
-SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, flow_id FROM stories
+SELECT id, title, status, status_reason, repo_path, branch, base_commit, branch_head, model, review_model, round_mode, max_rounds, current_version, session_id, approved_plan_version, approved_at, created_at, updated_at, execution_id, execution_model, space_id, archived_at, last_run_id, workflow_id FROM stories
 WHERE status = ANY($1::text[]) AND last_run_id = ANY($2::text[])
 ORDER BY created_at, id
 FOR UPDATE
@@ -577,7 +577,7 @@ func (q *Queries) ListStoriesOfLastRunsInStatus(ctx context.Context, arg ListSto
 			&i.SpaceID,
 			&i.ArchivedAt,
 			&i.LastRunID,
-			&i.FlowID,
+			&i.WorkflowID,
 		); err != nil {
 			return nil, err
 		}

@@ -235,7 +235,7 @@ func (e *implEnv) redesignedCodeIdea() (contracts.IdeaView, contracts.TaskView) 
 // by name.
 func (e *implEnv) unitBranchStatus(taskID string) map[string]string {
 	e.t.Helper()
-	rows, err := db.New(e.pool).ListExecutionUnitBranches(e.ctx, taskID)
+	rows, err := db.New(e.pool).ListExecutionTaskBranches(e.ctx, taskID)
 	require.NoError(e.t, err)
 	out := map[string]string{}
 	for _, r := range rows {
@@ -409,7 +409,7 @@ func TestRedesignContinueOfALegacyPlanRunsAsPlannedWithItsRestrictions(t *testin
 		e.predatePolicy(idea.ID, 2)
 		raw, err := json.Marshal(units)
 		require.NoError(t, err)
-		_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET units = $2 WHERE story_id = $1 AND version = 2`, idea.ID, raw)
+		_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET tasks = $2 WHERE story_id = $1 AND version = 2`, idea.ID, raw)
 		require.NoError(t, err)
 	}
 	e.now = e.now.Add(time.Second)

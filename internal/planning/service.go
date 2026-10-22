@@ -508,8 +508,8 @@ func (s *Service) DeleteIdea(ctx context.Context, id string) error {
 			return err
 		}
 		steps := []func() error{
-			func() error { return q.DeleteUnitSelectionEventsByStory(ctx, id) },
-			func() error { return q.DeleteUnitSelectionsByStory(ctx, id) },
+			func() error { return q.DeleteTaskSelectionEventsByStory(ctx, id) },
+			func() error { return q.DeleteTaskSelectionsByStory(ctx, id) },
 			func() error { return q.DeleteFindingsByStory(ctx, id) },
 			func() error { return q.DeleteReviewsByStory(ctx, id) },
 			func() error { return q.DeleteAnswersByStory(ctx, id) },
@@ -725,7 +725,7 @@ func planView(p db.GetPlanVersionRow) contracts.PlanVersionView {
 	v := contracts.PlanVersionView{
 		Version: int(p.Version), RunID: p.RunID, IdeaVersion: int(p.StoryVersion), Status: p.Status,
 		ForcedReady: p.ForcedReady, Summary: p.Summary, PlanMarkdown: p.PlanMd, ProposedTitle: p.ProposedTitle,
-		ProposedBranch: p.ProposedBranch, ProposedRisk: p.ProposedRisk, Units: planUnits(p.Units), SplitSuggestions: planSplits(p.SplitSuggestions), CreatedAt: p.CreatedAt,
+		ProposedBranch: p.ProposedBranch, ProposedRisk: p.ProposedRisk, Units: planUnits(p.Tasks), SplitSuggestions: planSplits(p.SplitSuggestions), CreatedAt: p.CreatedAt,
 	}
 	_ = json.Unmarshal(p.Assumptions, &v.Assumptions)
 	if v.Assumptions == nil {
@@ -810,11 +810,11 @@ func (s *Service) GetRun(ctx context.Context, id string) (contracts.RunDetail, e
 	if err != nil {
 		return contracts.RunDetail{}, err
 	}
-	prompt, err := q.GetPromptBlob(ctx, r.PromptSha256)
+	prompt, err := q.GetSkillBlob(ctx, r.PromptSha256)
 	if err != nil {
 		return contracts.RunDetail{}, err
 	}
-	schema, err := q.GetPromptBlob(ctx, r.SchemaSha256)
+	schema, err := q.GetSkillBlob(ctx, r.SchemaSha256)
 	if err != nil {
 		return contracts.RunDetail{}, err
 	}

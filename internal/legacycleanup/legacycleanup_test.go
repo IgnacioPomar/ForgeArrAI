@@ -108,7 +108,7 @@ func (e *env) task(id, ideaID, status string, created time.Time, items ...string
 // (one of them of attempt, when attempt is not zero).
 func (e *env) run(id, ideaID, taskID, item, status string, attempt int64) {
 	e.t.Helper()
-	e.exec(`INSERT INTO prompt_blobs (sha256, name, content) VALUES ('p', 'p', 'p') ON CONFLICT DO NOTHING`)
+	e.exec(`INSERT INTO skill_blobs (sha256, name, content) VALUES ('p', 'p', 'p') ON CONFLICT DO NOTHING`)
 	e.exec(`INSERT INTO runs (id, story_id, kind, round, work_item_id, status, provider, story_version, prompt_sha256, schema_sha256, input, execution_id)
 		VALUES ($1, $2, 'implementation', 0, $3, $4, 'claude', 1, 'p', 'p', '{}', $5)`, id, ideaID, item, status, taskID)
 	e.exec(`INSERT INTO run_events (run_id, work_item_id, attempt, seq, ts, stream, line) VALUES ($1, $2, 1, 1, now(), 'claude', 'old line')`, id, item)
@@ -119,7 +119,7 @@ func (e *env) run(id, ideaID, taskID, item, status string, attempt int64) {
 
 func (e *env) attempt(runID, taskID, item string) int64 {
 	e.t.Helper()
-	a, err := e.q.InsertStepAttempt(e.ctx, db.InsertStepAttemptParams{RunID: runID, ExecutionID: taskID, UnitID: "sub", StepID: "implement", WorkItemID: item, LeaseAttempt: 1, StartedAt: e.now})
+	a, err := e.q.InsertStepAttempt(e.ctx, db.InsertStepAttemptParams{RunID: runID, ExecutionID: taskID, TaskID: "sub", StepID: "implement", WorkItemID: item, LeaseAttempt: 1, StartedAt: e.now})
 	require.NoError(e.t, err)
 	return a.ID
 }
@@ -386,9 +386,9 @@ func TestCleanupKeepsWhatTheStoriesAreReadFrom(t *testing.T) {
 	e.exec(`INSERT INTO questions (story_id, round, key, text) VALUES ($1, 1, 'k', 'q?')`, idea)
 	e.exec(`INSERT INTO answers (story_id, round, question_key, free_text) VALUES ($1, 1, 'k', 'a')`, idea)
 	e.exec(`INSERT INTO merge_reports (id, story_id, operation, operation_id, status) VALUES ('MR-1', $1, 'integration', 'IO-9', 'provisional')`, idea)
-	e.exec(`INSERT INTO unit_selections (story_id, plan_version, unit_id, selection, status) VALUES ($1, 1, 'sub', '{}', 'ready')`, idea)
+	e.exec(`INSERT INTO task_selections (story_id, plan_version, task_id, selection, status) VALUES ($1, 1, 'sub', '{}', 'ready')`, idea)
 
-	tables := []string{"runs", "plan_versions", "questions", "answers", "merge_reports", "unit_selections", "stories", "executions", "work_items"}
+	tables := []string{"runs", "plan_versions", "questions", "answers", "merge_reports", "task_selections", "stories", "executions", "work_items"}
 	before := map[string]int{}
 	for _, tb := range tables {
 		before[tb] = e.count(`SELECT count(*) FROM ` + tb)
@@ -581,7 +581,7 @@ func TestCleanupEndsRunsOfNoTask(t *testing.T) {
 	// none of the old ones), of the item of a run that is failed (the run and
 	// task of the attempt are not), and of the new storage, which stays.
 	start := func(run, task, item string) int64 {
-		a, err := e.q.InsertStepAttempt(e.ctx, db.InsertStepAttemptParams{RunID: run, ExecutionID: task, UnitID: "sub", StepID: "implement", WorkItemID: item, LeaseAttempt: 1, StartedAt: e.now})
+		a, err := e.q.InsertStepAttempt(e.ctx, db.InsertStepAttemptParams{RunID: run, ExecutionID: task, TaskID: "sub", StepID: "implement", WorkItemID: item, LeaseAttempt: 1, StartedAt: e.now})
 		require.NoError(t, err)
 		return a.ID
 	}

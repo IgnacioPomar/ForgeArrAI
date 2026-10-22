@@ -19,9 +19,9 @@ func TestV2FlowIsNotRunnable(t *testing.T) {
 	ctx := context.Background()
 	idea := newIdea(t, e, space.PersonalID)
 	const v2ID = "01900000-0000-7000-8000-0000000000f9"
-	_, err := e.pool.Exec(ctx, `INSERT INTO flows (id, name) VALUES ($1, 'Antiguo')`, v2ID)
+	_, err := e.pool.Exec(ctx, `INSERT INTO workflows (id, name) VALUES ($1, 'Antiguo')`, v2ID)
 	require.NoError(t, err)
-	_, err = e.pool.Exec(ctx, `INSERT INTO flow_versions (flow_id, version, status, definition_json, published_at)
+	_, err = e.pool.Exec(ctx, `INSERT INTO workflow_versions (workflow_id, version, status, definition_json, published_at)
 		VALUES ($1, 1, 'published', $2::jsonb, now())`, v2ID, flowV2JSON)
 	require.NoError(t, err)
 	require.NoError(t, e.svc.SetIdeaFlow(ctx, idea, &[]string{v2ID}[0]))

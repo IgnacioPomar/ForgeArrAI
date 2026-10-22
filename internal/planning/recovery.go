@@ -51,7 +51,7 @@ func (s *Service) resumeImplementation(ctx context.Context, q *db.Queries, idea 
 	if err != nil {
 		return view, err
 	}
-	blob, err := q.GetPromptBlob(ctx, old.PromptSha256)
+	blob, err := q.GetSkillBlob(ctx, old.PromptSha256)
 	if err != nil {
 		return view, err
 	}

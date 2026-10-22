@@ -30,9 +30,9 @@ func progressDef(t *testing.T) *workflow.Definition {
 // skipped; a future task shows everything pending.
 func TestProgressOfClosedAndFutureTasks(t *testing.T) {
 	b := progressBuilder{def: progressDef(t), withLines: map[int64]bool{}, own: []db.StepAttempt{
-		{ID: 1, ExecutionID: "T", UnitID: "a", StepID: "implement"},
-		{ID: 2, ExecutionID: "T", UnitID: "b", StepID: "implement"},
-		{ID: 3, ExecutionID: "T", UnitID: "b", StepID: "unit_tests"},
+		{ID: 1, ExecutionID: "T", TaskID: "a", StepID: "implement"},
+		{ID: 2, ExecutionID: "T", TaskID: "b", StepID: "implement"},
+		{ID: 3, ExecutionID: "T", TaskID: "b", StepID: "unit_tests"},
 	}}
 	task := &contracts.TaskView{ID: "T", CurrentUnit: 2, Flow: &contracts.TaskFlowView{Stage: "unit", Steps: []contracts.FlowStepView{
 		{ID: "implement", Stage: "unit", Status: "RUNNING"}, {ID: "unit_tests", Stage: "unit", Status: "PENDING"}, {ID: "cleanup", Stage: "unit", Status: "PENDING"},
@@ -79,14 +79,14 @@ func attemptView(id int64, ended bool) contracts.StepAttemptView {
 // A step skipped in the current task stays skipped; a failed closed task
 // without kept steps shows what ran as done and the rest as pending.
 func TestProgressSkippedStepAndFailedTaskFallback(t *testing.T) {
-	b := progressBuilder{def: progressDef(t), withLines: map[int64]bool{}, own: []db.StepAttempt{{ID: 1, UnitID: "a", StepID: "implement"}}}
+	b := progressBuilder{def: progressDef(t), withLines: map[int64]bool{}, own: []db.StepAttempt{{ID: 1, TaskID: "a", StepID: "implement"}}}
 	task := &contracts.TaskView{CurrentUnit: 0, Flow: &contracts.TaskFlowView{Stage: "unit", Steps: []contracts.FlowStepView{
 		{ID: "implement", Stage: "unit", Status: "DONE"}, {ID: "unit_tests", Stage: "unit", Status: "SKIPPED"}, {ID: "cleanup", Stage: "unit", Status: "RUNNING"},
 	}}, Units: []contracts.TaskUnitView{{ID: "a", Status: contracts.UnitImplementing}, {ID: "z", Status: contracts.UnitFailed}}}
 	v := b.task(task, 0, progressUnit{id: "a", status: contracts.UnitImplementing})
 	assert.Equal(t, map[string]string{"implement": "done", "unit_tests": "skipped", "cleanup": "running"}, stepStatuses(v.Steps))
 
-	b.own = []db.StepAttempt{{ID: 2, UnitID: "z", StepID: "implement"}}
+	b.own = []db.StepAttempt{{ID: 2, TaskID: "z", StepID: "implement"}}
 	v = b.task(task, 1, progressUnit{id: "z", status: contracts.UnitFailed})
 	assert.Equal(t, map[string]string{"implement": "done", "unit_tests": "pending", "cleanup": "pending"}, stepStatuses(v.Steps))
 	assert.False(t, v.Current)
@@ -95,7 +95,7 @@ func TestProgressSkippedStepAndFailedTaskFallback(t *testing.T) {
 // A pause in the final stage makes that step wait and the current point
 // paused in the final stage.
 func TestProgressPauseInTheFinalStage(t *testing.T) {
-	b := progressBuilder{def: progressDef(t), withLines: map[int64]bool{}, own: []db.StepAttempt{{ID: 7, UnitID: "", StepID: "integrate"}}}
+	b := progressBuilder{def: progressDef(t), withLines: map[int64]bool{}, own: []db.StepAttempt{{ID: 7, TaskID: "", StepID: "integrate"}}}
 	task := &contracts.TaskView{Status: contracts.TaskWaitingHuman, CurrentUnit: 0,
 		Pause: &contracts.TaskPause{Stage: "final", StepID: "integrate"},
 		Flow: &contracts.TaskFlowView{Stage: "final", Steps: []contracts.FlowStepView{
@@ -120,7 +120,7 @@ func TestProgressCurrentAttemptIsTheOpenOne(t *testing.T) {
 	assert.EqualValues(t, 0, latest(nil))
 
 	b := progressBuilder{def: progressDef(t), withLines: map[int64]bool{2: true}, own: []db.StepAttempt{
-		{ID: 1, UnitID: "a", StepID: "implement"}, {ID: 2, UnitID: "a", StepID: "implement"}, {ID: 3, UnitID: "b", StepID: "implement"},
+		{ID: 1, TaskID: "a", StepID: "implement"}, {ID: 2, TaskID: "a", StepID: "implement"}, {ID: 3, TaskID: "b", StepID: "implement"},
 	}}
 	got := b.step("implement", "agent", "running", attemptsOf(b.own, "a", "implement"))
 	require.Len(t, got.Attempts, 2)

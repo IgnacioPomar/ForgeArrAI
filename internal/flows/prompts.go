@@ -14,9 +14,9 @@ import (
 
 var keyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-func (s *Service) promptView(ctx context.Context, q *db.Queries, t db.PromptTemplate) (contracts.PromptTemplateView, error) {
+func (s *Service) promptView(ctx context.Context, q *db.Queries, t db.Skill) (contracts.PromptTemplateView, error) {
 	v := contracts.PromptTemplateView{Key: t.Key, Name: t.Name, Role: t.Role, CreatedAt: t.CreatedAt}
-	versions, err := q.ListPromptVersions(ctx, t.Key)
+	versions, err := q.ListSkillVersions(ctx, t.Key)
 	for _, ver := range versions {
 		if ver.Status == contracts.VersionDraft {
 			v.HasDraft = true
@@ -27,8 +27,8 @@ func (s *Service) promptView(ctx context.Context, q *db.Queries, t db.PromptTemp
 	return v, err
 }
 
-func (s *Service) versionDetail(ctx context.Context, q *db.Queries, v db.PromptVersion) (contracts.PromptVersionView, error) {
-	blob, err := q.GetPromptBlob(ctx, v.Sha256)
+func (s *Service) versionDetail(ctx context.Context, q *db.Queries, v db.SkillVersion) (contracts.PromptVersionView, error) {
+	blob, err := q.GetSkillBlob(ctx, v.Sha256)
 	if err != nil {
 		return contracts.PromptVersionView{}, err
 	}
@@ -37,7 +37,7 @@ func (s *Service) versionDetail(ctx context.Context, q *db.Queries, v db.PromptV
 		Variables: TemplateVariables(blob.Content), CreatedAt: v.CreatedAt, PublishedAt: v.PublishedAt,
 	}
 	if v.SchemaSha256 != nil {
-		schema, err := q.GetPromptBlob(ctx, *v.SchemaSha256)
+		schema, err := q.GetSkillBlob(ctx, *v.SchemaSha256)
 		if err != nil {
 			return out, err
 		}
@@ -49,7 +49,7 @@ func (s *Service) versionDetail(ctx context.Context, q *db.Queries, v db.PromptV
 func (s *Service) ListPrompts(ctx context.Context) ([]contracts.PromptTemplateView, error) {
 	out := []contracts.PromptTemplateView{}
 	err := s.read(ctx, func(q *db.Queries) error {
-		ts, err := q.ListPromptTemplates(ctx)
+		ts, err := q.ListSkills(ctx)
 		if err != nil {
 			return err
 		}
@@ -68,14 +68,14 @@ func (s *Service) ListPrompts(ctx context.Context) ([]contracts.PromptTemplateVi
 func (s *Service) GetPrompt(ctx context.Context, key string) (contracts.PromptDetail, error) {
 	var d contracts.PromptDetail
 	err := s.read(ctx, func(q *db.Queries) error {
-		t, err := notFound(q.GetPromptTemplate(ctx, key))
+		t, err := notFound(q.GetSkill(ctx, key))
 		if err != nil {
 			return err
 		}
 		if d.PromptTemplateView, err = s.promptView(ctx, q, t); err != nil {
 			return err
 		}
-		versions, err := q.ListPromptVersions(ctx, key)
+		versions, err := q.ListSkillVersions(ctx, key)
 		if err != nil {
 			return err
 		}
@@ -99,7 +99,7 @@ func (s *Service) storeBlobs(ctx context.Context, q *db.Queries, key string, ver
 		return "", nil, invalidf("content is required")
 	}
 	sha := Hash(content)
-	if err := q.UpsertPromptBlob(ctx, db.UpsertPromptBlobParams{Sha256: sha, Name: fmt.Sprintf("%s@%d", key, version), Content: content}); err != nil {
+	if err := q.UpsertSkillBlob(ctx, db.UpsertSkillBlobParams{Sha256: sha, Name: fmt.Sprintf("%s@%d", key, version), Content: content}); err != nil {
 		return "", nil, err
 	}
 	if trimmed(schema) == "" {
@@ -109,7 +109,7 @@ func (s *Service) storeBlobs(ctx context.Context, q *db.Queries, key string, ver
 		return "", nil, err
 	}
 	ssha := Hash(schema)
-	err := q.UpsertPromptBlob(ctx, db.UpsertPromptBlobParams{Sha256: ssha, Name: fmt.Sprintf("%s@%d.schema", key, version), Content: schema})
+	err := q.UpsertSkillBlob(ctx, db.UpsertSkillBlobParams{Sha256: ssha, Name: fmt.Sprintf("%s@%d.schema", key, version), Content: schema})
 	return sha, &ssha, err
 }
 
@@ -126,14 +126,14 @@ func (s *Service) CreatePrompt(ctx context.Context, req contracts.CreatePromptRe
 	}
 	now := s.now()
 	err := s.tx(ctx, func(q *db.Queries) error {
-		if err := q.InsertPromptTemplate(ctx, db.InsertPromptTemplateParams{Key: req.Key, Name: name, Role: role, CreatedAt: now}); err != nil {
+		if err := q.InsertSkill(ctx, db.InsertSkillParams{Key: req.Key, Name: name, Role: role, CreatedAt: now}); err != nil {
 			return mapUnique(err)
 		}
 		sha, ssha, err := s.storeBlobs(ctx, q, req.Key, 1, req.Content, req.OutputSchema)
 		if err != nil {
 			return err
 		}
-		return q.InsertPromptVersion(ctx, db.InsertPromptVersionParams{
+		return q.InsertSkillVersion(ctx, db.InsertSkillVersionParams{
 			Key: req.Key, Version: 1, Status: contracts.VersionDraft, Sha256: sha, SchemaSha256: ssha, CreatedAt: now,
 		})
 	})
@@ -161,10 +161,10 @@ func (s *Service) writePromptDraft(ctx context.Context, key string, content, sch
 	}
 	var out contracts.PromptVersionView
 	err := s.tx(ctx, func(q *db.Queries) error {
-		if _, err := notFound(q.GetPromptTemplateForUpdate(ctx, key)); err != nil {
+		if _, err := notFound(q.GetSkillForUpdate(ctx, key)); err != nil {
 			return err
 		}
-		draft, derr := q.GetDraftPromptVersion(ctx, key)
+		draft, derr := q.GetDraftSkillVersion(ctx, key)
 		if derr != nil && !store.IsNoRows(derr) {
 			return derr
 		}
@@ -173,7 +173,7 @@ func (s *Service) writePromptDraft(ctx context.Context, key string, content, sch
 			if hasDraft {
 				return conflictf("the prompt already has a draft (version %d)", draft.Version)
 			}
-			src, err := notFound(q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: key, Version: int32(from)}))
+			src, err := notFound(q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: key, Version: int32(from)}))
 			if err != nil {
 				return err
 			}
@@ -185,7 +185,7 @@ func (s *Service) writePromptDraft(ctx context.Context, key string, content, sch
 		}
 		n := int(draft.Version)
 		if !hasDraft {
-			last, err := q.LatestPromptVersionNumber(ctx, key)
+			last, err := q.LatestSkillVersionNumber(ctx, key)
 			if err != nil {
 				return err
 			}
@@ -196,10 +196,10 @@ func (s *Service) writePromptDraft(ctx context.Context, key string, content, sch
 			return err
 		}
 		if hasDraft {
-			err = q.UpdatePromptDraft(ctx, db.UpdatePromptDraftParams{Key: key, Version: draft.Version, Sha256: sha, SchemaSha256: ssha})
+			err = q.UpdateSkillDraft(ctx, db.UpdateSkillDraftParams{Key: key, Version: draft.Version, Sha256: sha, SchemaSha256: ssha})
 		} else {
-			draft = db.PromptVersion{Key: key, Version: int32(n), Status: contracts.VersionDraft, Sha256: sha, SchemaSha256: ssha, CreatedAt: s.now()}
-			err = mapUnique(q.InsertPromptVersion(ctx, db.InsertPromptVersionParams{
+			draft = db.SkillVersion{Key: key, Version: int32(n), Status: contracts.VersionDraft, Sha256: sha, SchemaSha256: ssha, CreatedAt: s.now()}
+			err = mapUnique(q.InsertSkillVersion(ctx, db.InsertSkillVersionParams{
 				Key: key, Version: draft.Version, Status: draft.Status, Sha256: sha, SchemaSha256: ssha, CreatedAt: draft.CreatedAt,
 			}))
 		}
@@ -221,10 +221,10 @@ func (s *Service) PublishPrompt(ctx context.Context, key string) (contracts.Prom
 	}
 	var out contracts.PromptVersionView
 	err := s.tx(ctx, func(q *db.Queries) error {
-		if _, err := notFound(q.GetPromptTemplateForUpdate(ctx, key)); err != nil {
+		if _, err := notFound(q.GetSkillForUpdate(ctx, key)); err != nil {
 			return err
 		}
-		draft, err := q.GetDraftPromptVersion(ctx, key)
+		draft, err := q.GetDraftSkillVersion(ctx, key)
 		if store.IsNoRows(err) {
 			return conflictf("the prompt has no draft to publish")
 		}
@@ -239,7 +239,7 @@ func (s *Service) PublishPrompt(ctx context.Context, key string) (contracts.Prom
 			return invalidf("unknown variables in the prompt: %v", unknown)
 		}
 		now := s.now()
-		if err := q.PublishPromptVersion(ctx, db.PublishPromptVersionParams{Key: key, Version: draft.Version, PublishedAt: &now}); err != nil {
+		if err := q.PublishSkillVersion(ctx, db.PublishSkillVersionParams{Key: key, Version: draft.Version, PublishedAt: &now}); err != nil {
 			return err
 		}
 		view.Status, view.PublishedAt = contracts.VersionPublished, &now
@@ -267,14 +267,14 @@ func (s *Service) RenderRef(ctx context.Context, ref string, vars map[string]str
 	}
 	var out RenderedPrompt
 	err = s.read(ctx, func(q *db.Queries) error {
-		v, err := notFound(q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: key, Version: int32(version)}))
+		v, err := notFound(q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: key, Version: int32(version)}))
 		if err != nil {
 			return err
 		}
 		if v.Status != contracts.VersionPublished && !allowDraft {
 			return invalidf("prompt %s is not published", ref)
 		}
-		blob, err := q.GetPromptBlob(ctx, v.Sha256)
+		blob, err := q.GetSkillBlob(ctx, v.Sha256)
 		if err != nil {
 			return err
 		}

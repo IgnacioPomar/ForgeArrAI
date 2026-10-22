@@ -359,9 +359,9 @@ func newIdea(t *testing.T, e env, spaceID string) string {
 
 func TestPublishedVersionsAreImmutableInTheDatabase(t *testing.T) {
 	pool := storetest.New(t)
-	_, err := pool.Exec(context.Background(), `UPDATE flow_versions SET layout_json = '{}' WHERE flow_id = $1`, seedFlowID)
+	_, err := pool.Exec(context.Background(), `UPDATE workflow_versions SET layout_json = '{}' WHERE workflow_id = $1`, seedFlowID)
 	require.Error(t, err)
-	_, err = pool.Exec(context.Background(), `UPDATE prompt_versions SET published_at = now() WHERE key = 'implementer'`)
+	_, err = pool.Exec(context.Background(), `UPDATE skill_versions SET published_at = now() WHERE key = 'implementer'`)
 	require.Error(t, err)
 }
 

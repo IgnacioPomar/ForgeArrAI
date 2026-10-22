@@ -26,14 +26,14 @@ func (s *Service) PinIdeaFlow(ctx context.Context, ideaID string) (contracts.Flo
 		if err != nil {
 			return err
 		}
-		res, err := resolve(ctx, q, idea.FlowID, idea.SpaceID)
+		res, err := resolve(ctx, q, idea.WorkflowID, idea.SpaceID)
 		if err != nil {
 			return err
 		}
 		if !res.Runnable {
 			return fmt.Errorf("%w: %s", ErrNotRunnable, res.NotRunnableReason)
 		}
-		v, err := q.GetFlowVersion(ctx, db.GetFlowVersionParams{FlowID: res.FlowID, Version: int32(res.Version)})
+		v, err := q.GetWorkflowVersion(ctx, db.GetWorkflowVersionParams{WorkflowID: res.FlowID, Version: int32(res.Version)})
 		if err != nil {
 			return err
 		}
@@ -89,7 +89,7 @@ func pinPrompt(ctx context.Context, q *db.Queries, ref string) (contracts.Pinned
 	if err != nil {
 		return contracts.PinnedPrompt{}, conflictf("%v", err)
 	}
-	v, err := q.GetPromptVersion(ctx, db.GetPromptVersionParams{Key: key, Version: int32(version)})
+	v, err := q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: key, Version: int32(version)})
 	if store.IsNoRows(err) {
 		return contracts.PinnedPrompt{}, conflictf("prompt %s does not exist", ref)
 	}
@@ -99,7 +99,7 @@ func pinPrompt(ctx context.Context, q *db.Queries, ref string) (contracts.Pinned
 	if v.Status != contracts.VersionPublished {
 		return contracts.PinnedPrompt{}, conflictf("prompt %s is not published", ref)
 	}
-	blob, err := q.GetPromptBlob(ctx, v.Sha256)
+	blob, err := q.GetSkillBlob(ctx, v.Sha256)
 	if err != nil {
 		return contracts.PinnedPrompt{}, err
 	}
@@ -108,7 +108,7 @@ func pinPrompt(ctx context.Context, q *db.Queries, ref string) (contracts.Pinned
 
 // latestPublished pins the latest published version of a prompt, if any.
 func latestPublished(ctx context.Context, q *db.Queries, key string) (contracts.PinnedPrompt, bool, error) {
-	versions, err := q.ListPromptVersions(ctx, key)
+	versions, err := q.ListSkillVersions(ctx, key)
 	if err != nil {
 		return contracts.PinnedPrompt{}, false, err
 	}

@@ -37,7 +37,7 @@ func TestTraceAPI(t *testing.T) {
 	_, err := pool.Exec(ctx, `INSERT INTO stories (id, title, status, model, round_mode, max_rounds, space_id)
 		VALUES ('I-1', 't', 'IMPLEMENTING', 'm', 'resume', 3, '01900000-0000-7000-8000-000000000001')`)
 	require.NoError(t, err)
-	_, err = pool.Exec(ctx, `INSERT INTO prompt_blobs (sha256, name, content) VALUES ('p', 'implementer@1', 'Implementa {{.Spec}}')`)
+	_, err = pool.Exec(ctx, `INSERT INTO skill_blobs (sha256, name, content) VALUES ('p', 'implementer@1', 'Implementa {{.Spec}}')`)
 	require.NoError(t, err)
 	q := db.New(pool)
 	runID := "R-1"
@@ -47,13 +47,13 @@ func TestTraceAPI(t *testing.T) {
 		PromptSha256: "p", SchemaSha256: "p", Input: json.RawMessage(`{}`), ExecutionID: "T-1", CreatedAt: now,
 	}))
 	a, err := q.InsertStepAttempt(ctx, db.InsertStepAttemptParams{
-		RunID: "R-1", ExecutionID: "T-1", UnitID: "u1", StepID: "implement", WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: 1, StartedAt: now,
+		RunID: "R-1", ExecutionID: "T-1", TaskID: "u1", StepID: "implement", WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: 1, StartedAt: now,
 	})
 	require.NoError(t, err)
 	idea, p := "I-1", "p"
 	require.NoError(t, q.InsertLLMCall(ctx, db.InsertLLMCallParams{
 		StoryID: &idea, ExecutionID: "T-1", RunID: &runID, StepAttemptID: &a.ID, WorkItemID: "T-1-u1-implement-r0", LeaseAttempt: 1,
-		Phase: "implementation", Role: "executor", StepID: "implement", UnitID: "u1", Status: "succeeded", CostUsd: f64p(0.5),
+		Phase: "implementation", Role: "executor", StepID: "implement", TaskID: "u1", Status: "succeeded", CostUsd: f64p(0.5),
 		InputTokens: i64ptr(10), OutputTokens: i64ptr(5), EstInputTokens: i64ptr(12), EstOutputTokens: i64ptr(6), EstMethod: "chars4-v1",
 		PromptSha256: &p, StartedAt: now, CreatedAt: now,
 	}))

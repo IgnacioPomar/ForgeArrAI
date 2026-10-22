@@ -41,7 +41,7 @@ func TestUnitBudgetEventsMigrationAndSave(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	q := db.New(pool)
-	assert.Error(t, q.InsertUnitBudgetEvent(ctx, db.InsertUnitBudgetEventParams{ExecutionID: "T-missing", Seq: 1, UnitID: "a", Kind: "threshold", Payload: []byte(`{}`), CreatedAt: now}),
+	assert.Error(t, q.InsertTaskBudgetEvent(ctx, db.InsertTaskBudgetEventParams{ExecutionID: "T-missing", Seq: 1, TaskID: "a", Kind: "threshold", Payload: []byte(`{}`), CreatedAt: now}),
 		"the task must exist")
 
 	s := NewExecutionStore(pool)
@@ -53,7 +53,7 @@ func TestUnitBudgetEventsMigrationAndSave(t *testing.T) {
 	require.NoError(t, s.Save(ctx, rec))
 	rec.BudgetEvents = append(rec.BudgetEvents, contracts.UnitBudgetEvent{Seq: 3, At: now, Unit: "a", Kind: contracts.BudgetExtended, ExtraUSD: 2, LimitUSD: 5, Author: "ana"})
 	require.NoError(t, s.Save(ctx, rec), "saving an event again is harmless")
-	rows, err := q.ListUnitBudgetEvents(ctx, "T-1")
+	rows, err := q.ListTaskBudgetEvents(ctx, "T-1")
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
 	assert.Equal(t, "I-1", rows[0].StoryID)
@@ -75,7 +75,7 @@ func TestUnitBudgetEventsMigrationAndSave(t *testing.T) {
 	exists := func() bool {
 		var n int
 		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
-			WHERE table_schema = current_schema() AND table_name = 'unit_budget_events'`).Scan(&n))
+			WHERE table_schema = current_schema() AND table_name = 'task_budget_events'`).Scan(&n))
 		return n == 1
 	}
 	_, err = provider.DownTo(ctx, 23)

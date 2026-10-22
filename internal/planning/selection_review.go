@@ -85,7 +85,7 @@ func (s *Service) legacyViews(ctx context.Context, plan db.GetPlanVersionRow) ([
 	if err != nil {
 		return nil, err
 	}
-	units := planUnits(plan.Units)
+	units := planUnits(plan.Tasks)
 	out := make([]contracts.UnitSelectionView, 0, len(units))
 	for i, u := range units {
 		sel, _, proposed := s.legacyUnit(u, pol, version, ok)
@@ -276,10 +276,10 @@ func selectionAudit(sel contracts.UnitSelection) map[string]any {
 // storedAudit is what the audit records of the stored selection of a unit
 // before a change: its status and policy version as stored, which the
 // change may move to the active version.
-func storedAudit(row db.UnitSelection) (map[string]any, error) {
+func storedAudit(row db.TaskSelection) (map[string]any, error) {
 	var stored contracts.UnitSelection
 	if err := json.Unmarshal(row.Selection, &stored); err != nil {
-		return nil, fmt.Errorf("selection of unit %s: %w", row.UnitID, err)
+		return nil, fmt.Errorf("selection of unit %s: %w", row.TaskID, err)
 	}
 	stored.Status, stored.PolicyVersion = row.Status, int(row.PolicyVersion)
 	return selectionAudit(stored), nil
@@ -354,10 +354,10 @@ func (s *Service) DecideUnitException(ctx context.Context, ideaID string, versio
 // rows) gets an unscored selection for each of its units first, and the
 // plan version is marked as assessed with the active policy: from then on
 // it follows the rules of the policy, not the legacy ones.
-func (s *Service) lockSelection(ctx context.Context, q *db.Queries, ideaID string, version int, unitID string, materialize bool) (db.GetPlanVersionRow, db.UnitSelection, contracts.UnitSelection, bool, error) {
+func (s *Service) lockSelection(ctx context.Context, q *db.Queries, ideaID string, version int, unitID string, materialize bool) (db.GetPlanVersionRow, db.TaskSelection, contracts.UnitSelection, bool, error) {
 	var none contracts.UnitSelection
-	fail := func(err error) (db.GetPlanVersionRow, db.UnitSelection, contracts.UnitSelection, bool, error) {
-		return db.GetPlanVersionRow{}, db.UnitSelection{}, none, false, err
+	fail := func(err error) (db.GetPlanVersionRow, db.TaskSelection, contracts.UnitSelection, bool, error) {
+		return db.GetPlanVersionRow{}, db.TaskSelection{}, none, false, err
 	}
 	idea, err := lockIdea(ctx, q, ideaID)
 	if err != nil {
@@ -388,7 +388,7 @@ func (s *Service) lockSelection(ctx context.Context, q *db.Queries, ideaID strin
 		return fail(conflictf("plan v%d predates the selection policy: score the unit first", version))
 	}
 	if materialize && latest.SelectionPolicyVersion == nil {
-		if !slices.ContainsFunc(planUnits(latest.Units), func(u contracts.PlanUnit) bool { return u.ID == unitID }) {
+		if !slices.ContainsFunc(planUnits(latest.Tasks), func(u contracts.PlanUnit) bool { return u.ID == unitID }) {
 			return fail(ErrNotFound)
 		}
 		if approved && ok && pol.Legacy == contracts.LegacyRunAsPlanned {
@@ -401,7 +401,7 @@ func (s *Service) lockSelection(ctx context.Context, q *db.Queries, ideaID strin
 			return fail(err)
 		}
 	}
-	row, err := q.GetUnitSelection(ctx, db.GetUnitSelectionParams{StoryID: ideaID, PlanVersion: int32(version), UnitID: unitID})
+	row, err := q.GetTaskSelection(ctx, db.GetTaskSelectionParams{StoryID: ideaID, PlanVersion: int32(version), TaskID: unitID})
 	if err != nil {
 		return fail(mapNotFound(err))
 	}
@@ -478,27 +478,27 @@ func approvedRunnable(idea db.Story, version int, unitID, status string) error {
 // saveSelection stores the new selection of a unit, mirrors the model,
 // effort and complexity in the unit of the plan (the copy execution reads)
 // and audits the change.
-func (s *Service) saveSelection(ctx context.Context, q *db.Queries, plan db.GetPlanVersionRow, row db.UnitSelection, next contracts.UnitSelection, kind, author, reason string, payload json.RawMessage) (contracts.UnitSelectionView, error) {
+func (s *Service) saveSelection(ctx context.Context, q *db.Queries, plan db.GetPlanVersionRow, row db.TaskSelection, next contracts.UnitSelection, kind, author, reason string, payload json.RawMessage) (contracts.UnitSelectionView, error) {
 	now := s.now()
 	raw, err := json.Marshal(next)
 	if err != nil {
 		return contracts.UnitSelectionView{}, err
 	}
-	if err := q.UpdateUnitSelection(ctx, db.UpdateUnitSelectionParams{
-		StoryID: row.StoryID, PlanVersion: row.PlanVersion, UnitID: row.UnitID,
+	if err := q.UpdateTaskSelection(ctx, db.UpdateTaskSelectionParams{
+		StoryID: row.StoryID, PlanVersion: row.PlanVersion, TaskID: row.TaskID,
 		Selection: raw, Status: next.Status, PolicyVersion: int32(next.PolicyVersion), UpdatedAt: now,
 	}); err != nil {
 		return contracts.UnitSelectionView{}, err
 	}
-	if err := q.InsertUnitSelectionEvent(ctx, db.InsertUnitSelectionEventParams{
-		StoryID: row.StoryID, PlanVersion: row.PlanVersion, UnitID: row.UnitID, Kind: kind,
+	if err := q.InsertTaskSelectionEvent(ctx, db.InsertTaskSelectionEventParams{
+		StoryID: row.StoryID, PlanVersion: row.PlanVersion, TaskID: row.TaskID, Kind: kind,
 		Author: author, Reason: reason, Payload: payload, CreatedAt: now,
 	}); err != nil {
 		return contracts.UnitSelectionView{}, err
 	}
-	units := planUnits(plan.Units)
+	units := planUnits(plan.Tasks)
 	for i := range units {
-		if units[i].ID != row.UnitID {
+		if units[i].ID != row.TaskID {
 			continue
 		}
 		units[i].Model, units[i].Effort, units[i].Complexity = "", "", ""
@@ -513,10 +513,10 @@ func (s *Service) saveSelection(ctx context.Context, q *db.Queries, plan db.GetP
 	if err != nil {
 		return contracts.UnitSelectionView{}, err
 	}
-	if err := q.UpdatePlanVersionUnits(ctx, db.UpdatePlanVersionUnitsParams{StoryID: row.StoryID, Version: row.PlanVersion, Units: rawUnits}); err != nil {
+	if err := q.UpdatePlanVersionTasks(ctx, db.UpdatePlanVersionTasksParams{StoryID: row.StoryID, Version: row.PlanVersion, Tasks: rawUnits}); err != nil {
 		return contracts.UnitSelectionView{}, err
 	}
-	view := contracts.UnitSelectionView{UnitID: row.UnitID, PlanVersion: int(row.PlanVersion), Position: int(row.Position), Selection: next, UpdatedAt: now}
+	view := contracts.UnitSelectionView{UnitID: row.TaskID, PlanVersion: int(row.PlanVersion), Position: int(row.Position), Selection: next, UpdatedAt: now}
 	if len(row.Assessment) > 0 {
 		view.Assessment = &contracts.UnitAssessment{}
 		if err := json.Unmarshal(row.Assessment, view.Assessment); err != nil {
@@ -549,7 +549,7 @@ func (s *Service) materializeLegacy(ctx context.Context, q *db.Queries, plan db.
 		return conflictf("there is no published selection policy")
 	}
 	now := s.now()
-	planned := planUnits(plan.Units)
+	planned := planUnits(plan.Tasks)
 	sels := make([]unitSelection, 0, len(planned))
 	for _, u := range planned {
 		us := unitSelection{}
@@ -573,15 +573,15 @@ func (s *Service) materializeLegacy(ctx context.Context, q *db.Queries, plan db.
 				return err
 			}
 		}
-		if err := q.InsertUnitSelection(ctx, db.InsertUnitSelectionParams{
-			StoryID: plan.StoryID, PlanVersion: plan.Version, UnitID: us.unit.ID, Position: int32(i),
+		if err := q.InsertTaskSelection(ctx, db.InsertTaskSelectionParams{
+			StoryID: plan.StoryID, PlanVersion: plan.Version, TaskID: us.unit.ID, Position: int32(i),
 			Selection: selRaw, Status: us.selection.Status, PolicyVersion: int32(version), ProposedIgnored: proposedRaw, CreatedAt: now,
 		}); err != nil {
 			return err
 		}
 		payload, _ := json.Marshal(map[string]any{"status": us.selection.Status, "policy_version": version, "proposed_ignored": us.proposed, "legacy_plan": true})
-		if err := q.InsertUnitSelectionEvent(ctx, db.InsertUnitSelectionEventParams{
-			StoryID: plan.StoryID, PlanVersion: plan.Version, UnitID: us.unit.ID, Kind: "assessed", Author: "server",
+		if err := q.InsertTaskSelectionEvent(ctx, db.InsertTaskSelectionEventParams{
+			StoryID: plan.StoryID, PlanVersion: plan.Version, TaskID: us.unit.ID, Kind: "assessed", Author: "server",
 			Reason: "plan that predates the selection policy", Payload: payload, CreatedAt: now,
 		}); err != nil {
 			return err
@@ -592,7 +592,7 @@ func (s *Service) materializeLegacy(ctx context.Context, q *db.Queries, plan db.
 	if err != nil {
 		return err
 	}
-	if err := q.UpdatePlanVersionUnits(ctx, db.UpdatePlanVersionUnitsParams{StoryID: plan.StoryID, Version: plan.Version, Units: raw}); err != nil {
+	if err := q.UpdatePlanVersionTasks(ctx, db.UpdatePlanVersionTasksParams{StoryID: plan.StoryID, Version: plan.Version, Tasks: raw}); err != nil {
 		return err
 	}
 	v := int32(version)

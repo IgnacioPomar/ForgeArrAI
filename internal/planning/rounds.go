@@ -312,7 +312,7 @@ func workspaceAt(base string, src codeSource) *contracts.Workspace {
 
 func (s *Service) enqueueRun(ctx context.Context, q *db.Queries, idea db.Story, action contracts.RunnerAction, run db.InsertRunParams, prompt, schema blob, itemSchema work.Schema, capability string, input any) (db.Run, error) {
 	for _, b := range []blob{prompt, schema} {
-		if err := q.UpsertPromptBlob(ctx, db.UpsertPromptBlobParams{Sha256: b.ref().SHA256, Name: b.name, Content: b.content}); err != nil {
+		if err := q.UpsertSkillBlob(ctx, db.UpsertSkillBlobParams{Sha256: b.ref().SHA256, Name: b.name, Content: b.content}); err != nil {
 			return db.Run{}, err
 		}
 	}
@@ -603,7 +603,7 @@ func (s *Service) StartReview(ctx context.Context, ideaID, requestKey string, re
 			return err
 		}
 		runID := newID("R")
-		input := reviewInput(idea.Title, int(plan.StoryVersion), body.BodyMd, decisions, notes, int(plan.Version), plan.PlanMd, planUnits(plan.Units), planSplits(plan.SplitSuggestions))
+		input := reviewInput(idea.Title, int(plan.StoryVersion), body.BodyMd, decisions, notes, int(plan.Version), plan.PlanMd, planUnits(plan.Tasks), planSplits(plan.SplitSuggestions))
 		spec := &contracts.ReviewSpec{
 			RunID: runID, Provider: "codex", Model: model,
 			Prompt: reviewPromptBlob.content, PromptRef: reviewPromptBlob.ref(), Input: input,

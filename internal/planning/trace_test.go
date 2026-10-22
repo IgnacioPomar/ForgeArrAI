@@ -53,7 +53,7 @@ func TestIdeaAndTaskTrace(t *testing.T) {
 
 	// A finished run of the idea that has no call: it predates the traceability.
 	q := db.New(e.pool)
-	require.NoError(t, q.UpsertPromptBlob(e.ctx, db.UpsertPromptBlobParams{Sha256: "p-old", Name: "p", Content: "p"}))
+	require.NoError(t, q.UpsertSkillBlob(e.ctx, db.UpsertSkillBlobParams{Sha256: "p-old", Name: "p", Content: "p"}))
 	require.NoError(t, e.queue.Enqueue(e.ctx, work.WorkItem{ID: "W-old", Kind: "plan"}))
 	require.NoError(t, q.InsertRun(e.ctx, db.InsertRunParams{ID: "R-old", StoryID: task.IdeaID, Kind: contracts.KindPlan, WorkItemID: "W-old", Status: contracts.RunSucceeded,
 		PromptSha256: "p-old", SchemaSha256: "p-old", Input: json.RawMessage(`{}`), CreatedAt: e.now}))
@@ -155,17 +155,17 @@ func (f *fakeTrace) item(task, kind string, cost float64, op string) {
 	require.NoError(f.e.t, f.e.queue.Enqueue(ctx, work.WorkItem{ID: wi, Kind: "agent"}))
 	require.NoError(f.e.t, q.InsertRun(ctx, db.InsertRunParams{ID: run, StoryID: f.idea, Kind: contracts.KindImplementation, WorkItemID: wi,
 		Status: contracts.RunSucceeded, PromptSha256: "p-old", SchemaSha256: "p-old", Input: json.RawMessage(`{}`), ExecutionID: task, CreatedAt: f.e.now}))
-	a, err := q.InsertStepAttempt(ctx, db.InsertStepAttemptParams{RunID: run, ExecutionID: task, UnitID: f.unitID(), StepID: kind, OperationID: op, WorkItemID: wi, LeaseAttempt: 1, StartedAt: f.e.now})
+	a, err := q.InsertStepAttempt(ctx, db.InsertStepAttemptParams{RunID: run, ExecutionID: task, TaskID: f.unitID(), StepID: kind, OperationID: op, WorkItemID: wi, LeaseAttempt: 1, StartedAt: f.e.now})
 	require.NoError(f.e.t, err)
 	if kind == "tool" {
 		code := int32(0)
 		require.NoError(f.e.t, q.InsertCommandRun(ctx, db.InsertCommandRunParams{StoryID: f.idea, ExecutionID: task, RunID: run, StepAttemptID: a.ID, WorkItemID: wi, LeaseAttempt: 1,
-			StepID: kind, UnitID: f.unitID(), OperationID: op, Command: "make", ExitCode: &code, Outcome: contracts.OutcomeTestsPassed, StartedAt: f.e.now}))
+			StepID: kind, TaskID: f.unitID(), OperationID: op, Command: "make", ExitCode: &code, Outcome: contracts.OutcomeTestsPassed, StartedAt: f.e.now}))
 		return
 	}
 	idea := f.idea
 	require.NoError(f.e.t, q.InsertLLMCall(ctx, db.InsertLLMCallParams{StoryID: &idea, ExecutionID: task, RunID: &run, StepAttemptID: &a.ID, WorkItemID: wi, LeaseAttempt: 1,
-		Phase: "implementation", Role: "executor", StepID: kind, UnitID: f.unitID(), Status: "succeeded", CostUsd: &cost, StartedAt: f.e.now, CreatedAt: f.e.now}))
+		Phase: "implementation", Role: "executor", StepID: kind, TaskID: f.unitID(), Status: "succeeded", CostUsd: &cost, StartedAt: f.e.now, CreatedAt: f.e.now}))
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
@@ -177,7 +177,7 @@ func TestTraceMedianAndPhaseFilter(t *testing.T) {
 	e := setupImpl(t)
 	idea := e.approvedIdea("")
 	q := db.New(e.pool)
-	require.NoError(t, q.UpsertPromptBlob(e.ctx, db.UpsertPromptBlobParams{Sha256: "p-old", Name: "p", Content: "p"}))
+	require.NoError(t, q.UpsertSkillBlob(e.ctx, db.UpsertSkillBlobParams{Sha256: "p-old", Name: "p", Content: "p"}))
 	f := &fakeTrace{e: e, idea: idea.ID}
 	f.item("T-a", "implement", 1, "")
 	f.item("T-b", "implement", 2, "")
@@ -272,7 +272,7 @@ func (f *fakeTrace) unitID() string {
 func TestTaskTracePlanIgnoresTheFilters(t *testing.T) {
 	e := setupImpl(t)
 	idea := e.approvedUnitsIdea("")
-	require.NoError(t, db.New(e.pool).UpsertPromptBlob(e.ctx, db.UpsertPromptBlobParams{Sha256: "p-old", Name: "p", Content: "p"}))
+	require.NoError(t, db.New(e.pool).UpsertSkillBlob(e.ctx, db.UpsertSkillBlobParams{Sha256: "p-old", Name: "p", Content: "p"}))
 	f := &fakeTrace{e: e, idea: idea.ID, unit: "cli"}
 	f.item("T-x", "implement", 1, "")
 	f.item("T-x", "tool", 0, "")

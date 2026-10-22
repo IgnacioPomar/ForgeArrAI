@@ -47,9 +47,9 @@ func TestExecuteRefusesAV2Flow(t *testing.T) {
 	flowSvc := flows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	const v2ID = "01900000-0000-7000-8000-0000000000f9"
-	_, err := e.pool.Exec(e.ctx, `INSERT INTO flows (id, name) VALUES ($1, 'Antiguo')`, v2ID)
+	_, err := e.pool.Exec(e.ctx, `INSERT INTO workflows (id, name) VALUES ($1, 'Antiguo')`, v2ID)
 	require.NoError(t, err)
-	_, err = e.pool.Exec(e.ctx, `INSERT INTO flow_versions (flow_id, version, status, definition_json, published_at)
+	_, err = e.pool.Exec(e.ctx, `INSERT INTO workflow_versions (workflow_id, version, status, definition_json, published_at)
 		VALUES ($1, 1, 'published', $2::jsonb, now())`, v2ID, `{"schema_version":2,
 		"unit":[{"id":"implement","kind":"agent","prompt":"implementer@1","session":"unit"}],
 		"final":[{"id":"integrate","kind":"integrate"}]}`)

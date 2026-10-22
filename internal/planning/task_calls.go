@@ -122,7 +122,7 @@ func (s *Service) writeTaskExecution(ctx context.Context, taskID, workItemID str
 func recordCommandRun(ctx context.Context, q *db.Queries, view contracts.TaskView, ex contracts.ExecutionView, a db.StepAttempt, spec *contracts.ToolSpec, output json.RawMessage, fail *work.FailureSubmission, now time.Time) error {
 	p := db.InsertCommandRunParams{
 		StoryID: view.IdeaID, ExecutionID: view.ID, RunID: a.RunID, StepAttemptID: a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
-		StepID: ex.StepID, UnitID: ex.Unit, OperationID: ex.Operation, StartedAt: a.StartedAt, EndedAt: &now,
+		StepID: ex.StepID, TaskID: ex.Unit, OperationID: ex.Operation, StartedAt: a.StartedAt, EndedAt: &now,
 	}
 	if spec != nil {
 		p.Command, p.Dir, p.TargetCommit = strings.Join(spec.Command, " "), spec.Dir, spec.TargetCommit
@@ -306,7 +306,7 @@ func (s *Service) startTaskCall(ctx context.Context, taskID string, lease *work.
 		round := int32(ex.Round)
 		p := db.InsertRunningLLMCallParams{
 			ExecutionID: view.ID, RunID: &a.RunID, StepAttemptID: &a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
-			Phase: f.phase, Role: f.role, StepID: ex.StepID, UnitID: ex.Unit, OperationID: ex.Operation, Round: &round,
+			Phase: f.phase, Role: f.role, StepID: ex.StepID, TaskID: ex.Unit, OperationID: ex.Operation, Round: &round,
 			Provider: f.provider, Model: f.model, StartedAt: a.StartedAt, CreatedAt: s.now(),
 			AgentSessionID: f.sessionID, PreviousCallID: previous, PromptRef: f.promptRef, SkillRef: f.skillRef(),
 			SourceRef: sourceOfTask(run, !f.wantResume), RespondsToCallID: responds,
@@ -393,7 +393,7 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 	}
 	c := db.InsertLLMCallParams{
 		ExecutionID: view.ID, RunID: &a.RunID, StepAttemptID: &a.ID, WorkItemID: a.WorkItemID, LeaseAttempt: a.LeaseAttempt,
-		Phase: f.phase, Role: role, StepID: ex.StepID, UnitID: ex.Unit, OperationID: ex.Operation, Provider: f.provider, Model: f.model,
+		Phase: f.phase, Role: role, StepID: ex.StepID, TaskID: ex.Unit, OperationID: ex.Operation, Provider: f.provider, Model: f.model,
 		StartedAt: a.StartedAt, EndedAt: &now, CreatedAt: now,
 	}
 	if view.IdeaID != "" {
@@ -463,7 +463,7 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.TaskView, 
 	if sha != "" {
 		refs["prompt_sha256"] = sha
 		// A hash the library does not know stays in the references only.
-		if _, err := q.GetPromptBlob(ctx, sha); err == nil {
+		if _, err := q.GetSkillBlob(ctx, sha); err == nil {
 			c.PromptSha256 = &sha
 		} else if !store.IsNoRows(err) {
 			return err

@@ -18,7 +18,7 @@ Una fila por invocación de un LLM: elaboración, plan, revisión, ejecutor, adv
 | Grupo | Columnas |
 |---|---|
 | Identidad y enlaces | `id`, `story_id`, `execution_id` (`''` si no es de una tarea), `run_id` → `runs` (NULL mientras la llamada está `running`, porque el run se crea con el resultado), `step_attempt_id` → `step_attempts` (NULL si no hay intento), `work_item_id`, `lease_attempt` |
-| Contexto | `phase` (`elaboration`, `plan`, `review`, `implementation`, `integration`), `role` (`elaborator`, `planner`, `reviewer`, `executor`, `adversary`, `resolver`), `step_id`, `unit_id`, `operation_id`, `round` |
+| Contexto | `phase` (`elaboration`, `plan`, `review`, `implementation`, `integration`), `role` (`elaborator`, `planner`, `reviewer`, `executor`, `adversary`, `resolver`, `reporter`), `step_id`, `task_id`, `operation_id`, `round` |
 | Modelo y resultado | `provider`, `model`, `models_used`, `status` (`running`, `succeeded`, `failed`, `cancelled`), `error_kind` |
 | Coste y tiempo | `cost_usd`, `num_turns`, `duration_ms`, `started_at`, `ended_at`, `created_at` |
 | Tokens del CLI | `usage`, `model_usage` (jsonb tal cual los informa el CLI), `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` (NULL si el CLI no los informó) |
@@ -32,6 +32,8 @@ Una fila por invocación de un LLM: elaboración, plan, revisión, ejecutor, adv
 
 La migración `00029` es aditiva y no hace backfill: las filas anteriores tienen los valores por defecto (`resumed = false`, `prompt_sent = 'none'`, `source_ref = {}`, etc.).
 
+La migración `00032` renombra `unit_id` a `task_id`, admite el rol `reporter` y renombra las tablas de skills (`skills`, `skill_versions`, `skill_blobs`) y de workflows (`workflows`, `workflow_versions`). Las columnas `prompt_sha256`, `prompt_ref` y `prompt_sent` conservan su nombre: describen el prompt enviado al modelo, no la skill.
+
 `input_refs` guarda **referencias, no copias** de lo que recibió cada llamada. Según la fase, trae: `idea_version`, `round`, `plan_version` y `previous_plan_version`; `answer_ids` y `note_rounds`; `chat_id`, `message_id` y `message_seq` (elaboración); `findings_count` (revisión); `draft_id` y `resume`; `mode`; y los hashes `prompt_sha256` y `schema_sha256`. Las claves que no aplican a una fase no aparecen. El texto del prompt y del esquema se consulta por hash en `GET /api/v1/prompt-blobs/{sha}`. El texto completo de la entrada sigue en `runs.input`.
 
 **Invocation (opcional).** Los runners pueden devolver un bloque `contracts.Invocation` en su salida: `family` (`claude` | `codex`), `session_id`, `requested_resume`, `resumed`, `fallback`, `fallback_reason`, `session_lost`, `repaired`, `prompt_sent` (`full` | `delta`) e `invocations[]`, una entrada por invocación del CLI (`label`: `main` | `fallback-stateless` | `repair`, con su sesión, si retomó, el prompt enviado y el error). Los campos legados (`ModeUsed`, `Fallback`, `Repaired`, `SessionID`) se siguen rellenando. Un runner sin `Invocation` también sirve: el servidor deduce los datos de `ModeUsed` y `Resume`.
@@ -43,7 +45,7 @@ Una fila por cada ejecución de un paso `tool` (antes vivía en `ToolOutput` den
 | Grupo | Columnas |
 |---|---|
 | Identidad y enlaces | `id`, `story_id`, `execution_id`, `run_id`, `step_attempt_id`, `work_item_id`, `lease_attempt` |
-| Contexto | `step_id`, `unit_id`, `operation_id` |
+| Contexto | `step_id`, `task_id`, `operation_id` |
 | Comando | `command`, `dir`, `target_commit` |
 | Resultado | `exit_code` (NULL si no llegó a ejecutarse), `outcome`, `classification`, `diagnostic` |
 | Tiempo | `started_at`, `ended_at` |
