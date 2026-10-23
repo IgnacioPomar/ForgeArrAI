@@ -181,6 +181,9 @@ const (
 	storyTargetKey    = "forge-target"
 	forgeExecutionKey = "forge-task"
 	forgeTaskKey      = "forge-unit"
+	// forgeParentKey marks the branch of a Task with Subtasks (the branch
+	// the Subtasks are published into) with the Task it belongs to.
+	forgeParentKey = "forge-parent-task"
 )
 
 // recordedStoryBranch reads back what createStoryBranch kept for the branch

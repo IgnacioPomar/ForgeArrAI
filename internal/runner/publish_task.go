@@ -56,7 +56,7 @@ func (w *Worker) runPublishTask(ctx context.Context, action *contracts.RunnerAct
 	return out, nil
 }
 
-// checkPublishSpec rejects a publish_unit action that lacks what it needs.
+// checkPublishSpec rejects a publish_task action that lacks what it needs.
 // The title is the first and only line of the commit.
 func checkPublishSpec(spec *contracts.PublishTaskSpec, ws *contracts.Workspace) error {
 	unsupported := func(format string, args ...any) error {
@@ -64,17 +64,19 @@ func checkPublishSpec(spec *contracts.PublishTaskSpec, ws *contracts.Workspace) 
 	}
 	switch {
 	case spec == nil:
-		return unsupported("publish_unit without its spec")
+		return unsupported("publish_task without its spec")
 	case ws == nil || ws.Task == nil:
-		return unsupported("publish_unit without the workspace of its task")
+		return unsupported("publish_task without the workspace of its task")
 	case spec.Phase != contracts.PublishPrepare && spec.Phase != contracts.PublishAdvance:
-		return unsupported("unknown publish_unit phase %q", spec.Phase)
+		return unsupported("unknown publish_task phase %q", spec.Phase)
 	case spec.Phase == contracts.PublishAdvance && spec.Candidate == "":
 		return unsupported("advance without candidate")
 	case spec.OperationID == "" || spec.TaskID == "" || spec.ExpectedTip == "" || spec.SourceTip == "":
-		return unsupported("publish_unit without operation, task, expected tip or source tip")
+		return unsupported("publish_task without operation, task, expected tip or source tip")
 	case !gitname.Valid(spec.StoryBranch) || !gitname.Valid(spec.TaskBranch):
-		return unsupported("publish_unit with an invalid story branch %q or task branch %q", spec.StoryBranch, spec.TaskBranch)
+		return unsupported("publish_task with an invalid story branch %q or task branch %q", spec.StoryBranch, spec.TaskBranch)
+	case spec.IntoBranch != "" && (!gitname.Valid(spec.IntoBranch) || spec.IntoBranch == spec.TaskBranch):
+		return unsupported("publish_task with an invalid destination branch %q", spec.IntoBranch)
 	case !strings.HasPrefix(spec.PrivateRef, gitname.HiddenPrefix):
 		return unsupported("the private ref %q is not under %s", spec.PrivateRef, gitname.HiddenPrefix)
 	case strings.TrimSpace(spec.Title) == "" || strings.ContainsAny(spec.Title, "\r\n"):
@@ -83,7 +85,7 @@ func checkPublishSpec(spec *contracts.PublishTaskSpec, ws *contracts.Workspace) 
 	return nil
 }
 
-// publication is one publish_unit action on repo: the worktree of the task
+// publication is one publish_task action on repo: the worktree of the task
 // and the one of its candidate, where the checks of the gate ran.
 type publication struct {
 	repo, executionID     string
@@ -131,9 +133,9 @@ func (p publication) resolve(ctx context.Context) (sources, error) {
 
 // storyTip is the current tip of the branch of the story.
 func (p publication) storyTip(ctx context.Context) (string, error) {
-	tip, err := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.spec.StoryBranch)
+	tip, err := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.spec.Destination())
 	if err != nil {
-		return "", invalidPublication("the branch of the historia %s is not in %s", p.spec.StoryBranch, p.repo)
+		return "", invalidPublication("the branch of the historia %s is not in %s", p.spec.Destination(), p.repo)
 	}
 	return tip, nil
 }
@@ -213,7 +215,7 @@ func (p publication) advance(ctx context.Context) (contracts.PublishTaskOutput, 
 	case out.Candidate:
 		// Advanced by an earlier attempt whose result was lost.
 	case s.expected:
-		moved, why, err := advanceBranch(ctx, p.repo, p.spec.StoryBranch, s.expected, out.Candidate)
+		moved, why, err := advanceBranch(ctx, p.repo, p.spec.Destination(), s.expected, out.Candidate)
 		switch {
 		case err != nil:
 			return out, err
@@ -238,7 +240,7 @@ func (p publication) advance(ctx context.Context) (contracts.PublishTaskOutput, 
 // candidate: nothing is touched.
 func (p publication) moved(out contracts.PublishTaskOutput, s sources, tip string) contracts.PublishTaskOutput {
 	out.Outcome, out.StoryTip = contracts.OutcomeStoryMoved, tip
-	out.Reason = fmt.Sprintf("la rama de la historia %s está en %s, no en su punta publicada %s: no se toca", p.spec.StoryBranch, short(tip), short(s.expected))
+	out.Reason = fmt.Sprintf("la rama de la historia %s está en %s, no en su punta publicada %s: no se toca", p.spec.Destination(), short(tip), short(s.expected))
 	return out
 }
 
@@ -276,7 +278,7 @@ func publishMessage(spec *contracts.PublishTaskSpec, source string, legacy bool)
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(spec.Title) + "\n\n")
 	for _, t := range [][2]string{
-		{story, spec.StoryID}, {task, spec.TaskID}, {"Forge-Operation", spec.OperationID},
+		{story, spec.StoryID}, {task, spec.TaskID}, {"Forge-Parent-Task", spec.ParentTaskID}, {"Forge-Operation", spec.OperationID},
 		{"Forge-Source-Branch", spec.TaskBranch}, {"Forge-Source-Tip", source},
 	} {
 		if t[1] != "" {
@@ -351,13 +353,13 @@ func (p publication) removeWorktree(ctx context.Context, dir string) (removed bo
 	return true, warning
 }
 
-// publicationLine is the panel line of a publish_unit action.
+// publicationLine is the panel line of a publish_task action.
 func publicationLine(spec *contracts.PublishTaskSpec, out contracts.PublishTaskOutput) string {
 	switch out.Outcome {
 	case contracts.OutcomePrepared:
 		return fmt.Sprintf("✔ Task %s aplastada en %s sobre %s, pendiente de comprobar", spec.TaskID, short(out.Candidate), short(spec.ExpectedTip))
 	case contracts.OutcomePublished:
-		return fmt.Sprintf("✔ Task %s publicada en %s como %s (sin push); rama %s eliminada", spec.TaskID, spec.StoryBranch, short(out.Candidate), spec.TaskBranch)
+		return fmt.Sprintf("✔ Task %s publicada en %s como %s (sin push); rama %s eliminada", spec.TaskID, spec.Destination(), short(out.Candidate), spec.TaskBranch)
 	case contracts.OutcomeNoChanges:
 		return fmt.Sprintf("✔ Task %s sin cambios: %s", spec.TaskID, out.Reason)
 	}

@@ -41,6 +41,10 @@ type RunnerAction struct {
 	PublishTask *PublishTaskSpec `json:"publish_task,omitempty"`
 	// SyncTarget is set on KindSyncTarget actions.
 	SyncTarget *SyncTargetSpec `json:"sync_target,omitempty"`
+	// CreateTaskBranch is set on KindCreateTaskBranch actions.
+	CreateTaskBranch *CreateTaskBranchSpec `json:"create_task_branch,omitempty"`
+	// MergeTask is set on KindMergeTask actions.
+	MergeTask *MergeTaskSpec `json:"merge_task,omitempty"`
 	// IntegrationPrepare is set on KindIntegrationPrepare actions.
 	IntegrationPrepare *IntegrationPrepareSpec `json:"integration_prepare,omitempty"`
 	// IntegrationPublish is set on KindIntegrationPublish actions.
@@ -109,11 +113,17 @@ type WorkspaceTask struct {
 	ID     string `json:"id"`
 	Base   string `json:"base,omitempty"`
 	Branch string `json:"branch,omitempty"`
-	// Candidate is set on the checks of the publish_unit gate: the squashed
-	// candidate of the unit (PublishTaskOutput.Candidate). The action runs
-	// in a detached worktree of it, <workdir>/executions/<execution>/tasks/<n>/publish,
-	// not on the branch of the unit.
+	// Candidate is set on the checks of the publish_task gate: the squashed
+	// candidate of the task (PublishTaskOutput.Candidate), or the merge of a
+	// Task with Subtasks (MergeTaskOutput.Candidate). The action runs in a
+	// detached worktree of it, <workdir>/executions/<execution>/tasks/<n>/publish,
+	// not on the branch of the task.
 	Candidate string `json:"candidate,omitempty"`
+	// ParentBranch makes the task a Subtask: the branch of its Task
+	// (CreateTaskBranchOutput.Branch). The branch of the Subtask starts at
+	// the tip of ParentBranch, which Base must be (its tip when empty), and
+	// its squash is published into ParentBranch, not into the story.
+	ParentBranch string `json:"parent_branch,omitempty"`
 }
 
 // WorkspaceIntegration is the candidate of the integration operation
@@ -159,6 +169,12 @@ const (
 	// KindSyncTarget merges the target branch into the branch of the idea
 	// before a correction unit starts.
 	KindSyncTarget = "sync_target"
+	// KindCreateTaskBranch creates the branch of a Task with Subtasks at the
+	// published tip of the story.
+	KindCreateTaskBranch = "create_task_branch"
+	// KindMergeTask merges the branch of a Task with Subtasks into the
+	// branch of the story with a merge --no-ff.
+	KindMergeTask = "merge_task"
 	// KindIntegrationPrepare creates the candidate of the merge --no-ff of
 	// the idea into its target branch, without moving the target.
 	KindIntegrationPrepare = "integration_prepare"
@@ -195,6 +211,12 @@ const (
 // the runner reads both formats.
 const CapabilityAgileV1 = "agile-v1"
 
+// CapabilityTaskBranches is announced by runners that run KindCreateTaskBranch
+// and KindMergeTask, and publish the Subtasks into the branch of their Task
+// (WorkspaceTask.ParentBranch, PublishTaskSpec.IntoBranch), so an older
+// runner never receives them.
+const CapabilityTaskBranches = "task-branches"
+
 // CapabilityStoryBranches is announced by runners that run the kinds above,
 // so an older runner never receives them.
 const CapabilityStoryBranches = "idea-branches"
@@ -230,9 +252,23 @@ type PublishTaskSpec struct {
 	PrivateRef  string `json:"private_ref"`
 	// Candidate is the commit prepare created (advance).
 	Candidate string `json:"candidate,omitempty"`
+	// IntoBranch is the branch that receives the squash when it is not
+	// StoryBranch: the branch of the Task a Subtask belongs to
+	// (WorkspaceTask.ParentBranch). ExpectedTip is then the tip of that
+	// branch. ParentTaskID, set with it, adds the trailer Forge-Parent-Task.
+	IntoBranch   string `json:"into_branch,omitempty"`
+	ParentTaskID string `json:"parent_task_id,omitempty"`
 }
 
-// Outcomes of a publish_unit action besides OutcomePrepared.
+// Destination is the branch the squash is published into.
+func (s PublishTaskSpec) Destination() string {
+	if s.IntoBranch != "" {
+		return s.IntoBranch
+	}
+	return s.StoryBranch
+}
+
+// Outcomes of a publish_task action besides OutcomePrepared.
 const (
 	// OutcomePublished: the branch of the idea is at the candidate, and the
 	// branch and worktrees of the unit are gone.
@@ -303,6 +339,106 @@ type SyncTargetOutput struct {
 	TargetTip     string                `json:"target_tip,omitempty"`
 	Conflicts     []IntegrationConflict `json:"conflicts,omitempty"`
 	Reason        string                `json:"reason,omitempty"`
+	Warnings      []string              `json:"warnings,omitempty"`
+}
+
+// CreateTaskBranchSpec asks the runner holding the branches of a story to
+// create the branch of a Task with Subtasks: Branch (gitname.TaskBranchName)
+// at ExpectedTip, the published tip of StoryBranch, atomically and with a
+// numeric suffix if the name is taken. The story does not move. Repeating it
+// finds the branch the same execution created for the Task and reports it
+// again, wherever it is by then.
+type CreateTaskBranchSpec struct {
+	OperationID string `json:"operation_id"`
+	StoryID     string `json:"story_id,omitempty"`
+	TaskID      string `json:"task_id"`
+	StoryBranch string `json:"story_branch"`
+	ExpectedTip string `json:"expected_tip"`
+	Branch      string `json:"branch"`
+}
+
+// OutcomeCreated is the outcome of a create_task_branch action that left the
+// branch of the Task in the repository (OutcomeStoryMoved when the story is
+// not at the expected tip and the branch does not exist yet).
+const OutcomeCreated = "created"
+
+// CreateTaskBranchOutput is the result of a create_task_branch action. Branch
+// is the effective name, BaseSHA the tip of the story it started from and Tip
+// the tip it has now. StoryBranch reports the branch of the story the runner
+// created because the Task was the first thing of the execution (see
+// Workspace.StoryBranch); ExpectedTip may then be empty.
+type CreateTaskBranchOutput struct {
+	StoryBranch *StoryBranchCreated `json:"story_branch,omitempty"`
+	Outcome     string              `json:"outcome"`
+	Branch      string              `json:"branch,omitempty"`
+	BaseSHA     string              `json:"base_sha,omitempty"`
+	Tip         string              `json:"tip,omitempty"`
+	StoryTip    string              `json:"story_tip,omitempty"`
+	Reason      string              `json:"reason,omitempty"`
+}
+
+// MergeTaskSpec asks the runner holding the branches of a story to merge the
+// branch of a Task with Subtasks, TaskBranch at SourceTip (the tip the last
+// Subtask was published at), into the branch of the story with a merge
+// --no-ff: always a merge commit, first parent ExpectedTip (the published
+// tip of the story), second parent SourceTip, titled Title, with the trailers
+// Forge-Story, Forge-Task, Forge-Operation, Forge-Source-Branch and
+// Forge-Source-Tip. The merge is computed with git merge-tree and committed
+// with commit-tree, so it needs no worktree, and it is the same commit every
+// time the same tips are merged. Like a publication it has two phases: prepare
+// creates the candidate and moves nothing, so the gate can check its tree
+// (CandidateTree; the evidence of SourceTree holds when they are equal);
+// advance moves the story from ExpectedTip to Candidate with compare-and-swap
+// and, once it is there, keeps SourceTip under PrivateRef and removes the
+// branch and the worktrees of the Task. Both can be repeated.
+type MergeTaskSpec struct {
+	Phase       string `json:"phase"`
+	OperationID string `json:"operation_id"`
+	StoryID     string `json:"story_id,omitempty"`
+	TaskID      string `json:"task_id"`
+	Title       string `json:"title"`
+	StoryBranch string `json:"story_branch"`
+	ExpectedTip string `json:"expected_tip"`
+	TaskBranch  string `json:"task_branch"`
+	SourceTip   string `json:"source_tip"`
+	PrivateRef  string `json:"private_ref"`
+	// Candidate is the merge commit prepare created (advance).
+	Candidate string `json:"candidate,omitempty"`
+}
+
+// OutcomeMerged: the branch of the story is at the merge commit, and the
+// branch and worktrees of the Task are gone. The other outcomes are those of
+// a publication: prepared, no_changes (the Task leaves the tree of the story
+// as it was, so no merge is made), story_moved and blocked; conflicts when
+// the merge stops on conflicts (nothing moved).
+const OutcomeMerged = "merged"
+
+// MergeTaskOutput is the result of a merge_task action. Candidate is the
+// merge commit and CandidateTree its tree; SourceTree is the tree of
+// SourceTip. StoryTip is the tip of the story after the action (the one found
+// when it moved).
+type MergeTaskOutput struct {
+	Outcome string `json:"outcome"`
+	// Checkpoint is the last step of the merge the action reached, for the
+	// server to record and resume from: CheckpointCandidateCreated after
+	// prepare; CheckpointRefAdvanced as soon as the story is at the merge
+	// (set before the branch of the Task is cleaned up). A cleanup that fails
+	// after that is not a failed action, which would carry no output: the
+	// result is Outcome merged with this checkpoint, the problem in Reason
+	// and Warnings, and the Task branch still there. The server records it
+	// and repeats the action, which does only the cleanup; CheckpointCompleted once the
+	// branch and worktrees of the Task are gone (also when there was nothing
+	// to merge). Empty when nothing moved on (story_moved, blocked,
+	// conflicts).
+	Checkpoint    string                `json:"checkpoint,omitempty"`
+	Candidate     string                `json:"candidate,omitempty"`
+	CandidateTree string                `json:"candidate_tree,omitempty"`
+	SourceTree    string                `json:"source_tree,omitempty"`
+	StoryTip      string                `json:"story_tip,omitempty"`
+	PrivateRef    string                `json:"private_ref,omitempty"`
+	Conflicts     []IntegrationConflict `json:"conflicts,omitempty"`
+	Reason        string                `json:"reason,omitempty"`
+	Cleaned       []string              `json:"cleaned,omitempty"`
 	Warnings      []string              `json:"warnings,omitempty"`
 }
 
@@ -678,7 +814,9 @@ type IntegrationAdoptOutput struct {
 //   - the candidate branches of the integration operations (Candidates),
 //     when what they hold is the operation's (see IntegrationCancelSpec);
 //   - the agent_ branches of the units (TaskBranches, and those the runner
-//     created for Tasks);
+//     created for Tasks) and the branches of the Tasks with Subtasks
+//     (<story branch>-task-<id>, marked forge-parent-task with an execution of
+//     the story) that were never merged;
 //   - refs/forge/stories/<story>/ and refs/forge/abandoned/<execution>/ (and the old <workdir>/tasks, <workdir>/ideas and refs/forge/ideas/);
 //   - the branches of the idea and of its legacy tasks (Branches), only when
 //     they are contained in their target: otherwise they are kept, the only

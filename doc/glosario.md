@@ -25,9 +25,9 @@ Vocabulario de ForgeArrAI. Define los términos que usan la web, la API, la docu
 | Término | Definición |
 |---|---|
 | **Rama de agente** | Rama `agent_<ts>` donde trabaja un agente antes de publicar. |
-| **Rama de Task** | Rama `forge/<slug>/task-<id>`, creada desde el tip de la historia, que agrupa las Subtasks de una Task. |
-| **Publicar** | Aplicar con squash el trabajo de una Task o Subtask en su rama de destino. |
-| **Fusionar Task** | Unir la rama de una Task a la historia con `merge --no-ff`. |
+| **Rama de Task** | Rama `forge/<slug>-task-<id>` (`gitname.TaskBranchName`), creada desde el tip de la historia por la acción `create_task_branch`, que agrupa las Subtasks de una Task. No puede ser `forge/<slug>/task-<id>`: git no admite a la vez `refs/heads/forge/<slug>` y una rama bajo ella. |
+| **Publicar** | Aplicar con squash el trabajo de una Task o Subtask en su rama de destino: la historia, o la rama de su Task para una Subtask (`PublishTaskSpec.IntoBranch`). |
+| **Fusionar Task** | Unir la rama de una Task a la historia con `merge --no-ff` (acción `merge_task`, en dos fases como una publicación: `prepare` crea el candidato y `advance` mueve la historia con compare-and-swap, guarda el tip de la Task en una referencia oculta y borra su rama). El commit lleva la línea `Forge-Task`; el servidor comprueba el árbol del candidato y reutiliza la evidencia si es el de la rama de la Task. La limpieza de la historia borra también las ramas de Task que nunca se fusionaron. |
 | **Historial git resultante** | Historial de commits que deja la integración. Es lo que se entiende por «gráfico de commits»; no existe una vista propia. |
 
 Los nombres en git y en disco usan el vocabulario nuevo para lo que se crea nuevo: carpetas `stories/<story>` y `executions/<execution>/tasks/<n>`, referencias `refs/forge/stories/<story>/tasks/<op>` y líneas `Forge-Story`, `Forge-Task`, `Forge-Story-Branch` y `Forge-Story-Tip`. Lo que ya existe (`ideas/`, `tasks/<tarea>/units/<n>`, `refs/forge/ideas/…`, `Forge-Idea`, `Forge-Unit`) no se mueve ni se reescribe: el runner usa donde está una carpeta antigua que existe, y la limpieza reconoce los dos nombres.

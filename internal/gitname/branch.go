@@ -80,6 +80,30 @@ func AgentBranchName(at time.Time) string {
 	return "agent_" + at.UTC().Format("20060102T150405")
 }
 
+// TaskBranchSep joins the branch of a story and the id of a Task with
+// Subtasks in the branch of the Task. It cannot be "/": git does not keep
+// refs/heads/forge/<slug> and refs/heads/forge/<slug>/task-<id> together.
+const TaskBranchSep = "-task-"
+
+// TaskBranchName is the branch a Task with Subtasks accumulates the squash of
+// its Subtasks in: the branch of its story, TaskBranchSep and the slug of the
+// task id (cut at MaxSlugLen). It returns "" when the result is not a valid
+// branch name.
+func TaskBranchName(storyBranch, taskID string) string {
+	s := Slug(taskID)
+	if len(s) > MaxSlugLen {
+		s = strings.TrimRight(s[:MaxSlugLen], "_")
+	}
+	if s == "" || !Valid(storyBranch) {
+		return ""
+	}
+	name := storyBranch + TaskBranchSep + s
+	if !Valid(name) {
+		return ""
+	}
+	return name
+}
+
 // IntegrationRef is the full ref of the candidate branch of an integration
 // operation: refs/heads/forge/integrations/<op>. It returns "" when op cannot
 // be a single component of a branch name.

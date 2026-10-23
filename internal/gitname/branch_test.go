@@ -96,3 +96,20 @@ func TestHiddenRefs(t *testing.T) {
 		assert.True(t, strings.HasPrefix(ref, HiddenPrefix), ref)
 	}
 }
+
+func TestTaskBranchName(t *testing.T) {
+	for _, c := range []struct{ story, task, want string }{
+		{"forge/mi_historia", "T-3", "forge/mi_historia-task-t_3"},
+		{"forge/mi_historia", "Añadir API", "forge/mi_historia-task-anadir_api"},
+		{"forge/mi_historia", "", ""},
+		{"forge/mi_historia", "¿¡!?", ""},
+		{"forge/a b", "t1", ""},
+		{"", "t1", ""},
+		{"forge/" + strings.Repeat("a", 90), "t1", ""},
+	} {
+		assert.Equal(t, c.want, TaskBranchName(c.story, c.task), c.story+" "+c.task)
+	}
+	long := TaskBranchName("forge/x", strings.Repeat("ab ", 30))
+	assert.LessOrEqual(t, len(long), len("forge/x")+len(TaskBranchSep)+MaxSlugLen)
+	assert.True(t, Valid(long))
+}

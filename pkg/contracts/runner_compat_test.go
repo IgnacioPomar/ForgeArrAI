@@ -219,6 +219,8 @@ func TestLegacyRunnerActionTranslatesEveryObject(t *testing.T) {
 	var full RunnerAction
 	fill(reflect.ValueOf(&full).Elem())
 	full.Plan, full.Review, full.Elaborate = nil, nil, nil
+	// The branches of a Task have no old format: older runners never get them.
+	full.CreateTaskBranch, full.MergeTask = nil, nil
 	full.Kind = KindPublishTask
 	full.PublishTask.PrivateRef = "refs/forge/stories/I-1/tasks/PU-1"
 
@@ -294,4 +296,28 @@ func TestStepIDFollowsTheKindOfTheCleanup(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"id":"A","kind":"publish_unit","step_id":"cleanup_idea"}`), &other))
 	assert.Equal(t, KindPublishTask, other.Kind)
 	assert.Equal(t, "cleanup_idea", other.StepID)
+}
+
+// The actions of the branches of a Task have no old format: they are written
+// and read with the current names, and the destination of a Subtask's squash
+// is its Task's branch.
+func TestTaskBranchActionsRoundTrip(t *testing.T) {
+	a := RunnerAction{ID: "WI-2", Kind: KindMergeTask, ExecutionID: "T-1", StepID: "merge", StoryID: "I-1",
+		Workspace: &Workspace{RepoPath: "/r", Branch: "forge/idea", Task: &WorkspaceTask{Index: 3, ID: "big", ParentBranch: "forge/idea-task-big", Candidate: "c"}},
+		MergeTask: &MergeTaskSpec{Phase: PublishPrepare, OperationID: "MT-1", TaskID: "big", Title: "Fusiona", StoryBranch: "forge/idea", ExpectedTip: "e",
+			TaskBranch: "forge/idea-task-big", SourceTip: "s", PrivateRef: "refs/forge/stories/I-1/tasks/MT-1"},
+		CreateTaskBranch: &CreateTaskBranchSpec{OperationID: "TB-1", TaskID: "big", StoryBranch: "forge/idea", ExpectedTip: "e", Branch: "forge/idea-task-big"}}
+	raw, err := json.Marshal(a)
+	require.NoError(t, err)
+	var back RunnerAction
+	require.NoError(t, json.Unmarshal(raw, &back))
+	assert.Equal(t, a, back)
+	assert.Contains(t, string(raw), `"parent_branch":"forge/idea-task-big"`)
+	assert.Equal(t, KindMergeTask, NormalizeRunnerKind(KindMergeTask))
+	assert.Equal(t, KindCreateTaskBranch, LegacyRunnerKind(KindCreateTaskBranch), "no old name: older runners never receive them")
+
+	spec := PublishTaskSpec{StoryBranch: "forge/idea"}
+	assert.Equal(t, "forge/idea", spec.Destination())
+	spec.IntoBranch = "forge/idea-task-big"
+	assert.Equal(t, "forge/idea-task-big", spec.Destination())
 }

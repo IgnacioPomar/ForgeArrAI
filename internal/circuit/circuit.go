@@ -608,6 +608,8 @@ func (c *Circuit) enqueue(ctx context.Context, t *execution, step, kind, input, 
 	case kind == contracts.KindPublishTask, kind == contracts.KindIntegrationPrepare, kind == contracts.KindIntegrationPublish,
 		kind == contracts.KindIntegrationCancel, kind == contracts.KindSyncTarget, kind == contracts.KindIntegrationAdopt:
 		capability = work.Capabilities(contracts.CapabilityStoryBranches)
+	case kind == contracts.KindCreateTaskBranch, kind == contracts.KindMergeTask:
+		capability = work.Capabilities(contracts.CapabilityStoryBranches, contracts.CapabilityTaskBranches)
 	case kind == contracts.KindResolveConflicts:
 		// An agent in the worktree of the candidate, with the model of the
 		// resolver.
@@ -641,6 +643,7 @@ func (c *Circuit) enqueue(ctx context.Context, t *execution, step, kind, input, 
 		// checks run in a worktree of it.
 		action.Workspace = t.integrationWorkspace(kind == "agent" || kind == "tool")
 	}
+	capability = withTaskBranches(capability, action)
 	payload, err := json.Marshal(action)
 	if err != nil {
 		return err
@@ -687,6 +690,20 @@ func (c *Circuit) enqueue(ctx context.Context, t *execution, step, kind, input, 
 	t.attempts = append(t.attempts, &ex)
 	c.byItem[itemID] = t.view.ID
 	return nil
+}
+
+// withTaskBranches adds CapabilityTaskBranches to capability when the action
+// works with the branch of a Task: it publishes into one (IntoBranch) or runs
+// in the worktree of a Subtask that starts from one (ParentBranch). A runner
+// without it ignores those fields and would work on the branch of the story,
+// so it must never get the action, whatever its kind.
+func withTaskBranches(capability string, action contracts.RunnerAction) string {
+	into := action.PublishTask != nil && action.PublishTask.IntoBranch != ""
+	parent := action.Workspace != nil && action.Workspace.Task != nil && action.Workspace.Task.ParentBranch != ""
+	if !into && !parent {
+		return capability
+	}
+	return work.Capabilities(capability, contracts.CapabilityTaskBranches)
 }
 
 // viewLocked joins task state with the queue state of each execution. A work

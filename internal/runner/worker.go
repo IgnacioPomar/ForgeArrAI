@@ -88,7 +88,7 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 	}
 	if cfg.Capabilities == nil {
 		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool, contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked,
-			contracts.CapabilityStoryBranches, contracts.CapabilityAgileV1}
+			contracts.CapabilityStoryBranches, contracts.CapabilityAgileV1, contracts.CapabilityTaskBranches}
 		if _, err := exec.LookPath(cfg.ClaudeBin); err == nil {
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityPlanClaude)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)
@@ -192,6 +192,10 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			s.State = "integrando en " + action.Integrate.TargetBranch
 		} else if action.SyncTarget != nil {
 			s.State = "trayendo " + action.SyncTarget.Target + " a " + action.SyncTarget.StoryBranch
+		} else if action.CreateTaskBranch != nil {
+			s.State = "creando la rama de la Task " + action.CreateTaskBranch.TaskID
+		} else if action.MergeTask != nil {
+			s.State = "fusionando la Task en " + action.MergeTask.StoryBranch
 		} else if action.PublishTask != nil {
 			s.State = "publicando la Task en " + action.PublishTask.StoryBranch
 		} else if action.IntegrationPrepare != nil {
@@ -308,6 +312,28 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "publicación de la Task fallida"
 			} else {
 				s.State = "Task: " + out.Outcome
+			}
+		})
+	case action.Kind == contracts.KindCreateTaskBranch && action.CreateTaskBranch != nil:
+		var out contracts.CreateTaskBranchOutput
+		out, err = w.runCreateTaskBranch(execCtx, action, log)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "creación de la rama de la Task fallida"
+			} else {
+				s.State = "rama de la Task: " + out.Outcome
+			}
+		})
+	case action.Kind == contracts.KindMergeTask && action.MergeTask != nil:
+		var out contracts.MergeTaskOutput
+		out, err = w.runMergeTask(execCtx, action, log)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "fusión de la Task fallida"
+			} else {
+				s.State = "fusión de la Task: " + out.Outcome
 			}
 		})
 	case action.Kind == contracts.KindSyncTarget && action.SyncTarget != nil:

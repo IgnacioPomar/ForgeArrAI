@@ -75,7 +75,7 @@ func checkCleanupSpec(spec *contracts.CleanupStorySpec, ws *contracts.Workspace)
 		}
 	}
 	for _, b := range spec.TaskBranches {
-		if !gitname.Valid(b) || !strings.HasPrefix(b, "agent_") {
+		if !gitname.Valid(b) || !(strings.HasPrefix(b, "agent_") || (strings.HasPrefix(b, gitname.Prefix) && strings.Contains(b, gitname.TaskBranchSep))) {
 			return unsupported("cleanup_story with %q, which is not the branch of a task", b)
 		}
 	}
@@ -246,7 +246,8 @@ func (c *storyCleanup) candidates(ctx context.Context) {
 	}
 }
 
-// taskBranches removes the agent_ branches of the tasks of the story: those
+// taskBranches removes the agent_ branches of the tasks of the story, and the
+// branches of its Tasks with Subtasks that were never merged: those
 // the platform recorded and those the runner created for its tasks (marked
 // with the execution and the task). A branch marked as another task's, or
 // checked out somewhere, is left. Its tip stays in the report.
@@ -254,13 +255,26 @@ func (c *storyCleanup) taskBranches(ctx context.Context) {
 	names := slices.Clone(c.spec.TaskBranches)
 	for _, t := range c.spec.Executions {
 		for _, name := range branchesWith(ctx, c.repo, forgeExecutionKey, t) {
-			if task, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeTaskKey); task != "" && strings.HasPrefix(name, "agent_") {
+			task, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeTaskKey)
+			parent, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeParentKey)
+			if (task != "" && strings.HasPrefix(name, "agent_")) || parent != "" {
 				names = append(names, name)
 			}
 		}
 	}
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
+		if !strings.HasPrefix(name, "agent_") {
+			// Only the branch the runner created for a Task of this story's
+			// executions, marked as such; the name alone says nothing.
+			owner, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeExecutionKey)
+			if parent, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeParentKey); parent == "" || !slices.Contains(c.spec.Executions, owner) {
+				if _, err := git(ctx, c.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); err == nil {
+					c.warn("la rama %s no está marcada como rama de una Task de esta historia: se deja", name)
+				}
+				continue
+			}
+		}
 		if owner, _ := git(ctx, c.repo, "config", "--get", "branch."+name+"."+forgeExecutionKey); owner != "" && !slices.Contains(c.spec.Executions, owner) {
 			c.warn("la rama %s es de la ejecución %s, no de esta historia: se deja", name, owner)
 			continue

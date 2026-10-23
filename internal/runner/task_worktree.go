@@ -82,10 +82,15 @@ func ensureTaskWorktree(ctx context.Context, workdir, repoRoot, executionID stri
 	} else if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+story); err != nil {
 		return nil, fmt.Errorf("the branch of the historia %s is gone from %s", story, repo)
 	}
-	if tw.branch, tw.taskBranch, err = ensureTaskBranch(ctx, repo, tw.dir, executionID, story, ws.Task); err != nil {
+	// A Subtask starts from the branch of its Task, which is the one it is
+	// published into; the story is still guarded.
+	from, branches := story, []string{story}
+	if parent := ws.Task.ParentBranch; parent != "" {
+		from, branches = parent, append(branches, parent)
+	}
+	if tw.branch, tw.taskBranch, err = ensureTaskBranch(ctx, repo, tw.dir, executionID, from, ws.Task); err != nil {
 		return nil, err
 	}
-	branches := []string{story}
 	if target := targetBranch(ctx, repo, ws.BaseRef); target != "" {
 		branches = append(branches, target)
 	}
@@ -116,6 +121,9 @@ func ensureCandidateWorktree(ctx context.Context, workdir, repoRoot, executionID
 		return nil, err
 	}
 	branches := []string{ws.Branch}
+	if ws.Task.ParentBranch != "" {
+		branches = append(branches, ws.Task.ParentBranch)
+	}
 	if ws.Task.Branch != "" {
 		branches = append(branches, ws.Task.Branch)
 	}
@@ -262,8 +270,9 @@ func branchesWith(ctx context.Context, repo, key, value string) []string {
 //     stays on its branch and under refs/forge/abandoned/<task>/;
 //   - a recorded branch whose worktree was lost is checked out as it is;
 //   - otherwise the branch is created at u.Base, which must be the tip of
-//     the branch of the story (its tip when u.Base is empty).
-func ensureTaskBranch(ctx context.Context, repo, dir, executionID, story string, u *contracts.WorkspaceTask) (string, *contracts.TaskBranchCreated, error) {
+//     the branch it starts from: the one of the story, or the one of the
+//     Task for a Subtask (its tip when u.Base is empty).
+func ensureTaskBranch(ctx context.Context, repo, dir, executionID, from string, u *contracts.WorkspaceTask) (string, *contracts.TaskBranchCreated, error) {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		if same, err := sameRepo(ctx, dir, repo); err != nil || !same {
 			return "", nil, fmt.Errorf("task worktree %s does not belong to %s: remove it by hand", dir, repo)
@@ -293,12 +302,12 @@ func ensureTaskBranch(ctx context.Context, repo, dir, executionID, story string,
 		return u.Branch, nil, err
 	}
 
-	tip, err := git(ctx, repo, "rev-parse", "--verify", "refs/heads/"+story)
+	tip, err := git(ctx, repo, "rev-parse", "--verify", "refs/heads/"+from)
 	if err != nil {
-		return "", nil, fmt.Errorf("the branch of the historia %s does not resolve: %w", story, err)
+		return "", nil, fmt.Errorf("the branch %s the task starts from does not resolve: %w", from, err)
 	}
 	if u.Base != "" && !sameCommit(tip, u.Base) {
-		return "", nil, fmt.Errorf("the branch of the historia %s is at %s, not at its published tip %s", story, short(tip), short(u.Base))
+		return "", nil, fmt.Errorf("the branch %s the task starts from is at %s, not at its published tip %s", from, short(tip), short(u.Base))
 	}
 	name, err := createRefAtomic(ctx, repo, gitname.AgentBranchName(time.Now()), tip)
 	if err != nil {
