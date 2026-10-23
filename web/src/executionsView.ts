@@ -1,4 +1,4 @@
-import type { ExecutionExecution, ExecutionTask, ExecutionView, ProgressCurrent, ProgressStepStatus, ProgressStepView, StepAttemptView, TraceCall, TracePlan, TracePlanTask, TraceTokens } from './types'
+import type { ExecutionExecution, ExecutionTask, ExecutionView, ProgressCurrent, ProgressExecutionView, ProgressParentView, ProgressStepStatus, ProgressStepView, StepAttemptView, TraceCall, TracePlan, TracePlanTask, TraceTokens } from './types'
 
 export const stepStatusLabel: Record<ProgressStepStatus, string> = {
   pending: 'pendiente',
@@ -178,4 +178,39 @@ export function stepGroups(view: Pick<ExecutionView, 'attempts' | 'tasks'>): { k
     const title = key ? (unit?.title ?? key) : 'Etapa final'
     return { key, title, unit, steps: [...steps.values()] }
   })
+}
+
+// A row of the progress of a story: a Task split into Subtasks (its header) or
+// a leaf, a Task without Subtasks or a Subtask. `label` numbers Tasks 1, 2, …
+// and their Subtasks 2.1, 2.2, …
+export type ExecutionRow =
+  | { kind: 'parent'; parent: ProgressParentView; label: string }
+  | { kind: 'leaf'; task: ProgressExecutionView; label: string; nested: boolean }
+
+// executionRows lays the leaves out as a tree of two levels: each Task with
+// Subtasks gets a header row before its first Subtask. A leaf whose Task is not
+// in `parents` is shown with the id as its title.
+export function executionRows(tasks: ProgressExecutionView[], parents: ProgressParentView[] = []): ExecutionRow[] {
+  const rows: ExecutionRow[] = []
+  let number = 0
+  let sub = 0
+  let open = ''
+  for (const t of tasks) {
+    const parentId = t.parent_task_id ?? ''
+    if (parentId === '') {
+      number++
+      open = ''
+      rows.push({ kind: 'leaf', task: t, label: String(number), nested: false })
+      continue
+    }
+    if (parentId !== open) {
+      number++
+      sub = 0
+      open = parentId
+      rows.push({ kind: 'parent', parent: parents.find((p) => p.id === parentId) ?? { id: parentId, title: parentId, status: 'pending' }, label: String(number) })
+    }
+    sub++
+    rows.push({ kind: 'leaf', task: t, label: `${number}.${sub}`, nested: true })
+  }
+  return rows
 }

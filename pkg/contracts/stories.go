@@ -479,10 +479,13 @@ type StoryProgressView struct {
 	HasExecutions bool                    `json:"has_tasks"`
 	Flow          ProgressFlow            `json:"flow"`
 	Executions    []ProgressExecutionView `json:"tasks"`
-	Final         *ProgressStageView      `json:"final,omitempty"`
-	Summary       ProgressSummary         `json:"summary"`
-	Current       *ProgressCurrent        `json:"current,omitempty"`
-	Integration   *ProgressIntegration    `json:"integration,omitempty"`
+	// Parents are the Tasks split into Subtasks, in order: the leaves of
+	// Executions with their ParentTaskID are their Subtasks.
+	Parents     []ProgressParentView `json:"parents,omitempty"`
+	Final       *ProgressStageView   `json:"final,omitempty"`
+	Summary     ProgressSummary      `json:"summary"`
+	Current     *ProgressCurrent     `json:"current,omitempty"`
+	Integration *ProgressIntegration `json:"integration,omitempty"`
 }
 
 // ProgressFlow is the flow of the idea: the one pinned in the execution task
@@ -504,13 +507,16 @@ type ProgressSummary struct {
 // ProgressExecutionView is a task (a unit of the plan) with all its steps. Status
 // is the status of the unit of the execution task, or pending before it runs.
 type ProgressExecutionView struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
-	Commit  string `json:"commit,omitempty"`
-	Status  string `json:"status"`
-	Current bool   `json:"current"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// ParentTaskID is the Task this leaf is a Subtask of; empty for a Task
+	// without Subtasks.
+	ParentTaskID string `json:"parent_task_id,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
+	Commit       string `json:"commit,omitempty"`
+	Status       string `json:"status"`
+	Current      bool   `json:"current"`
 	// Round is the correction round of the unit.
 	Round int `json:"round,omitempty"`
 	// Selection, Legacy and Budget are those of the unit in the execution
@@ -555,4 +561,16 @@ type ProgressIntegration struct {
 	OperationID string             `json:"operation_id"`
 	Status      string             `json:"status"`
 	Steps       []ProgressStepView `json:"steps"`
+}
+
+// ProgressParentView is a Task split into Subtasks in the progress of a story.
+// Status is that of its branch and merge (ParentTask* of the execution) once
+// the execution knows it, and pending or open, from its Subtasks, before;
+// Branch and MergeCommit are those of the execution.
+type ProgressParentView struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Status      string `json:"status"`
+	Branch      string `json:"branch,omitempty"`
+	MergeCommit string `json:"merge_commit,omitempty"`
 }

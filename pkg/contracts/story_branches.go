@@ -206,16 +206,20 @@ const (
 // publication of a unit never does) and LocalOnly that the operation is
 // local: nothing was pushed or deployed.
 type MergeReportContent struct {
-	Version        string              `json:"version"`
-	Operation      string              `json:"operation"`
-	OperationID    string              `json:"operation_id"`
-	Outcome        string              `json:"outcome"`
-	Phase          string              `json:"phase,omitempty"`
-	Reason         string              `json:"reason,omitempty"`
-	Attempts       int                 `json:"attempts,omitempty"`
-	StoryID        string              `json:"story_id,omitempty"`
-	ExecutionID    string              `json:"execution_id,omitempty"`
-	StoryBranch    string              `json:"story_branch,omitempty"`
+	Version     string `json:"version"`
+	Operation   string `json:"operation"`
+	OperationID string `json:"operation_id"`
+	Outcome     string `json:"outcome"`
+	Phase       string `json:"phase,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Attempts    int    `json:"attempts,omitempty"`
+	StoryID     string `json:"story_id,omitempty"`
+	ExecutionID string `json:"execution_id,omitempty"`
+	StoryBranch string `json:"story_branch,omitempty"`
+	// IntoBranch is the branch of the Task a Subtask was published into: the
+	// story did not move (its tips are the same before and after), and the
+	// BranchTip* commits are those of IntoBranch.
+	IntoBranch     string              `json:"into_branch,omitempty"`
 	Target         string              `json:"target,omitempty"`
 	TargetModified bool                `json:"target_modified"`
 	LocalOnly      bool                `json:"local_only"`
@@ -307,7 +311,9 @@ type MergeReportTask struct {
 // ancestors of any branch. StoryTipBefore is the tip of the branch of the
 // idea the operation started from and StoryTipAfter the one it left (the same
 // when it changed nothing). Candidate is the squash (or the merge) prepared
-// and Commit the one that reached the branch. An integration also has the
+// and Commit the one that reached the branch. A Subtask goes into the
+// branch of its Task (MergeReportContent.IntoBranch): the story keeps its tip
+// and BranchTipBefore and BranchTipAfter are those of that branch. An integration also has the
 // tip of the target its candidate was merged on (TargetTipBefore), the one
 // it left once published (TargetTipAfter) and the merge base of the idea
 // and the target.
@@ -315,6 +321,8 @@ type MergeReportSHAs struct {
 	StoryBase       string `json:"story_base,omitempty"`
 	StoryTipBefore  string `json:"story_tip_before,omitempty"`
 	StoryTipAfter   string `json:"story_tip_after,omitempty"`
+	BranchTipBefore string `json:"branch_tip_before,omitempty"`
+	BranchTipAfter  string `json:"branch_tip_after,omitempty"`
 	SourceTip       string `json:"source_tip,omitempty"` // private tip of the unit
 	PrivateRef      string `json:"private_ref,omitempty"`
 	TargetTipBefore string `json:"target_tip_before,omitempty"`

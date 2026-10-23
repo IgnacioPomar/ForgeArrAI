@@ -39,8 +39,8 @@ UPDATE story_branches SET lease_owner = '', lease_expires_at = NULL, updated_at 
 WHERE id = @id AND lease_owner = @owner;
 
 -- name: InsertTaskBranch :exec
-INSERT INTO task_branches (id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, status, created_at, updated_at)
-VALUES (@id, @story_branch_id, @execution_id, @task_id, @name, @base_sha, @tip_sha, @status, @created_at, @created_at);
+INSERT INTO task_branches (id, story_branch_id, execution_id, task_id, parent_task_id, kind, name, base_sha, tip_sha, status, created_at, updated_at)
+VALUES (@id, @story_branch_id, @execution_id, @task_id, @parent_task_id, @kind, @name, @base_sha, @tip_sha, @status, @created_at, @created_at);
 
 -- name: GetTaskBranch :one
 SELECT * FROM task_branches WHERE id = @id;

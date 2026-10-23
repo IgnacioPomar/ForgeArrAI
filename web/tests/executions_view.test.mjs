@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stepGroups, orphanCalls, attemptBody, attemptOpen, stepOpen, defaultAttempt, stepEmptyText, summarizeCalls, splitByRole, executionPlanView } from '../src/executionsView.ts'
+import { executionRows, stepGroups, orphanCalls, attemptBody, attemptOpen, stepOpen, defaultAttempt, stepEmptyText, summarizeCalls, splitByRole, executionPlanView } from '../src/executionsView.ts'
 
 const at = (id, ended) => ({ id, ended_at: ended })
 
@@ -193,4 +193,18 @@ test('the steps of an execution are grouped by task with the names the API write
 
 test('an execution with the old names has no steps to group', () => {
   assert.deepEqual(stepGroups({ units: [{ id: 'U1', title: 'x' }], executions: [{ step_id: 'a', unit: 'U1' }] }), [])
+})
+
+test('the Subtasks of a Task are nested under its header and numbered after it', () => {
+  const leaf = (id, parent) => ({ id, title: id, status: 'pending', current: false, steps: [], ...(parent ? { parent_task_id: parent } : {}) })
+  const rows = executionRows([leaf('a'), leaf('b1', 'b'), leaf('b2', 'b'), leaf('c')], [{ id: 'b', title: 'Task B', status: 'open', branch: 'forge/x-task-b' }])
+  assert.deepEqual(rows.map((r) => (r.kind === 'parent' ? `parent ${r.label} ${r.parent.title}` : `leaf ${r.label} ${r.nested ? 'nested' : 'top'} ${r.task.id}`)), [
+    'leaf 1 top a',
+    'parent 2 Task B',
+    'leaf 2.1 nested b1',
+    'leaf 2.2 nested b2',
+    'leaf 3 top c',
+  ])
+  assert.equal(executionRows([leaf('x', 'p')])[0].parent.title, 'p', 'a Task nobody described is shown by its id')
+  assert.deepEqual(executionRows([]), [])
 })

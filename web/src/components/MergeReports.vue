@@ -77,6 +77,7 @@ async function download(r: MergeReport) {
           {{ r.content.local_only ? 'Operación local: sin push ni despliegue.' : '' }}
           <span v-if="r.content.reason"> {{ r.content.reason }}</span>
         </p>
+        <p v-if="r.content.into_branch" class="small">Publicada en la rama de la Task <span class="mono">{{ r.content.into_branch }}</span> (la historia no se mueve).</p>
         <dl class="kv small mono">
           <template v-for="(sha, k) in r.content.shas" :key="k"><template v-if="sha"><dt>{{ k }}</dt><dd>{{ k === 'private_ref' ? sha : shortSha(sha as string) }}</dd></template></template>
         </dl>

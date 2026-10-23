@@ -88,6 +88,7 @@ func (s *Service) StoryProgress(ctx context.Context, storyID string) (contracts.
 	for i, u := range tasks {
 		out.Executions = append(out.Executions, pr.execution(execution, i, u))
 	}
+	out.Parents = progressParents(execution, tasks, out.Executions)
 	for _, t := range out.Executions {
 		out.Summary.Total++
 		if t.Status == contracts.TaskDone {
@@ -149,7 +150,9 @@ func (s *Service) progressFlow(ctx context.Context, q *db.Queries, story db.Stor
 // progressTask is a task of the view before its steps are known.
 type progressTask struct {
 	id, title, model, effort, commit, status string
-	round                                    int
+	// parentID and parentTitle are those of the Task a Subtask belongs to.
+	parentID, parentTitle string
+	round                 int
 	// complexity is the one of the unit in the approved plan; empty is unknown.
 	complexity string
 	selection  *contracts.SelectionSnapshot
@@ -171,19 +174,27 @@ func (s *Service) progressTasks(ctx context.Context, q *db.Queries, story db.Sto
 		}
 	}
 	complexity := map[string]string{}
+	parentTitle := map[string]string{}
 	for _, u := range planned {
 		complexity[u.ID] = u.Complexity
+		if u.Parent != nil {
+			parentTitle[u.Parent.ID] = u.Parent.Title
+		}
 	}
 	if execution != nil && len(execution.Tasks) > 0 {
 		out := make([]progressTask, len(execution.Tasks))
 		for i, u := range execution.Tasks {
-			out[i] = progressTask{id: u.ID, title: u.Title, model: u.Model, effort: u.Effort, commit: u.Commit, status: u.Status, round: u.Round, complexity: complexity[u.ID], selection: u.Selection, legacy: u.Legacy, budget: u.Budget}
+			out[i] = progressTask{id: u.ID, title: u.Title, parentID: u.ParentTaskID, parentTitle: parentTitle[u.ParentTaskID], model: u.Model, effort: u.Effort, commit: u.Commit, status: u.Status, round: u.Round, complexity: complexity[u.ID], selection: u.Selection, legacy: u.Legacy, budget: u.Budget}
 		}
 		return out, nil
 	}
 	var out []progressTask
 	for _, u := range planned {
-		out = append(out, progressTask{id: u.ID, title: u.Title, model: u.Model, effort: u.Effort, status: contracts.TaskPending, complexity: u.Complexity})
+		pt := progressTask{id: u.ID, title: u.Title, model: u.Model, effort: u.Effort, status: contracts.TaskPending, complexity: u.Complexity}
+		if u.Parent != nil {
+			pt.parentID, pt.parentTitle = u.Parent.ID, u.Parent.Title
+		}
+		out = append(out, pt)
 	}
 	return out, nil
 }
@@ -272,7 +283,7 @@ func (b progressBuilder) liveTask(execution *contracts.ExecutionView, i int) boo
 // task builds one task of the view: live steps for the current one, the
 // kept ones for a closed one, previewed for a future one (see preview).
 func (b progressBuilder) execution(execution *contracts.ExecutionView, i int, u progressTask) contracts.ProgressExecutionView {
-	v := contracts.ProgressExecutionView{ID: u.id, Title: u.title, Model: u.model, Effort: u.effort, Commit: u.commit, Status: u.status, Round: u.round, Selection: u.selection, Legacy: u.legacy, Budget: u.budget, Steps: []contracts.ProgressStepView{}}
+	v := contracts.ProgressExecutionView{ID: u.id, Title: u.title, ParentTaskID: u.parentID, Model: u.model, Effort: u.effort, Commit: u.commit, Status: u.status, Round: u.round, Selection: u.selection, Legacy: u.legacy, Budget: u.budget, Steps: []contracts.ProgressStepView{}}
 	if b.def == nil {
 		return v
 	}
@@ -500,4 +511,32 @@ func (b progressBuilder) preview(u progressTask) map[string]bool {
 		}
 	}
 	return skipped
+}
+
+// progressParents are the Tasks split into Subtasks of the view, in the order
+// of their first Subtask. Once the execution knows a Task its status is that
+// of its branch and merge; before, it follows its Subtasks.
+func progressParents(execution *contracts.ExecutionView, tasks []progressTask, leaves []contracts.ProgressExecutionView) []contracts.ProgressParentView {
+	var out []contracts.ProgressParentView
+	for i, u := range tasks {
+		if u.parentID == "" || (i > 0 && tasks[i-1].parentID == u.parentID) {
+			continue
+		}
+		p := contracts.ProgressParentView{ID: u.parentID, Title: u.parentTitle, Status: contracts.ParentTaskPending}
+		if p.Title == "" {
+			p.Title = u.parentID
+		}
+		for j := i; j < len(tasks) && tasks[j].parentID == u.parentID; j++ {
+			if leaves[j].Status != contracts.TaskPending {
+				p.Status = contracts.ParentTaskOpen
+			}
+		}
+		if execution != nil {
+			if e := execution.ParentTask(u.parentID); e != nil {
+				p.Status, p.Branch, p.MergeCommit = e.Status, e.Branch, e.MergeCommit
+			}
+		}
+		out = append(out, p)
+	}
+	return out
 }

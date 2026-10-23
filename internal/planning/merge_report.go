@@ -378,6 +378,9 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 	if c.StoryBranch != "" {
 		fmt.Fprintf(&b, "- **Rama de la idea:** `%s`\n", c.StoryBranch)
 	}
+	if c.IntoBranch != "" {
+		fmt.Fprintf(&b, "- **Publicada en la rama de la Task:** `%s` (la historia no se mueve).\n", c.IntoBranch)
+	}
 	target := "la rama destino"
 	if c.Target != "" {
 		target = "`" + c.Target + "`"
@@ -406,6 +409,8 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 		{"Base de la idea", c.SHAs.StoryBase},
 		{"Punta de la idea antes", c.SHAs.StoryTipBefore},
 		{"Punta de la idea después", c.SHAs.StoryTipAfter},
+		{"Punta de la rama de la Task antes", c.SHAs.BranchTipBefore},
+		{"Punta de la rama de la Task después", c.SHAs.BranchTipAfter},
 		{"Punta privada de la unidad", c.SHAs.SourceTip},
 		{"Punta del destino antes", c.SHAs.TargetTipBefore},
 		{"Base del merge", c.SHAs.MergeBase},

@@ -42,7 +42,9 @@ func (t *execution) completedTasks() int {
 func (t *execution) keptTasks() int {
 	kept := t.completedTasks()
 	if t.storyBranches() {
-		return kept
+		// The Subtasks of a Task not merged are only in its branch, which a
+		// redesign drops.
+		return min(kept, t.view.ClosedLeaves())
 	}
 	for kept > 0 && !t.taskVerified(kept-1) {
 		kept--
@@ -165,6 +167,7 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, tasks []contracts
 	}
 	kept := t.keptTasks()
 	base := t.replanBase(kept)
+	dropped := t.completedTasks() - kept
 	from := ""
 	if kept < len(t.view.Tasks) {
 		from = t.view.Tasks[kept].ID
@@ -175,6 +178,9 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, tasks []contracts
 	rest, err := pinSelections(rest, t.flow.def)
 	if err != nil {
 		return contracts.ExecutionView{}, err
+	}
+	if dropped > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d completed Subtask(s) were only in the branch of their Task, which is not merged: the redesign drops them", dropped))
 	}
 	if t.storyBranches() {
 		for i := range t.view.Tasks[:kept] {
@@ -200,6 +206,7 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, tasks []contracts
 	views := taskViews(t.req.Tasks)
 	copy(views, t.view.Tasks[:kept])
 	t.view.Tasks = views
+	t.resetParents()
 	t.view.Replans = append(t.view.Replans, contracts.ExecutionReplan{
 		FromTask: from, Kept: kept, Tasks: len(rest), BaseCommit: base, Warnings: warnings, At: now,
 	})
@@ -284,4 +291,21 @@ func (c *Circuit) Supersede(ctx context.Context, id, by string) (contracts.Execu
 		return contracts.ExecutionView{}, err
 	}
 	return c.viewLocked(ctx, t), nil
+}
+
+// resetParents drops the Tasks split into Subtasks that were not merged when
+// the plan changed: their branch is not used again (the number of the
+// redesign tells it from the one a Task of the same id gets in the new plan).
+func (t *execution) resetParents() {
+	for i := range t.view.ParentTasks {
+		p := &t.view.ParentTasks[i]
+		if p.Status == contracts.ParentTaskMerged {
+			continue
+		}
+		gen := p.Generation
+		if p.Branch != "" {
+			gen++
+		}
+		*p = contracts.ExecutionParentTask{ID: p.ID, Title: p.Title, Status: contracts.ParentTaskPending, Generation: gen}
+	}
 }

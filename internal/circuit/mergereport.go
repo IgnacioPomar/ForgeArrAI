@@ -48,9 +48,29 @@ func (t *execution) publicationReport(outcome, reason string, final bool) Public
 			PrivateRef: p.PrivateRef, Candidate: p.Candidate, CandidateTree: p.CandidateTree},
 		Checks: t.publicationChecks(),
 	}
-	if !final {
+	if m := t.merging(); m != nil {
+		c.Task = &contracts.MergeReportTask{ID: m.ID, Title: parentTitle(m), Branch: p.SourceBranch}
+	}
+	pt := t.currentParent()
+	if m := t.merging(); m != nil {
+		pt = nil
+	}
+	switch {
+	case pt != nil:
+		// A Subtask goes into the branch of its Task: the story does not move.
+		c.IntoBranch = pt.Branch
+		c.SHAs.StoryTipBefore, c.SHAs.BranchTipBefore = t.storyTip(), p.ExpectedTip
+		if !final {
+			c.Phase = p.Phase
+		} else {
+			c.SHAs.StoryTipAfter, c.SHAs.BranchTipAfter = t.storyTip(), p.ExpectedTip
+			if outcome == contracts.MergeOutcomePublished {
+				c.SHAs.BranchTipAfter, c.SHAs.Commit = p.Candidate, p.Candidate
+			}
+		}
+	case !final:
 		c.Phase = p.Phase
-	} else {
+	default:
 		c.SHAs.StoryTipAfter = t.storyTip()
 		if outcome == contracts.MergeOutcomePublished {
 			c.SHAs.StoryTipAfter, c.SHAs.Commit = p.Candidate, p.Candidate
@@ -117,7 +137,11 @@ func (c *Circuit) reportPublication(ctx context.Context, t *execution, outcome, 
 	}
 	id, err := c.publications.RecordMergeReport(ctx, t.publicationReport(outcome, reason, final))
 	if err == nil {
-		u.MergeReportID = id
+		if m := t.merging(); m != nil {
+			m.MergeReportID = id
+		} else {
+			u.MergeReportID = id
+		}
 	}
 	return err
 }

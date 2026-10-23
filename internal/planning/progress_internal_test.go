@@ -198,3 +198,46 @@ func TestProgressExecutionCarriesBudgetAndSelection(t *testing.T) {
 	assert.Same(t, sel, v.Selection)
 	assert.True(t, v.Legacy)
 }
+
+// The Tasks split into Subtasks are listed once, in the order of their first
+// Subtask, with the status of their branch once the execution knows them and
+// the one of their Subtasks before.
+func TestProgressParents(t *testing.T) {
+	tasks := []progressTask{{id: "a"}, {id: "b1", parentID: "b", parentTitle: "Task B"}, {id: "b2", parentID: "b", parentTitle: "Task B"}, {id: "c1", parentID: "c"}}
+	leaves := []contracts.ProgressExecutionView{{Status: contracts.TaskDone}, {Status: contracts.TaskDone}, {Status: contracts.TaskPending}, {Status: contracts.TaskPending}}
+	got := progressParents(nil, tasks, leaves)
+	assert.Equal(t, []contracts.ProgressParentView{
+		{ID: "b", Title: "Task B", Status: contracts.ParentTaskOpen},
+		{ID: "c", Title: "c", Status: contracts.ParentTaskPending},
+	}, got)
+
+	execution := &contracts.ExecutionView{ParentTasks: []contracts.ExecutionParentTask{{ID: "b", Status: contracts.ParentTaskMerging, Branch: "forge/x-task-b"}}}
+	got = progressParents(execution, tasks, leaves)
+	assert.Equal(t, contracts.ProgressParentView{ID: "b", Title: "Task B", Status: contracts.ParentTaskMerging, Branch: "forge/x-task-b"}, got[0])
+	assert.Empty(t, progressParents(nil, tasks[:1], leaves[:1]))
+}
+
+// The planner is told about the completed leaves a redesign keeps: with a
+// branch per story only those of Tasks merged; without it, every one done.
+func TestCompletedOfFollowsWhatARedesignKeeps(t *testing.T) {
+	tasks := []contracts.ExecutionTaskView{
+		{ID: "plain", Title: "Plain", Status: contracts.TaskDone, SquashCommit: "s0", Commit: "c0"},
+		{ID: "a1", Title: "A1", ParentTaskID: "a", Status: contracts.TaskDone, SquashCommit: "s1", Commit: "c1"},
+		{ID: "a2", Title: "A2", ParentTaskID: "a", Status: contracts.TaskDone, SquashCommit: "s2", Commit: "c2"},
+	}
+	ids := func(c []completedTask) []string {
+		var out []string
+		for _, u := range c {
+			out = append(out, u.ID)
+		}
+		return out
+	}
+	old := contracts.ExecutionView{Tasks: tasks}
+	assert.Equal(t, []string{"plain", "a1", "a2"}, ids(completedOf(old)), "without a branch per story the Subtasks are leaves like any other")
+
+	story := contracts.ExecutionView{Lifecycle: contracts.LifecycleStoryBranchV1, Tasks: tasks,
+		ParentTasks: []contracts.ExecutionParentTask{{ID: "a", Status: contracts.ParentTaskOpen}}}
+	assert.Equal(t, []string{"plain"}, ids(completedOf(story)), "the Task is not merged: its Subtasks are only in its branch")
+	story.ParentTasks[0].Status = contracts.ParentTaskMerged
+	assert.Equal(t, []string{"plain", "a1", "a2"}, ids(completedOf(story)))
+}

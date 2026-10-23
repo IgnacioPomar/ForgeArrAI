@@ -449,3 +449,54 @@ func TestTheStoryIsReadyToIntegrateAfterItsLastTask(t *testing.T) {
 	assert.ErrorIs(t, err, planning.ErrConflict)
 	assert.ErrorContains(t, err, "already implemented on its branch")
 }
+
+// The branch of a Task with Subtasks is recorded once (kind task); a Subtask
+// published into it moves its tip and not the branch of the story; the merge
+// of the Task moves the story with compare-and-swap and keeps the Task as
+// published. A Subtask branch keeps the Task it belongs to.
+func TestTheBranchOfATaskWithSubtasksIsRecordedPublishedAndMerged(t *testing.T) {
+	e := setupImpl(t)
+	execution := e.execute(e.approvedTasksStory(e.codeNotebook("api", "main")).ID)
+	e.deliverFirstTask(execution, "abc123def456", "0123456789ab")
+	rows, err := db.New(e.pool).ListExecutionTaskBranches(e.ctx, execution.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "leaf", rows[0].Kind)
+
+	parent := circuit.ParentBranch{StoryBranchID: execution.StoryBranchID, ExecutionID: execution.ID, TaskID: "api", Name: "forge/the_idea-task-api", BaseSHA: "0123456789ab"}
+	require.NoError(t, e.svc.RecordParentBranch(e.ctx, parent))
+	require.NoError(t, e.svc.RecordParentBranch(e.ctx, parent), "recorded again")
+	other := parent
+	other.BaseSHA = "ffffffffffff"
+	assert.Error(t, e.svc.RecordParentBranch(e.ctx, other))
+	require.NoError(t, e.svc.RecordTaskBranch(e.ctx, execution.StoryBranchID, execution.ID, "sub-2", contracts.TaskBranchCreated{Name: "agent_20261015T090000", BaseSHA: "0123456789ab", ParentTaskID: "api"}))
+
+	sub := circuit.PublishedTask{StoryBranchID: execution.StoryBranchID, ExecutionID: execution.ID, TaskID: "sub-2", TaskBranch: "agent_20261015T090000", OperationID: "PU-2",
+		Outcome: contracts.OutcomePublished, ExpectedTip: "0123456789ab", Commit: "5ca5bed5ca5b", SourceTip: "abc123def456", PrivateRef: "refs/forge/stories/I/tasks/PU-2", IntoBranch: parent.Name}
+	require.NoError(t, e.svc.RecordTaskPublication(e.ctx, sub))
+	assert.Equal(t, "0123456789ab", e.storyBranches(execution.StoryID)[0].TipSha, "the story did not move")
+	byName := func() map[string]db.TaskBranch {
+		rows, err := db.New(e.pool).ListExecutionTaskBranches(e.ctx, execution.ID)
+		require.NoError(t, err)
+		out := map[string]db.TaskBranch{}
+		for _, r := range rows {
+			out[r.Name] = r
+		}
+		return out
+	}
+	rowsByName := byName()
+	assert.Equal(t, "5ca5bed5ca5b", rowsByName[parent.Name].TipSha, "the branch of the Task moved")
+	assert.Equal(t, "task", rowsByName[parent.Name].Kind)
+	assert.Equal(t, "api", rowsByName["agent_20261015T090000"].ParentTaskID)
+	assert.Equal(t, contracts.TaskBranchPublished, rowsByName["agent_20261015T090000"].Status)
+
+	merge := circuit.PublishedTask{StoryBranchID: execution.StoryBranchID, ExecutionID: execution.ID, TaskID: "api", TaskBranch: parent.Name, OperationID: "MT-1",
+		Outcome: contracts.OutcomePublished, ExpectedTip: "0123456789ab", Commit: "3e3e3e3e3e3e", SourceTip: "5ca5bed5ca5b", PrivateRef: "refs/forge/stories/I/tasks/MT-1"}
+	require.NoError(t, e.svc.RecordTaskPublication(e.ctx, merge))
+	require.NoError(t, e.svc.RecordTaskPublication(e.ctx, merge), "recorded again")
+	assert.Equal(t, "3e3e3e3e3e3e", e.storyBranches(execution.StoryID)[0].TipSha)
+	assert.Equal(t, contracts.TaskBranchPublished, byName()[parent.Name].Status)
+	stale := merge
+	stale.Commit = "0ther0ther00"
+	assert.ErrorContains(t, e.svc.RecordTaskPublication(e.ctx, stale), "is recorded at 3e3e3e3e3e3e, not at 0123456789ab")
+}

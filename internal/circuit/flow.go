@@ -498,6 +498,11 @@ func (t *execution) taskDone() {
 			base = tip
 			t.view.LastCommit = tip
 		}
+		if p := t.parentOf(u); p != nil && p.Status == contracts.ParentTaskOpen && p.Tip != "" {
+			// The next Subtask goes on from the tip of the branch of the Task.
+			base = p.Tip
+			t.view.LastCommit = p.Tip
+		}
 		if t.view.CurrentTask+1 < len(t.view.Tasks) {
 			t.view.Round = 0
 			t.view.CurrentTask++
@@ -516,6 +521,12 @@ func (t *execution) taskDone() {
 // true when it runs or the task stopped on it.
 func (c *Circuit) start(ctx context.Context, t *execution, step workflowdef.Step) (bool, error) {
 	st := t.flowStep(step.ID)
+	if step.Kind != workflowdef.KindPublishTask {
+		// The first step of a Subtask waits for the branch of its Task.
+		if created, err := c.startParentBranch(ctx, t, step); created || err != nil {
+			return true, err
+		}
+	}
 	setTask := func(status string) {
 		if u := t.task(); u != nil {
 			u.Status = status
@@ -919,7 +930,9 @@ func (c *Circuit) taskBranchCreated(ctx context.Context, t *execution, created *
 		return fmt.Errorf("the runner reported a unit branch without name or base commit")
 	}
 	if c.taskBranch != nil {
-		if err := c.taskBranch(ctx, t.view.StoryBranchID, t.view.ID, u.ID, *created); err != nil {
+		created := *created
+		created.ParentTaskID = u.ParentTaskID
+		if err := c.taskBranch(ctx, t.view.StoryBranchID, t.view.ID, u.ID, created); err != nil {
 			return fmt.Errorf("record the branch %s of unit %s: %w", created.Name, u.ID, err)
 		}
 	}

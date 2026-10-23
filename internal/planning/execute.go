@@ -320,7 +320,7 @@ func (s *Service) executionTasks(plan []contracts.PlanTask, model string, snaps 
 		}
 		et := contracts.ExecutionTask{ID: u.ID, Title: u.Title, Spec: taskSpec(u), Model: m, Effort: effort, Complexity: u.Complexity, Selection: snap}
 		if u.Parent != nil {
-			et.ParentTaskID = u.Parent.ID
+			et.ParentTaskID, et.ParentTitle = u.Parent.ID, u.Parent.Title
 		}
 		tasks = append(tasks, et)
 	}

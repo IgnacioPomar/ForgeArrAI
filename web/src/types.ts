@@ -452,6 +452,7 @@ export interface ProgressStepView {
 export interface ProgressExecutionView {
   id: string
   title: string
+  parent_task_id?: string
   model?: string
   effort?: string
   commit?: string
@@ -493,6 +494,15 @@ export interface ProgressIntegration {
   steps: ProgressStepView[]
 }
 
+// A Task split into Subtasks: the leaves of `tasks` with its id as `parent_task_id` are its Subtasks.
+export interface ProgressParentView {
+  id: string
+  title: string
+  status: 'pending' | 'creating' | 'open' | 'merging' | 'merged'
+  branch?: string
+  merge_commit?: string
+}
+
 // How far the development of a story is (GET /api/v1/stories/{id}/progress).
 export interface StoryProgressView {
   idea_id: string
@@ -500,6 +510,7 @@ export interface StoryProgressView {
   has_tasks: boolean
   flow: ProgressWorkflow
   tasks: ProgressExecutionView[]
+  parents?: ProgressParentView[]
   final?: ProgressStageView
   summary: { done: number; total: number }
   current?: ProgressCurrent
@@ -657,6 +668,7 @@ export type TaskStatus = 'pending' | 'implementing' | 'testing' | 'correcting' |
 export interface ExecutionTask {
   id: string
   title: string
+  parent_task_id?: string
   model?: string
   effort?: EffortLevel
   status: TaskStatus
@@ -1123,6 +1135,8 @@ export interface MergeReportSHAs {
   story_base?: string
   story_tip_before?: string
   story_tip_after?: string
+  branch_tip_before?: string
+  branch_tip_after?: string
   source_tip?: string
   private_ref?: string
   target_tip_before?: string
@@ -1169,6 +1183,7 @@ export interface MergeReportContent {
   reason?: string
   attempts?: number
   story_branch?: string
+  into_branch?: string
   target?: string
   target_modified: boolean
   local_only: boolean

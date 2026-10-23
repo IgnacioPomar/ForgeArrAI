@@ -365,6 +365,22 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		}
 		ex.outcome = out.Outcome
 		return c.publishDone(ctx, t, step, ex, out)
+
+	case contracts.KindMergeTask:
+		var out contracts.MergeTaskOutput
+		if err := json.Unmarshal(output, &out); err != nil {
+			return err
+		}
+		ex.outcome = out.Outcome
+		return c.mergeDone(ctx, t, step, ex, out)
+
+	case contracts.KindCreateTaskBranch:
+		var out contracts.CreateTaskBranchOutput
+		if err := json.Unmarshal(output, &out); err != nil {
+			return err
+		}
+		ex.outcome = out.Outcome
+		return c.parentBranchDone(ctx, t, step, ex, item.RunnerID, out)
 	}
 	return nil
 }
@@ -477,6 +493,10 @@ func (c *Circuit) workspace(t *execution) *contracts.Workspace {
 			base = t.storyTip()
 		}
 		ws.Task = &contracts.WorkspaceTask{Index: t.view.CurrentTask + 1, ID: u.ID, Base: base, Branch: u.TaskBranch, Candidate: t.candidate()}
+		if p := t.currentParent(); p != nil && p.Branch != "" && ws.Task.Candidate == "" && t.merging() == nil {
+			// A Subtask starts at the tip of the branch of its Task.
+			ws.Task.Base, ws.Task.ParentBranch = base, p.Branch
+		}
 	} else if t.storyBranches() && t.stage() == workflowdef.StageFinal {
 		ws.Task = t.finalWorkspaceTask()
 	}
@@ -498,6 +518,10 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *execution, step workflowd
 		// Every step after the first delivery runs in the worktree of the
 		// owner runner, on top of the latest commit.
 		input = t.view.LastCommit
+		affinity = t.view.OwnerRunner
+	}
+	if p := t.currentParent(); p != nil && p.Branch != "" && affinity == "" {
+		// The branch of the Task is in the repository of its owner.
 		affinity = t.view.OwnerRunner
 	}
 	if t.holdForBudget(step, fb) {
@@ -780,6 +804,13 @@ func (c *Circuit) viewLocked(ctx context.Context, t *execution) contracts.Execut
 			view.Tasks[i].Selection, view.Tasks[i].Legacy = &sel, sel.Legacy
 		}
 		view.Tasks[i].Budget = t.budgetOf(i).view()
+	}
+	view.ParentTasks = slices.Clone(t.view.ParentTasks)
+	for i := range view.ParentTasks {
+		if m := view.ParentTasks[i].Merge; m != nil {
+			merge := *m
+			view.ParentTasks[i].Merge = &merge
+		}
 	}
 	if f := t.view.FinalTask; f != nil {
 		task := *f
@@ -1170,7 +1201,7 @@ func taskViews(tasks []contracts.ExecutionTask) []contracts.ExecutionTaskView {
 			id = fmt.Sprintf("unit_%d", i+1)
 		}
 		seen[id] = true
-		views = append(views, contracts.ExecutionTaskView{ID: id, Title: u.Title, Model: u.Model, Effort: u.Effort, Status: contracts.TaskPending})
+		views = append(views, contracts.ExecutionTaskView{ID: id, Title: u.Title, ParentTaskID: u.ParentTaskID, Model: u.Model, Effort: u.Effort, Status: contracts.TaskPending})
 	}
 	return views
 }

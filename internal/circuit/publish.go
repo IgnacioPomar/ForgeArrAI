@@ -57,6 +57,9 @@ type PublishedTask struct {
 	Commit        string
 	SourceTip     string
 	PrivateRef    string
+	// IntoBranch is the branch of the Task a Subtask was published into: the
+	// story did not move, and Commit is the new tip of that branch.
+	IntoBranch string
 }
 
 // Publications serializes and records the publications of units into the
@@ -72,6 +75,10 @@ type Publications interface {
 	// of the branch of the idea, with compare-and-swap, and the outcome of
 	// the branch of the unit. Recording it again is harmless.
 	RecordTaskPublication(ctx context.Context, p PublishedTask) error
+	// RecordParentBranch records the branch of a Task split into Subtasks the
+	// runner created at the published tip of the story. Recording it again is
+	// harmless.
+	RecordParentBranch(ctx context.Context, b ParentBranch) error
 	// RecordMergeReport stores the merge report of a publication and returns
 	// its id: it creates the provisional report of the operation, replaces
 	// it while it is provisional, or makes it final and immutable. A final
@@ -153,9 +160,13 @@ func (t *execution) pubTask() *contracts.ExecutionTaskView {
 	return nil
 }
 
-// publication is the publication of the unit being published (pubTask); nil
-// before it starts.
+// publication is the publication in course: that of the unit being published
+// (pubTask) or, once its last Subtask is in the branch of its Task, the merge
+// of the Task into the story (merging); nil before it starts.
 func (t *execution) publication() *contracts.TaskPublication {
+	if m := t.merging(); m != nil {
+		return m.Merge
+	}
 	if u := t.pubTask(); u != nil {
 		return u.Publication
 	}
@@ -241,6 +252,16 @@ func taskTitle(u contracts.ExecutionTaskView) string {
 // prepares the same publication again, which finds out what was done.
 func (c *Circuit) startPublication(ctx context.Context, t *execution, step workflowdef.Step) error {
 	u, source := t.pubTask(), t.view.LastCommit
+	pt := t.currentParent()
+	if pt != nil && pt.Branch == "" {
+		c.stopPublication(ctx, t, step, fmt.Sprintf("Subtask %s cannot be published: the branch of its Task %s was not created", u.ID, pt.ID), "")
+		return nil
+	}
+	if pt != nil && t.lastSubtask() && u.Publication != nil && u.Publication.Phase == contracts.PublicationDone && u.Publication.SourceTip == source {
+		// A retry of a merge that stopped: the Subtask is already in the
+		// branch of its Task, only the merge is left.
+		return c.startMerge(ctx, t, step, pt)
+	}
 	if u.TaskBranch == "" || source == "" || t.storyTip() == "" {
 		c.stopPublication(ctx, t, step, fmt.Sprintf("unit %s cannot be published: the runner did not report its branch, its commit or the branch of the idea", u.ID), "")
 		return nil
@@ -256,6 +277,9 @@ func (c *Circuit) startPublication(ctx context.Context, t *execution, step workf
 		return nil
 	}
 	p.ExpectedTip, p.Reason = t.storyTip(), ""
+	if pt != nil {
+		p.ExpectedTip = pt.Tip
+	}
 	u.Status = contracts.TaskPublishing
 	t.view.Status = contracts.ExecutionPublishing
 	return c.preparePublication(ctx, t, step)
@@ -303,12 +327,18 @@ func (c *Circuit) releaseStoryBranch(ctx context.Context, t *execution) {
 // enqueuePublish queues a phase of the publication on the runner that holds
 // the branches of the task; only a runner that runs publish_unit gets it.
 func (c *Circuit) enqueuePublish(ctx context.Context, t *execution, step workflowdef.Step, phase string) error {
+	if t.merging() != nil {
+		return c.enqueueMerge(ctx, t, step, phase)
+	}
 	u, p := t.pubTask(), t.publication()
 	spec := contracts.PublishTaskSpec{Phase: phase, OperationID: p.OperationID, StoryID: t.req.StoryID, TaskID: u.ID, Title: taskTitle(*u),
 		StoryBranch: t.view.Branch, ExpectedTip: p.ExpectedTip, TaskBranch: p.SourceBranch, SourceTip: p.SourceTip, PrivateRef: p.PrivateRef}
 	input := p.SourceTip
 	if phase == contracts.PublishAdvance {
 		spec.Candidate, input = p.Candidate, p.Candidate
+	}
+	if pt := t.currentParent(); pt != nil {
+		spec.IntoBranch, spec.ParentTaskID = pt.Branch, pt.ID
 	}
 	return c.enqueue(ctx, t, step.ID, contracts.KindPublishTask, input, t.view.OwnerRunner, publishSchema,
 		contracts.RunnerAction{PublishTask: &spec}, attempt{phase: phase})
@@ -446,6 +476,12 @@ func (c *Circuit) publishChecked(ctx context.Context, t *execution, step workflo
 // and the unit is done; if it cannot, the task waits for a person and a
 // retry records it.
 func (c *Circuit) published(ctx context.Context, t *execution, step workflowdef.Step, out contracts.PublishTaskOutput) error {
+	if t.merging() != nil {
+		return c.merged(ctx, t, step, out)
+	}
+	if pt := t.currentParent(); pt != nil {
+		return c.publishedInParent(ctx, t, step, pt, out)
+	}
 	u, p := t.pubTask(), t.publication()
 	tip, reason := p.ExpectedTip, contracts.ReasonNoChanges
 	if out.Outcome == contracts.OutcomePublished {
@@ -513,7 +549,7 @@ func (c *Circuit) stopPublication(ctx context.Context, t *execution, step workfl
 // publishing reports whether ex belongs to the publication of a unit: a
 // phase of it, or a check of its gate.
 func publishing(ex *attempt) bool {
-	return ex.kind == contracts.KindPublishTask || ex.scope == workflowdef.ScopePublish
+	return ex.kind == contracts.KindPublishTask || ex.kind == contracts.KindMergeTask || ex.scope == workflowdef.ScopePublish
 }
 
 // mergeOutcome is the outcome of a merge report for the outcome of a

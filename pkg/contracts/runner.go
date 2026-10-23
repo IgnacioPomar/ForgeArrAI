@@ -1126,6 +1126,9 @@ type StoryBranchCreated struct {
 type TaskBranchCreated struct {
 	Name    string `json:"name"`
 	BaseSHA string `json:"base_sha"`
+	// ParentTaskID is not reported by the runner: the circuit sets it, for
+	// the branch of a Subtask, before it records the branch.
+	ParentTaskID string `json:"parent_task_id,omitempty"`
 }
 
 // NeedsHuman is what an agent asks before it can go on: questions, or a

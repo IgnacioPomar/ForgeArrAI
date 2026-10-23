@@ -109,8 +109,8 @@ func (s *Service) RecordTaskBranch(ctx context.Context, storyBranchID, execution
 		return nil
 	}
 	return s.q().InsertTaskBranch(ctx, db.InsertTaskBranchParams{
-		ID: newID("UB"), StoryBranchID: storyBranchID, ExecutionID: executionID, TaskID: taskID, Name: created.Name,
-		BaseSha: created.BaseSHA, TipSha: created.BaseSHA, Status: contracts.TaskBranchActive, CreatedAt: s.now(),
+		ID: newID("UB"), StoryBranchID: storyBranchID, ExecutionID: executionID, TaskID: taskID, ParentTaskID: created.ParentTaskID, Kind: taskBranchLeaf,
+		Name: created.Name, BaseSha: created.BaseSHA, TipSha: created.BaseSHA, Status: contracts.TaskBranchActive, CreatedAt: s.now(),
 	})
 }
 
@@ -153,7 +153,7 @@ func (s *Service) RecordTaskPublication(ctx context.Context, p circuit.Published
 		if err != nil {
 			return fmt.Errorf("the branch of the idea %s: %w", p.StoryBranchID, err)
 		}
-		if status == contracts.TaskBranchPublished && b.TipSha != p.Commit {
+		if status == contracts.TaskBranchPublished && p.IntoBranch == "" && b.TipSha != p.Commit {
 			rows, err := q.AdvanceStoryBranchTip(ctx, db.AdvanceStoryBranchTipParams{ID: b.ID, NewTip: p.Commit, ExpectedTip: p.ExpectedTip, UpdatedAt: now})
 			if err != nil {
 				return err
@@ -165,6 +165,18 @@ func (s *Service) RecordTaskPublication(ctx context.Context, p circuit.Published
 		tasks, err := q.ListExecutionTaskBranches(ctx, p.ExecutionID)
 		if err != nil {
 			return err
+		}
+		if p.IntoBranch != "" && status == contracts.TaskBranchPublished {
+			// A Subtask moved the branch of its Task, not the story. It is
+			// done before the branch of the Subtask is found: the rows come
+			// in no fixed order.
+			for _, u := range tasks {
+				if u.Name == p.IntoBranch && u.Kind == taskBranchTask {
+					if err := q.SetTaskBranchTip(ctx, db.SetTaskBranchTipParams{ID: u.ID, TipSha: p.Commit, UpdatedAt: now}); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		for _, u := range tasks {
 			if u.Name == p.TaskBranch && u.TaskID == p.TaskID {
@@ -226,5 +238,37 @@ func (s *Service) RecordStorySynced(ctx context.Context, y circuit.SyncedStory) 
 			return fmt.Errorf("the branch %s of the idea is recorded at %s, not at %s where the target was merged into it", b.Name, b.TipSha, y.ExpectedTip)
 		}
 		return nil
+	})
+}
+
+// Kinds of the rows of task_branches: the agent_ branch of a leaf that runs,
+// and the branch of a Task split into Subtasks.
+const (
+	taskBranchLeaf = "leaf"
+	taskBranchTask = "task"
+)
+
+// RecordParentBranch stores the branch of a Task split into Subtasks the
+// runner created at the published tip of the story (circuit.Publications).
+// It is recorded once; repeating it is harmless, a branch already recorded for
+// another Task or base is refused, and one discarded by a redesign is not
+// reused.
+func (s *Service) RecordParentBranch(ctx context.Context, b circuit.ParentBranch) error {
+	rows, err := s.q().ListExecutionTaskBranches(ctx, b.ExecutionID)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Name != b.Name {
+			continue
+		}
+		if row.TaskID != b.TaskID || row.BaseSha != b.BaseSHA || row.StoryBranchID != b.StoryBranchID || row.Kind != taskBranchTask {
+			return fmt.Errorf("the branch %s was recorded for %s at %s, not for the Task %s at %s", row.Name, row.TaskID, row.BaseSha, b.TaskID, b.BaseSHA)
+		}
+		return nil
+	}
+	return s.q().InsertTaskBranch(ctx, db.InsertTaskBranchParams{
+		ID: newID("UB"), StoryBranchID: b.StoryBranchID, ExecutionID: b.ExecutionID, TaskID: b.TaskID, Kind: taskBranchTask,
+		Name: b.Name, BaseSha: b.BaseSHA, TipSha: b.BaseSHA, Status: contracts.TaskBranchActive, CreatedAt: s.now(),
 	})
 }

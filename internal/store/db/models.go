@@ -685,6 +685,8 @@ type TaskBranch struct {
 	Status        string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	ParentTaskID  string
+	Kind          string
 }
 
 type TaskBudgetEvent struct {

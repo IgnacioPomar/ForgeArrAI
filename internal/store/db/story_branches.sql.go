@@ -486,7 +486,7 @@ func (q *Queries) GetStoryCleanupForUpdate(ctx context.Context, storyID string) 
 }
 
 const getTaskBranch = `-- name: GetTaskBranch :one
-SELECT id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM task_branches WHERE id = $1
+SELECT id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at, parent_task_id, kind FROM task_branches WHERE id = $1
 `
 
 func (q *Queries) GetTaskBranch(ctx context.Context, id string) (TaskBranch, error) {
@@ -505,6 +505,8 @@ func (q *Queries) GetTaskBranch(ctx context.Context, id string) (TaskBranch, err
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ParentTaskID,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -680,8 +682,8 @@ func (q *Queries) InsertStoryBranch(ctx context.Context, arg InsertStoryBranchPa
 }
 
 const insertTaskBranch = `-- name: InsertTaskBranch :exec
-INSERT INTO task_branches (id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, status, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+INSERT INTO task_branches (id, story_branch_id, execution_id, task_id, parent_task_id, kind, name, base_sha, tip_sha, status, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
 `
 
 type InsertTaskBranchParams struct {
@@ -689,6 +691,8 @@ type InsertTaskBranchParams struct {
 	StoryBranchID string
 	ExecutionID   string
 	TaskID        string
+	ParentTaskID  string
+	Kind          string
 	Name          string
 	BaseSha       string
 	TipSha        string
@@ -702,6 +706,8 @@ func (q *Queries) InsertTaskBranch(ctx context.Context, arg InsertTaskBranchPara
 		arg.StoryBranchID,
 		arg.ExecutionID,
 		arg.TaskID,
+		arg.ParentTaskID,
+		arg.Kind,
 		arg.Name,
 		arg.BaseSha,
 		arg.TipSha,
@@ -726,7 +732,7 @@ func (q *Queries) LatestPlanRunner(ctx context.Context, storyID string) (string,
 }
 
 const listExecutionTaskBranches = `-- name: ListExecutionTaskBranches :many
-SELECT id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM task_branches WHERE execution_id = $1 ORDER BY created_at, id
+SELECT id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at, parent_task_id, kind FROM task_branches WHERE execution_id = $1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListExecutionTaskBranches(ctx context.Context, executionID string) ([]TaskBranch, error) {
@@ -751,6 +757,8 @@ func (q *Queries) ListExecutionTaskBranches(ctx context.Context, executionID str
 			&i.Status,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ParentTaskID,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -1066,7 +1074,7 @@ func (q *Queries) ListStoryExecutionIDs(ctx context.Context, storyID string) ([]
 }
 
 const listTaskBranches = `-- name: ListTaskBranches :many
-SELECT id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at FROM task_branches WHERE story_branch_id = $1 ORDER BY created_at, id
+SELECT id, story_branch_id, execution_id, task_id, name, base_sha, tip_sha, squash_commit, private_ref, status, created_at, updated_at, parent_task_id, kind FROM task_branches WHERE story_branch_id = $1 ORDER BY created_at, id
 `
 
 // Task branches of a story branch, oldest first.
@@ -1092,6 +1100,8 @@ func (q *Queries) ListTaskBranches(ctx context.Context, storyBranchID string) ([
 			&i.Status,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ParentTaskID,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}

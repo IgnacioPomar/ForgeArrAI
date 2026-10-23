@@ -66,6 +66,7 @@ func (r runnerRepo) ws(execution string) *contracts.Workspace {
 }
 
 func TestEnsureWorktreeDefaultsToTheRepositoryTheRunnerRunsIn(t *testing.T) {
+	isolateGit(t) // the commit below must not depend on the global git configuration (signing)
 	ctx := context.Background()
 	repo := t.TempDir()
 	for _, args := range [][]string{

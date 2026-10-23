@@ -150,10 +150,7 @@ func redesignNote(view contracts.ExecutionView, resp contracts.ExecutionHumanRes
 // private tip; a unit that changed nothing has none.
 func completedOf(view contracts.ExecutionView) []completedTask {
 	var out []completedTask
-	for _, u := range view.Tasks {
-		if u.Status != contracts.TaskDone {
-			break
-		}
+	for _, u := range view.Tasks[:view.ClosedLeaves()] {
 		commit := u.Commit
 		if view.Lifecycle == contracts.LifecycleStoryBranchV1 {
 			commit = u.SquashCommit

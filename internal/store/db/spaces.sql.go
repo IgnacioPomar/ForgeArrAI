@@ -455,7 +455,7 @@ WHERE elaboration_skill_key IS NOT NULL AND NOT is_cycle
 ORDER BY depth LIMIT 1
 `
 
-// ResolveSpaceElaborationSkill returns the elaboration skill key of the
+// ResolveSpaceElaborationPrompt returns the elaboration skill key of the
 // closest notebook, from the space up through its ancestors, that sets one;
 // no row when none does.
 func (q *Queries) ResolveSpaceElaborationSkill(ctx context.Context, id string) (string, error) {

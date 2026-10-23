@@ -200,6 +200,22 @@ func TestRenderMergeReport(t *testing.T) {
 	assert.NotContains(t, md, "omitidas por urgencia")
 	assert.NotContains(t, md, "Narrativa")
 
+	// A Subtask goes into the branch of its Task: the report says so and shows
+	// the tips of that branch; a report of the story does not.
+	assert.NotContains(t, md, "Publicada en la rama de la Task")
+	assert.NotContains(t, md, "Punta de la rama de la Task")
+	sub := green
+	sub.IntoBranch = "forge/the_idea-task-api"
+	sub.SHAs.BranchTipBefore, sub.SHAs.BranchTipAfter = "b4se", "s1"
+	md = planning.RenderMergeReport(sub, contracts.MergeReportFinal, "")
+	for _, want := range []string{
+		"- **Publicada en la rama de la Task:** `forge/the_idea-task-api` (la historia no se mueve).",
+		"| Punta de la rama de la Task antes | `b4se` |",
+		"| Punta de la rama de la Task después | `s1` |",
+	} {
+		assert.Contains(t, md, want)
+	}
+
 	urgent := reportOf(execution, "PU-2", contracts.MergeOutcomePublished, contracts.CheckModeSkippedUrgent, true).Content
 	md = planning.RenderMergeReport(urgent, contracts.MergeReportFinal, "")
 	assert.Contains(t, md, "> **Pruebas omitidas por urgencia:** `tests`. Esta publicación no cuenta como verde.")

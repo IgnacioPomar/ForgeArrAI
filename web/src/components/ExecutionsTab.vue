@@ -4,7 +4,7 @@ import { api } from '../api'
 import { shortSha } from '../format'
 import { canFollow, followOnEntry, freezeOpen, executionOpenFollow, turnOn } from '../follow'
 import { findFocusExecution, hostsPause, liveAttemptIds, pauseForcesOpen, executionCalls, executionCommands } from '../callList'
-import { defaultAttempt, summarizeCalls } from '../executionsView'
+import { defaultAttempt, executionRows, summarizeCalls } from '../executionsView'
 import { costText, tokensText } from '../trace'
 import type { StoryProgressView, StoryTraceView, StoryView, ProgressExecutionView, ExecutionView } from '../types'
 import { STATUS_LABEL, snapshotSummary } from '../taskSelection'
@@ -97,6 +97,9 @@ const finalCommands = computed(() => executionCommands(props.trace?.commands ?? 
 function executionSummary(t: ProgressExecutionView) {
   return summarizeCalls(props.trace?.calls ?? [], t.steps, t.id, progress.value?.task_id)
 }
+// Tasks with Subtasks show a header and their Subtasks nested under it.
+const rows = computed(() => executionRows(progress.value?.tasks ?? [], progress.value?.parents ?? []))
+const parentStatusLabel: Record<string, string> = { pending: 'pendiente', creating: 'creando la rama', open: 'en curso', merging: 'fusionando', merged: 'fusionada' }
 const hasExecutions = computed(() => !!progress.value?.has_tasks && progress.value.tasks.length > 0)
 // Tells the page whether its own pause panel is needed.
 const hosted = computed(() => hostsPause(hasExecutions.value ? (progress.value?.tasks ?? []).map(t => calls(t)) : [], finalCalls.value, !!progress.value?.final?.steps.length))
@@ -119,32 +122,42 @@ onUnmounted(() => emit('hosts-pause', false))
         <button v-else-if="canFollow(story.status)" class="small" @click="backToCurrent">Volver al punto actual</button>
       </div>
       <div class="card stack" style="padding: 0">
-        <div v-for="(t, i) in progress.tasks" :id="`task-${t.id}`" :key="t.id" class="task">
-          <div class="row spread task-head" :class="{ clickable: !pinned(t) }" :title="pinned(t) ? 'Espera a una persona: no se pliega hasta responder' : undefined" @click="toggleExecution(t)">
+        <template v-for="row in rows" :key="row.kind === 'parent' ? `parent-${row.parent.id}` : row.task.id">
+        <div v-if="row.kind === 'parent'" :id="`task-${row.parent.id}`" class="task row spread task-head parent-head">
+          <span>
+            <strong>{{ row.label }}. {{ row.parent.title }}</strong>
+            <span v-if="row.parent.branch" class="small muted mono"> · rama {{ row.parent.branch }}</span>
+            <span v-if="row.parent.merge_commit" class="small muted mono"> · merge {{ shortSha(row.parent.merge_commit) }}</span>
+          </span>
+          <span class="badge" :class="row.parent.status === 'merged' ? 'ok' : row.parent.status === 'pending' ? '' : 'accent'">{{ parentStatusLabel[row.parent.status] ?? row.parent.status }}</span>
+        </div>
+        <div v-else :id="`task-${row.task.id}`" class="task" :class="{ nested: row.nested }">
+          <div class="row spread task-head" :class="{ clickable: !pinned(row.task) }" :title="pinned(row.task) ? 'Espera a una persona: no se pliega hasta responder' : undefined" @click="toggleExecution(row.task)">
             <span>
-              {{ pinned(t) ? '▾' : executionOpen(t) ? '▾' : '▸' }} {{ i + 1 }}. {{ t.title }}
-              <span v-if="t.current" class="badge accent">actual</span>
-              <span v-if="t.legacy" class="badge accent">{{ STATUS_LABEL.legacy }}</span>
+              {{ pinned(row.task) ? '▾' : executionOpen(row.task) ? '▾' : '▸' }} {{ row.label }}. {{ row.task.title }}
+              <span v-if="row.task.current" class="badge accent">actual</span>
+              <span v-if="row.task.legacy" class="badge accent">{{ STATUS_LABEL.legacy }}</span>
             </span>
             <span class="row" style="gap: 8px">
-            <span v-if="executionSummary(t)" class="small muted" title="≈ contenido que entra y sale, no tokens facturados">{{ costText(executionSummary(t)!.cost_usd) }} · {{ tokensText(executionSummary(t)!.tokens, executionSummary(t)!.calls) }}</span>
-            <span class="badge" :class="t.status === 'done' ? 'ok' : t.status === 'failed' ? 'bad' : t.status === 'pending' ? '' : 'accent'">{{ executionStatusLabel[t.status] ?? t.status }}</span>
+            <span v-if="executionSummary(row.task)" class="small muted" title="≈ contenido que entra y sale, no tokens facturados">{{ costText(executionSummary(row.task)!.cost_usd) }} · {{ tokensText(executionSummary(row.task)!.tokens, executionSummary(row.task)!.calls) }}</span>
+            <span class="badge" :class="row.task.status === 'done' ? 'ok' : row.task.status === 'failed' ? 'bad' : row.task.status === 'pending' ? '' : 'accent'">{{ executionStatusLabel[row.task.status] ?? row.task.status }}</span>
             </span>
           </div>
-          <div v-if="executionOpen(t)" class="task-body">
+          <div v-if="executionOpen(row.task)" class="task-body">
             <dl class="kv small">
-              <dt>Modelo</dt><dd class="mono">{{ t.model || 'predeterminado' }}</dd>
-              <dt>Esfuerzo</dt><dd>{{ t.effort || 'por defecto' }}</dd>
-              <dt>Commit</dt><dd class="mono">{{ t.commit ? shortSha(t.commit) : '—' }}</dd>
-              <template v-if="t.round"><dt>Correcciones</dt><dd>{{ t.round }}</dd></template>
-              <template v-if="snapshotSummary(t)"><dt>Selección</dt><dd>{{ snapshotSummary(t) }}</dd></template>
-              <template v-if="t.budget"><dt>Presupuesto</dt><dd><BudgetBar :budget="t.budget" /></dd></template>
+              <dt>Modelo</dt><dd class="mono">{{ row.task.model || 'predeterminado' }}</dd>
+              <dt>Esfuerzo</dt><dd>{{ row.task.effort || 'por defecto' }}</dd>
+              <dt>Commit</dt><dd class="mono">{{ row.task.commit ? shortSha(row.task.commit) : '—' }}</dd>
+              <template v-if="row.task.round"><dt>Correcciones</dt><dd>{{ row.task.round }}</dd></template>
+              <template v-if="snapshotSummary(row.task)"><dt>Selección</dt><dd>{{ snapshotSummary(row.task) }}</dd></template>
+              <template v-if="row.task.budget"><dt>Presupuesto</dt><dd><BudgetBar :budget="row.task.budget" /></dd></template>
             </dl>
-            <StepList :steps="t.steps" :scope="t.id" :current="progress.current" :following="following" :open-steps="openSteps" :open-attempts="openAttempts" :live-attempts="liveAttempts" @manual="manual" />
+            <StepList :steps="row.task.steps" :scope="row.task.id" :current="progress.current" :following="following" :open-steps="openSteps" :open-attempts="openAttempts" :live-attempts="liveAttempts" @manual="manual" />
             <h4 class="small muted">Llamadas</h4>
-            <ExecutionCallList :calls="calls(t)" :commands="commands(t)" :task="task" @task-changed="emit('task-changed', $event)" />
+            <ExecutionCallList :calls="calls(row.task)" :commands="commands(row.task)" :task="task" @task-changed="emit('task-changed', $event)" />
           </div>
         </div>
+        </template>
       </div>
     </template>
     <template v-if="progress.final?.steps.length">
@@ -161,4 +174,6 @@ onUnmounted(() => emit('hosts-pause', false))
 .task { border-bottom: 1px solid var(--border); }
 .task-head { padding: 10px 14px; }
 .task-body { padding: 0 14px 12px; }
+.parent-head { background: var(--surface-2, transparent); }
+.nested { padding-left: 18px; }
 </style>

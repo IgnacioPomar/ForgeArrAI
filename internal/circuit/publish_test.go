@@ -47,6 +47,7 @@ type fakePublications struct {
 	failFinalize       error
 	synced             []circuit.SyncedStory
 	failSync           error
+	parents            []circuit.ParentBranch
 }
 
 // RecordStorySynced keeps every sync it is given; failSync fails the next one.
@@ -575,4 +576,10 @@ func TestTaskIsPublishedFromTheResultsOfARunnerWithoutAgileV1(t *testing.T) {
 	assert.Equal(t, "agent_1", view.Tasks[0].Publication.SourceBranch, "the branch of the unit was reported with the old name")
 	require.Len(t, pubs.records, 1)
 	assert.Equal(t, contracts.OutcomePublished, pubs.records[0].Outcome)
+}
+
+// RecordParentBranch keeps the branches of Tasks with Subtasks it is given.
+func (f *fakePublications) RecordParentBranch(_ context.Context, b circuit.ParentBranch) error {
+	f.parents = append(f.parents, b)
+	return nil
 }

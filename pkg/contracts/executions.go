@@ -234,6 +234,10 @@ type ExecutionView struct {
 	// current one.
 	Tasks       []ExecutionTaskView `json:"tasks,omitempty"`
 	CurrentTask int                 `json:"current_task"`
+	// ParentTasks are the Tasks split into Subtasks (the leaves of Tasks
+	// whose ParentTaskID is theirs), with their branch and their merge into
+	// the story, in the order of their first Subtask.
+	ParentTasks []ExecutionParentTask `json:"parent_tasks,omitempty"`
 	// Flow is the progress of the flow the task runs.
 	Flow *ExecutionFlowView `json:"flow,omitempty"`
 	// Pause is set while the task is WAITING_HUMAN; PauseHistory keeps the
@@ -400,8 +404,10 @@ type ExecutionTask struct {
 	// ParentTaskID is the task of the plan this one is a subtask of (its
 	// title and goal are in the spec); empty for a task without a parent.
 	ParentTaskID string `json:"parent_task_id,omitempty"`
-	Model        string `json:"model,omitempty"`
-	Effort       string `json:"effort,omitempty"`
+	// ParentTitle is the title of that task, for the merge into the story.
+	ParentTitle string `json:"parent_title,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
 	// Complexity (low|medium|high) drives "complexity:" conditions and
 	// model_by_complexity.
 	Complexity string `json:"complexity,omitempty"`
@@ -426,16 +432,20 @@ const (
 // (the green commit of the previous unit), Commit its latest delivery and
 // Round its correction round.
 type ExecutionTaskView struct {
-	ID         string          `json:"id"`
-	Title      string          `json:"title"`
-	Model      string          `json:"model,omitempty"`
-	Effort     string          `json:"effort,omitempty"`
-	Status     string          `json:"status"`
-	BaseCommit string          `json:"base_commit,omitempty"`
-	Commit     string          `json:"commit,omitempty"`
-	SessionID  string          `json:"session_id,omitempty"`
-	Round      int             `json:"round"`
-	Handoff    json.RawMessage `json:"handoff,omitempty"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// ParentTaskID is the Task this leaf is a Subtask of; empty for a Task
+	// without Subtasks. The leaf then starts at the tip of the branch of its
+	// Task and is published into it, not into the story.
+	ParentTaskID string          `json:"parent_task_id,omitempty"`
+	Model        string          `json:"model,omitempty"`
+	Effort       string          `json:"effort,omitempty"`
+	Status       string          `json:"status"`
+	BaseCommit   string          `json:"base_commit,omitempty"`
+	Commit       string          `json:"commit,omitempty"`
+	SessionID    string          `json:"session_id,omitempty"`
+	Round        int             `json:"round"`
+	Handoff      json.RawMessage `json:"handoff,omitempty"`
 	// TaskBranch is the agent_<timestamp> branch the unit works on until it
 	// is published; SquashCommit is its single commit on the branch of the
 	// idea and MergeReportID the report of that publication
@@ -710,6 +720,41 @@ type TaskPublication struct {
 	UrgentSkip    bool   `json:"urgent_skip,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	Preparations  int    `json:"preparations"`
+	// Cleanups counts the advances of a merge repeated because the story had
+	// moved but the branch of the Task was not cleaned up.
+	Cleanups int `json:"cleanups,omitempty"`
+}
+
+// Statuses of a Task split into Subtasks (ExecutionParentTask.Status).
+const (
+	ParentTaskPending  = "pending"  // no Subtask started: it has no branch
+	ParentTaskCreating = "creating" // the runner creates its branch
+	ParentTaskOpen     = "open"     // its Subtasks are published into its branch
+	ParentTaskMerging  = "merging"  // merge --no-ff into the story (Merge.Phase)
+	ParentTaskMerged   = "merged"   // in the story (MergeCommit), or it changed nothing
+)
+
+// ExecutionParentTask is a Task split into Subtasks. Its branch Branch starts
+// at BaseSHA, the published tip of the story, and Tip is where the squash of
+// its last published Subtask left it (TipTree its tree). Once its last
+// Subtask is published, Merge is the merge --no-ff of the branch into the
+// story, a publication like that of a leaf: prepare creates the candidate,
+// the publish_task gate checks its tree (reusing the evidence of the tree of
+// the branch when they are equal) and advance moves the story. MergeCommit is
+// the merge commit, empty if the Task changed nothing. Generation is the
+// number of redesigns that dropped an earlier branch of the same Task id.
+type ExecutionParentTask struct {
+	ID            string           `json:"id"`
+	Title         string           `json:"title"`
+	Status        string           `json:"status"`
+	Generation    int              `json:"generation,omitempty"`
+	Branch        string           `json:"branch,omitempty"`
+	BaseSHA       string           `json:"base_sha,omitempty"`
+	Tip           string           `json:"tip,omitempty"`
+	TipTree       string           `json:"tip_tree,omitempty"`
+	Merge         *TaskPublication `json:"merge,omitempty"`
+	MergeCommit   string           `json:"merge_commit,omitempty"`
+	MergeReportID string           `json:"merge_report_id,omitempty"`
 }
 
 // ChecksVersion is the version of the evidence contract: CheckEvidence,
@@ -940,4 +985,58 @@ type ExecutionEvent struct {
 type UpdateExecutionRequest struct {
 	UrgentSkipPublishChecks *bool  `json:"urgent_skip_publish_checks,omitempty"`
 	Reason                  string `json:"reason,omitempty"`
+}
+
+// ParentTask is the Task split into Subtasks with the given id, nil if the
+// execution has none by that id.
+func (v ExecutionView) ParentTask(id string) *ExecutionParentTask {
+	for i := range v.ParentTasks {
+		if v.ParentTasks[i].ID == id {
+			return &v.ParentTasks[i]
+		}
+	}
+	return nil
+}
+
+// ClosedLeaves is the number of leading leaves that are done and, when they
+// are Subtasks, belong to a Task already merged into the story: the work a
+// redesign can keep. With a branch per story, the Subtasks of a Task that is not
+// merged are published into its branch only, which a redesign drops.
+func (v ExecutionView) ClosedLeaves() int {
+	if EffectiveLifecycle(v.Lifecycle) != LifecycleStoryBranchV1 {
+		// Without a branch per story a Subtask is a leaf like any other.
+		return doneLeaves(v.Tasks)
+	}
+	for i, u := range v.Tasks {
+		if u.Status != TaskDone {
+			return i
+		}
+		if u.ParentTaskID == "" {
+			continue
+		}
+		if p := v.ParentTask(u.ParentTaskID); p == nil || p.Status != ParentTaskMerged {
+			return i - subtasksBefore(v.Tasks[:i], u.ParentTaskID)
+		}
+	}
+	return len(v.Tasks)
+}
+
+// doneLeaves is the number of leading leaves that are done.
+func doneLeaves(tasks []ExecutionTaskView) int {
+	for i, u := range tasks {
+		if u.Status != TaskDone {
+			return i
+		}
+	}
+	return len(tasks)
+}
+
+// subtasksBefore counts the trailing leaves of tasks that are Subtasks of the
+// Task parent.
+func subtasksBefore(tasks []ExecutionTaskView, parent string) int {
+	n := 0
+	for i := len(tasks) - 1; i >= 0 && tasks[i].ParentTaskID == parent; i-- {
+		n++
+	}
+	return n
 }
