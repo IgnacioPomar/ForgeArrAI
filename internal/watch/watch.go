@@ -226,7 +226,7 @@ func (m *model) statusBar() string {
 		session = session[:8]
 	}
 	text := fmt.Sprintf("Tarea %s · Sesión %s · Paso %s · %s · Correcciones %d/%d · %s · Tab cambia panel · q sale",
-		orDash(s.TaskID), orDash(session), orDash(s.StepID), s.State, s.Round, s.MaxCorrections, conn)
+		orDash(s.ExecutionID), orDash(session), orDash(s.StepID), s.State, s.Round, s.MaxCorrections, conn)
 	return statusStyle.Width(m.width).MaxWidth(m.width).Render(text)
 }
 

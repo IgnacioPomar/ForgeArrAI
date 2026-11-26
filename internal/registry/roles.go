@@ -23,8 +23,13 @@ type AgentRole struct {
 // gate and reviewed by an adversary.
 var ConflictResolver = AgentRole{Name: contracts.RoleConflictResolver, Prompt: "conflict-resolver@2", DefaultModel: "claude-sonnet-5-5"}
 
+// TaskReporter writes the report of a Task split into Subtasks
+// (contracts.KindTaskReport): read only, a cheap model, because it only
+// condenses what the Subtasks already reported.
+var TaskReporter = AgentRole{Name: contracts.RoleTaskReporter, Prompt: "task-reporter@1", DefaultModel: "claude-haiku-5-5"}
+
 // roles are the agent roles of the platform.
-var roles = []AgentRole{ConflictResolver}
+var roles = []AgentRole{ConflictResolver, TaskReporter}
 
 // Role returns the agent role name.
 func Role(name string) (AgentRole, bool) {

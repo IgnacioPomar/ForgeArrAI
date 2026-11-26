@@ -5,7 +5,7 @@ import { typeIcons, useSpaces } from '../stores/spaces'
 import type { SpaceView } from '../types'
 
 const props = defineProps<{ space: SpaceView; depth: number }>()
-const emit = defineEmits<{ drop: [id: string, parent: SpaceView]; dropIdea: [id: string, space: SpaceView] }>()
+const emit = defineEmits<{ drop: [id: string, parent: SpaceView]; dropStory: [id: string, space: SpaceView] }>()
 const spaces = useSpaces()
 const router = useRouter()
 const over = ref(false)
@@ -21,8 +21,8 @@ function onDragStart(e: DragEvent) {
 
 function onDrop(e: DragEvent) {
   over.value = false
-  const ideaId = e.dataTransfer?.getData('application/x-forgearr-idea')
-  if (ideaId) return emit('dropIdea', ideaId, props.space)
+  const storyId = e.dataTransfer?.getData('application/x-forgearr-story')
+  if (storyId) return emit('dropStory', storyId, props.space)
   const id = e.dataTransfer?.getData('application/x-forgearr-space')
   if (id && id !== props.space.id) emit('drop', id, props.space)
 }
@@ -55,7 +55,7 @@ function select() {
       </a>
     </div>
     <ul v-if="open && kids.length">
-      <SpaceNode v-for="c in kids" :key="c.id" :space="c" :depth="depth + 1" @drop="(id, parent) => emit('drop', id, parent)" @drop-idea="(id, sp) => emit('dropIdea', id, sp)" />
+      <SpaceNode v-for="c in kids" :key="c.id" :space="c" :depth="depth + 1" @drop="(id, parent) => emit('drop', id, parent)" @drop-story="(id, sp) => emit('dropStory', id, sp)" />
     </ul>
   </li>
 </template>

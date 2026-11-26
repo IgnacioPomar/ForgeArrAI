@@ -4,8 +4,8 @@ import { api } from '../api'
 import type { RunEvent } from '../types'
 import { matchesOrigin, originOf, stepHeader, type Origin } from '../transcript'
 
-// The transcript of a run, of one attempt of a step, or (legacy integration) the one of an integration operation of an idea.
-const props = defineProps<{ runId?: string; attempt?: { taskId: string; attemptId: number }; integration?: { ideaId: string; operationId: string } }>()
+// The transcript of a run, of one attempt of a step, or (legacy integration) the one of an integration operation of a story.
+const props = defineProps<{ runId?: string; attempt?: { executionId: string; attemptId: number }; integration?: { storyId: string; operationId: string } }>()
 // activity carries the time of the newest line, e.g. for "última actividad".
 const emit = defineEmits<{ done: []; activity: [ts: string] }>()
 
@@ -27,9 +27,9 @@ async function poll() {
   try {
     for (;;) {
       const page = props.attempt
-        ? await api.attemptTranscript(props.attempt.taskId, props.attempt.attemptId, cursor, 1000)
+        ? await api.attemptTranscript(props.attempt.executionId, props.attempt.attemptId, cursor, 1000)
         : props.integration
-          ? await api.integrationTranscript(props.integration.ideaId, props.integration.operationId, cursor, 1000)
+          ? await api.integrationTranscript(props.integration.storyId, props.integration.operationId, cursor, 1000)
           : await api.runEvents(props.runId!, cursor, 1000)
       events.value.push(...page.events)
       if (page.events.length) emit('activity', page.events[page.events.length - 1].ts)

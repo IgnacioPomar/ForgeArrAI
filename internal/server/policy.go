@@ -21,7 +21,7 @@ type PolicyService interface {
 	SaveDraft(ctx context.Context, p contracts.SelectionPolicy, author string) (contracts.SelectionPolicyVersionView, error)
 	DiscardDraft(ctx context.Context) error
 	Publish(ctx context.Context, author string) (contracts.SelectionPolicyVersionView, error)
-	Preview(ctx context.Context, p *contracts.SelectionPolicy, a contracts.UnitAssessment) (contracts.SelectionPolicyPreviewResponse, error)
+	Preview(ctx context.Context, p *contracts.SelectionPolicy, a contracts.TaskAssessment) (contracts.SelectionPolicyPreviewResponse, error)
 }
 
 // CodeInvalidPolicy is the code of the 422 for a policy that does not validate.

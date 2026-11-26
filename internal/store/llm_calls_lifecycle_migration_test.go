@@ -14,7 +14,7 @@ import (
 func runningCall(lease int32) db.InsertRunningLLMCallParams {
 	now := time.Now().UTC().Add(-time.Minute)
 	return db.InsertRunningLLMCallParams{
-		IdeaID: traceString("I-1"), TaskID: "T-1", WorkItemID: "W-1", LeaseAttempt: lease, Phase: "plan", Role: "planner",
+		StoryID: traceString("I-1"), ExecutionID: "T-1", WorkItemID: "W-1", LeaseAttempt: lease, Phase: "plan", Role: "planner",
 		Provider: "claude", Model: "m", StartedAt: now, CreatedAt: now, PromptRef: "planner@2",
 		SourceRef: json.RawMessage(`{"kind":"plan","version":1,"sent":true}`),
 	}
@@ -26,7 +26,7 @@ func runningCall(lease int32) db.InsertRunningLLMCallParams {
 func TestLLMCallsLifecycleMigration(t *testing.T) {
 	ctx, pool, provider := openIdeaBranchesSchema(t)
 	q := db.New(pool)
-	_, err := pool.Exec(ctx, `INSERT INTO prompt_blobs (sha256, name, content) VALUES ('p-trace', 'prompt', 'x')`)
+	_, err := pool.Exec(ctx, `INSERT INTO skill_blobs (sha256, name, content) VALUES ('p-trace', 'prompt', 'x')`)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO work_items (id, kind, status, available_at, output_schema)
 		VALUES ('W-1', 'plan', 'LEASED', now(), '{}')`)
@@ -38,7 +38,7 @@ func TestLLMCallsLifecycleMigration(t *testing.T) {
 	again, err := q.InsertRunningLLMCall(ctx, runningCall(1))
 	require.NoError(t, err)
 	assert.Equal(t, id, again)
-	calls, err := q.ListLLMCallsByIdea(ctx, traceString("I-1"))
+	calls, err := q.ListLLMCallsByStory(ctx, traceString("I-1"))
 	require.NoError(t, err)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "running", calls[0].Status)
@@ -47,8 +47,8 @@ func TestLLMCallsLifecycleMigration(t *testing.T) {
 	assert.Equal(t, "planner@2", calls[0].PromptRef)
 
 	// The result closes the same row and carries the invocation data.
-	_, err = pool.Exec(ctx, `INSERT INTO runs (id, idea_id, kind, round, work_item_id, status, provider,
-		idea_version, prompt_sha256, schema_sha256, input, created_at)
+	_, err = pool.Exec(ctx, `INSERT INTO runs (id, story_id, kind, round, work_item_id, status, provider,
+		story_version, prompt_sha256, schema_sha256, input, created_at)
 		VALUES ('R-1', 'I-1', 'plan', 1, 'W-1', 'succeeded', 'claude', 1, 'p-trace', 'p-trace', '{}', now())`)
 	require.NoError(t, err)
 	done := traceCall(1, "plan", "planner", 0.5, "")
@@ -57,7 +57,7 @@ func TestLLMCallsLifecycleMigration(t *testing.T) {
 	done.PromptSent = "delta"
 	done.PreviousCallID = &id
 	require.NoError(t, q.InsertLLMCall(ctx, done))
-	calls, err = q.ListLLMCallsByIdea(ctx, traceString("I-1"))
+	calls, err = q.ListLLMCallsByStory(ctx, traceString("I-1"))
 	require.NoError(t, err)
 	require.Len(t, calls, 1)
 	assert.Equal(t, id, calls[0].ID)
@@ -87,7 +87,7 @@ func TestLLMCallsLifecycleMigration(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n)
-	calls, err = q.ListLLMCallsByIdea(ctx, traceString("I-1"))
+	calls, err = q.ListLLMCallsByStory(ctx, traceString("I-1"))
 	require.NoError(t, err)
 	require.Len(t, calls, 3)
 	assert.Equal(t, "succeeded", calls[0].Status)
@@ -99,7 +99,7 @@ func TestLLMCallsLifecycleMigration(t *testing.T) {
 
 	// The calls without run are deleted with their idea, and the migration
 	// rolls back and applies again.
-	require.NoError(t, q.DeleteLLMCallsByIdea(ctx, "I-1"))
+	require.NoError(t, q.DeleteLLMCallsByStory(ctx, "I-1"))
 	_, err = q.InsertRunningLLMCall(ctx, runningCall(4))
 	require.NoError(t, err)
 	_, err = provider.DownTo(ctx, 28)

@@ -1,36 +1,36 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import FlowList from './views/FlowList.vue'
-import IdeaList from './views/IdeaList.vue'
-import IdeaNew from './views/IdeaNew.vue'
-import IdeaDetail from './views/IdeaDetail.vue'
-import PromptList from './views/PromptList.vue'
+import WorkflowList from './views/WorkflowList.vue'
+import StoryList from './views/StoryList.vue'
+import StoryNew from './views/StoryNew.vue'
+import StoryDetail from './views/StoryDetail.vue'
+import SkillList from './views/SkillList.vue'
 import RunDetail from './views/RunDetail.vue'
 import RunList from './views/RunList.vue'
-import SpaceArchivedIdeas from './views/SpaceArchivedIdeas.vue'
+import SpaceArchivedStories from './views/SpaceArchivedStories.vue'
 import SpaceDetail from './views/SpaceDetail.vue'
 import SpaceList from './views/SpaceList.vue'
 import SpaceNew from './views/SpaceNew.vue'
-import TaskDetail from './views/TaskDetail.vue'
+import ExecutionDetail from './views/ExecutionDetail.vue'
 import UnassignedRunners from './views/UnassignedRunners.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', component: IdeaList },
-    { path: '/ideas/new', component: IdeaNew },
-    { path: '/ideas/:id', component: IdeaDetail, props: true },
+    { path: '/', component: StoryList },
+    { path: '/stories/new', component: StoryNew },
+    { path: '/stories/:id', component: StoryDetail, props: true },
     { path: '/runs', component: RunList },
     { path: '/runs/:id', component: RunDetail, props: true },
     { path: '/spaces', component: SpaceList },
     { path: '/spaces/new', component: SpaceNew },
     { path: '/spaces/:id', component: SpaceDetail, props: true },
-    { path: '/spaces/:id/archived', component: SpaceArchivedIdeas, props: true },
-    { path: '/tasks/:id', component: TaskDetail, props: true },
+    { path: '/spaces/:id/archived', component: SpaceArchivedStories, props: true },
+    { path: '/executions/:id', component: ExecutionDetail, props: true },
     { path: '/runners', component: UnassignedRunners },
-    { path: '/prompts', component: PromptList },
-    { path: '/prompts/:promptKey', component: () => import('./views/PromptEdit.vue'), props: true },
+    { path: '/skills', component: SkillList },
+    { path: '/skills/:skillKey', component: () => import('./views/SkillEdit.vue'), props: true },
     { path: '/selection-policy', component: () => import('./views/SelectionPolicy.vue') },
-    { path: '/flows', component: FlowList },
-    { path: '/flows/:id', component: () => import('./views/FlowEdit.vue'), props: true },
+    { path: '/workflows', component: WorkflowList },
+    { path: '/workflows/:id', component: () => import('./views/WorkflowEdit.vue'), props: true },
   ],
 })

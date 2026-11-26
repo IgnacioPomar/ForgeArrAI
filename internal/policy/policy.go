@@ -79,7 +79,7 @@ func Validate(p contracts.SelectionPolicy, models []string) []string {
 		}
 	}
 	for level, r := range p.Risk {
-		if !slices.Contains(contracts.UnitRiskLevels, level) {
+		if !slices.Contains(contracts.TaskRiskLevels, level) {
 			add("risk level %q is unknown", level)
 		}
 		if slices.Contains(r.RequiredChecks, "") {

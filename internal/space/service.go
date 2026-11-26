@@ -293,7 +293,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		if len(children) > 0 {
 			return conflictf("the notebook has %d child notebooks: archive it instead", len(children))
 		}
-		ideas, err := q.CountSpaceIdeas(ctx, id)
+		ideas, err := q.CountSpaceStories(ctx, id)
 		if err != nil {
 			return err
 		}

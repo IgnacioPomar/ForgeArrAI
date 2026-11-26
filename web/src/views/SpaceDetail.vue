@@ -3,13 +3,13 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, spacesApi } from '../api'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
-import FlowSelect from '../components/FlowSelect.vue'
-import ElaborationPromptSelect from '../components/ElaborationPromptSelect.vue'
+import WorkflowSelect from '../components/WorkflowSelect.vue'
+import ElaborationSkillSelect from '../components/ElaborationSkillSelect.vue'
 import RunnersPanel from '../components/RunnersPanel.vue'
-import IdeaTable from '../components/IdeaTable.vue'
+import StoryTable from '../components/StoryTable.vue'
 import RecentArchived from '../components/RecentArchived.vue'
 import { PERSONAL_ID, roleLabels, statusLabels, typeIcons, useSpaces } from '../stores/spaces'
-import type { IdeaSummary, SpaceDetail, SpaceRepositoryView, TagView } from '../types'
+import type { StorySummary, SpaceDetail, SpaceRepositoryView, TagView } from '../types'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
@@ -27,7 +27,7 @@ async function load() {
     space.value = await spacesApi.get(props.id)
     error.value = ''
     resetForm()
-    await loadIdeas()
+    await loadStories()
   } catch (e) {
     error.value = (e as Error).message
   }
@@ -48,21 +48,21 @@ async function act(fn: () => Promise<unknown>) {
 }
 
 // --- work ---------------------------------------------------------------
-const ideas = ref<IdeaSummary[] | null>(null)
+const stories = ref<StorySummary[] | null>(null)
 const includeDescendants = ref(false)
 const recent = ref<InstanceType<typeof RecentArchived> | null>(null)
-async function loadIdeas() {
-  ideas.value = await api.ideas(false, props.id, includeDescendants.value, false)
+async function loadStories() {
+  stories.value = await api.stories(false, props.id, includeDescendants.value, false)
 }
-watch(includeDescendants, () => act(loadIdeas))
+watch(includeDescendants, () => act(loadStories))
 
-// The sidebar fires this once an idea has been dropped on a notebook.
-const reloadIdeas = () => {
-  loadIdeas().catch(() => {})
+// The sidebar fires this once a story has been dropped on a notebook.
+const reloadStories = () => {
+  loadStories().catch(() => {})
   recent.value?.reload()
 }
-onMounted(() => window.addEventListener('forgearr:idea-moved', reloadIdeas))
-onUnmounted(() => window.removeEventListener('forgearr:idea-moved', reloadIdeas))
+onMounted(() => window.addEventListener('forgearr:story-moved', reloadStories))
+onUnmounted(() => window.removeEventListener('forgearr:story-moved', reloadStories))
 
 // --- tags ---------------------------------------------------------------
 const tagInput = ref('')
@@ -200,17 +200,17 @@ const isActive = computed(() => spaces.activeId === props.id)
       <button :class="{ active: tab === 'data' }" @click="tab = 'data'">Datos</button>
     </div>
 
-    <FlowSelect scope="space" :id="id" style="margin-bottom: 12px" />
-    <ElaborationPromptSelect :id="id" style="margin-bottom: 12px" />
+    <WorkflowSelect scope="space" :id="id" style="margin-bottom: 12px" />
+    <ElaborationSkillSelect :id="id" style="margin-bottom: 12px" />
 
     <section v-if="tab === 'work'">
       <div class="row spread" style="margin-bottom: 8px">
         <label class="small muted"><input v-model="includeDescendants" type="checkbox" /> Incluir subcuadernos</label>
-        <router-link :to="`/ideas/new?space=${space.id}`" class="button primary">Nueva historia aquí</router-link>
+        <router-link :to="`/stories/new?space=${space.id}`" class="button primary">Nueva historia aquí</router-link>
       </div>
-      <RecentArchived ref="recent" :space-id="space.id" :include-descendants="includeDescendants" columns="compact" @changed="act(loadIdeas)" />
-      <IdeaTable v-if="ideas && ideas.length" :ideas="ideas" columns="compact" date-field="updated_at" />
-      <p v-else-if="ideas" class="muted">No hay historias en este cuaderno{{ includeDescendants ? ' ni en sus subcuadernos' : '' }}.</p>
+      <RecentArchived ref="recent" :space-id="space.id" :include-descendants="includeDescendants" columns="compact" @changed="act(loadStories)" />
+      <StoryTable v-if="stories && stories.length" :stories="stories" columns="compact" date-field="updated_at" />
+      <p v-else-if="stories" class="muted">No hay historias en este cuaderno{{ includeDescendants ? ' ni en sus subcuadernos' : '' }}.</p>
     </section>
 
     <section v-if="tab === 'children'">

@@ -7,20 +7,21 @@ import (
 	"sync"
 	"time"
 
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
 // Record is the persisted form of a task: the request, the view and the
 // executions as JSON documents.
 type Record struct {
-	ID         string
-	IdeaID     string
-	Req        json.RawMessage
-	View       json.RawMessage
-	Executions json.RawMessage
+	ID       string
+	StoryID  string
+	Req      json.RawMessage
+	View     json.RawMessage
+	Attempts json.RawMessage
 	// BudgetEvents are the budget events of the task not yet saved: a store
 	// that indexes them (unit_budget_events) adds them with the task.
-	BudgetEvents []contracts.UnitBudgetEvent
+	BudgetEvents []contracts.TaskBudgetEvent
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
@@ -58,11 +59,11 @@ func (s *MemStore) List(context.Context) ([]Record, error) {
 	return out, nil
 }
 
-// executionDoc is the JSON form of an execution.
-type executionDoc struct {
+// attemptDoc is the JSON form of an execution.
+type attemptDoc struct {
 	ItemID       string          `json:"item_id"`
 	StepID       string          `json:"step_id"`
-	Unit         string          `json:"unit,omitempty"`
+	Task         string          `json:"task,omitempty"`
 	Kind         string          `json:"kind"`
 	Round        int             `json:"round"`
 	TargetCommit string          `json:"target_commit"`
@@ -82,7 +83,7 @@ type executionDoc struct {
 	EndedAt      *time.Time      `json:"ended_at,omitempty"`
 }
 
-func (c *Circuit) record(t *task) (Record, error) {
+func (c *Circuit) record(t *execution) (Record, error) {
 	req, err := json.Marshal(t.req)
 	if err != nil {
 		return Record{}, err
@@ -91,20 +92,20 @@ func (c *Circuit) record(t *task) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	docs := make([]executionDoc, 0, len(t.executions))
-	for _, e := range t.executions {
+	docs := make([]attemptDoc, 0, len(t.attempts))
+	for _, e := range t.attempts {
 		docs = append(docs, e.doc())
 	}
 	execs, err := json.Marshal(docs)
 	if err != nil {
 		return Record{}, err
 	}
-	return Record{ID: t.view.ID, IdeaID: t.req.IdeaID, Req: req, View: view, Executions: execs, CreatedAt: t.view.CreatedAt, UpdatedAt: t.view.UpdatedAt}, nil
+	return Record{ID: t.view.ID, StoryID: t.req.StoryID, Req: req, View: view, Attempts: execs, CreatedAt: t.view.CreatedAt, UpdatedAt: t.view.UpdatedAt}, nil
 }
 
 // save ends a transition of t: it derives the fields that follow from the
 // evidence and persists t when the circuit has a store.
-func (c *Circuit) save(ctx context.Context, t *task) error {
+func (c *Circuit) save(ctx context.Context, t *execution) error {
 	t.derive()
 	if c.store == nil {
 		return nil
@@ -132,26 +133,26 @@ func (c *Circuit) Restore(ctx context.Context, store Store) error {
 	defer c.mu.Unlock()
 	c.store = store
 	for _, rec := range recs {
-		t := &task{}
-		var docs []executionDoc
-		if err := json.Unmarshal(rec.Req, &t.req); err != nil {
+		t := &execution{}
+		var docs []attemptDoc
+		if err := contracts.DecodeStoredRequest(rec.Req, &t.req); err != nil {
 			return err
 		}
 		if err := json.Unmarshal(rec.View, &t.view); err != nil {
 			return err
 		}
 		t.view.Lifecycle = contracts.EffectiveLifecycle(t.view.Lifecycle)
-		if err := json.Unmarshal(rec.Executions, &docs); err != nil {
+		if err := json.Unmarshal(rec.Attempts, &docs); err != nil {
 			return err
 		}
 		for _, d := range docs {
-			e := d.execution()
-			t.executions = append(t.executions, e)
+			e := d.attempt()
+			t.attempts = append(t.attempts, e)
 			c.byItem[e.itemID] = t.view.ID
 		}
 		t.budgetSaved = len(t.view.BudgetEvents)
 		c.restoreFlow(t)
-		c.tasks[t.view.ID] = t
+		c.executions[t.view.ID] = t
 		c.order = append(c.order, t.view.ID)
 	}
 	return nil
@@ -166,14 +167,14 @@ func sortRecords(recs []Record) {
 	})
 }
 
-func (e *execution) doc() executionDoc {
-	return executionDoc{ItemID: e.itemID, StepID: e.stepID, Unit: e.unit, Kind: e.kind, Round: e.round, TargetCommit: e.targetCommit,
+func (e *attempt) doc() attemptDoc {
+	return attemptDoc{ItemID: e.itemID, StepID: e.stepID, Task: e.task, Kind: e.kind, Round: e.round, TargetCommit: e.targetCommit,
 		Output: e.output, Outcome: e.outcome, ErrorKind: e.errorKind, Message: e.message, FeedbackFrom: e.feedbackFrom, PromptRef: e.promptRef, PromptSha256: e.promptSha256,
 		CheckAttempt: e.checkAttempt, CheckScope: e.scope, Phase: e.phase, Gate: e.gate, Operation: e.operation, CreatedAt: e.createdAt, EndedAt: e.endedAt}
 }
 
-func (d executionDoc) execution() *execution {
-	return &execution{itemID: d.ItemID, stepID: d.StepID, unit: d.Unit, kind: d.Kind, round: d.Round, targetCommit: d.TargetCommit,
+func (d attemptDoc) attempt() *attempt {
+	return &attempt{itemID: d.ItemID, stepID: d.StepID, task: d.Task, kind: contracts.NormalizeRunnerKind(d.Kind), round: d.Round, targetCommit: d.TargetCommit,
 		output: d.Output, outcome: d.Outcome, errorKind: d.ErrorKind, message: d.Message, feedbackFrom: d.FeedbackFrom, promptRef: d.PromptRef, promptSha256: d.PromptSha256,
 		checkAttempt: d.CheckAttempt, scope: d.CheckScope, phase: d.Phase, gate: d.Gate, operation: d.Operation, createdAt: d.CreatedAt, endedAt: d.EndedAt}
 }
@@ -184,7 +185,7 @@ func (d executionDoc) execution() *execution {
 // (see restoreEvidence). A task persisted before flows gets its progress
 // from its executions; one whose flow cannot be rebuilt keeps its state but
 // no longer advances.
-func (c *Circuit) restoreFlow(t *task) {
+func (c *Circuit) restoreFlow(t *execution) {
 	maxCorrections := t.view.MaxCorrections
 	flow, err := newFlowRun(t.req, maxCorrections, true)
 	if err != nil {
@@ -197,4 +198,15 @@ func (c *Circuit) restoreFlow(t *task) {
 		flow.completeProgress(t.view.Flow)
 	}
 	c.restoreEvidence(t)
+}
+
+// UnmarshalJSON reads the attempts stored before the agile vocabulary (unit,
+// the gates publish_unit and finalize_idea).
+func (d *attemptDoc) UnmarshalJSON(data []byte) error {
+	type plain attemptDoc
+	if err := contracts.DecodeCompat(data, (*plain)(d), false); err != nil {
+		return err
+	}
+	d.Gate = workflowdef.NormalizeGate(d.Gate)
+	return nil
 }

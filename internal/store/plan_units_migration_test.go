@@ -34,7 +34,7 @@ func TestPlanUnitsMigration(t *testing.T) {
 	require.NoError(t, err)
 	columns := func() map[string]string {
 		rows, err := pool.Query(ctx, `SELECT column_name, column_default FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = 'plan_versions' AND column_name IN ('units', 'split_suggestions') AND is_nullable = 'NO'`)
+			WHERE table_schema = current_schema() AND table_name = 'plan_versions' AND column_name IN ('tasks', 'split_suggestions') AND is_nullable = 'NO'`)
 		require.NoError(t, err)
 		defer rows.Close()
 		got := map[string]string{}
@@ -46,7 +46,7 @@ func TestPlanUnitsMigration(t *testing.T) {
 		require.NoError(t, rows.Err())
 		return got
 	}
-	want := map[string]string{"units": "'[]'::jsonb", "split_suggestions": "'[]'::jsonb"}
+	want := map[string]string{"tasks": "'[]'::jsonb", "split_suggestions": "'[]'::jsonb"}
 	assert.Equal(t, want, columns())
 	_, err = provider.DownTo(ctx, 9)
 	require.NoError(t, err)

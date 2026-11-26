@@ -3,16 +3,16 @@ import { computed, ref, watch } from 'vue'
 import { api } from '../api'
 import { draftBlock, draftState, incomingDraftAction } from '../elaboration'
 import { dateTime } from '../format'
-import type { IdeaChatView, IdeaView } from '../types'
+import type { StoryChatView, StoryView } from '../types'
 import DiffView from './DiffView.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 
-const props = defineProps<{ idea: IdeaView; chat: IdeaChatView }>()
+const props = defineProps<{ story: StoryView; chat: StoryChatView }>()
 // adjust: ask the assistant to rework the draft; finished: the story was saved.
-const emit = defineEmits<{ chat: [IdeaChatView]; changed: []; adjust: []; finished: [] }>()
+const emit = defineEmits<{ chat: [StoryChatView]; changed: []; adjust: []; finished: [] }>()
 
-const story = computed(() => props.idea.versions.find((v) => v.version === props.idea.current_version)?.body_md ?? '')
-const edited = ref(props.chat.draft?.content_md ?? story.value)
+const storyText = computed(() => props.story.versions.find((v) => v.version === props.story.current_version)?.body_md ?? '')
+const edited = ref(props.chat.draft?.content_md ?? storyText.value)
 const showDiff = ref(true)
 const acting = ref(false)
 const error = ref('')
@@ -21,27 +21,27 @@ const notice = ref('')
 // The draft the editor was last loaded from. A new draft (the assistant's or
 // another save) replaces the editor only if it holds no edits of its own;
 // otherwise the user chooses.
-let loaded = props.chat.draft?.content_md ?? story.value
+let loaded = props.chat.draft?.content_md ?? storyText.value
 const incoming = ref<string | null>(null)
 function load(text: string) {
   loaded = text
   edited.value = text
   incoming.value = null
 }
-watch(() => [props.chat.draft?.id, story.value], () => {
-  const next = props.chat.draft?.content_md ?? story.value
+watch(() => [props.chat.draft?.id, storyText.value], () => {
+  const next = props.chat.draft?.content_md ?? storyText.value
   if (incomingDraftAction(loaded, edited.value, next) === 'load') load(next)
   else incoming.value = next
 })
 
-const state = computed(() => draftState(story.value, props.chat.draft?.content_md, edited.value))
+const state = computed(() => draftState(storyText.value, props.chat.draft?.content_md, edited.value))
 const block = computed(() => draftBlock(props.chat, edited.value, state.value))
 
 // The id of the draft that holds the edited text, saving it if needed.
 async function ensureDraft(): Promise<string> {
   if (!edited.value.trim()) throw new Error('La redacción está vacía.')
   if (!state.value.unsaved && props.chat.draft) return props.chat.draft.id
-  const v = await api.saveChatDraft(props.idea.id, edited.value)
+  const v = await api.saveChatDraft(props.story.id, edited.value)
   emit('chat', v)
   return v.draft!.id
 }
@@ -61,7 +61,7 @@ async function act(fn: () => Promise<void>) {
 
 async function apply(): Promise<void> {
   const id = await ensureDraft()
-  const v = await api.applyChatDraft(props.idea.id, id, props.idea.current_version)
+  const v = await api.applyChatDraft(props.story.id, id, props.story.current_version)
   notice.value = `Aplicada como versión ${v.current_version}. Las versiones anteriores se conservan y no se ha planificado nada.`
   emit('changed')
 }
@@ -97,9 +97,9 @@ defineExpose({ ensureDraft })
     <template v-if="!chat.read_only || chat.draft">
       <MarkdownEditor v-model="edited" :rows="14" placeholder="Texto completo de la historia" />
       <div class="row">
-        <label class="small row"><input v-model="showDiff" type="checkbox" /> Ver cambios respecto a v{{ idea.current_version }}</label>
+        <label class="small row"><input v-model="showDiff" type="checkbox" /> Ver cambios respecto a v{{ story.current_version }}</label>
       </div>
-      <DiffView v-if="showDiff && state.changesStory" :before="story" :after="edited" />
+      <DiffView v-if="showDiff && state.changesStory" :before="storyText" :after="edited" />
       <p v-else-if="showDiff" class="small muted">Sin cambios respecto a la versión actual.</p>
     </template>
     <div v-if="incoming !== null" class="alert warn small stack">

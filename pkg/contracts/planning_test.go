@@ -35,7 +35,7 @@ func TestEnforcementFor(t *testing.T) {
 	assert.Nil(t, EnforcementFor(nil, 1, time.Minute))
 	assert.Nil(t, EnforcementFor(&SelectionSnapshot{Legacy: true, BudgetEnforce: true}, 1, time.Minute), "legacy units are not cut")
 
-	sel := &SelectionSnapshot{BudgetEnforce: true, UnitSelection: UnitSelection{Budget: UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}}}
+	sel := &SelectionSnapshot{BudgetEnforce: true, TaskSelection: TaskSelection{Budget: TaskBudget{MaxCostUSD: 3, MaxMinutes: 40}}}
 	assert.Equal(t, &AgentEnforcement{MaxBudgetUSD: 1.25, TimeoutSeconds: 600, DisallowedTools: []string{"Task", "Agent"}},
 		EnforcementFor(sel, 1.25, 10*time.Minute), "the balance of the unit, not its whole budget")
 
@@ -53,20 +53,20 @@ func TestEnforcementFor(t *testing.T) {
 // of an installation without a policy) is bound by the cost cap and the time
 // limit, and by nothing else: no ban on delegating, no effort capability.
 func TestEnforcementOfALegacyBudget(t *testing.T) {
-	sel := &SelectionSnapshot{Legacy: true, BudgetEnforce: true, UnitSelection: UnitSelection{Effort: "medium", Budget: UnitBudget{MaxCostUSD: 5, MaxMinutes: 60}}}
+	sel := &SelectionSnapshot{Legacy: true, BudgetEnforce: true, TaskSelection: TaskSelection{Effort: "medium", Budget: TaskBudget{MaxCostUSD: 5, MaxMinutes: 60}}}
 	assert.True(t, sel.BoundLegacy())
 	assert.Equal(t, []string{CapabilityBudgetCap}, RequiredCapabilities(sel))
 	assert.Equal(t, &AgentEnforcement{MaxBudgetUSD: 2, TimeoutSeconds: 600}, EnforcementFor(sel, 2, 10*time.Minute))
 
 	for name, s := range map[string]*SelectionSnapshot{
 		"nil":                    nil,
-		"not enforced":           {Legacy: true, UnitSelection: UnitSelection{Budget: UnitBudget{MaxCostUSD: 5}}},
+		"not enforced":           {Legacy: true, TaskSelection: TaskSelection{Budget: TaskBudget{MaxCostUSD: 5}}},
 		"enforced without limit": {Legacy: true, BudgetEnforce: true},
-		"not legacy":             {BudgetEnforce: true, UnitSelection: UnitSelection{Budget: UnitBudget{MaxCostUSD: 5}}},
+		"not legacy":             {BudgetEnforce: true, TaskSelection: TaskSelection{Budget: TaskBudget{MaxCostUSD: 5}}},
 	} {
 		assert.False(t, s.BoundLegacy(), name)
 	}
-	onlyTime := &SelectionSnapshot{Legacy: true, BudgetEnforce: true, UnitSelection: UnitSelection{Budget: UnitBudget{MaxMinutes: 30}}}
+	onlyTime := &SelectionSnapshot{Legacy: true, BudgetEnforce: true, TaskSelection: TaskSelection{Budget: TaskBudget{MaxMinutes: 30}}}
 	assert.True(t, onlyTime.BoundLegacy())
 	assert.Empty(t, RequiredCapabilities(onlyTime), "no cost cap to impose")
 	assert.Equal(t, &AgentEnforcement{TimeoutSeconds: 300}, EnforcementFor(onlyTime, 0, 5*time.Minute))

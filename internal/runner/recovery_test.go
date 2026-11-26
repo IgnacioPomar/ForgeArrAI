@@ -28,7 +28,7 @@ func TestRecoveryPreservesPartialWorkOnIncompatibleBranch(t *testing.T) {
 	before := mustGit(t, dir, "status", "--porcelain")
 	mustGit(t, dir, "checkout", "-b", "unexpected")
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: "/missing-cli"}}
-	_, err = w.runAgent(ctx, &contracts.RunnerAction{TaskID: "T-recovery", Workspace: ws, InputGitCommit: base, Agent: &contracts.AgentSpec{Recovery: true, Resume: true}}, nil)
+	_, err = w.runAgent(ctx, &contracts.RunnerAction{ExecutionID: "T-recovery", Workspace: ws, InputGitCommit: base, Agent: &contracts.AgentSpec{Recovery: true, Resume: true}}, nil)
 	require.ErrorContains(t, err, "another branch")
 	assert.Equal(t, before, mustGit(t, dir, "status", "--porcelain"))
 	assert.Equal(t, base, mustGit(t, dir, "rev-parse", "HEAD"))
@@ -42,7 +42,7 @@ func TestRecoveryPreservesPartialWorkOnIncompatibleBranch(t *testing.T) {
 }
 func TestRecoveryRequiresOriginalWorktree(t *testing.T) {
 	w := &Worker{cfg: Config{Workdir: t.TempDir()}}
-	_, err := w.runAgent(context.Background(), &contracts.RunnerAction{TaskID: "missing", Agent: &contracts.AgentSpec{Recovery: true}}, nil)
+	_, err := w.runAgent(context.Background(), &contracts.RunnerAction{ExecutionID: "missing", Agent: &contracts.AgentSpec{Recovery: true}}, nil)
 	require.ErrorContains(t, err, "original worktree")
 }
 func TestUsageLimitIsNotMissingSession(t *testing.T) {
@@ -61,16 +61,16 @@ func TestRecoveryUsesPartialWorkAndFallsBackOnlyForMissingSession(t *testing.T) 
 					r := newRunnerRepo(t)
 					ctx := context.Background()
 					ws := r.ws("T-recovery")
-					var unit *contracts.AgentUnit
+					var task *contracts.AgentTask
 					if lifecycle == "unit-branch" {
-						ws = r.unitWS(1, "current")
-						unit = &contracts.AgentUnit{ID: "current", Index: 1, Total: 2, Title: "Current unit", Spec: "finish preserved work"}
+						ws = r.taskWS(1, "current")
+						task = &contracts.AgentTask{ID: "current", Index: 1, Total: 2, Title: "Current unit", Spec: "finish preserved work"}
 					}
-					tw, err := prepareTaskWorkspace(ctx, r.workdir, r.clone, "T-recovery", ws)
+					tw, err := prepareExecutionWorkspace(ctx, r.workdir, r.clone, "T-recovery", ws)
 					require.NoError(t, err)
 					dir := tw.dir
 					originalBranch := tw.branch
-					ideaTip := mustGit(t, r.clone, "rev-parse", ws.Branch)
+					storyTip := mustGit(t, r.clone, "rev-parse", ws.Branch)
 					targetTip := mustGit(t, r.clone, "rev-parse", "main")
 					base := mustGit(t, dir, "rev-parse", "HEAD")
 					require.NoError(t, os.WriteFile(filepath.Join(dir, "partial.txt"), []byte("keep staged"), 0644))
@@ -106,12 +106,12 @@ printf '{"type":"result","subtype":"success","session_id":"recovered","total_cos
 `), 0755))
 					w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: cli}, hub: NewHub()}
 					sink := &eventSink{}
-					out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", TaskID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base, Agent: &contracts.AgentSpec{Spec: "finish current unit", Unit: unit, UnitBase: base, SessionID: "old", Recovery: true, Resume: true}}, sink)
+					out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", ExecutionID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base, Agent: &contracts.AgentSpec{Spec: "finish current unit", Task: task, TaskBase: base, SessionID: "old", Recovery: true, Resume: true}}, sink)
 					assert.Equal(t, originalBranch, mustGit(t, dir, "symbolic-ref", "--short", "HEAD"))
 					assert.Equal(t, targetTip, mustGit(t, r.clone, "rev-parse", "main"))
 					if lifecycle == "unit-branch" {
-						assert.Equal(t, ideaTip, mustGit(t, r.clone, "rev-parse", ws.Branch), "recovery leaves publication to the publication cycle")
-						assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", "T-recovery", "worktree"))
+						assert.Equal(t, storyTip, mustGit(t, r.clone, "rev-parse", ws.Branch), "recovery leaves publication to the publication cycle")
+						assert.NoDirExists(t, filepath.Join(r.workdir, "executions", "T-recovery", "worktree"))
 					}
 					log, e := os.ReadFile(calls)
 					require.NoError(t, e)
@@ -144,16 +144,16 @@ printf '{"type":"result","subtype":"success","session_id":"recovered","total_cos
 func TestRecoveryDeliversPreservedCommit(t *testing.T) {
 	for _, lifecycle := range []string{"legacy", "unit-branch"} {
 		t.Run(lifecycle, func(t *testing.T) {
-			for _, mode := range []string{"valid", "no-progress", "dirty", "bad-handoff", "missing-handoff", "normal"} {
+			for _, mode := range []string{"valid", "no-progress", "dirty", "bad-handoff", "empty-summary", "missing-handoff", "normal"} {
 				t.Run(mode, func(t *testing.T) {
 					r := newRunnerRepo(t)
 					ctx := context.Background()
 					ws := r.ws("T-recovery")
-					unit := &contracts.AgentUnit{ID: "current", Index: 1, Total: 2}
+					task := &contracts.AgentTask{ID: "current", Index: 1, Total: 2}
 					if lifecycle == "unit-branch" {
-						ws = r.unitWS(1, "current")
+						ws = r.taskWS(1, "current")
 					}
-					tw, err := prepareTaskWorkspace(ctx, r.workdir, r.clone, "T-recovery", ws)
+					tw, err := prepareExecutionWorkspace(ctx, r.workdir, r.clone, "T-recovery", ws)
 					require.NoError(t, err)
 					base := mustGit(t, tw.dir, "rev-parse", "HEAD")
 					if mode != "no-progress" {
@@ -171,14 +171,16 @@ esac
 if [ "$RECOVERY_DELIVERY_MODE" != missing-handoff ]; then
  commit=$(git rev-parse HEAD)
  [ "$RECOVERY_DELIVERY_MODE" != bad-handoff ] || commit=invalid
- printf '{"summary":"verified preserved work","commit":"%s"}' "$commit" > "$FORGE_HANDOFF_PATH"
+ summary="verified preserved work"
+ [ "$RECOVERY_DELIVERY_MODE" != empty-summary ] || summary="  "
+ printf '{"summary":"%s","commit":"%s"}' "$summary" "$commit" > "$FORGE_HANDOFF_PATH"
 fi
 printf '{"type":"result","subtype":"success","session_id":"recovered","num_turns":1}\n'
 `), 0755))
 					w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: cli}, hub: NewHub()}
-					spec := &contracts.AgentSpec{Unit: unit, UnitBase: base, SessionID: "old", Recovery: mode != "normal", Resume: true}
+					spec := &contracts.AgentSpec{Task: task, TaskBase: base, SessionID: "old", Recovery: mode != "normal", Resume: true}
 					sink := &eventSink{}
-					out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", TaskID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base, Agent: spec}, sink)
+					out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", ExecutionID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base, Agent: spec}, sink)
 					require.NotEmpty(t, sink.pending)
 					last := sink.pending[len(sink.pending)-1]
 					assert.Equal(t, "runner", last.Stream)
@@ -190,9 +192,9 @@ printf '{"type":"result","subtype":"success","session_id":"recovered","num_turns
 						require.NoError(t, err)
 						assert.Equal(t, contracts.OutcomeDelivered, out.Outcome)
 						assert.Equal(t, head, out.Commit)
-						assert.Equal(t, base, out.UnitBase)
+						assert.Equal(t, base, out.TaskBase)
 					} else {
-						want := map[string]string{"no-progress": "did not create a new commit", "normal": "did not create a new commit", "dirty": "uncommitted changes", "bad-handoff": "handoff needs a summary and commit", "missing-handoff": "handoff not written"}
+						want := map[string]string{"no-progress": "did not create a new commit", "normal": "did not create a new commit", "dirty": "uncommitted changes", "bad-handoff": "handoff needs a summary and commit", "empty-summary": "handoff needs a summary and commit", "missing-handoff": "handoff not written"}
 						require.ErrorContains(t, err, want[mode])
 						assert.Equal(t, "rejected", event["delivery_status"])
 						assert.Equal(t, "agent_delivery_invalid", event["error_kind"])

@@ -31,11 +31,11 @@ async function move(id: string, parent: SpaceView | null) {
   }
 }
 
-async function moveIdea(id: string, space: SpaceView) {
+async function moveStory(id: string, space: SpaceView) {
   error.value = ''
   try {
-    await api.updateIdea(id, { space_id: space.id })
-    window.dispatchEvent(new CustomEvent('forgearr:idea-moved'))
+    await api.updateStory(id, { space_id: space.id })
+    window.dispatchEvent(new CustomEvent('forgearr:story-moved'))
   } catch (e) {
     error.value = (e as Error).message
   }
@@ -64,7 +64,7 @@ async function toggleArchived() {
       {{ w }} <button class="link small" @click="spaces.warnings = []">Entendido</button>
     </div>
     <ul v-if="spaces.roots">
-      <SpaceNode v-for="s in spaces.roots" :key="s.id" :space="s" :depth="0" @drop="move" @drop-idea="moveIdea" />
+      <SpaceNode v-for="s in spaces.roots" :key="s.id" :space="s" :depth="0" @drop="move" @drop-story="moveStory" />
     </ul>
     <p v-else class="muted small">Cargando…</p>
     <div

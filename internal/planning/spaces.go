@@ -37,14 +37,14 @@ type codeSource struct {
 
 func (c codeSource) hasCode() bool { return c.RepoPath != "" || c.RepoURL != "" }
 
-func codeOf(ctx context.Context, q *db.Queries, idea db.Idea) (codeSource, error) {
-	src := codeSource{RepoPath: idea.RepoPath, Branch: idea.Branch}
-	sp, err := q.GetSpace(ctx, idea.SpaceID)
+func codeOf(ctx context.Context, q *db.Queries, story db.Story) (codeSource, error) {
+	src := codeSource{RepoPath: story.RepoPath, Branch: story.Branch}
+	sp, err := q.GetSpace(ctx, story.SpaceID)
 	if err != nil {
 		return src, err
 	}
 	src.SpaceName = sp.Name
-	repos, err := q.ListSpaceRepositories(ctx, idea.SpaceID)
+	repos, err := q.ListSpaceRepositories(ctx, story.SpaceID)
 	if err != nil {
 		return src, err
 	}

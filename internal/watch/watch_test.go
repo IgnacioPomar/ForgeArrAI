@@ -25,7 +25,7 @@ func TestViewShowsPanelsAndStatus(t *testing.T) {
 	m.Update(connectedMsg{})
 	m.Update(eventMsg(runner.Event{Panel: runner.PanelAgent, Line: "▶ Edit textutil.go"}))
 	m.Update(eventMsg(runner.Event{Panel: runner.PanelTools, Line: "--- FAIL: TestReverse"}))
-	m.Update(eventMsg(runner.Event{Status: &runner.Status{TaskID: "T-1", SessionID: "abcdef123456", StepID: "tests", State: "ejecutando herramienta", Round: 1, MaxCorrections: 3}}))
+	m.Update(eventMsg(runner.Event{Status: &runner.Status{ExecutionID: "T-1", SessionID: "abcdef123456", StepID: "tests", State: "ejecutando herramienta", Round: 1, MaxCorrections: 3}}))
 	m.Update(tickMsg{})
 
 	view := m.View()

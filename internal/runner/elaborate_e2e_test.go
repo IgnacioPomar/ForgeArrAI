@@ -24,14 +24,14 @@ func startElaboration(t *testing.T) *planEnv {
 	return startPlanningWith(t, "fake-claude-elaborate.sh", cfg, []string{"claude-opus-5-5", "claude-sonnet-5-5"})
 }
 
-func (e *planEnv) chat(id string) contracts.IdeaChatView {
-	var v contracts.IdeaChatView
-	e.call(http.MethodGet, "/api/v1/ideas/"+id+"/chat", nil, &v, http.StatusOK)
+func (e *planEnv) chat(id string) contracts.StoryChatView {
+	var v contracts.StoryChatView
+	e.call(http.MethodGet, "/api/v1/stories/"+id+"/chat", nil, &v, http.StatusOK)
 	return v
 }
 
 // waitTurn waits until the conversation has no turn in flight.
-func (e *planEnv) waitTurn(id string) contracts.IdeaChatView {
+func (e *planEnv) waitTurn(id string) contracts.StoryChatView {
 	e.t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
@@ -41,17 +41,17 @@ func (e *planEnv) waitTurn(id string) contracts.IdeaChatView {
 		time.Sleep(50 * time.Millisecond)
 	}
 	e.t.Fatal("the conversation still has a turn in flight")
-	return contracts.IdeaChatView{}
+	return contracts.StoryChatView{}
 }
 
-func (e *planEnv) say(id, text, model string) contracts.IdeaChatView {
+func (e *planEnv) say(id, text, model string) contracts.StoryChatView {
 	e.t.Helper()
-	var v contracts.IdeaChatView
-	e.call(http.MethodPost, "/api/v1/ideas/"+id+"/chat/messages", contracts.PostChatMessageRequest{ContentMD: text, Model: model}, &v, http.StatusOK)
+	var v contracts.StoryChatView
+	e.call(http.MethodPost, "/api/v1/stories/"+id+"/chat/messages", contracts.PostChatMessageRequest{ContentMD: text, Model: model}, &v, http.StatusOK)
 	return e.waitTurn(id)
 }
 
-func lastMessage(t *testing.T, v contracts.IdeaChatView) contracts.ChatMessageView {
+func lastMessage(t *testing.T, v contracts.StoryChatView) contracts.ChatMessageView {
 	t.Helper()
 	require.NotEmpty(t, v.Messages)
 	m := v.Messages[len(v.Messages)-1]
@@ -65,15 +65,15 @@ func (e *planEnv) run(id string) contracts.RunDetail {
 	return d
 }
 
-func (e *planEnv) startChat(withRepo bool) (string, contracts.IdeaChatView) {
-	req := contracts.CreateIdeaRequest{Body: "Add Sub(a, b) to the demo package."}
+func (e *planEnv) startChat(withRepo bool) (string, contracts.StoryChatView) {
+	req := contracts.CreateStoryRequest{Body: "Add Sub(a, b) to the demo package."}
 	if withRepo {
 		req.RepoPath, req.Branch = e.repo, "main"
 	}
-	idea := e.create(req)
-	var v contracts.IdeaChatView
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/chat", contracts.StartChatRequest{Tool: "claude", Model: "claude-opus-5-5"}, &v, http.StatusCreated)
-	return idea.ID, v
+	story := e.create(req)
+	var v contracts.StoryChatView
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/chat", contracts.StartChatRequest{Tool: "claude", Model: "claude-opus-5-5"}, &v, http.StatusCreated)
+	return story.ID, v
 }
 
 func TestElaborateTurnsResumeAndSwitchModel(t *testing.T) {
@@ -122,10 +122,10 @@ func TestElaborateTurnsResumeAndSwitchModel(t *testing.T) {
 	assert.Contains(t, lines[1], " 1 ", "the second turn resumed")
 	assert.Contains(t, lines[2], " 0 ")
 
-	idea := e.idea(id)
-	assert.Equal(t, contracts.IdeaDraft, idea.Status, "elaborating does not plan")
-	assert.Empty(t, idea.Plans)
-	for _, r := range idea.Runs {
+	story := e.story(id)
+	assert.Equal(t, contracts.StoryDraft, story.Status, "elaborating does not plan")
+	assert.Empty(t, story.Plans)
+	for _, r := range story.Runs {
 		assert.NotEqual(t, contracts.KindPlan, r.Kind)
 	}
 }
@@ -190,8 +190,8 @@ func TestCancelRunningElaborateTurn(t *testing.T) {
 	e := startElaboration(t)
 	id, _ := e.startChat(true)
 	t.Setenv("FAKE_ELAB_MODE", "slow")
-	var v contracts.IdeaChatView
-	e.call(http.MethodPost, "/api/v1/ideas/"+id+"/chat/messages", contracts.PostChatMessageRequest{ContentMD: "Go."}, &v, http.StatusOK)
+	var v contracts.StoryChatView
+	e.call(http.MethodPost, "/api/v1/stories/"+id+"/chat/messages", contracts.PostChatMessageRequest{ContentMD: "Go."}, &v, http.StatusOK)
 	m := lastMessage(t, v)
 	deadline := time.Now().Add(10 * time.Second)
 	for lastMessage(t, e.chat(id)).Status != contracts.ChatRunning {
@@ -199,7 +199,7 @@ func TestCancelRunningElaborateTurn(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	start := time.Now()
-	e.call(http.MethodPost, "/api/v1/ideas/"+id+"/chat/messages/"+m.ID+"/cancel", nil, nil, http.StatusOK)
+	e.call(http.MethodPost, "/api/v1/stories/"+id+"/chat/messages/"+m.ID+"/cancel", nil, nil, http.StatusOK)
 	v = e.waitTurn(id)
 	assert.Less(t, time.Since(start), 10*time.Second)
 	assert.Equal(t, contracts.ChatCancelled, lastMessage(t, v).Status)
@@ -247,9 +247,9 @@ func startCodexElaboration(t *testing.T, timeout time.Duration) (*planEnv, strin
 	t.Helper()
 	cfg := planning.Config{PlanModels: []string{"claude-opus-5-5"}, ElaborateModels: map[string][]string{contracts.ChatToolCodex: {"gpt-5"}}, ElaborateTimeout: timeout}
 	e := startPlanningCodex(t, "fake-claude-elaborate.sh", cfg, []string{"claude-opus-5-5"}, []string{"gpt-5"})
-	idea := e.create(contracts.CreateIdeaRequest{Body: "Add Sub(a, b) to the demo package.", RepoPath: e.repo, Branch: "main"})
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/chat", contracts.StartChatRequest{Tool: "codex", Model: "gpt-5"}, nil, http.StatusCreated)
-	return e, idea.ID
+	story := e.create(contracts.CreateStoryRequest{Body: "Add Sub(a, b) to the demo package.", RepoPath: e.repo, Branch: "main"})
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/chat", contracts.StartChatRequest{Tool: "codex", Model: "gpt-5"}, nil, http.StatusCreated)
+	return e, story.ID
 }
 
 func TestElaborateWithCodexIsStatelessWithModelAndContext(t *testing.T) {
@@ -285,7 +285,7 @@ func TestElaborateWithCodexIsStatelessWithModelAndContext(t *testing.T) {
 	assert.Contains(t, string(second), "REDACTA la historia.", "the history travels in the prompt")
 	assert.Contains(t, string(second), "codex turn model=gpt-5", "the previous answer travels in the prompt")
 	assert.Contains(t, string(second), "Otra vez.")
-	assert.Equal(t, contracts.IdeaDraft, e.idea(id).Status)
+	assert.Equal(t, contracts.StoryDraft, e.story(id).Status)
 }
 
 func TestElaborateWithCodexInvalidOutputFailsTheTurn(t *testing.T) {

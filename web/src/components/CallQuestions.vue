@@ -3,14 +3,14 @@ import { computed, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { canAddNote } from '../callList'
-import type { IdeaView, Question } from '../types'
+import type { StoryView, Question } from '../types'
 
 // What a planner call asked and was given: the questions of its round (to
 // answer, with a free note, while the call is the one that waits; fixed
 // otherwise) and the answers and notes it received.
 // editable: the answers can still be given. current: the call is the one of the
 // latest plan, which still takes notes and the next round once all is answered.
-const props = defineProps<{ idea: IdeaView; busy: boolean; round: number; editable: boolean; current: boolean }>()
+const props = defineProps<{ story: StoryView; busy: boolean; round: number; editable: boolean; current: boolean }>()
 const answerKey = useIdempotencyKey()
 const roundKey = useIdempotencyKey()
 const emit = defineEmits<{ changed: [] }>()
@@ -24,15 +24,15 @@ const error = ref('')
 const note = ref('')
 const sending = ref(false)
 
-const latestRound = computed(() => props.idea.plans.at(-1)?.version ?? 0)
-const asked = computed(() => props.idea.questions.filter((q) => q.round === props.round))
+const latestRound = computed(() => props.story.plans.at(-1)?.version ?? 0)
+const asked = computed(() => props.story.questions.filter((q) => q.round === props.round))
 const open = computed(() => (props.editable ? asked.value.filter((q) => q.status === 'open') : []))
 const fixed = computed(() => (props.editable ? asked.value.filter((q) => q.status !== 'open') : asked.value))
-const received = computed(() => props.idea.questions.filter((q) => q.answer?.used_in_round === props.round))
-const receivedNotes = computed(() => props.idea.notes.filter((n) => n.used_in_round === props.round))
-const pendingNotes = computed(() => (props.current ? props.idea.notes.filter((n) => n.used_in_round == null) : []))
-const canAnswer = computed(() => !props.busy && props.idea.status !== 'APPROVED' && props.idea.status !== 'PLANNING')
-const canNote = computed(() => props.current && canAnswer.value && canAddNote(props.idea.status, props.idea.plans.length))
+const received = computed(() => props.story.questions.filter((q) => q.answer?.used_in_round === props.round))
+const receivedNotes = computed(() => props.story.notes.filter((n) => n.used_in_round === props.round))
+const pendingNotes = computed(() => (props.current ? props.story.notes.filter((n) => n.used_in_round == null) : []))
+const canAnswer = computed(() => !props.busy && props.story.status !== 'APPROVED' && props.story.status !== 'PLANNING')
+const canNote = computed(() => props.current && canAnswer.value && canAddNote(props.story.status, props.story.plans.length))
 const noteText = computed(() => note.value.trim())
 const visible = computed(() => asked.value.length || received.value.length || receivedNotes.value.length || pendingNotes.value.length || canNote.value)
 
@@ -58,8 +58,8 @@ async function send(next: boolean) {
   try {
     const answers = filled.value.map((q) => ({ question_id: q.id, selected: drafts[q.id]!.selected, free_text: drafts[q.id]!.free.trim() || undefined }))
     const notes = canNote.value && noteText.value ? [noteText.value] : []
-    if (answers.length || notes.length) await api.answer(props.idea.id, await answerKey.ensure(), latestRound.value, answers, next, notes)
-    else if (next) await api.startRound(props.idea.id, await roundKey.ensure())
+    if (answers.length || notes.length) await api.answer(props.story.id, await answerKey.ensure(), latestRound.value, answers, next, notes)
+    else if (next) await api.startRound(props.story.id, await roundKey.ensure())
     await Promise.all([answerKey.refresh(), roundKey.refresh()])
     for (const q of filled.value) delete drafts[q.id]
     note.value = ''
@@ -121,7 +121,7 @@ const statusLabel: Record<string, string> = { open: 'abierta', answered: 'respon
       </div>
       <p class="small muted">Las preguntas que no respondas se registran como «asumidas»: la siguiente ronda aplica la opción recomendada o decide el planificador.</p>
     </template>
-    <div v-else-if="current && asked.length && idea.status === 'AWAITING_ANSWERS'" class="alert ok">Preguntas de la ronda {{ round }} respondidas. Ejecuta la siguiente ronda.</div>
+    <div v-else-if="current && asked.length && story.status === 'AWAITING_ANSWERS'" class="alert ok">Preguntas de la ronda {{ round }} respondidas. Ejecuta la siguiente ronda.</div>
 
     <template v-if="fixed.length">
       <h4>Preguntas de la ronda {{ round }}</h4>

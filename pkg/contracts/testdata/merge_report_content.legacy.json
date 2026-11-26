@@ -1,0 +1,4 @@
+{"version": "1", "operation": "publish_unit", "operation_id": "op1", "outcome": "ok",
+ "idea_id": "I-1", "task_id": "T-1", "idea_branch": "forge/x", "target_modified": false, "local_only": true,
+ "unit": {"id": "U1", "title": "First", "branch": "agent_1"},
+ "shas": {"idea_base": "b", "idea_tip_before": "t0", "idea_tip_after": "t1", "commit": "c"}}

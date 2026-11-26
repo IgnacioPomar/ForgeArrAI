@@ -9,15 +9,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/flows"
 	"dor/internal/planning"
 	"dor/internal/space"
+	"dor/internal/workflows"
 	"dor/pkg/contracts"
 )
 
 // publishRiskFlow publishes a v3 flow whose mutation check is required only for high risk:
 // it cannot run unless the risk of the task is known.
-func publishRiskFlow(t *testing.T, svc *flows.Service) {
+func publishRiskFlow(t *testing.T, svc *workflows.Service) {
 	t.Helper()
 	def := json.RawMessage(`{"schema_version": 3, "policy": "development",
 	  "checks": {"unit-tests": {"type": "unit", "scope": "unit", "required": true},
@@ -33,25 +33,25 @@ func publishRiskFlow(t *testing.T, svc *flows.Service) {
 	  "tools": {"unit-tests": {"command": "go test -json ./...", "evaluator": "go-test-json"},
 	            "mutation": {"command": "make mutation"}}}`)
 	ctx := context.Background()
-	_, err := svc.SaveFlowDraft(ctx, seedFlowID, contracts.SaveFlowDraftRequest{Definition: def})
+	_, err := svc.SaveWorkflowDraft(ctx, seedFlowID, contracts.SaveFlowDraftRequest{Definition: def})
 	require.NoError(t, err)
-	_, err = svc.PublishFlow(ctx, seedFlowID)
+	_, err = svc.PublishWorkflow(ctx, seedFlowID)
 	require.NoError(t, err)
 }
 
-// approvedIdeaWithRisk approves a plan whose planner proposed risk.
-func (e *implEnv) approvedIdeaWithRisk(spaceID, risk string) contracts.IdeaView {
+// approvedStoryWithRisk approves a plan whose planner proposed risk.
+func (e *implEnv) approvedStoryWithRisk(spaceID, risk string) contracts.StoryView {
 	e.t.Helper()
-	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add a Sub function.", SpaceID: spaceID, MaxRounds: 5})
+	story, err := e.svc.CreateStory(e.ctx, contracts.CreateStoryRequest{Body: "Add a Sub function.", SpaceID: spaceID, MaxRounds: 5})
 	require.NoError(e.t, err)
-	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	_, err = e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(e.t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	out := planOutput("s1", contracts.PlanReady)
 	out.Result.ProposedRisk = risk
 	e.publish(lease, out)
-	require.NoError(e.t, e.svc.Approve(e.ctx, idea.ID, 1))
-	return idea
+	require.NoError(e.t, e.svc.Approve(e.ctx, story.ID, 1))
+	return story
 }
 
 func TestPlanResultValidatesProposedRisk(t *testing.T) {
@@ -69,8 +69,8 @@ func TestPlanResultValidatesProposedRisk(t *testing.T) {
 // A plan with a proposed risk is stored with it and shown in the plan version.
 func TestApprovedPlanKeepsItsProposedRisk(t *testing.T) {
 	e := setupImpl(t)
-	idea := e.approvedIdeaWithRisk("", "medium")
-	detail, err := e.svc.GetIdea(e.ctx, idea.ID)
+	story := e.approvedStoryWithRisk("", "medium")
+	detail, err := e.svc.GetStory(e.ctx, story.ID)
 	require.NoError(t, err)
 	require.Len(t, detail.Plans, 1)
 	assert.Equal(t, "medium", detail.Plans[0].ProposedRisk)
@@ -90,16 +90,16 @@ func TestExecuteFixesTheResolvedRisk(t *testing.T) {
 	assert.Equal(t, "high", detail.DefaultRisk)
 
 	t.Run("inherited from the notebook", func(t *testing.T) {
-		idea := e.approvedIdeaWithRisk(child.ID, "")
-		assert.Equal(t, "high", e.execute(idea.ID).Risk)
+		story := e.approvedStoryWithRisk(child.ID, "")
+		assert.Equal(t, "high", e.execute(story.ID).Risk)
 	})
 	t.Run("the plan wins", func(t *testing.T) {
-		idea := e.approvedIdeaWithRisk(child.ID, "low")
-		assert.Equal(t, "low", e.execute(idea.ID).Risk)
+		story := e.approvedStoryWithRisk(child.ID, "low")
+		assert.Equal(t, "low", e.execute(story.ID).Risk)
 	})
 	t.Run("none", func(t *testing.T) {
-		idea := e.approvedIdeaWithRisk("", "")
-		assert.Equal(t, "", e.execute(idea.ID).Risk)
+		story := e.approvedStoryWithRisk("", "")
+		assert.Equal(t, "", e.execute(story.ID).Risk)
 	})
 }
 
@@ -122,17 +122,17 @@ func TestSpaceDefaultRiskIsValidatedAndCleared(t *testing.T) {
 // and runs once the plan or the notebook gives one.
 func TestExecuteRefusesAFlowThatNeedsAnUnknownRisk(t *testing.T) {
 	e := setupImpl(t)
-	flowSvc := flows.New(e.pool, nil, time.Now, nil)
+	flowSvc := workflows.New(e.pool, nil, time.Now, nil)
 	e.svc.SetFlows(flowSvc)
 	publishRiskFlow(t, flowSvc)
 
-	idea := e.approvedIdeaWithRisk("", "")
-	_, err := e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
+	story := e.approvedStoryWithRisk("", "")
+	_, err := e.svc.Execute(e.ctx, story.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5"})
 	require.ErrorIs(t, err, planning.ErrInvalid)
 	assert.Contains(t, err.Error(), "depends on the risk")
-	assert.Equal(t, contracts.IdeaApproved, e.get(idea.ID).Status, "the idea stays approved")
+	assert.Equal(t, contracts.StoryApproved, e.get(story.ID).Status, "the idea stays approved")
 
-	withRisk := e.approvedIdeaWithRisk("", "high")
-	task := e.execute(withRisk.ID)
-	assert.Equal(t, "high", task.Risk)
+	withRisk := e.approvedStoryWithRisk("", "high")
+	execution := e.execute(withRisk.ID)
+	assert.Equal(t, "high", execution.Risk)
 }

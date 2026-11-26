@@ -25,6 +25,15 @@ type codexFamily struct {
 	lastPath   string // the -o file of the latest invocation
 }
 
+// stdin puts the instructions of a Task ahead of the prompt: codex has no
+// flag to append to its system prompt.
+func (f *codexFamily) stdin(instructions, prompt string) string {
+	if instructions == "" {
+		return prompt
+	}
+	return instructions + "\n---\n\n" + prompt
+}
+
 func (f *codexFamily) Name() string    { return "codex" }
 func (f *codexFamily) CanResume() bool { return false }
 

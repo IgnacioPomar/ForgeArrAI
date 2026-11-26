@@ -42,6 +42,9 @@ func (w *Worker) runCLIEnv(ctx context.Context, bin string, args, env []string, 
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	stdout.Flush()
+	if err != nil && cmd.Process == nil {
+		return &notStartedError{err}
+	}
 	msg := strings.TrimSpace(stderr.String())
 	if msg != "" {
 		for _, line := range strings.Split(tail(msg, 4096), "\n") {
@@ -54,6 +57,13 @@ func (w *Worker) runCLIEnv(ctx context.Context, bin string, args, env []string, 
 	}
 	return err
 }
+
+// notStartedError is the error of a CLI whose process was never launched: a
+// missing or forbidden binary, an invalid directory.
+type notStartedError struct{ err error }
+
+func (e *notStartedError) Error() string { return e.err.Error() }
+func (e *notStartedError) Unwrap() error { return e.err }
 
 // metricsAcc adds up the CLI invocations of one run (main, fallback,
 // repair). Usage keeps one entry per invocation.
@@ -172,7 +182,7 @@ func (w *Worker) runPlan(ctx context.Context, action *contracts.RunnerAction, si
 	acc := &metricsAcc{start: time.Now()}
 	ctx, cancel := withTimeout(ctx, spec.TimeoutSeconds)
 	defer cancel()
-	dir, base, head, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.IdeaID, action.Workspace)
+	dir, base, head, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.StoryID, action.Workspace)
 	if err != nil {
 		return contracts.PlanOutput{}, workspaceError(err)
 	}
@@ -190,7 +200,7 @@ func (w *Worker) runPlan(ctx context.Context, action *contracts.RunnerAction, si
 		timeoutSeconds: spec.TimeoutSeconds,
 		acc:            acc,
 		header: func(label, sessionID string) string {
-			return fmt.Sprintf("━━ plan · idea %s · ronda %d/%d · %s · %s · sesión %s", action.IdeaID, action.Round, action.MaxCorrections, spec.Model, label, short(sessionID))
+			return fmt.Sprintf("━━ plan · historia %s · ronda %d/%d · %s · %s · sesión %s", action.StoryID, action.Round, action.MaxCorrections, spec.Model, label, short(sessionID))
 		},
 		args: func(sessionID string, resume bool) []string {
 			return append(planArgs(spec, sessionID, resume), w.cfg.PlanClaudeArgs...)
@@ -303,7 +313,7 @@ func (w *Worker) runReview(ctx context.Context, action *contracts.RunnerAction, 
 	if spec.Provider != "codex" {
 		return contracts.ReviewOutput{}, &deliveryError{"unsupported_action", "review provider " + spec.Provider}
 	}
-	dir, base, _, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.IdeaID, action.Workspace)
+	dir, base, _, err := prepareReadOnly(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.StoryID, action.Workspace)
 	if err != nil {
 		return contracts.ReviewOutput{}, workspaceError(err)
 	}
@@ -323,7 +333,7 @@ func (w *Worker) runReview(ctx context.Context, action *contracts.RunnerAction, 
 		schemaName: "review_output.schema.json", schema: spec.OutputSchema,
 		prompt: spec.Prompt, systemPrompt: spec.Prompt, input: spec.Input, timeoutSeconds: spec.TimeoutSeconds,
 		header: func(label, _ string) string {
-			return fmt.Sprintf("━━ revisión adversaria · idea %s · plan v%d · codex %s · %s", action.IdeaID, action.Round, spec.Model, label)
+			return fmt.Sprintf("━━ revisión adversaria · historia %s · plan v%d · codex %s · %s", action.StoryID, action.Round, spec.Model, label)
 		},
 		parse: func(raw []byte, rerr error) error {
 			result = contracts.ReviewResult{}

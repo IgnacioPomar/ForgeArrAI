@@ -20,9 +20,9 @@ var ScoreFactors = []string{FactorUncertainty, FactorCoupling, FactorCoordinatio
 // from 0 to len(ScoreFactors)*MaxScorePerFactor.
 const MaxScorePerFactor = 2
 
-// UnitRiskLevels of an assessment. Risk only adds safeguards; it never
+// TaskRiskLevels of an assessment. Risk only adds safeguards; it never
 // changes the model or the effort.
-var UnitRiskLevels = []string{"R0", "R1", "R2", "R3"}
+var TaskRiskLevels = []string{"R0", "R1", "R2", "R3"}
 
 // Statuses of a unit selection.
 const (
@@ -40,8 +40,8 @@ const (
 	LegacyRunAsPlanned   = "run_as_planned"
 )
 
-// UnitBudget limits a unit; zero means no limit of that kind.
-type UnitBudget struct {
+// TaskBudget limits a unit; zero means no limit of that kind.
+type TaskBudget struct {
 	MaxCostUSD float64 `json:"max_cost_usd"`
 	MaxMinutes int     `json:"max_minutes"`
 }
@@ -53,7 +53,7 @@ type PolicyBand struct {
 	Max    int        `json:"max"`
 	Model  string     `json:"model"`
 	Effort string     `json:"effort"`
-	Budget UnitBudget `json:"budget"`
+	Budget TaskBudget `json:"budget"`
 	Warn   string     `json:"warn,omitempty"`
 }
 
@@ -103,8 +103,8 @@ type FactorScore struct {
 	Reason string `json:"reason"`
 }
 
-// UnitScores are the four factors of a unit.
-type UnitScores struct {
+// TaskScores are the four factors of a unit.
+type TaskScores struct {
 	Uncertainty  FactorScore `json:"uncertainty"`
 	Coupling     FactorScore `json:"coupling"`
 	Coordination FactorScore `json:"coordination"`
@@ -112,7 +112,7 @@ type UnitScores struct {
 }
 
 // Factor returns the score of a factor by name.
-func (s UnitScores) Factor(name string) (FactorScore, bool) {
+func (s TaskScores) Factor(name string) (FactorScore, bool) {
 	switch name {
 	case FactorUncertainty:
 		return s.Uncertainty, true
@@ -126,8 +126,8 @@ func (s UnitScores) Factor(name string) (FactorScore, bool) {
 	return FactorScore{}, false
 }
 
-// UnitRisk is the risk evaluation of a unit, kept apart from the scores.
-type UnitRisk struct {
+// TaskRisk is the risk evaluation of a unit, kept apart from the scores.
+type TaskRisk struct {
 	Level         string `json:"level"`
 	Reason        string `json:"reason"`
 	Environment   string `json:"environment,omitempty"`
@@ -147,9 +147,9 @@ type ExceptionRequest struct {
 	ExtraBudgetUSD      float64 `json:"extra_budget_usd,omitempty"`
 }
 
-// UnitAssessment is what the planner delivers per unit. It carries no
+// TaskAssessment is what the planner delivers per unit. It carries no
 // model or effort: the server computes them.
-type UnitAssessment struct {
+type TaskAssessment struct {
 	Outcome            string            `json:"outcome"`
 	AcceptanceCriteria []string          `json:"acceptance_criteria"`
 	InScope            []string          `json:"in_scope"`
@@ -157,8 +157,8 @@ type UnitAssessment struct {
 	EntryPoints        []string          `json:"entry_points"`
 	FixedDecisions     []string          `json:"fixed_decisions"`
 	OpenQuestions      []string          `json:"open_questions"`
-	Scores             UnitScores        `json:"scores"`
-	Risk               UnitRisk          `json:"risk"`
+	Scores             TaskScores        `json:"scores"`
+	Risk               TaskRisk          `json:"risk"`
 	ExceptionRequest   *ExceptionRequest `json:"exception_request"`
 }
 
@@ -183,18 +183,18 @@ type SelectionException struct {
 	Decision *ExceptionDecision `json:"decision,omitempty"`
 }
 
-// UnitSelection is the selection computed by the server for a unit.
-type UnitSelection struct {
+// TaskSelection is the selection computed by the server for a unit.
+type TaskSelection struct {
 	PolicyVersion  int                 `json:"policy_version"`
-	Scores         UnitScores          `json:"scores"`
+	Scores         TaskScores          `json:"scores"`
 	Edits          []ScoreEdit         `json:"edits,omitempty"`
 	Total          int                 `json:"total"`
 	Band           *PolicyBand         `json:"band,omitempty"`
 	Model          string              `json:"model,omitempty"`
 	Effort         string              `json:"effort,omitempty"`
-	Budget         UnitBudget          `json:"budget"`
+	Budget         TaskBudget          `json:"budget"`
 	Delegation     PolicyDelegation    `json:"delegation"`
-	Risk           UnitRisk            `json:"risk"`
+	Risk           TaskRisk            `json:"risk"`
 	RequiredChecks []string            `json:"required_checks,omitempty"`
 	Exception      *SelectionException `json:"exception,omitempty"`
 	Status         string              `json:"status"`
@@ -202,10 +202,10 @@ type UnitSelection struct {
 	Problems []string `json:"problems,omitempty"`
 }
 
-// SelectionSnapshot is the effective selection pinned in a TaskUnit when
+// SelectionSnapshot is the effective selection pinned in a ExecutionTask when
 // the task is created; later policy versions do not change it.
 type SelectionSnapshot struct {
-	UnitSelection
+	TaskSelection
 	// AssessedPolicyVersion is the policy version the plan was assessed
 	// and reviewed with when it differs from PolicyVersion, the active one
 	// the selection was computed again with when the task was created.
@@ -246,18 +246,20 @@ type ProposedSelection struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-// UnitSelectionView is the stored selection of a unit of a plan version.
-type UnitSelectionView struct {
-	UnitID      string `json:"unit_id"`
+// TaskSelectionView is the stored selection of a unit of a plan version.
+type TaskSelectionView struct {
+	TaskID      string `json:"unit_id"`
 	PlanVersion int    `json:"plan_version"`
 	Position    int    `json:"position"`
+	// ParentTaskID is the task a subtask belongs to; empty for a task.
+	ParentTaskID string `json:"parent_task_id,omitempty"`
 	// Assessment is the one delivered by the planner; nil when it delivered
 	// none.
-	Assessment *UnitAssessment `json:"assessment,omitempty"`
+	Assessment *TaskAssessment `json:"assessment,omitempty"`
 	// Selection is the one the active policy version gives the unit: when
 	// it was assessed with another version (AssessedPolicyVersion), it is
 	// computed again from its stored scores, risk and exception request.
-	Selection             UnitSelection      `json:"selection"`
+	Selection             TaskSelection      `json:"selection"`
 	AssessedPolicyVersion int                `json:"assessed_policy_version,omitempty"`
 	ProposedIgnored       *ProposedSelection `json:"proposed_ignored,omitempty"`
 	UpdatedAt             time.Time          `json:"updated_at"`
@@ -293,12 +295,12 @@ type PublishSelectionPolicyRequest struct {
 // Policy it uses the active version.
 type SelectionPolicyPreviewRequest struct {
 	Policy     *SelectionPolicy `json:"policy,omitempty"`
-	Assessment UnitAssessment   `json:"assessment"`
+	Assessment TaskAssessment   `json:"assessment"`
 }
 
 // SelectionPolicyPreviewResponse is the selection the policy would assign.
 type SelectionPolicyPreviewResponse struct {
-	Selection  UnitSelection `json:"selection"`
+	Selection  TaskSelection `json:"selection"`
 	Complexity string        `json:"complexity,omitempty"`
 }
 
@@ -376,14 +378,14 @@ type ScoreChange struct {
 	Points int    `json:"points"`
 }
 
-// EditUnitScoresRequest corrects scores of a unit before the plan runs. The
+// EditTaskScoresRequest corrects scores of a unit before the plan runs. The
 // reason is mandatory; the server recalculates the selection with the active
 // policy and audits who changed what.
-type EditUnitScoresRequest struct {
+type EditTaskScoresRequest struct {
 	Scores []ScoreChange `json:"scores"`
 	// Risk, when set, replaces the risk evaluation of the unit (a plan that
 	// predates the policy has none).
-	Risk *UnitRisk `json:"risk,omitempty"`
+	Risk *TaskRisk `json:"risk,omitempty"`
 	// WithdrawException drops the exception request of the unit, which
 	// then runs with its band: the way out of an exception the active
 	// policy no longer allows (invalid) or that was rejected.
@@ -392,21 +394,21 @@ type EditUnitScoresRequest struct {
 	Author            string `json:"author,omitempty"`
 }
 
-// DecideUnitExceptionRequest approves or rejects the exception request of a
+// DecideTaskExceptionRequest approves or rejects the exception request of a
 // unit. Rejecting needs a reason.
-type DecideUnitExceptionRequest struct {
+type DecideTaskExceptionRequest struct {
 	Approved bool   `json:"approved"`
 	Reason   string `json:"reason"`
 	Author   string `json:"author,omitempty"`
 }
 
-// UnitSelectionsResponse are the selections of the units of a plan version.
-type UnitSelectionsResponse struct {
+// TaskSelectionsResponse are the selections of the units of a plan version.
+type TaskSelectionsResponse struct {
 	PlanVersion int                 `json:"plan_version"`
-	Units       []UnitSelectionView `json:"units"`
+	Tasks       []TaskSelectionView `json:"units"`
 }
 
-// Kinds of UnitBudgetEvent.
+// Kinds of TaskBudgetEvent.
 const (
 	// BudgetThreshold: what the unit spent reached Threshold of a limit of
 	// its budget (Dimension).
@@ -423,7 +425,7 @@ const (
 	BudgetViolation = "violation"
 )
 
-// Dimensions of a budget (UnitBudgetEvent.Dimension).
+// Dimensions of a budget (TaskBudgetEvent.Dimension).
 const (
 	BudgetCost = "cost"
 	BudgetTime = "time"
@@ -433,15 +435,15 @@ const (
 // when the snapshot fixes none.
 var DefaultBudgetThresholds = []float64{0.5, 0.8, 1.0}
 
-// UnitBudgetEvent is something that happened to the budget of a unit of a
+// TaskBudgetEvent is something that happened to the budget of a unit of a
 // task. Seq numbers the events of the task. SpentUSD and ElapsedMS are what
 // the unit had spent, LimitUSD and LimitMinutes its limits then (with the
 // extensions). The cost is the estimate reported by the CLI, not the billed
 // amount.
-type UnitBudgetEvent struct {
+type TaskBudgetEvent struct {
 	Seq          int       `json:"seq"`
 	At           time.Time `json:"at"`
-	Unit         string    `json:"unit"`
+	Task         string    `json:"task"`
 	Kind         string    `json:"kind"`
 	Dimension    string    `json:"dimension,omitempty"`
 	Threshold    float64   `json:"threshold,omitempty"`
@@ -462,11 +464,11 @@ type UnitBudgetEvent struct {
 	Reason       string  `json:"reason,omitempty"`
 }
 
-// UnitBudgetView is the consumption of a unit against its budget. Limits
+// TaskBudgetView is the consumption of a unit against its budget. Limits
 // include the extensions (ExtraUSD, ExtraMinutes); zero is no limit. Enforced
 // is a unit the circuit cuts at 100 %: a pinned selection with budget.enforce,
 // not legacy. A legacy unit only records its consumption.
-type UnitBudgetView struct {
+type TaskBudgetView struct {
 	SpentUSD     float64   `json:"spent_usd"`
 	ElapsedMS    int64     `json:"elapsed_ms"`
 	LimitUSD     float64   `json:"limit_usd,omitempty"`
@@ -480,9 +482,9 @@ type UnitBudgetView struct {
 }
 
 // BudgetPause is a task paused because the budget of a unit ran out
-// (TaskPause.Budget, with the reason PauseLimit): Dimension is the limit that
+// (ExecutionPause.Budget, with the reason PauseLimit): Dimension is the limit that
 // ran out. Resuming needs an extension of that limit that leaves a balance
-// (TaskHumanResponse.Budget). Resume is the invocation the cut held back,
+// (ExecutionHumanResponse.Budget). Resume is the invocation the cut held back,
 // sent once a person extends the budget; nil starts the step of the pause
 // again. Failure is set when the pause comes from a run that failed for
 // another reason and left no balance: the extension then recovers that run
@@ -506,7 +508,7 @@ type BudgetFailure struct {
 	Message    string `json:"message,omitempty"`
 }
 
-// Sources of a TaskFinding.
+// Sources of a ExecutionFinding.
 const (
 	// FindingSelectionPolicy: an invocation broke the selection pinned in
 	// its unit (a subagent with a model it does not allow, or a
@@ -514,12 +516,12 @@ const (
 	FindingSelectionPolicy = "selection_policy"
 )
 
-// TaskFinding is a finding the platform raised on a task, not an agent: it
+// ExecutionFinding is a finding the platform raised on a task, not an agent: it
 // names the unit, the step and the work item it comes from.
-type TaskFinding struct {
+type ExecutionFinding struct {
 	Finding
 	Source     string    `json:"source"`
-	Unit       string    `json:"unit,omitempty"`
+	Task       string    `json:"task,omitempty"`
 	StepID     string    `json:"step_id,omitempty"`
 	WorkItemID string    `json:"work_item_id,omitempty"`
 	At         time.Time `json:"at"`
@@ -549,11 +551,11 @@ type BudgetExtension struct {
 // selection they ran with, to calibrate the budgets of the policy. Spent is
 // the estimate of the provider, not the amount billed.
 type CalibrationReport struct {
-	Tasks int `json:"tasks"`
-	Units int `json:"units"`
-	// LegacyUnits ran outside the policy; they are counted under the
+	Executions int `json:"tasks"`
+	Tasks      int `json:"units"`
+	// LegacyTasks ran outside the policy; they are counted under the
 	// "legacy" key of every dimension.
-	LegacyUnits int                `json:"legacy_units"`
+	LegacyTasks int                `json:"legacy_units"`
 	ByBand      []CalibrationGroup `json:"by_band"`
 	ByRisk      []CalibrationGroup `json:"by_risk"`
 	ByModel     []CalibrationGroup `json:"by_model"`
@@ -564,7 +566,7 @@ type CalibrationReport struct {
 // CalibrationGroup is the consumption of the units that share Key.
 type CalibrationGroup struct {
 	Key         string  `json:"key"`
-	Units       int     `json:"units"`
+	Tasks       int     `json:"units"`
 	Done        int     `json:"done"`
 	Failed      int     `json:"failed"`
 	Exhausted   int     `json:"exhausted"`
@@ -584,6 +586,6 @@ type CalibrationGroup struct {
 // when they spent: a task counts whole (all its spend) or not at all. The
 // zero value is every task.
 type CalibrationFilter struct {
-	IdeaID string
-	Since  time.Time
+	StoryID string
+	Since   time.Time
 }

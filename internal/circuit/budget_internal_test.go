@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -15,21 +15,21 @@ import (
 // unit is spent: a step whose model the flow fixes (a reviewer) still runs.
 func TestHoldForBudgetOnlyHoldsSelectionSteps(t *testing.T) {
 	steps := agentStep("impl", "") + "," + agentStep("rev", `, "model": "opus", "after": ["impl"]`)
-	tk := flowTaskOf(t, steps, "", contracts.TaskUnit{ID: "a", Selection: budgetSel(true, false)})
-	tk.view.Flow = &contracts.TaskFlowView{Stage: string(workflow.StageUnit)}
-	step := func(id string) workflow.Step {
+	tk := flowExecutionOf(t, steps, "", contracts.ExecutionTask{ID: "a", Selection: budgetSel(true, false)})
+	tk.view.Flow = &contracts.ExecutionFlowView{Stage: string(workflowdef.StageTask)}
+	step := func(id string) workflowdef.Step {
 		s, _, ok := tk.flow.def.Step(id)
 		require.True(t, ok)
 		return s
 	}
-	tk.executions = append(tk.executions, &execution{unit: "a", kind: "agent", output: json.RawMessage(`{"cost_usd":2.995,"duration_ms":1000}`)})
+	tk.attempts = append(tk.attempts, &attempt{task: "a", kind: "agent", output: json.RawMessage(`{"cost_usd":2.995,"duration_ms":1000}`)})
 	assert.False(t, tk.holdForBudget(step("rev"), nil), "a fixed model is not governed by the budget")
 	assert.Nil(t, tk.view.Pause)
 	assert.True(t, tk.holdForBudget(step("impl"), &feedback{from: "tests", max: 2, testedCommit: "c1", diagnostics: "FAIL"}), "less than a cent left")
 	require.NotNil(t, tk.view.Pause)
 	require.NotNil(t, tk.view.Pause.Budget)
 	assert.Equal(t, &contracts.BudgetResume{From: "tests", Max: 2, TestedCommit: "c1", Diagnostics: "FAIL"}, tk.view.Pause.Budget.Resume)
-	assert.Equal(t, "a", tk.view.Pause.Unit)
+	assert.Equal(t, "a", tk.view.Pause.Task)
 }
 
 func TestSameModel(t *testing.T) {

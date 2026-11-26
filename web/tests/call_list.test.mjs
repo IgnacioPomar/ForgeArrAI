@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  askFlags, findingsEditable, needsLooseQuestions, callKey, canAddNote, chatTurn, clearedFilter, findFocusTask, pendingKey, pendingText, phaseIcon, resultText, statusText, statusTone, turnSeqOf,
-  callTitle, callOpen, focusUnhandled, focusRowKey, INTEGRATION_FOCUS, integrationBoxVisible, integrationRowOpen, readOnlyBadge, integrationHasActions, integrationHostKey, integrationNeedsAttention, distinctOf, hostsPause, liveAttemptIds, pauseForcesOpen, pauseHeaderVisible, pauseHosted, taskCalls, taskCommands, filterCalls, isExecutionCall, oldestPending, pendingNoticeText, promptText, roundsOfTask, sourceText, storyTimeline,
+  askFlags, findingsEditable, needsLooseQuestions, callKey, canAddNote, chatTurn, clearedFilter, findFocusExecution, pendingKey, pendingText, phaseIcon, resultText, statusText, statusTone, turnSeqOf,
+  callTitle, callOpen, focusUnhandled, focusRowKey, INTEGRATION_FOCUS, integrationBoxVisible, integrationRowOpen, readOnlyBadge, integrationHasActions, integrationHostKey, integrationNeedsAttention, distinctOf, hostsPause, liveAttemptIds, pauseForcesOpen, pauseHeaderVisible, pauseHosted, executionCalls, executionCommands, filterCalls, isExecutionCall, oldestPending, pendingNoticeText, skillText, roundsOfExecution, sourceText, storyTimeline,
 } from '../src/callList.ts'
 
 const at = n => `2026-01-01T00:00:${String(n).padStart(2, '0')}Z`
@@ -13,7 +13,7 @@ const exec = (id, task, extra = {}) => call(id, { phase: 'implementation', role:
 test('storyTimeline orders by instant and collapses execution calls into one block per task', () => {
   const calls = [exec(5, 'T-1'), call(1, { phase: 'elaboration', role: 'elaborator' }), exec(3, 'T-1', { cost_usd: 0.5, status: 'running' }), exec(4, 'T-2', { pending: { kind: 'task_pause', count: 1 } }), call(9, { phase: 'integration', role: 'resolver', task_id: 'T-1' })]
   const t = storyTimeline(calls)
-  assert.deepEqual(t.map(e => (e.kind === 'call' ? `c${e.call.id}` : `t${e.block.taskId}`)), ['c1', 'tT-1', 'tT-2', 'c9'])
+  assert.deepEqual(t.map(e => (e.kind === 'call' ? `c${e.call.id}` : `t${e.block.executionId}`)), ['c1', 'tT-1', 'tT-2', 'c9'])
   const b1 = t[1].block
   assert.equal(b1.calls.length, 2)
   assert.equal(b1.startedAt, at(3))
@@ -28,10 +28,10 @@ test('isExecutionCall excludes story-level calls, even with a task, and operatio
   assert.equal(isExecutionCall(exec(3, 'T', { kind: 'operation' })), false)
 })
 
-test('roundsOfTask groups calls and commands by round, commands taking the round of their attempt or the last call', () => {
+test('roundsOfExecution groups calls and commands by round, commands taking the round of their attempt or the last call', () => {
   const calls = [exec(1, 'T', { round: 1, step_attempt_id: 1 }), exec(4, 'T', { round: 2, step_attempt_id: 2 }), exec(6, 'T')]
   const commands = [cmd(2, { step_attempt_id: 1 }), cmd(5, { step_attempt_id: 9 })]
-  const g = roundsOfTask(calls, commands)
+  const g = roundsOfExecution(calls, commands)
   assert.deepEqual(g.map(x => x.label), ['ronda 1', 'ronda 2', 'sin ronda'])
   assert.deepEqual(g[0].entries.map(e => e.kind), ['call', 'command'])
   assert.deepEqual(g[1].entries.map(e => e.kind), ['call', 'command'])
@@ -45,10 +45,10 @@ test('callTitle distinguishes a new call from a resumed one', () => {
   assert.equal(callTitle(call(0, { kind: 'operation', operation_id: 'OP-1' })), 'Operación de integración OP-1')
 })
 
-test('promptText and sourceText say what was not sent', () => {
-  assert.equal(promptText(call(1, { prompt_sent: 'full', prompt_ref: 'plan@3' })), 'plan@3')
-  assert.equal(promptText(call(1, { prompt_sent: 'delta', prompt_ref: 'plan@3' })), 'no reenviado')
-  assert.equal(promptText(call(1)), '—')
+test('skillText and sourceText say what was not sent', () => {
+  assert.equal(skillText(call(1, { prompt_sent: 'full', prompt_ref: 'plan@3' })), 'plan@3')
+  assert.equal(skillText(call(1, { prompt_sent: 'delta', prompt_ref: 'plan@3' })), 'no reenviado')
+  assert.equal(skillText(call(1)), '—')
   assert.equal(sourceText(call(1, { source: { kind: 'plan', version: 2, sent: true } })), 'plan v2')
   assert.equal(sourceText(call(1, { source: { kind: 'idea', version: 1, sent: true } })), 'historia v1')
   assert.equal(sourceText(call(1, { source: { kind: 'plan', version: 2, sent: false } })), 'no enviado')
@@ -57,8 +57,8 @@ test('promptText and sourceText say what was not sent', () => {
 test('filterCalls combines phase, role, task and pending', () => {
   const calls = [call(1), exec(2, 'T-1', { pending: { kind: 'task_pause', count: 1 } }), exec(3, 'T-1', { role: 'adversary' }), exec(4, 'T-2')]
   assert.equal(filterCalls(calls, {}).length, 4)
-  assert.deepEqual(filterCalls(calls, { taskId: 'T-1' }).map(c => c.id), [2, 3])
-  assert.deepEqual(filterCalls(calls, { taskId: 'T-1', role: 'adversary' }).map(c => c.id), [3])
+  assert.deepEqual(filterCalls(calls, { executionId: 'T-1' }).map(c => c.id), [2, 3])
+  assert.deepEqual(filterCalls(calls, { executionId: 'T-1', role: 'adversary' }).map(c => c.id), [3])
   assert.deepEqual(filterCalls(calls, { phase: 'plan' }).map(c => c.id), [1])
   assert.deepEqual(filterCalls(calls, { pending: true }).map(c => c.id), [2])
   assert.deepEqual(distinctOf(calls, 'task_id'), ['T-1', 'T-2'])
@@ -66,9 +66,9 @@ test('filterCalls combines phase, role, task and pending', () => {
 
 test('oldestPending follows the summary, falls back to the list, and sends task calls to Tasks', () => {
   const calls = [call(7, { pending: { kind: 'questions', count: 2 } }), exec(3, 'T-1', { pending: { kind: 'task_pause', count: 1 } })]
-  assert.deepEqual(oldestPending(calls, { count: 2, oldest_call_id: 3 }), { callId: 3, taskId: 'T-1', tab: 'tasks' })
+  assert.deepEqual(oldestPending(calls, { count: 2, oldest_call_id: 3 }), { callId: 3, executionId: 'T-1', tab: 'tasks' })
   assert.deepEqual(oldestPending(calls, { count: 2, oldest_call_id: 7 }), { callId: 7, tab: 'calls' })
-  assert.deepEqual(oldestPending(calls), { callId: 3, taskId: 'T-1', tab: 'tasks' })
+  assert.deepEqual(oldestPending(calls), { callId: 3, executionId: 'T-1', tab: 'tasks' })
   const op = call(0, { kind: 'operation', operation_id: 'OP-1', phase: 'integration', pending: { kind: 'integration', count: 1 } })
   assert.deepEqual(oldestPending([op], { count: 1, oldest_operation_id: 'OP-1' }), { operationId: 'OP-1', tab: 'calls' })
   assert.equal(oldestPending([call(1)], { count: 0 }), undefined)
@@ -93,12 +93,12 @@ test('filterCalls by plan version takes plan and review calls of that version', 
 
 test('oldestPending gives the unit of a task call, and pendingKey the row to open', () => {
   const calls = [exec(3, 'T-1', { unit_id: 'u1', pending: { kind: 'task_pause', count: 1 } })]
-  assert.deepEqual(oldestPending(calls), { callId: 3, taskId: 'T-1', unitId: 'u1', tab: 'tasks' })
+  assert.deepEqual(oldestPending(calls), { callId: 3, executionId: 'T-1', taskId: 'u1', tab: 'tasks' })
   assert.equal(pendingKey({ callId: 7, tab: 'calls' }), 'c7')
   assert.equal(pendingKey({ operationId: 'OP-1', tab: 'calls' }), 'op:OP-1')
   assert.equal(callKey(call(7)), 'c7')
   assert.equal(callKey(call(0, { kind: 'operation', operation_id: 'OP-1' })), 'op:OP-1')
-  assert.equal(storyTimeline(calls)[0].block.unitId, 'u1')
+  assert.equal(storyTimeline(calls)[0].block.taskId, 'u1')
 })
 
 test('row texts: status, pending, result and phase', () => {
@@ -124,16 +124,16 @@ test('chatTurn picks the answer of a turn and the user message before it', () =>
   assert.equal(turnSeqOf(call(1)), undefined)
 })
 
-test('findFocusTask falls back from the unit to the attempt task to the running one', () => {
-  const t = (id, status, taskId, current = false) => ({ id, status, current, steps: taskId ? [{ attempts: [{ task_id: taskId }] }] : [] })
+test('findFocusExecution falls back from the unit to the attempt task to the running one', () => {
+  const t = (id, status, executionId, current = false) => ({ id, status, current, steps: executionId ? [{ attempts: [{ task_id: executionId }] }] : [] })
   const tasks = [t('u1', 'done', 'T-1'), t('u2', 'waiting', 'T-2'), t('u3', 'pending')]
-  assert.equal(findFocusTask(tasks, 'u3', 'T-1').id, 'u3')
-  assert.equal(findFocusTask(tasks, undefined, 'T-1').id, 'u1')
-  assert.equal(findFocusTask(tasks, 'nope', 'nope'), undefined)
-  assert.equal(findFocusTask(tasks, 'nope', 'T-2').id, 'u2')
-  assert.equal(findFocusTask(tasks).id, 'u2')
-  assert.equal(findFocusTask([t('a', 'done'), t('b', 'pending', undefined, true)]).id, 'b')
-  assert.equal(findFocusTask([t('a', 'done')]), undefined)
+  assert.equal(findFocusExecution(tasks, 'u3', 'T-1').id, 'u3')
+  assert.equal(findFocusExecution(tasks, undefined, 'T-1').id, 'u1')
+  assert.equal(findFocusExecution(tasks, 'nope', 'nope'), undefined)
+  assert.equal(findFocusExecution(tasks, 'nope', 'T-2').id, 'u2')
+  assert.equal(findFocusExecution(tasks).id, 'u2')
+  assert.equal(findFocusExecution([t('a', 'done'), t('b', 'pending', undefined, true)]).id, 'b')
+  assert.equal(findFocusExecution([t('a', 'done')]), undefined)
 })
 
 test('clearedFilter shows every call, also those a filter hid', () => {
@@ -188,20 +188,20 @@ test('needsLooseQuestions: open questions nobody carries, or a latest plan witho
 
 const steps = [{ id: 'implement', attempts: [{ id: 10 }, { id: 11 }] }, { id: 'test', attempts: [{ id: 12 }] }]
 
-test('taskCalls takes the calls of the attempts and the unit calls without attempt, not another unit', () => {
+test('executionCalls takes the calls of the attempts and the unit calls without attempt, not another unit', () => {
   const calls = [
     exec(1, 'T', { step_attempt_id: 10 }),
     exec(2, 'T', { step_attempt_id: 99 }),
     exec(3, 'T', { unit_id: 'u1' }),
     exec(4, 'T', { unit_id: 'u2' }),
   ]
-  assert.deepEqual(taskCalls(calls, steps, 'u1', 'T').map(c => c.id), [1, 3])
-  assert.deepEqual(taskCalls(calls, steps).map(c => c.id), [1])
+  assert.deepEqual(executionCalls(calls, steps, 'u1', 'T').map(c => c.id), [1, 3])
+  assert.deepEqual(executionCalls(calls, steps).map(c => c.id), [1])
 })
 
-test('taskCommands keeps the commands of the attempts of the task', () => {
+test('executionCommands keeps the commands of the attempts of the task', () => {
   const cmds = [cmd(1, { step_attempt_id: 12 }), cmd(2, { step_attempt_id: 7 })]
-  assert.deepEqual(taskCommands(cmds, steps).map(k => k.id), [1])
+  assert.deepEqual(executionCommands(cmds, steps).map(k => k.id), [1])
 })
 
 test('pauseHosted is true only when a call holds a task pause', () => {
@@ -255,7 +255,7 @@ test('integrationHostKey takes the greatest id whatever the order of the list', 
   assert.equal(integrationHostKey([call(0, { kind: 'operation', operation_id: 'OP-1' }), call(2, { operation_id: 'OP-1' })], 'OP-1'), 'c2')
 })
 
-const itask = (status, extra = {}) => ({ lifecycle: 'idea_branch_v1', idea_integration: status ? { operation_id: 'OP-1', status } : undefined, ...extra })
+const itask = (status, extra = {}) => ({ lifecycle: 'story_branch_v1', story_integration: status ? { operation_id: 'OP-1', status } : undefined, ...extra })
 
 test('integrationBoxVisible shows the actions in a box only when no row of the list holds them', () => {
   const withCall = [call(4, { phase: 'integration', role: 'resolver', operation_id: 'OP-1' })]

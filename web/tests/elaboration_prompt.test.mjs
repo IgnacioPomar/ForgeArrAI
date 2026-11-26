@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import * as ep from '../src/elaborationPrompt.ts'
+import * as ep from '../src/elaborationSkill.ts'
 
 const tpl = (key, name, role, published) => ({ key, name, role, published_version: published, has_draft: false, created_at: '' })
 const templates = [
@@ -20,7 +20,7 @@ test('the select shows the notebook own choice, or inherit when it has none', ()
 })
 
 test('options are the published elaborator templates only', () => {
-  const opts = ep.promptOptions(templates, '')
+  const opts = ep.skillOptions(templates, '')
   assert.deepEqual(opts.map((o) => o.key), ['idea-elaboration', 'elab-retired'])
   assert.ok(opts.every((o) => !o.disabled))
   assert.equal(opts[0].label, 'Elaboración de historias v1')
@@ -28,18 +28,18 @@ test('options are the published elaborator templates only', () => {
 
 test('an own key that is no longer offered stays selectable as disabled, not as inherit', () => {
   const gone = [tpl('idea-elaboration', 'Elaboración de historias', 'elaborator', 1)]
-  const opts = ep.promptOptions(gone, 'elab-gone')
+  const opts = ep.skillOptions(gone, 'elab-gone')
   const own = opts.find((o) => o.key === 'elab-gone')
   assert.ok(own, 'the own key is in the list')
   assert.equal(own.disabled, true)
   assert.equal(own.label, 'elab-gone (no publicada)')
   // A key whose template is still known keeps its name.
-  const named = ep.promptOptions(templates.map((t) => (t.key === 'elab-draft' ? { ...t, published_version: 0 } : t)), 'elab-draft')
+  const named = ep.skillOptions(templates.map((t) => (t.key === 'elab-draft' ? { ...t, published_version: 0 } : t)), 'elab-draft')
   assert.equal(named.find((o) => o.key === 'elab-draft').label, 'Borrador (no publicada)')
 })
 
 test('an own key that is offered is not duplicated', () => {
-  const opts = ep.promptOptions(templates, 'idea-elaboration')
+  const opts = ep.skillOptions(templates, 'idea-elaboration')
   assert.equal(opts.filter((o) => o.key === 'idea-elaboration').length, 1)
 })
 
@@ -115,7 +115,7 @@ test('a failed reload of the same notebook keeps the choice the server last conf
 })
 
 test('a failed reload with no confirmed view of the notebook shows no choice', () => {
-  const failed = ep.failedState('s1', 'boom', ep.emptyPromptState('s1'))
+  const failed = ep.failedState('s1', 'boom', ep.emptySkillState('s1'))
   assert.equal(failed.view, null)
   assert.equal(failed.choice, '')
   assert.equal(failed.error, 'boom')

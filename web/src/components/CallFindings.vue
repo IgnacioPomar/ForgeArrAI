@@ -3,20 +3,20 @@ import { computed, reactive, ref } from 'vue'
 import { api } from '../api'
 import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { triageLabel } from '../format'
-import type { Finding, IdeaView, Review, Triage } from '../types'
+import type { Finding, StoryView, Review, Triage } from '../types'
 
 // The findings of a review: triage them while the call waits for it (fixed
 // afterwards) and send the ones for the planner in a new round.
-const props = defineProps<{ idea: IdeaView; review: Review; busy: boolean; editable: boolean }>()
+const props = defineProps<{ story: StoryView; review: Review; busy: boolean; editable: boolean }>()
 const roundKey = useIdempotencyKey()
 const emit = defineEmits<{ changed: [] }>()
 const notes = reactive<Record<string, string>>({})
 const error = ref('')
 
 const severityTone: Record<string, string> = { critical: 'bad', major: 'warn', minor: '', info: '' }
-const latest = computed(() => props.idea.plans.at(-1)?.version ?? 0)
+const latest = computed(() => props.story.plans.at(-1)?.version ?? 0)
 const toSend = computed(() => props.review.findings.filter((f) => f.triage === 'sent_to_planner' && f.sent_in_round == null))
-const locked = computed(() => props.idea.status === 'APPROVED')
+const locked = computed(() => props.story.status === 'APPROVED')
 const canTriage = computed(() => props.editable && !locked.value)
 // The round with the findings takes them all, so it is offered on the review of the latest plan.
 const canSend = computed(() => toSend.value.length > 0 && props.review.plan_version === latest.value)
@@ -34,7 +34,7 @@ async function triage(f: Finding, decision: Exclude<Triage, 'pending'>) {
 async function roundWithFindings() {
   error.value = ''
   try {
-    await api.startRound(props.idea.id, await roundKey.ensure())
+    await api.startRound(props.story.id, await roundKey.ensure())
     await roundKey.refresh()
     emit('changed')
   } catch (e) {

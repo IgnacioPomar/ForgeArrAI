@@ -11,12 +11,12 @@ import (
 )
 
 // runToolIn runs command as the tool step "fmt" of task in the worktree of r.
-func runToolIn(t *testing.T, r runnerRepo, task, target string, commit bool, command ...string) contracts.ToolOutput {
+func runToolIn(t *testing.T, r runnerRepo, execution, target string, commit bool, command ...string) contracts.ToolOutput {
 	t.Helper()
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
 	sink := &eventSink{wake: make(chan struct{}, 1)}
 	return w.runTool(context.Background(), &contracts.RunnerAction{
-		ID: "W-" + task, Attempt: 1, Kind: "tool", TaskID: task, StepID: "fmt", Workspace: r.ws(task),
+		ID: "W-" + execution, Attempt: 1, Kind: "tool", ExecutionID: execution, StepID: "fmt", Workspace: r.ws(execution),
 		Tool: &contracts.ToolSpec{Command: command, Evaluator: contracts.EvaluatorExitCode, TargetCommit: target, Commit: commit},
 	}, sink)
 }
@@ -64,20 +64,20 @@ func TestFailingToolThatCommitsLeavesTheTreeClean(t *testing.T) {
 }
 
 // In the unit stage what the tool commits joins the commit of the unit.
-func TestToolCommitIsSquashedIntoTheUnit(t *testing.T) {
+func TestToolCommitIsSquashedIntoTheTask(t *testing.T) {
 	r := newRunnerRepo(t)
 	dir, _ := deliver(t, r, "T-3")
 	base := mustGit(t, dir, "rev-parse", "HEAD")
-	unit := commitFile(t, dir, "unit.txt", "u\n")
+	task := commitFile(t, dir, "unit.txt", "u\n")
 
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
 	out := w.runTool(context.Background(), &contracts.RunnerAction{
-		ID: "W-3", Attempt: 1, Kind: "tool", TaskID: "T-3", StepID: "fmt", Workspace: r.ws("T-3"),
-		Tool: &contracts.ToolSpec{Command: []string{"sh", "-c", "echo x >> unit.txt"}, Evaluator: contracts.EvaluatorExitCode, TargetCommit: unit, Commit: true, UnitBase: base},
+		ID: "W-3", Attempt: 1, Kind: "tool", ExecutionID: "T-3", StepID: "fmt", Workspace: r.ws("T-3"),
+		Tool: &contracts.ToolSpec{Command: []string{"sh", "-c", "echo x >> unit.txt"}, Evaluator: contracts.EvaluatorExitCode, TargetCommit: task, Commit: true, TaskBase: base},
 	}, &eventSink{wake: make(chan struct{}, 1)})
 	require.Equal(t, contracts.OutcomeTestsPassed, out.Outcome, out.Diagnostic)
 	assert.Equal(t, mustGit(t, dir, "rev-parse", "HEAD"), out.Commit)
-	assert.NotEqual(t, unit, out.Commit)
+	assert.NotEqual(t, task, out.Commit)
 	assert.Equal(t, base, mustGit(t, dir, "rev-parse", "HEAD~1"), "still one commit on top of the base")
 	assert.Equal(t, "change unit.txt", mustGit(t, dir, "log", "-1", "--format=%s"))
 }

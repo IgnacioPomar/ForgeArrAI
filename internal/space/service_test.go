@@ -115,7 +115,7 @@ func TestDeleteOnlyWithoutChildrenNorWork(t *testing.T) {
 	child := e.create(&parent.ID, "product", "Plataforma")
 	assert.ErrorIs(t, e.svc.Delete(e.ctx, parent.ID), space.ErrConflict)
 
-	_, err := e.pool.Exec(e.ctx, `INSERT INTO ideas (id, title, status, model, round_mode, max_rounds, space_id)
+	_, err := e.pool.Exec(e.ctx, `INSERT INTO stories (id, title, status, model, round_mode, max_rounds, space_id)
 		VALUES ('I-1', 'idea', 'DRAFT', 'm', 'resume', 3, $1)`, child.ID)
 	require.NoError(t, err)
 	assert.ErrorIs(t, e.svc.Delete(e.ctx, child.ID), space.ErrConflict)

@@ -29,7 +29,7 @@ type Presence struct {
 	// an unassigned runner takes work like before the registry existed.
 	RequireProject bool
 	// Activity reports what the worker is doing; nil means always idle.
-	Activity func() (busy bool, task string)
+	Activity func() (busy bool, execution string)
 
 	mu         sync.Mutex
 	registered bool
@@ -172,8 +172,8 @@ func (p *Presence) Run(ctx context.Context) {
 func (p *Presence) beat(ctx context.Context) {
 	req := contracts.RunnerPresenceRequest{Status: contracts.RunnerIdle}
 	if p.Activity != nil {
-		if busy, task := p.Activity(); busy {
-			req.Status, req.Task = contracts.RunnerBusy, task
+		if busy, execution := p.Activity(); busy {
+			req.Status, req.Execution = contracts.RunnerBusy, execution
 		}
 	}
 	req.Branch, req.Commit = p.id.RefreshGit(ctx)

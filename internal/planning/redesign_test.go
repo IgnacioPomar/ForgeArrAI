@@ -15,9 +15,9 @@ import (
 	"dor/pkg/contracts"
 )
 
-func planUnit(id, title string) contracts.PlanUnit {
+func planTask(id, title string) contracts.PlanTask {
 	// 0 points: the cheapest band of the policy (haiku, low effort).
-	u := planning.ScoredUnit(id, 0, 0, 0, 0, "R0")
+	u := planning.ScoredTask(id, 0, 0, 0, 0, "R0")
 	u.Title = title
 	return u
 }
@@ -37,29 +37,29 @@ func (e *implEnv) redesign(lease *work.Lease) {
 		InputGitCommit: lease.InputGitCommit, IdempotencyKey: fmt.Sprintf("%s:%d", lease.WorkItemID, lease.Attempt), Output: raw,
 	})
 	require.NoError(e.t, err)
-	require.NoError(e.t, e.tasks.ResultAccepted(e.ctx, lease.WorkItemID, raw))
+	require.NoError(e.t, e.executions.ResultAccepted(e.ctx, lease.WorkItemID, raw))
 	require.NoError(e.t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
 }
 
-// redesignedIdea executes a plan of two units: the first one is delivered,
+// redesignedStory executes a plan of two units: the first one is delivered,
 // the second one requests a redesign, which pauses the idea.
-func (e *implEnv) redesignedIdea() (contracts.IdeaView, contracts.TaskView) {
+func (e *implEnv) redesignedStory() (contracts.StoryView, contracts.ExecutionView) {
 	e.t.Helper()
-	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Title: "Sub y CLI", Body: "Add Sub and a CLI.", MaxRounds: 1})
+	story, err := e.svc.CreateStory(e.ctx, contracts.CreateStoryRequest{Title: "Sub y CLI", Body: "Add Sub and a CLI.", MaxRounds: 1})
 	require.NoError(e.t, err)
-	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	_, err = e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(e.t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	out := planOutput("s1", contracts.PlanReady)
-	out.Result.Units = []contracts.PlanUnit{planUnit("sub", "Add Sub"), planUnit("cli", "Add the CLI")}
+	out.Result.Tasks = []contracts.PlanTask{planTask("sub", "Add Sub"), planTask("cli", "Add the CLI")}
 	e.publish(lease, out)
-	require.NoError(e.t, e.svc.Approve(e.ctx, idea.ID, 1))
-	task := e.execute(idea.ID)
+	require.NoError(e.t, e.svc.Approve(e.ctx, story.ID, 1))
+	execution := e.execute(story.ID)
 	e.deliver(e.claimAgent(), map[string]any{"summary": "Sub added", "commit": "abc123def456"})
 	e.redesign(e.claimAgent())
-	view := e.get(idea.ID)
-	require.Equal(e.t, contracts.IdeaPaused, view.Status)
-	return view, task
+	view := e.get(story.ID)
+	require.Equal(e.t, contracts.StoryPaused, view.Status)
+	return view, execution
 }
 
 // Continue: the idea goes back to the plan loop with a round whose note is
@@ -67,22 +67,22 @@ func (e *implEnv) redesignedIdea() (contracts.IdeaView, contracts.TaskView) {
 // Approving the new plan continues the same task from the unit that asked,
 // with a new implementation run, and the worktree goes back to the commit
 // of the completed unit.
-func TestRedesignContinueReplansTheSameTask(t *testing.T) {
+func TestRedesignContinueReplansTheSameExecution(t *testing.T) {
 	e := setupImpl(t)
-	idea, task := e.redesignedIdea()
-	oldRun := idea.LastRunID
+	story, execution := e.redesignedStory()
+	oldRun := story.LastRunID
 
-	_, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionReject})
+	_, err := e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionReject})
 	assert.ErrorIs(t, err, planning.ErrInvalid, "reject goes to the task")
-	_, err = e.svc.AcceptRedesign(e.ctx, "T-missing", contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	_, err = e.svc.AcceptRedesign(e.ctx, "T-missing", contracts.ExecutionHumanResponse{Decision: contracts.DecisionContinue})
 	assert.ErrorIs(t, err, planning.ErrNotFound)
 
-	got, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: "Continue", Note: "a small parser"})
+	got, err := e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: "Continue", Note: "a small parser"})
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskAwaitingPlan, got.Status)
+	assert.Equal(t, contracts.ExecutionAwaitingPlan, got.Status)
 	assert.Equal(t, contracts.DecisionContinue, got.RedesignMode)
-	view := e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaPlanning, view.Status)
+	view := e.get(story.ID)
+	assert.Equal(t, contracts.StoryPlanning, view.Status)
 	assert.Equal(t, 2, view.MaxRounds, "a redesign gets a round past the limit")
 	run := e.run(oldRun)
 	assert.Equal(t, contracts.RunCancelled, run.Status)
@@ -91,28 +91,28 @@ func TestRedesignContinueReplansTheSameTask(t *testing.T) {
 	lease, action := e.claim(contracts.KindPlan)
 	assert.Contains(t, action.Plan.Prompt, "Reason: Sub needs a parser\nProposal: add a parser unit before the CLI")
 	assert.Contains(t, action.Plan.Prompt, "Note of the user: a small parser")
-	assert.Contains(t, action.Plan.Prompt, "## Units already implemented")
+	assert.Contains(t, action.Plan.Prompt, "## Tasks already implemented")
 	assert.Contains(t, action.Plan.Prompt, "1. **Add Sub** (`sub`), commit `abc123def456`")
 	out := planOutput("s1", contracts.PlanReady)
-	out.Result.Units = []contracts.PlanUnit{planUnit("sub", "Add Sub"), planUnit("parser", "Add a parser"), planUnit("cli", "Add the CLI")}
+	out.Result.Tasks = []contracts.PlanTask{planTask("sub", "Add Sub"), planTask("parser", "Add a parser"), planTask("cli", "Add the CLI")}
 	e.publish(lease, out)
-	_, err = e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	_, err = e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionContinue})
 	require.NoError(t, err, "the choice can be confirmed while the task waits")
 
 	e.now = e.now.Add(time.Second) // the new plan takes a while
-	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 2))
-	view = e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaImplementing, view.Status)
-	assert.Equal(t, task.ID, view.ExecutionTaskID, "the same task goes on")
+	require.NoError(t, e.svc.Approve(e.ctx, story.ID, 2))
+	view = e.get(story.ID)
+	assert.Equal(t, contracts.StoryImplementing, view.Status)
+	assert.Equal(t, execution.ID, view.ExecutionID, "the same task goes on")
 	require.NotEqual(t, oldRun, view.LastRunID)
-	assert.Equal(t, task.ID, e.run(view.LastRunID).TaskID)
-	got, err = e.tasks.Get(e.ctx, task.ID)
+	assert.Equal(t, execution.ID, e.run(view.LastRunID).ExecutionID)
+	got, err = e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskImplementing, got.Status)
-	assert.Equal(t, []string{"sub", "parser", "cli"}, []string{got.Units[0].ID, got.Units[1].ID, got.Units[2].ID})
-	assert.Equal(t, 1, got.CurrentUnit)
-	assert.Equal(t, "abc123def456", got.Units[0].Commit)
-	for _, u := range got.Units[1:] {
+	assert.Equal(t, contracts.ExecutionImplementing, got.Status)
+	assert.Equal(t, []string{"sub", "parser", "cli"}, []string{got.Tasks[0].ID, got.Tasks[1].ID, got.Tasks[2].ID})
+	assert.Equal(t, 1, got.CurrentTask)
+	assert.Equal(t, "abc123def456", got.Tasks[0].Commit)
+	for _, u := range got.Tasks[1:] {
 		require.NotNil(t, u.Selection, "the units of the new plan pin their selection: %s", u.ID)
 		assert.Equal(t, contracts.SelectionReady, u.Selection.Status)
 		assert.Equal(t, "claude-haiku-5-5", u.Selection.Model)
@@ -121,121 +121,121 @@ func TestRedesignContinueReplansTheSameTask(t *testing.T) {
 	lease = e.claimAgent()
 	var next contracts.RunnerAction
 	require.NoError(t, json.Unmarshal(lease.Payload, &next))
-	assert.Equal(t, "parser", next.Agent.Unit.ID)
+	assert.Equal(t, "parser", next.Agent.Task.ID)
 	assert.Equal(t, "abc123def456", next.Agent.ResetTo)
 	e.deliver(lease, map[string]any{"summary": "parser", "commit": "abc123def456"})
 	e.deliver(e.claimAgent(), map[string]any{"summary": "cli", "commit": "abc123def456"})
-	view = e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaDelivered, view.Status)
+	view = e.get(story.ID)
+	assert.Equal(t, contracts.StoryDelivered, view.Status)
 	assert.Equal(t, contracts.RunSucceeded, e.run(view.LastRunID).Status)
 }
 
 // Restart: approving the new plan supersedes the task with a new one on the
 // base branch; the choice could change while the plan was being made.
-func TestRedesignRestartSupersedesTheTask(t *testing.T) {
+func TestRedesignRestartSupersedesTheExecution(t *testing.T) {
 	e := setupImpl(t)
-	idea, task := e.redesignedIdea()
+	story, execution := e.redesignedStory()
 
-	_, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	_, err := e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionContinue})
 	require.NoError(t, err)
-	got, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRestart})
+	got, err := e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRestart})
 	require.NoError(t, err)
 	assert.Equal(t, contracts.DecisionRestart, got.RedesignMode)
 
 	lease, action := e.claim(contracts.KindPlan)
-	assert.Contains(t, action.Plan.Prompt, "## Units already implemented", "the round started to continue")
+	assert.Contains(t, action.Plan.Prompt, "## Tasks already implemented", "the round started to continue")
 	out := planOutput("s1", contracts.PlanReady)
-	out.Result.Units = []contracts.PlanUnit{planUnit("parser", "Add a parser"), planUnit("sub", "Add Sub"), planUnit("cli", "Add the CLI")}
+	out.Result.Tasks = []contracts.PlanTask{planTask("parser", "Add a parser"), planTask("sub", "Add Sub"), planTask("cli", "Add the CLI")}
 	e.publish(lease, out)
 	e.now = e.now.Add(time.Second) // the new plan takes a while
-	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 2))
+	require.NoError(t, e.svc.Approve(e.ctx, story.ID, 2))
 
-	view := e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaImplementing, view.Status)
-	require.NotEqual(t, task.ID, view.ExecutionTaskID)
-	old, err := e.tasks.Get(e.ctx, task.ID)
+	view := e.get(story.ID)
+	assert.Equal(t, contracts.StoryImplementing, view.Status)
+	require.NotEqual(t, execution.ID, view.ExecutionID)
+	old, err := e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskSuperseded, old.Status)
-	assert.Equal(t, view.ExecutionTaskID, old.SupersededBy)
-	fresh, err := e.tasks.Get(e.ctx, view.ExecutionTaskID)
+	assert.Equal(t, contracts.ExecutionSuperseded, old.Status)
+	assert.Equal(t, view.ExecutionID, old.SupersededBy)
+	fresh, err := e.executions.Get(e.ctx, view.ExecutionID)
 	require.NoError(t, err)
-	require.Len(t, fresh.Units, 3)
-	assert.Equal(t, "parser", fresh.Units[0].ID)
-	assert.NotEqual(t, task.Branch, fresh.Branch)
-	assert.Equal(t, fresh.ID, e.run(view.LastRunID).TaskID)
+	require.Len(t, fresh.Tasks, 3)
+	assert.Equal(t, "parser", fresh.Tasks[0].ID)
+	assert.NotEqual(t, execution.Branch, fresh.Branch)
+	assert.Equal(t, fresh.ID, e.run(view.LastRunID).ExecutionID)
 
 	for range 3 {
 		lease := e.claimAgent()
 		var next contracts.RunnerAction
 		require.NoError(t, json.Unmarshal(lease.Payload, &next))
-		assert.Equal(t, fresh.ID, next.TaskID)
+		assert.Equal(t, fresh.ID, next.ExecutionID)
 		assert.Empty(t, next.Agent.ResetTo)
 		e.deliver(lease, map[string]any{"summary": "done", "commit": "abc123def456"})
 	}
-	assert.Equal(t, contracts.IdeaDelivered, e.get(idea.ID).Status)
+	assert.Equal(t, contracts.StoryDelivered, e.get(story.ID).Status)
 }
 
 // Cancelling the idea while its task waits for the new plan stops the task.
-func TestCancelIdeaStopsTheTaskWaitingForAPlan(t *testing.T) {
+func TestCancelStoryStopsTheExecutionWaitingForAPlan(t *testing.T) {
 	e := setupImpl(t)
-	idea, task := e.redesignedIdea()
-	_, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRestart})
+	story, execution := e.redesignedStory()
+	_, err := e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRestart})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	e.publish(lease, planOutput("s1", contracts.PlanReady))
 
-	_, err = e.svc.CancelIdea(e.ctx, idea.ID)
+	_, err = e.svc.CancelStory(e.ctx, story.ID)
 	require.NoError(t, err)
-	got, err := e.tasks.Get(e.ctx, task.ID)
+	got, err := e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskBlockedHumanStep, got.Status)
+	assert.Equal(t, contracts.ExecutionBlockedHumanStep, got.Status)
 	assert.Contains(t, got.BlockedReason, "the idea was cancelled")
 }
 
 // A task without units cannot continue: the decision is refused and nothing
 // changes.
-func TestRedesignContinueRefusedWithoutUnits(t *testing.T) {
+func TestRedesignContinueRefusedWithoutTasks(t *testing.T) {
 	e := setupImpl(t)
-	idea := e.approvedIdea("")
-	task := e.execute(idea.ID)
+	story := e.approvedStory("")
+	execution := e.execute(story.ID)
 	e.redesign(e.claimAgent())
-	_, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	_, err := e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionContinue})
 	assert.ErrorIs(t, err, planning.ErrInvalid)
-	view := e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaPaused, view.Status)
+	view := e.get(story.ID)
+	assert.Equal(t, contracts.StoryPaused, view.Status)
 	assert.Equal(t, contracts.RunRunning, e.run(view.LastRunID).Status, "the run goes on")
-	got, err := e.tasks.Get(e.ctx, task.ID)
+	got, err := e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskWaitingHuman, got.Status)
+	assert.Equal(t, contracts.ExecutionWaitingHuman, got.Status)
 }
 
-// redesignedCodeIdea executes a plan of two units on a code idea: the first
+// redesignedCodeStory executes a plan of two units on a code idea: the first
 // one is published as a squash in the branch of the idea, the second one,
 // on its own branch, requests a redesign, which pauses the idea.
-func (e *implEnv) redesignedCodeIdea() (contracts.IdeaView, contracts.TaskView) {
+func (e *implEnv) redesignedCodeStory() (contracts.StoryView, contracts.ExecutionView) {
 	e.t.Helper()
-	idea := e.approvedUnitsIdea(e.codeNotebook("api", "main"))
-	task := e.execute(idea.ID)
-	e.deliverFirstUnit(task, "abc123def456", "0123456789ab")
-	e.publishUnit("0123456789ab", "5ba5bed5ba5b")
+	story := e.approvedTasksStory(e.codeNotebook("api", "main"))
+	execution := e.execute(story.ID)
+	e.deliverFirstTask(execution, "abc123def456", "0123456789ab")
+	e.publishTask("0123456789ab", "5ba5bed5ba5b")
 	raw, err := json.Marshal(contracts.AgentOutput{
-		Outcome: contracts.OutcomeNeedsHuman, Commit: "wip0000000", SessionID: "sess2", UnitBase: "5ba5bed5ba5b",
+		Outcome: contracts.OutcomeNeedsHuman, Commit: "wip0000000", SessionID: "sess2", TaskBase: "5ba5bed5ba5b",
 		Handoff:    json.RawMessage(`{"summary":"waiting","commit":"wip0000000"}`),
-		UnitBranch: &contracts.UnitBranchCreated{Name: "agent_20261015T080001", BaseSHA: "5ba5bed5ba5b"},
+		TaskBranch: &contracts.TaskBranchCreated{Name: "agent_20261015T080001", BaseSHA: "5ba5bed5ba5b"},
 		NeedsHuman: &contracts.NeedsHuman{Redesign: &contracts.RedesignRequest{Reason: "Sub needs a parser", Proposal: "add a parser unit before the CLI"}},
 	})
 	require.NoError(e.t, err)
 	e.complete(e.claimAgent(), json.RawMessage(raw))
-	view := e.get(idea.ID)
-	require.Equal(e.t, contracts.IdeaPaused, view.Status)
-	return view, task
+	view := e.get(story.ID)
+	require.Equal(e.t, contracts.StoryPaused, view.Status)
+	return view, execution
 }
 
-// unitBranchStatus is the status of every branch of the units of the task,
+// taskBranchStatus is the status of every branch of the units of the task,
 // by name.
-func (e *implEnv) unitBranchStatus(taskID string) map[string]string {
+func (e *implEnv) taskBranchStatus(executionID string) map[string]string {
 	e.t.Helper()
-	rows, err := db.New(e.pool).ListTaskUnitBranches(e.ctx, taskID)
+	rows, err := db.New(e.pool).ListExecutionTaskBranches(e.ctx, executionID)
 	require.NoError(e.t, err)
 	out := map[string]string{}
 	for _, r := range rows {
@@ -246,134 +246,134 @@ func (e *implEnv) unitBranchStatus(taskID string) map[string]string {
 
 // approveReplan has the planner answer the redesign with a plan whose units
 // are ids, and approves it.
-func (e *implEnv) approveReplan(ideaID string, ids ...string) {
+func (e *implEnv) approveReplan(storyID string, ids ...string) {
 	e.t.Helper()
 	lease, _ := e.claim(contracts.KindPlan)
 	out := planOutput("s1", contracts.PlanReady)
 	for _, id := range ids {
-		out.Result.Units = append(out.Result.Units, planUnit(id, "Unit "+id))
+		out.Result.Tasks = append(out.Result.Tasks, planTask(id, "Unit "+id))
 	}
 	e.publish(lease, out)
 	e.now = e.now.Add(time.Second) // the new plan takes a while
-	require.NoError(e.t, e.svc.Approve(e.ctx, ideaID, 2))
+	require.NoError(e.t, e.svc.Approve(e.ctx, storyID, 2))
 }
 
 // Continue on a code idea keeps the squashes published in the branch of the
 // idea: the planner is told their commits, the unit in progress is
 // discarded, and the new unit starts from the published tip on a branch of
 // its own, in the same branch of the idea and the same task.
-func TestRedesignContinueOfACodeIdeaKeepsThePublishedSquashes(t *testing.T) {
+func TestRedesignContinueOfACodeStoryKeepsThePublishedSquashes(t *testing.T) {
 	e := setupImpl(t)
-	idea, task := e.redesignedCodeIdea()
-	oldRun := idea.LastRunID
-	require.Equal(t, map[string]string{"agent_20261015T080000": contracts.UnitBranchPublished, "agent_20261015T080001": contracts.UnitBranchActive},
-		e.unitBranchStatus(task.ID))
+	story, execution := e.redesignedCodeStory()
+	oldRun := story.LastRunID
+	require.Equal(t, map[string]string{"agent_20261015T080000": contracts.TaskBranchPublished, "agent_20261015T080001": contracts.TaskBranchActive},
+		e.taskBranchStatus(execution.ID))
 
-	_, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	_, err := e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionContinue})
 	require.NoError(t, err)
 	lease, action := e.claim(contracts.KindPlan)
 	assert.Contains(t, action.Plan.Prompt, "1. **Add Sub** (`sub`), commit `5ba5bed5ba5b`", "the squash, not the private tip")
 	assert.NotContains(t, action.Plan.Prompt, "abc123def456")
 	out := planOutput("s1", contracts.PlanReady)
-	out.Result.Units = []contracts.PlanUnit{planUnit("sub", "Add Sub"), planUnit("cli", "Add the CLI on a parser"), planUnit("docs", "Document it")}
+	out.Result.Tasks = []contracts.PlanTask{planTask("sub", "Add Sub"), planTask("cli", "Add the CLI on a parser"), planTask("docs", "Document it")}
 	e.publish(lease, out)
 	e.now = e.now.Add(time.Second)
-	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 2))
+	require.NoError(t, e.svc.Approve(e.ctx, story.ID, 2))
 
-	view := e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaImplementing, view.Status)
-	assert.Equal(t, task.ID, view.ExecutionTaskID, "the same task goes on")
+	view := e.get(story.ID)
+	assert.Equal(t, contracts.StoryImplementing, view.Status)
+	assert.Equal(t, execution.ID, view.ExecutionID, "the same task goes on")
 	assert.NotEqual(t, oldRun, view.LastRunID)
-	assert.Equal(t, map[string]string{"agent_20261015T080000": contracts.UnitBranchPublished, "agent_20261015T080001": contracts.UnitBranchDiscarded},
-		e.unitBranchStatus(task.ID), "what the replaced unit held is discarded, the published unit is not touched")
-	rows := e.ideaBranches(idea.ID)
+	assert.Equal(t, map[string]string{"agent_20261015T080000": contracts.TaskBranchPublished, "agent_20261015T080001": contracts.TaskBranchDiscarded},
+		e.taskBranchStatus(execution.ID), "what the replaced unit held is discarded, the published unit is not touched")
+	rows := e.storyBranches(story.ID)
 	require.Len(t, rows, 1, "the branch of the idea goes on")
-	assert.Equal(t, contracts.IdeaBranchActive, rows[0].Status)
+	assert.Equal(t, contracts.StoryBranchActive, rows[0].Status)
 	assert.Equal(t, "5ba5bed5ba5b", rows[0].TipSha)
 
-	got, err := e.tasks.Get(e.ctx, task.ID)
+	got, err := e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	require.Len(t, got.Units, 3)
-	assert.Equal(t, "5ba5bed5ba5b", got.Units[0].SquashCommit)
-	assert.Equal(t, "5ba5bed5ba5b", got.Units[1].BaseCommit)
+	require.Len(t, got.Tasks, 3)
+	assert.Equal(t, "5ba5bed5ba5b", got.Tasks[0].SquashCommit)
+	assert.Equal(t, "5ba5bed5ba5b", got.Tasks[1].BaseCommit)
 	var next contracts.RunnerAction
 	lease = e.claimAgent()
 	require.NoError(t, json.Unmarshal(lease.Payload, &next))
-	assert.Equal(t, "cli", next.Agent.Unit.ID)
-	assert.Equal(t, contracts.WorkspaceUnit{Index: 2, ID: "cli", Base: "5ba5bed5ba5b"}, *next.Workspace.Unit, "a branch of its own from the published tip")
+	assert.Equal(t, "cli", next.Agent.Task.ID)
+	assert.Equal(t, contracts.WorkspaceTask{Index: 2, ID: "cli", Base: "5ba5bed5ba5b"}, *next.Workspace.Task, "a branch of its own from the published tip")
 
 	// The replanned unit that keeps the id of the replaced one works on the
 	// branch it had, taken back to the tip: it is active again.
-	e.complete(lease, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "fedcba987654", SessionID: "sess3", UnitBase: "5ba5bed5ba5b",
+	e.complete(lease, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "fedcba987654", SessionID: "sess3", TaskBase: "5ba5bed5ba5b",
 		Handoff:    json.RawMessage(`{"summary":"cli","commit":"fedcba987654"}`),
-		UnitBranch: &contracts.UnitBranchCreated{Name: "agent_20261015T080001", BaseSHA: "5ba5bed5ba5b"}})
-	assert.Equal(t, contracts.UnitBranchActive, e.unitBranchStatus(task.ID)["agent_20261015T080001"])
+		TaskBranch: &contracts.TaskBranchCreated{Name: "agent_20261015T080001", BaseSHA: "5ba5bed5ba5b"}})
+	assert.Equal(t, contracts.TaskBranchActive, e.taskBranchStatus(execution.ID)["agent_20261015T080001"])
 }
 
 // Restart on a code idea opens the next generation of the branch of the
 // idea from the target: the earlier one is superseded and keeps its
 // squashes, the unit branches it did not publish are discarded, and the new
 // task works on a branch with another name.
-func TestRedesignRestartOfACodeIdeaOpensANewGeneration(t *testing.T) {
+func TestRedesignRestartOfACodeStoryOpensANewGeneration(t *testing.T) {
 	e := setupImpl(t)
-	idea, task := e.redesignedCodeIdea()
-	_, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRestart})
+	story, execution := e.redesignedCodeStory()
+	_, err := e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRestart})
 	require.NoError(t, err)
-	e.approveReplan(idea.ID, "parser", "sub", "cli")
+	e.approveReplan(story.ID, "parser", "sub", "cli")
 
-	view := e.get(idea.ID)
-	assert.Equal(t, contracts.IdeaImplementing, view.Status)
-	require.NotEqual(t, task.ID, view.ExecutionTaskID)
-	fresh, err := e.tasks.Get(e.ctx, view.ExecutionTaskID)
+	view := e.get(story.ID)
+	assert.Equal(t, contracts.StoryImplementing, view.Status)
+	require.NotEqual(t, execution.ID, view.ExecutionID)
+	fresh, err := e.executions.Get(e.ctx, view.ExecutionID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.LifecycleIdeaBranchV1, fresh.Lifecycle)
-	assert.Equal(t, task.Branch+"_2", fresh.Branch)
-	assert.NotEqual(t, task.IdeaBranchID, fresh.IdeaBranchID)
-	assert.Empty(t, fresh.IdeaBaseSHA, "the runner creates it from the target")
+	assert.Equal(t, contracts.LifecycleStoryBranchV1, fresh.Lifecycle)
+	assert.Equal(t, execution.Branch+"_2", fresh.Branch)
+	assert.NotEqual(t, execution.StoryBranchID, fresh.StoryBranchID)
+	assert.Empty(t, fresh.StoryBaseSHA, "the runner creates it from the target")
 
-	rows := e.ideaBranches(idea.ID)
+	rows := e.storyBranches(story.ID)
 	require.Len(t, rows, 2)
 	assert.EqualValues(t, 1, rows[0].Generation)
-	assert.Equal(t, contracts.IdeaBranchSuperseded, rows[0].Status)
-	assert.Equal(t, task.Branch, rows[0].Name)
+	assert.Equal(t, contracts.StoryBranchSuperseded, rows[0].Status)
+	assert.Equal(t, execution.Branch, rows[0].Name)
 	assert.Equal(t, "5ba5bed5ba5b", rows[0].TipSha, "the squashes published stay on the earlier branch")
 	assert.EqualValues(t, 2, rows[1].Generation)
-	assert.Equal(t, contracts.IdeaBranchActive, rows[1].Status)
-	assert.Equal(t, fresh.IdeaBranchID, rows[1].ID)
+	assert.Equal(t, contracts.StoryBranchActive, rows[1].Status)
+	assert.Equal(t, fresh.StoryBranchID, rows[1].ID)
 
-	assert.Equal(t, map[string]string{"agent_20261015T080000": contracts.UnitBranchPublished, "agent_20261015T080001": contracts.UnitBranchDiscarded},
-		e.unitBranchStatus(task.ID))
-	old, err := e.tasks.Get(e.ctx, task.ID)
+	assert.Equal(t, map[string]string{"agent_20261015T080000": contracts.TaskBranchPublished, "agent_20261015T080001": contracts.TaskBranchDiscarded},
+		e.taskBranchStatus(execution.ID))
+	old, err := e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskSuperseded, old.Status)
+	assert.Equal(t, contracts.ExecutionSuperseded, old.Status)
 }
 
 // Continue never swaps the model the policy assigned to a unit of the new
 // plan for the model of the execution: when the server does not allow it
 // (sonnet, band 3-4, is not among the models of this server), approving
 // the new plan fails and the task keeps waiting for a plan.
-func TestRedesignContinueRefusesAUnitModelNotAllowed(t *testing.T) {
+func TestRedesignContinueRefusesATaskModelNotAllowed(t *testing.T) {
 	e := setupImpl(t)
-	idea, task := e.redesignedIdea()
-	_, err := e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	story, execution := e.redesignedStory()
+	_, err := e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionContinue})
 	require.NoError(t, err)
 
 	lease, _ := e.claim(contracts.KindPlan)
-	parser := planning.ScoredUnit("parser", 1, 1, 1, 0, "R1")
+	parser := planning.ScoredTask("parser", 1, 1, 1, 0, "R1")
 	parser.Title = "Add a parser"
 	out := planOutput("s1", contracts.PlanReady)
-	out.Result.Units = []contracts.PlanUnit{planUnit("sub", "Add Sub"), parser, planUnit("cli", "Add the CLI")}
+	out.Result.Tasks = []contracts.PlanTask{planTask("sub", "Add Sub"), parser, planTask("cli", "Add the CLI")}
 	e.publish(lease, out)
-	require.Equal(t, "claude-sonnet-5-5", e.get(idea.ID).Plans[1].Units[1].Model)
+	require.Equal(t, "claude-sonnet-5-5", e.get(story.ID).Plans[1].Tasks[1].Model)
 
-	err = e.svc.Approve(e.ctx, idea.ID, 2)
+	err = e.svc.Approve(e.ctx, story.ID, 2)
 	require.ErrorIs(t, err, planning.ErrConflict)
 	assert.Contains(t, err.Error(), `parser ("claude-sonnet-5-5")`)
-	view := e.get(idea.ID)
-	assert.NotEqual(t, contracts.IdeaApproved, view.Status)
-	got, err := e.tasks.Get(e.ctx, task.ID)
+	view := e.get(story.ID)
+	assert.NotEqual(t, contracts.StoryApproved, view.Status)
+	got, err := e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskAwaitingPlan, got.Status)
+	assert.Equal(t, contracts.ExecutionAwaitingPlan, got.Status)
 }
 
 // Continue applies the same rules as Execute to a new plan that predates the
@@ -384,57 +384,57 @@ func TestRedesignContinueRefusesAUnitModelNotAllowed(t *testing.T) {
 func TestRedesignContinueOfALegacyPlanRunsAsPlannedWithItsRestrictions(t *testing.T) {
 	e := setupImpl(t, "claude-opus-5-5", "claude-fable-5-1", "claude-haiku-5-5")
 	e.svc.RunnerSeen(e.ctx, "runner-1", append([]string{"implement:claude/claude-opus-5-5"}, implementCaps...), nil)
-	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Title: "Sub y CLI", Body: "Add Sub and a CLI.", MaxRounds: 1})
+	story, err := e.svc.CreateStory(e.ctx, contracts.CreateStoryRequest{Title: "Sub y CLI", Body: "Add Sub and a CLI.", MaxRounds: 1})
 	require.NoError(t, err)
-	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	_, err = e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	out := planOutput("s1", contracts.PlanReady)
-	out.Result.Units = []contracts.PlanUnit{planUnit("sub", "Add Sub"), planUnit("cli", "Add the CLI")}
+	out.Result.Tasks = []contracts.PlanTask{planTask("sub", "Add Sub"), planTask("cli", "Add the CLI")}
 	e.publish(lease, out)
-	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
+	require.NoError(t, e.svc.Approve(e.ctx, story.ID, 1))
 	// The units of the policy carry haiku: Fable is only the model of the
 	// execution, never used by them.
-	task, err := e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-fable-5-1"})
+	execution, err := e.svc.Execute(e.ctx, story.ID, contracts.ExecuteRequest{Model: "claude-fable-5-1"})
 	require.NoError(t, err)
 	e.deliver(e.claimAgent(), map[string]any{"summary": "Sub added", "commit": "abc123def456"})
 	e.redesign(e.claimAgent())
-	_, err = e.svc.AcceptRedesign(e.ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionContinue})
+	_, err = e.svc.AcceptRedesign(e.ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionContinue})
 	require.NoError(t, err)
 	lease, _ = e.claim(contracts.KindPlan)
 	e.publish(lease, planOutput("s1", contracts.PlanReady))
 
 	e.publishLegacyMode(contracts.LegacyRunAsPlanned)
-	setLegacyUnits := func(units ...contracts.PlanUnit) {
-		e.predatePolicy(idea.ID, 2)
-		raw, err := json.Marshal(units)
+	setLegacyTasks := func(tasks ...contracts.PlanTask) {
+		e.predatePolicy(story.ID, 2)
+		raw, err := json.Marshal(tasks)
 		require.NoError(t, err)
-		_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET units = $2 WHERE idea_id = $1 AND version = 2`, idea.ID, raw)
+		_, err = e.pool.Exec(e.ctx, `UPDATE plan_versions SET tasks = $2 WHERE story_id = $1 AND version = 2`, story.ID, raw)
 		require.NoError(t, err)
 	}
 	e.now = e.now.Add(time.Second)
 
 	// Fable as a unit model is cleared, and so would fall back to Fable.
-	setLegacyUnits(
-		contracts.PlanUnit{ID: "sub", Title: "Add Sub", Model: "claude-haiku-5-5", Effort: "low"},
-		contracts.PlanUnit{ID: "parser", Title: "Add a parser", Model: "claude-fable-5-1", Effort: "max"},
+	setLegacyTasks(
+		contracts.PlanTask{ID: "sub", Title: "Add Sub", Model: "claude-haiku-5-5", Effort: "low"},
+		contracts.PlanTask{ID: "parser", Title: "Add a parser", Model: "claude-fable-5-1", Effort: "max"},
 	)
-	err = e.svc.Approve(e.ctx, idea.ID, 2)
+	err = e.svc.Approve(e.ctx, story.ID, 2)
 	require.ErrorIs(t, err, planning.ErrConflict)
 	assert.Contains(t, err.Error(), "only allowed as an approved exception")
-	got, err := e.tasks.Get(e.ctx, task.ID)
+	got, err := e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.TaskAwaitingPlan, got.Status)
+	assert.Equal(t, contracts.ExecutionAwaitingPlan, got.Status)
 
 	// Allowed models of their own: the task goes on, clamped.
-	setLegacyUnits(
-		contracts.PlanUnit{ID: "sub", Title: "Add Sub", Model: "claude-haiku-5-5", Effort: "low"},
-		contracts.PlanUnit{ID: "parser", Title: "Add a parser", Model: "claude-opus-5-5", Effort: "xhigh"},
+	setLegacyTasks(
+		contracts.PlanTask{ID: "sub", Title: "Add Sub", Model: "claude-haiku-5-5", Effort: "low"},
+		contracts.PlanTask{ID: "parser", Title: "Add a parser", Model: "claude-opus-5-5", Effort: "xhigh"},
 	)
-	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 2))
-	got, err = e.tasks.Get(e.ctx, task.ID)
+	require.NoError(t, e.svc.Approve(e.ctx, story.ID, 2))
+	got, err = e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	require.Len(t, got.Units, 2)
-	assert.Equal(t, "claude-opus-5-5", got.Units[1].Model)
-	assert.Equal(t, "high", got.Units[1].Effort, "xhigh is limited to high")
+	require.Len(t, got.Tasks, 2)
+	assert.Equal(t, "claude-opus-5-5", got.Tasks[1].Model)
+	assert.Equal(t, "high", got.Tasks[1].Effort, "xhigh is limited to high")
 }

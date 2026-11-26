@@ -5,7 +5,7 @@
 # transcript.
 #   first intervention: commits a broken Sum (a - b)
 #   resumed correction: commits the right Sum (a + b)
-#   unit k > 1 ("Current unit k/N" in the prompt): adds unitk.go in two
+#   unit k > 1 ("Current task k/N", or "Current unit k/N" from the old prompts, in the prompt): adds unitk.go in two
 #   commits (which the runner squashes into one on the branch of a task)
 # FAKE_CLAUDE_MODE=no-commit makes it end without delivering; =ask / =redesign
 # make it stop with a needs_human handoff (questions / redesign_request); so
@@ -149,8 +149,8 @@ if [[ $resume -eq 1 && "$prompt" == *FAKE_FIX_FINDINGS* ]]; then
 fi
 
 unit=1
-if [[ "$prompt" =~ Current\ unit\ ([0-9]+)/ ]]; then
-  unit="${BASH_REMATCH[1]}"
+if [[ "$prompt" =~ Current\ (unit|task)\ ([0-9]+)/ ]]; then
+  unit="${BASH_REMATCH[2]}"
 fi
 
 if [[ $unit -gt 1 && $resume -eq 0 ]]; then

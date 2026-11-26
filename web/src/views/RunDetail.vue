@@ -50,10 +50,10 @@ async function cancel() {
   <p v-else-if="!run" class="muted">Cargando…</p>
   <template v-else>
     <p class="row small">
-      <router-link :to="`/ideas/${run.idea_id}`">← Historia {{ run.idea_id }}</router-link>
-      <router-link v-if="impl?.report_id" :to="{ path: `/ideas/${run.idea_id}`, query: { report: impl.report_id }, hash: '#informe' }">Informe de implementación</router-link>
+      <router-link :to="`/stories/${run.idea_id}`">← Historia {{ run.idea_id }}</router-link>
+      <router-link v-if="impl?.report_id" :to="{ path: `/stories/${run.idea_id}`, query: { report: impl.report_id }, hash: '#informe' }">Informe de implementación</router-link>
       <router-link :to="{ path: '/runs', query: { idea_id: run.idea_id } }">Ejecuciones de agente de la historia</router-link>
-      <router-link v-if="run.kind === 'implementation' && run.task_id" :to="`/tasks/${run.task_id}`">Ejecución de la historia {{ run.task_id }}</router-link>
+      <router-link v-if="run.kind === 'implementation' && run.task_id" :to="`/executions/${run.task_id}`">Ejecución de la historia {{ run.task_id }}</router-link>
     </p>
     <div class="row spread">
       <h1>{{ run.kind === 'plan' ? `Ronda ${run.round} del planificador` : run.kind === 'review' ? `Revisión adversaria del plan v${run.plan_version}` : `Implementación #${run.round} del plan v${run.plan_version}` }}</h1>
@@ -108,11 +108,11 @@ async function cancel() {
         <dt>Error</dt><dd>{{ impl?.error || '—' }}</dd>
         <dt>Informe</dt>
         <dd>
-          <router-link v-if="impl?.report_id" :to="{ path: `/ideas/${run.idea_id}`, query: { report: impl.report_id }, hash: '#informe' }">Ver informe</router-link>
+          <router-link v-if="impl?.report_id" :to="{ path: `/stories/${run.idea_id}`, query: { report: impl.report_id }, hash: '#informe' }">Ver informe</router-link>
           <span v-else class="muted">{{ active ? 'Se genera al terminar.' : 'Sin informe disponible.' }}</span>
         </dd>
         <dt>Modelo · runner</dt><dd><span class="mono">{{ run.model || 'predeterminado' }}</span> · {{ run.runner_id || '—' }} · intento {{ run.attempt }}</dd>
-        <dt>Ejecución de la historia</dt><dd class="mono"><router-link v-if="run.task_id" :to="`/tasks/${run.task_id}`">{{ run.task_id }}</router-link><template v-else>—</template></dd>
+        <dt>Ejecución de la historia</dt><dd class="mono"><router-link v-if="run.task_id" :to="`/executions/${run.task_id}`">{{ run.task_id }}</router-link><template v-else>—</template></dd>
         <dt>Creada · inicio · fin</dt><dd>{{ dateTime(run.created_at) }} · {{ dateTime(run.started_at) }} · {{ dateTime(run.ended_at) }}</dd>
       </dl>
     </div>

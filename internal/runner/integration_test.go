@@ -15,17 +15,17 @@ import (
 	"dor/pkg/contracts"
 )
 
-// readyIdea is an idea of task T-1 ready to integrate into target on r: its
+// readyStory is an idea of task T-1 ready to integrate into target on r: its
 // branch forge/idea starts at the tip of target and has a commit per file.
-type readyIdea struct {
+type readyStory struct {
 	r            runnerRepo
 	target, base string
 	tip          string
 }
 
-// newReadyIdea creates the branch target (from main when it does not exist)
+// newReadyStory creates the branch target (from main when it does not exist)
 // and the branch of the idea on it, with files committed in order.
-func newReadyIdea(t *testing.T, r runnerRepo, target string, files ...[2]string) readyIdea {
+func newReadyStory(t *testing.T, r runnerRepo, target string, files ...[2]string) readyStory {
 	t.Helper()
 	if !hasRef(r, "refs/heads/"+target) {
 		mustGit(t, r.clone, "branch", target, "main")
@@ -38,11 +38,11 @@ func newReadyIdea(t *testing.T, r runnerRepo, target string, files ...[2]string)
 		tip = commitFile(t, dir, f[0], f[1])
 	}
 	mustGit(t, r.clone, "worktree", "remove", dir)
-	return readyIdea{r: r, target: target, base: base, tip: tip}
+	return readyStory{r: r, target: target, base: base, tip: tip}
 }
 
 // moveTarget commits files on the target, as someone else would.
-func (i readyIdea) moveTarget(t *testing.T, files ...[2]string) string {
+func (i readyStory) moveTarget(t *testing.T, files ...[2]string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "target")
 	mustGit(t, i.r.clone, "worktree", "add", "-q", "--detach", dir, i.target)
@@ -55,23 +55,23 @@ func (i readyIdea) moveTarget(t *testing.T, files ...[2]string) string {
 	return tip
 }
 
-func (i readyIdea) ws() *contracts.Workspace {
-	return &contracts.Workspace{RepoURL: i.r.url, Branch: "forge/idea", BaseRef: i.target, IdeaBranch: true, IdeaBaseSHA: i.base}
+func (i readyStory) ws() *contracts.Workspace {
+	return &contracts.Workspace{RepoURL: i.r.url, Branch: "forge/idea", BaseRef: i.target, StoryBranch: true, StoryBaseSHA: i.base}
 }
 
-func (i readyIdea) spec(op string) contracts.IntegrationPrepareSpec {
-	return contracts.IntegrationPrepareSpec{OperationID: op, IdeaID: "I-1", IdeaBranch: "forge/idea", IdeaTip: i.tip, Target: i.target,
+func (i readyStory) spec(op string) contracts.IntegrationPrepareSpec {
+	return contracts.IntegrationPrepareSpec{OperationID: op, StoryID: "I-1", StoryBranch: "forge/idea", StoryTip: i.tip, Target: i.target,
 		CandidateRef: "refs/heads/forge/integrations/" + op, Title: "Merge branch 'forge/idea' into " + i.target}
 }
 
 func runPrepare(t *testing.T, r runnerRepo, ws *contracts.Workspace, spec contracts.IntegrationPrepareSpec) (contracts.IntegrationPrepareOutput, error) {
 	t.Helper()
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
-	return w.runIntegrationPrepare(context.Background(), &contracts.RunnerAction{Kind: contracts.KindIntegrationPrepare, TaskID: "T-1",
+	return w.runIntegrationPrepare(context.Background(), &contracts.RunnerAction{Kind: contracts.KindIntegrationPrepare, ExecutionID: "T-1",
 		StepID: "integration", Workspace: ws, IntegrationPrepare: &spec}, slog.New(slog.DiscardHandler))
 }
 
-func prepareIdea(t *testing.T, i readyIdea, op string) contracts.IntegrationPrepareOutput {
+func prepareStory(t *testing.T, i readyStory, op string) contracts.IntegrationPrepareOutput {
 	t.Helper()
 	out, err := runPrepare(t, i.r, i.ws(), i.spec(op))
 	require.NoError(t, err)
@@ -79,7 +79,7 @@ func prepareIdea(t *testing.T, i readyIdea, op string) contracts.IntegrationPrep
 }
 
 func (r runnerRepo) candidateDir(op string) string {
-	return filepath.Join(r.workdir, "tasks", "T-1", "integrations", op, "candidate")
+	return filepath.Join(r.workdir, "executions", "T-1", "integrations", op, "candidate")
 }
 
 // The candidate is always a merge commit of two parents, the target first
@@ -87,14 +87,14 @@ func (r runnerRepo) candidateDir(op string) string {
 // was possible: its tree is then the one of the idea. It lives on
 // forge/integrations/<op>, in a worktree of its own; the target, the idea
 // and origin do not move. Whatever the name of the target.
-func TestPrepareMergesTheIdeaIntoACandidateOfTwoParents(t *testing.T) {
+func TestPrepareMergesTheStoryIntoACandidateOfTwoParents(t *testing.T) {
 	for _, target := range []string{"main", "master", "production"} {
 		t.Run(target, func(t *testing.T) {
 			r := newRunnerRepo(t)
-			i := newReadyIdea(t, r, target, [2]string{"sub.txt", "sub\n"}, [2]string{"cli.txt", "cli\n"})
+			i := newReadyStory(t, r, target, [2]string{"sub.txt", "sub\n"}, [2]string{"cli.txt", "cli\n"})
 			origin := mustGit(t, r.origin, "rev-parse", "main")
 
-			out := prepareIdea(t, i, "IO-1")
+			out := prepareStory(t, i, "IO-1")
 			require.Equal(t, contracts.OutcomePrepared, out.Outcome, out.Reason+"\n"+out.Diagnostics)
 			assert.Equal(t, "refs/heads/forge/integrations/IO-1", out.CandidateRef)
 			assert.Equal(t, out.Candidate, mustGit(t, r.clone, "rev-parse", "forge/integrations/IO-1"))
@@ -102,13 +102,13 @@ func TestPrepareMergesTheIdeaIntoACandidateOfTwoParents(t *testing.T) {
 				"first parent the target, second the idea, although a fast-forward was possible")
 			assert.True(t, out.FastForward)
 			assert.Equal(t, i.base, out.TargetTip)
-			assert.Equal(t, i.tip, out.IdeaTip)
+			assert.Equal(t, i.tip, out.StoryTip)
 			assert.Equal(t, i.base, out.MergeBase)
 			assert.Equal(t, mustGit(t, r.clone, "rev-parse", i.tip+"^{tree}"), out.CandidateTree, "the tree of the idea")
-			assert.Equal(t, out.IdeaTree, out.CandidateTree)
+			assert.Equal(t, out.StoryTree, out.CandidateTree)
 			assert.Equal(t, mustGit(t, r.clone, "rev-parse", i.base+"^{tree}"), out.TargetTree)
-			assert.Equal(t, "Merge branch 'forge/idea' into "+target+"\n\nForge-Idea: I-1\nForge-Operation: IO-1\nForge-Idea-Branch: forge/idea\n"+
-				"Forge-Idea-Tip: "+i.tip+"\nForge-Target: "+target+"\nForge-Target-Tip: "+i.base, mustGit(t, r.clone, "log", "-1", "--format=%B", out.Candidate))
+			assert.Equal(t, "Merge branch 'forge/idea' into "+target+"\n\nForge-Story: I-1\nForge-Operation: IO-1\nForge-Story-Branch: forge/idea\n"+
+				"Forge-Story-Tip: "+i.tip+"\nForge-Target: "+target+"\nForge-Target-Tip: "+i.base, mustGit(t, r.clone, "log", "-1", "--format=%B", out.Candidate))
 
 			assert.Empty(t, out.Worktree)
 			assert.Equal(t, []string{r.candidateDir("IO-1")}, out.Cleaned, "the worktree of the merge is removed once it is committed")
@@ -119,7 +119,7 @@ func TestPrepareMergesTheIdeaIntoACandidateOfTwoParents(t *testing.T) {
 			assert.Equal(t, i.tip, mustGit(t, r.clone, "rev-parse", "forge/idea"), "nor the idea")
 			assert.Equal(t, origin, mustGit(t, r.origin, "rev-parse", "main"), "nothing is pushed")
 
-			again := prepareIdea(t, i, "IO-1")
+			again := prepareStory(t, i, "IO-1")
 			require.Equal(t, contracts.OutcomePrepared, again.Outcome)
 			assert.Equal(t, out.Candidate, again.Candidate, "a repeated preparation reuses the candidate")
 		})
@@ -132,22 +132,22 @@ func TestPrepareMergesTheIdeaIntoACandidateOfTwoParents(t *testing.T) {
 // prepares a new candidate on the new tip, on the same branch.
 func TestPrepareMergesOnATargetThatMoved(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 	moved := i.moveTarget(t, [2]string{"other.txt", "other\n"})
 
-	out := prepareIdea(t, i, "IO-1")
+	out := prepareStory(t, i, "IO-1")
 	require.Equal(t, contracts.OutcomePrepared, out.Outcome, out.Reason+"\n"+out.Diagnostics)
 	assert.False(t, out.FastForward)
 	assert.Equal(t, moved, out.TargetTip)
 	assert.Equal(t, i.base, out.MergeBase)
 	assert.Equal(t, out.Candidate+" "+moved+" "+i.tip, mustGit(t, r.clone, "rev-list", "--parents", "-n", "1", out.Candidate))
-	assert.NotEqual(t, out.IdeaTree, out.CandidateTree)
+	assert.NotEqual(t, out.StoryTree, out.CandidateTree)
 	assert.NotEqual(t, out.TargetTree, out.CandidateTree)
 	assert.Equal(t, "other.txt\nsub.txt", mustGit(t, r.clone, "diff", "--name-only", i.base, out.Candidate))
 	assert.Equal(t, moved, mustGit(t, r.clone, "rev-parse", "main"))
 
 	again := i.moveTarget(t, [2]string{"third.txt", "third\n"})
-	next := prepareIdea(t, i, "IO-1")
+	next := prepareStory(t, i, "IO-1")
 	require.Equal(t, contracts.OutcomePrepared, next.Outcome, next.Reason)
 	assert.Equal(t, again, next.TargetTip)
 	assert.NotEqual(t, out.Candidate, next.Candidate)
@@ -162,10 +162,10 @@ func TestPrepareMergesOnATargetThatMoved(t *testing.T) {
 func TestPrepareWithoutChangesLeavesNoCandidate(t *testing.T) {
 	t.Run("contained", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 		mustGit(t, r.clone, "update-ref", "refs/heads/main", i.tip)
 
-		out := prepareIdea(t, i, "IO-1")
+		out := prepareStory(t, i, "IO-1")
 		assert.Equal(t, contracts.OutcomeNoChanges, out.Outcome)
 		assert.Contains(t, out.Reason, "ya está contenida en main")
 		assert.Empty(t, out.Candidate)
@@ -174,11 +174,11 @@ func TestPrepareWithoutChangesLeavesNoCandidate(t *testing.T) {
 	})
 	t.Run("same tree", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 		// The same change, reached through other commits.
 		moved := i.moveTarget(t, [2]string{"sub.txt", "draft\n"}, [2]string{"sub.txt", "sub\n"})
 
-		out := prepareIdea(t, i, "IO-1")
+		out := prepareStory(t, i, "IO-1")
 		assert.Equal(t, contracts.OutcomeNoChanges, out.Outcome, out.Reason+"\n"+out.Diagnostics)
 		assert.Contains(t, out.Reason, "deja su árbol como estaba")
 		assert.Empty(t, out.Candidate)
@@ -211,18 +211,18 @@ func TestPrepareLeavesAMergeInConflictForItsResolution(t *testing.T) {
 	mustGit(t, r.clone, "update-ref", "refs/heads/main", mustGit(t, seed, "rev-parse", "HEAD"))
 	mustGit(t, r.clone, "worktree", "remove", "--force", seed)
 
-	i := newReadyIdea(t, r, "main")
-	ideaDir := filepath.Join(t.TempDir(), "idea")
-	mustGit(t, r.clone, "worktree", "add", "-q", ideaDir, "forge/idea")
-	write(ideaDir, "text.txt", "a\nIDEA\nc\n")
-	write(ideaDir, "bin.dat", "\x00\x02idea")
-	write(ideaDir, "aa.txt", "idea\n")
-	mustGit(t, ideaDir, "rm", "-q", "del.txt")
-	mustGit(t, ideaDir, "mv", "rr.txt", "rr_idea.txt")
-	mustGit(t, ideaDir, "add", "-A")
-	mustGit(t, ideaDir, "commit", "-q", "-m", "idea")
-	i.tip = mustGit(t, ideaDir, "rev-parse", "HEAD")
-	mustGit(t, r.clone, "worktree", "remove", ideaDir)
+	i := newReadyStory(t, r, "main")
+	storyDir := filepath.Join(t.TempDir(), "idea")
+	mustGit(t, r.clone, "worktree", "add", "-q", storyDir, "forge/idea")
+	write(storyDir, "text.txt", "a\nIDEA\nc\n")
+	write(storyDir, "bin.dat", "\x00\x02idea")
+	write(storyDir, "aa.txt", "idea\n")
+	mustGit(t, storyDir, "rm", "-q", "del.txt")
+	mustGit(t, storyDir, "mv", "rr.txt", "rr_idea.txt")
+	mustGit(t, storyDir, "add", "-A")
+	mustGit(t, storyDir, "commit", "-q", "-m", "idea")
+	i.tip = mustGit(t, storyDir, "rev-parse", "HEAD")
+	mustGit(t, r.clone, "worktree", "remove", storyDir)
 
 	targetDir := filepath.Join(t.TempDir(), "target")
 	mustGit(t, r.clone, "worktree", "add", "-q", "--detach", targetDir, "main")
@@ -237,7 +237,7 @@ func TestPrepareLeavesAMergeInConflictForItsResolution(t *testing.T) {
 	mustGit(t, r.clone, "update-ref", "refs/heads/main", moved)
 	mustGit(t, r.clone, "worktree", "remove", "--force", targetDir)
 
-	out := prepareIdea(t, i, "IO-1")
+	out := prepareStory(t, i, "IO-1")
 	require.Equal(t, contracts.OutcomeConflicts, out.Outcome, out.Reason+"\n"+out.Diagnostics)
 	assert.Equal(t, []contracts.IntegrationConflict{
 		{Path: "aa.txt", Kind: contracts.ConflictAddAdd, Code: "AA"},
@@ -259,7 +259,7 @@ func TestPrepareLeavesAMergeInConflictForItsResolution(t *testing.T) {
 	assert.Equal(t, moved, mustGit(t, r.clone, "rev-parse", "main"), "the target does not move")
 	assert.Equal(t, i.tip, mustGit(t, r.clone, "rev-parse", "forge/idea"))
 
-	again := prepareIdea(t, i, "IO-1")
+	again := prepareStory(t, i, "IO-1")
 	assert.Equal(t, contracts.OutcomeConflicts, again.Outcome)
 	assert.Equal(t, out.Conflicts, again.Conflicts)
 	assert.Equal(t, i.tip, mustGit(t, out.Worktree, "rev-parse", "MERGE_HEAD"), "untouched")
@@ -272,7 +272,7 @@ func TestPrepareLeavesAMergeInConflictForItsResolution(t *testing.T) {
 func TestPrepareTellsOperationalErrorsFromConflicts(t *testing.T) {
 	t.Run("no target", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 		spec := i.spec("IO-1")
 		spec.Target = "release"
 		out, err := runPrepare(t, r, i.ws(), spec)
@@ -283,7 +283,7 @@ func TestPrepareTellsOperationalErrorsFromConflicts(t *testing.T) {
 	})
 	t.Run("unrelated histories", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 		orphan := filepath.Join(t.TempDir(), "orphan")
 		mustGit(t, r.clone, "worktree", "add", "-q", "--detach", orphan, "main")
 		mustGit(t, orphan, "checkout", "-q", "--orphan", "lonely")
@@ -303,18 +303,18 @@ func TestPrepareTellsOperationalErrorsFromConflicts(t *testing.T) {
 	})
 	t.Run("idea moved", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 		spec := i.spec("IO-1")
-		spec.IdeaTip = i.base
+		spec.StoryTip = i.base
 		out, err := runPrepare(t, r, i.ws(), spec)
 		require.NoError(t, err)
-		assert.Equal(t, contracts.OutcomeIdeaMoved, out.Outcome)
-		assert.Equal(t, i.tip, out.IdeaTip)
+		assert.Equal(t, contracts.OutcomeStoryMoved, out.Outcome)
+		assert.Equal(t, i.tip, out.StoryTip)
 		assert.False(t, hasRef(r, "refs/heads/forge/integrations/IO-1"))
 	})
 	t.Run("invalid spec", func(t *testing.T) {
 		r := newRunnerRepo(t)
-		i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+		i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 		for _, mutate := range []func(*contracts.IntegrationPrepareSpec){
 			func(s *contracts.IntegrationPrepareSpec) { s.CandidateRef = "refs/heads/main" },
 			func(s *contracts.IntegrationPrepareSpec) { s.OperationID = "../x" },
@@ -336,16 +336,16 @@ func TestPrepareTellsOperationalErrorsFromConflicts(t *testing.T) {
 // target must not move.
 func TestIntegrationChecksRunDetachedAtTheCandidate(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 	i.moveTarget(t, [2]string{"other.txt", "other\n"})
-	out := prepareIdea(t, i, "IO-1")
+	out := prepareStory(t, i, "IO-1")
 	require.Equal(t, contracts.OutcomePrepared, out.Outcome)
 
 	ws := i.ws()
 	ws.Integration = &contracts.WorkspaceIntegration{OperationID: "IO-1", CandidateBranch: "forge/integrations/IO-1", Candidate: out.Candidate}
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone}, hub: NewHub()}
 	run := func(command ...string) contracts.ToolOutput {
-		return w.runTool(context.Background(), &contracts.RunnerAction{ID: "W-1", Attempt: 1, Kind: "tool", TaskID: "T-1", StepID: "tests",
+		return w.runTool(context.Background(), &contracts.RunnerAction{ID: "W-1", Attempt: 1, Kind: "tool", ExecutionID: "T-1", StepID: "tests",
 			Workspace: ws, Tool: &contracts.ToolSpec{Command: command, Evaluator: contracts.EvaluatorExitCode, TargetCommit: out.Candidate}},
 			&eventSink{wake: make(chan struct{}, 1)})
 	}
@@ -353,7 +353,7 @@ func TestIntegrationChecksRunDetachedAtTheCandidate(t *testing.T) {
 	require.Equal(t, contracts.OutcomeTestsPassed, tool.Outcome, tool.Diagnostic)
 	assert.Equal(t, out.Candidate, tool.TargetCommit)
 	assert.Equal(t, out.CandidateTree, tool.TargetTree)
-	check := filepath.Join(r.workdir, "tasks", "T-1", "integrations", "IO-1", "check")
+	check := filepath.Join(r.workdir, "executions", "T-1", "integrations", "IO-1", "check")
 	assert.Equal(t, out.Candidate, mustGit(t, check, "rev-parse", "HEAD"))
 	_, err := git(context.Background(), check, "symbolic-ref", "-q", "HEAD")
 	assert.Error(t, err, "detached")
@@ -373,12 +373,12 @@ func TestIntegrationChecksRunDetachedAtTheCandidate(t *testing.T) {
 // repository do not run on it (the gate checks the candidate).
 func TestPrepareIgnoresTheHooksOfTheRepository(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 	hooks := filepath.Join(mustGit(t, r.clone, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hooks")
 	require.NoError(t, os.MkdirAll(hooks, 0o755))
 	for _, hook := range []string{"pre-commit", "commit-msg", "pre-merge-commit"} {
 		require.NoError(t, os.WriteFile(filepath.Join(hooks, hook), []byte("#!/bin/sh\nexit 1\n"), 0o755))
 	}
-	out := prepareIdea(t, i, "IO-1")
+	out := prepareStory(t, i, "IO-1")
 	require.Equal(t, contracts.OutcomePrepared, out.Outcome, out.Reason+"\n"+out.Diagnostics)
 }

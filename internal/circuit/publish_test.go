@@ -13,7 +13,7 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -24,13 +24,13 @@ func passedTree(commit, tree string) contracts.ToolOutput {
 	return out
 }
 
-// publishTask is a task of the idea I-1 with a branch per idea, the
+// publishExecution is a task of the idea I-1 with a branch per idea, the
 // built-in flow (implement, tests) and two units: each unit is published
 // after its tests.
-func publishTask() contracts.CreateTaskRequest {
-	req := ideaTask()
-	req.IdeaID = "I-1"
-	req.Units = []contracts.TaskUnit{{ID: "sub", Title: "Add Sub", Spec: "scope sub"}, {ID: "cli", Title: "  Add the CLI\nwith its flags", Spec: "scope cli"}}
+func publishExecution() contracts.CreateExecutionRequest {
+	req := storyExecution()
+	req.StoryID = "I-1"
+	req.Tasks = []contracts.ExecutionTask{{ID: "sub", Title: "Add Sub", Spec: "scope sub"}, {ID: "cli", Title: "  Add the CLI\nwith its flags", Spec: "scope cli"}}
 	return req
 }
 
@@ -40,17 +40,18 @@ type fakePublications struct {
 	other              bool
 	failRecord         error
 	acquired, released []string
-	records            []circuit.PublishedUnit
+	records            []circuit.PublishedTask
 	reports            []circuit.PublicationReport
 	failReport         error
-	finalized          []circuit.FinalizedIdea
+	finalized          []circuit.FinalizedStory
 	failFinalize       error
-	synced             []circuit.SyncedIdea
+	synced             []circuit.SyncedStory
 	failSync           error
+	parents            []circuit.ParentBranch
 }
 
-// RecordIdeaSynced keeps every sync it is given; failSync fails the next one.
-func (f *fakePublications) RecordIdeaSynced(_ context.Context, s circuit.SyncedIdea) error {
+// RecordStorySynced keeps every sync it is given; failSync fails the next one.
+func (f *fakePublications) RecordStorySynced(_ context.Context, s circuit.SyncedStory) error {
 	if err := f.failSync; err != nil {
 		f.failSync = nil
 		return err
@@ -59,16 +60,16 @@ func (f *fakePublications) RecordIdeaSynced(_ context.Context, s circuit.SyncedI
 	return nil
 }
 
-func (f *fakePublications) AcquireIdeaBranchLease(_ context.Context, ideaBranchID, owner string) (bool, error) {
+func (f *fakePublications) AcquireStoryBranchLease(_ context.Context, storyBranchID, owner string) (bool, error) {
 	if f.other {
 		return false, nil
 	}
-	f.acquired = append(f.acquired, ideaBranchID+"/"+owner)
+	f.acquired = append(f.acquired, storyBranchID+"/"+owner)
 	return true, nil
 }
 
-func (f *fakePublications) ReleaseIdeaBranchLease(_ context.Context, ideaBranchID, owner string) error {
-	f.released = append(f.released, ideaBranchID+"/"+owner)
+func (f *fakePublications) ReleaseStoryBranchLease(_ context.Context, storyBranchID, owner string) error {
+	f.released = append(f.released, storyBranchID+"/"+owner)
 	return nil
 }
 
@@ -83,8 +84,8 @@ func (f *fakePublications) RecordMergeReport(_ context.Context, r circuit.Public
 	return "MR-" + r.OperationID, nil
 }
 
-// RecordIdeaFinalized keeps what it is given; failFinalize fails the next one.
-func (f *fakePublications) RecordIdeaFinalized(_ context.Context, r circuit.FinalizedIdea) error {
+// RecordStoryFinalized keeps what it is given; failFinalize fails the next one.
+func (f *fakePublications) RecordStoryFinalized(_ context.Context, r circuit.FinalizedStory) error {
 	if err := f.failFinalize; err != nil {
 		f.failFinalize = nil
 		return err
@@ -93,7 +94,7 @@ func (f *fakePublications) RecordIdeaFinalized(_ context.Context, r circuit.Fina
 	return nil
 }
 
-func (f *fakePublications) RecordUnitPublication(_ context.Context, p circuit.PublishedUnit) error {
+func (f *fakePublications) RecordTaskPublication(_ context.Context, p circuit.PublishedTask) error {
 	if err := f.failRecord; err != nil {
 		f.failRecord = nil
 		return err
@@ -102,15 +103,15 @@ func (f *fakePublications) RecordUnitPublication(_ context.Context, p circuit.Pu
 	return nil
 }
 
-// implementUnit delivers commit as the implementation of the current unit,
+// implementTask delivers commit as the implementation of the current unit,
 // on its branch started at base, and passes its tests on tree.
-func implementUnit(t *testing.T, c *circuit.Circuit, q *work.Queue, commit, branch, base, tree string) {
+func implementTask(t *testing.T, c *circuit.Circuit, q *work.Queue, commit, branch, base, tree string) {
 	t.Helper()
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
 		out := delivered(commit, a.Agent.SessionID)
-		out.UnitBase = base
-		out.IdeaBranch = &contracts.IdeaBranchCreated{Name: "forge/the_idea", Target: "main", BaseSHA: "b4se"}
-		out.UnitBranch = &contracts.UnitBranchCreated{Name: branch, BaseSHA: base}
+		out.TaskBase = base
+		out.StoryBranch = &contracts.StoryBranchCreated{Name: "forge/the_idea", Target: "main", BaseSHA: "b4se"}
+		out.TaskBranch = &contracts.TaskBranchCreated{Name: branch, BaseSHA: base}
 		return out
 	})
 	step(t, c, q, circuit.StepTests, func(contracts.RunnerAction) any { return passedTree(commit, tree) })
@@ -118,30 +119,30 @@ func implementUnit(t *testing.T, c *circuit.Circuit, q *work.Queue, commit, bran
 
 // publishPhase runs the next publication item, which must be of phase, with
 // output, and returns its spec.
-func publishPhase(t *testing.T, c *circuit.Circuit, q *work.Queue, phase string, output contracts.PublishUnitOutput) contracts.RunnerAction {
+func publishPhase(t *testing.T, c *circuit.Circuit, q *work.Queue, phase string, output contracts.PublishTaskOutput) contracts.RunnerAction {
 	t.Helper()
 	lease, action := claimFor(t, q, "r1", caps("opus", "haiku"))
 	require.Equal(t, circuit.StepPublish, action.StepID, lease.WorkItemID)
-	require.Equal(t, contracts.KindPublishUnit, lease.Kind)
-	require.NotNil(t, action.PublishUnit)
-	require.Equal(t, phase, action.PublishUnit.Phase)
+	require.Equal(t, contracts.KindPublishTask, lease.Kind)
+	require.NotNil(t, action.PublishTask)
+	require.Equal(t, phase, action.PublishTask.Phase)
 	complete(t, c, q, lease, output)
 	return action
 }
 
-func prepared1(candidate, tree, tip string) contracts.PublishUnitOutput {
-	return contracts.PublishUnitOutput{Outcome: contracts.OutcomePrepared, Candidate: candidate, CandidateTree: tree, SourceTree: tree, IdeaTip: tip}
+func prepared1(candidate, tree, tip string) contracts.PublishTaskOutput {
+	return contracts.PublishTaskOutput{Outcome: contracts.OutcomePrepared, Candidate: candidate, CandidateTree: tree, SourceTree: tree, StoryTip: tip}
 }
 
-func publishedAt(candidate, tree string) contracts.PublishUnitOutput {
-	return contracts.PublishUnitOutput{Outcome: contracts.OutcomePublished, Candidate: candidate, CandidateTree: tree, SourceTree: tree, IdeaTip: candidate,
+func publishedAt(candidate, tree string) contracts.PublishTaskOutput {
+	return contracts.PublishTaskOutput{Outcome: contracts.OutcomePublished, Candidate: candidate, CandidateTree: tree, SourceTree: tree, StoryTip: candidate,
 		Cleaned: []string{"units/1/worktree", "refs/heads/agent_1"}}
 }
 
-func evidenceOf(t *testing.T, v contracts.TaskView, check, scope, unit string) contracts.CheckEvidence {
+func evidenceOf(t *testing.T, v contracts.ExecutionView, check, scope, task string) contracts.CheckEvidence {
 	t.Helper()
-	e, ok := workflow.FindEvidence(v.Checks, check, scope, unit)
-	require.True(t, ok, "evidence of %s in %s/%s", check, scope, unit)
+	e, ok := workflowdef.FindEvidence(v.Checks, check, scope, task)
+	require.True(t, ok, "evidence of %s in %s/%s", check, scope, task)
 	return e
 }
 
@@ -150,45 +151,45 @@ func evidenceOf(t *testing.T, v contracts.TaskView, check, scope, unit string) c
 // (tree_identical); the idea advances under the lease, the platform records
 // it, and the next unit starts there. The task ends green on the last
 // squash.
-func TestUnitsArePublishedReusingTheEvidenceOfTheirTree(t *testing.T) {
+func TestTasksArePublishedReusingTheEvidenceOfTheirTree(t *testing.T) {
 	c, q := setup(t)
 	pubs := &fakePublications{}
 	c.SetPublications(pubs)
 	ctx := context.Background()
-	task, err := c.Create(ctx, publishTask())
+	execution, err := c.Create(ctx, publishExecution())
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"implement": "RUNNING", "tests": "PENDING", "publish": "PENDING", "finalize": "PENDING"}, flowStatus(t, task))
+	assert.Equal(t, map[string]string{"implement": "RUNNING", "tests": "PENDING", "publish": "PENDING", "finalize": "PENDING"}, flowStatus(t, execution))
 
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
-	prepare := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se")).PublishUnit
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
+	prepare := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se")).PublishTask
 	op := prepare.OperationID
 	assert.Regexp(t, `^PU-[0-9a-f]{16}$`, op)
-	assert.Equal(t, contracts.PublishUnitSpec{Phase: contracts.PublishPrepare, OperationID: op, IdeaID: "I-1", UnitID: "sub", Title: "Add Sub",
-		IdeaBranch: "forge/the_idea", ExpectedTip: "b4se", UnitBranch: "agent_1", SourceTip: "c1", PrivateRef: "refs/forge/ideas/I-1/units/" + op}, *prepare)
-	mid := get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskPublishing, mid.Status)
-	assert.Equal(t, contracts.UnitPublishing, mid.Units[0].Status)
-	assert.Equal(t, contracts.PublicationAdvancing, mid.Units[0].Publication.Phase, "nothing to check: the tests passed on the same tree")
+	assert.Equal(t, contracts.PublishTaskSpec{Phase: contracts.PublishPrepare, OperationID: op, StoryID: "I-1", TaskID: "sub", Title: "Add Sub",
+		StoryBranch: "forge/the_idea", ExpectedTip: "b4se", TaskBranch: "agent_1", SourceTip: "c1", PrivateRef: "refs/forge/stories/I-1/tasks/" + op}, *prepare)
+	mid := get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionPublishing, mid.Status)
+	assert.Equal(t, contracts.TaskPublishing, mid.Tasks[0].Status)
+	assert.Equal(t, contracts.PublicationAdvancing, mid.Tasks[0].Publication.Phase, "nothing to check: the tests passed on the same tree")
 
 	lease, action := claimFor(t, q, "r1", caps("opus", "haiku"))
 	item, err := q.Get(ctx, lease.WorkItemID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.CapabilityIdeaBranches, item.Capability, "only a runner that publishes units gets it")
+	assert.Equal(t, contracts.CapabilityStoryBranches, item.Capability, "only a runner that publishes units gets it")
 	assert.Equal(t, "r1", item.AffinityRunnerID, "the runner that holds the branches of the task")
-	assert.Equal(t, contracts.PublishAdvance, action.PublishUnit.Phase)
-	assert.Equal(t, "s1", action.PublishUnit.Candidate)
-	assert.Equal(t, "b4se", action.PublishUnit.ExpectedTip)
+	assert.Equal(t, contracts.PublishAdvance, action.PublishTask.Phase)
+	assert.Equal(t, "s1", action.PublishTask.Candidate)
+	assert.Equal(t, "b4se", action.PublishTask.ExpectedTip)
 	complete(t, c, q, lease, publishedAt("s1", "t1"))
 
-	view := get(t, c, task.ID)
-	u := view.Units[0]
-	assert.Equal(t, contracts.UnitDone, u.Status)
+	view := get(t, c, execution.ID)
+	u := view.Tasks[0]
+	assert.Equal(t, contracts.TaskDone, u.Status)
 	assert.Equal(t, "c1", u.Commit, "the unit keeps its own commit")
 	assert.Equal(t, "s1", u.SquashCommit)
-	assert.Equal(t, &contracts.UnitPublication{OperationID: op, Phase: contracts.PublicationDone, Outcome: contracts.OutcomePublished, SourceBranch: "agent_1",
-		SourceTip: "c1", ExpectedTip: "b4se", Candidate: "s1", CandidateTree: "t1", PrivateRef: "refs/forge/ideas/I-1/units/" + op, Preparations: 1}, u.Publication)
-	assert.Equal(t, "s1", view.IdeaTipSHA)
-	e := evidenceOf(t, view, circuit.StepTests, workflow.ScopePublish, "sub")
+	assert.Equal(t, &contracts.TaskPublication{OperationID: op, Phase: contracts.PublicationDone, Outcome: contracts.OutcomePublished, SourceBranch: "agent_1",
+		SourceTip: "c1", ExpectedTip: "b4se", Candidate: "s1", CandidateTree: "t1", PrivateRef: "refs/forge/stories/I-1/tasks/" + op, Preparations: 1}, u.Publication)
+	assert.Equal(t, "s1", view.StoryTipSHA)
+	e := evidenceOf(t, view, circuit.StepTests, workflowdef.ScopePublish, "sub")
 	assert.Equal(t, contracts.CheckPassed, e.Status)
 	assert.Equal(t, "s1", e.Commit)
 	assert.Equal(t, "t1", e.TreeSHA)
@@ -199,49 +200,49 @@ func TestUnitsArePublishedReusingTheEvidenceOfTheirTree(t *testing.T) {
 	assert.Equal(t, "s1", gate[0].NewCommit)
 	publications := eventsOf(view, contracts.EventPublication)
 	require.Len(t, publications, 1)
-	assert.Equal(t, contracts.TaskEvent{At: t0, Kind: contracts.EventPublication, Unit: "sub", StepID: circuit.StepPublish, Reason: contracts.ReasonPublished,
+	assert.Equal(t, contracts.ExecutionEvent{At: t0, Kind: contracts.EventPublication, Task: "sub", StepID: circuit.StepPublish, Reason: contracts.ReasonPublished,
 		OldCommit: "b4se", NewCommit: "s1"}, publications[0])
-	assert.Equal(t, []circuit.PublishedUnit{{IdeaBranchID: "IB-1", TaskID: task.ID, UnitID: "sub", UnitBranch: "agent_1", OperationID: op,
-		Outcome: contracts.OutcomePublished, ExpectedTip: "b4se", Commit: "s1", SourceTip: "c1", PrivateRef: "refs/forge/ideas/I-1/units/" + op}}, pubs.records)
+	assert.Equal(t, []circuit.PublishedTask{{StoryBranchID: "IB-1", ExecutionID: execution.ID, TaskID: "sub", TaskBranch: "agent_1", OperationID: op,
+		Outcome: contracts.OutcomePublished, ExpectedTip: "b4se", Commit: "s1", SourceTip: "c1", PrivateRef: "refs/forge/stories/I-1/tasks/" + op}}, pubs.records)
 	assert.Equal(t, []string{"IB-1/" + op, "IB-1/" + op}, pubs.acquired, "taken to prepare and renewed to advance")
 	assert.Equal(t, []string{"IB-1/" + op}, pubs.released)
 	var ran []string
-	for _, ex := range view.Executions {
-		if ex.Unit == "sub" {
+	for _, ex := range view.Attempts {
+		if ex.Task == "sub" {
 			ran = append(ran, ex.StepID+":"+ex.Outcome)
 		}
 	}
 	assert.Equal(t, []string{"implement:delivered", "tests:tests_passed", "publish:prepared", "publish:published"}, ran, "no test ran on the squash")
 
 	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
-		assert.Equal(t, &contracts.WorkspaceUnit{Index: 2, ID: "cli", Base: "s1"}, a.Workspace.Unit, "the next unit starts where this one was published")
-		assert.Equal(t, "s1", a.Agent.UnitBase)
+		assert.Equal(t, &contracts.WorkspaceTask{Index: 2, ID: "cli", Base: "s1"}, a.Workspace.Task, "the next unit starts where this one was published")
+		assert.Equal(t, "s1", a.Agent.TaskBase)
 		out := delivered("c2", a.Agent.SessionID)
-		out.UnitBase, out.UnitBranch = "s1", &contracts.UnitBranchCreated{Name: "agent_2", BaseSHA: "s1"}
+		out.TaskBase, out.TaskBranch = "s1", &contracts.TaskBranchCreated{Name: "agent_2", BaseSHA: "s1"}
 		return out
 	})
 	step(t, c, q, circuit.StepTests, func(contracts.RunnerAction) any { return passedTree("c2", "t2") })
-	second := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s2", "t2", "s1")).PublishUnit
+	second := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s2", "t2", "s1")).PublishTask
 	assert.Equal(t, "Add the CLI", second.Title, "one line, as it is")
 	assert.Equal(t, "s1", second.ExpectedTip)
 	assert.Equal(t, "c2", second.SourceTip)
 	assert.NotEqual(t, op, second.OperationID)
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s2", "t2"))
 
-	view = get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	view = get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
 	assert.Equal(t, "s2", view.GreenCommit, "the idea is green on its tip")
 	assert.Equal(t, "s2", view.LastCommit)
-	assert.Equal(t, "s2", view.IdeaTipSHA)
-	assert.Equal(t, "s2", view.Units[1].SquashCommit)
+	assert.Equal(t, "s2", view.StoryTipSHA)
+	assert.Equal(t, "s2", view.Tasks[1].SquashCommit)
 	require.Len(t, pubs.records, 2)
 	noWork(t, q)
 }
 
-// singleUnitTask is publishTask with its first unit only.
-func singleUnitTask() contracts.CreateTaskRequest {
-	req := publishTask()
-	req.Units = req.Units[:1]
+// singleTaskExecution is publishExecution with its first unit only.
+func singleTaskExecution() contracts.CreateExecutionRequest {
+	req := publishExecution()
+	req.Tasks = req.Tasks[:1]
 	return req
 }
 
@@ -250,26 +251,26 @@ func singleUnitTask() contracts.CreateTaskRequest {
 func TestPublicationChecksACandidateOfAnotherTree(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, singleUnitTask())
+	execution, err := c.Create(ctx, singleTaskExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t9", "b4se"))
 
 	action := step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return passedTree("s1", "t9") })
 	assert.Equal(t, "s1", action.Tool.TargetCommit)
-	assert.Equal(t, &contracts.WorkspaceUnit{Index: 1, ID: "sub", Base: "b4se", Branch: "agent_1", Candidate: "s1"}, action.Workspace.Unit,
+	assert.Equal(t, &contracts.WorkspaceTask{Index: 1, ID: "sub", Base: "b4se", Branch: "agent_1", Candidate: "s1"}, action.Workspace.Task,
 		"it runs in the worktree of the candidate")
-	mid := get(t, c, task.ID)
-	e := evidenceOf(t, mid, circuit.StepTests, workflow.ScopePublish, "sub")
+	mid := get(t, c, execution.ID)
+	e := evidenceOf(t, mid, circuit.StepTests, workflowdef.ScopePublish, "sub")
 	assert.Equal(t, contracts.CheckPassed, e.Status)
 	assert.Equal(t, "s1", e.Commit)
 	assert.Equal(t, "t9", e.TreeSHA)
 	assert.Empty(t, eventsOf(mid, contracts.EventGate), "nothing was reused")
-	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, mid, circuit.StepTests, workflow.ScopeUnit, "sub").Status, "the evidence of the unit stays")
+	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, mid, circuit.StepTests, workflowdef.ScopeUnit, "sub").Status, "the evidence of the unit stays")
 
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t9"))
-	view := get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	view := get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
 	assert.Equal(t, "s1", view.GreenCommit)
 }
 
@@ -281,32 +282,32 @@ func TestFailingCheckOnTheCandidateStopsThePublication(t *testing.T) {
 	pubs := &fakePublications{}
 	c.SetPublications(pubs)
 	ctx := context.Background()
-	task, err := c.Create(ctx, singleUnitTask())
+	execution, err := c.Create(ctx, singleTaskExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
-	op := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t9", "b4se")).PublishUnit.OperationID
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
+	op := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t9", "b4se")).PublishTask.OperationID
 	step(t, c, q, circuit.StepTests, func(contracts.RunnerAction) any { return tested(contracts.OutcomeTestsFailed, "s1") })
 
-	view := get(t, c, task.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status)
+	view := get(t, c, execution.ID)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status)
 	require.NotNil(t, view.Pause)
 	assert.Equal(t, circuit.StepPublish, view.Pause.StepID)
 	assert.Equal(t, contracts.PauseLimit, view.Pause.Reason)
 	assert.Contains(t, view.Pause.Message, "check tests failed on the candidate s1 of unit sub")
 	assert.Contains(t, view.Pause.Diagnostics, "--- FAIL: TestSum")
-	assert.Equal(t, contracts.UnitWaiting, view.Units[0].Status)
-	assert.Equal(t, "b4se", view.IdeaTipSHA, "the idea did not move")
-	assert.Empty(t, view.Units[0].SquashCommit)
+	assert.Equal(t, contracts.TaskWaiting, view.Tasks[0].Status)
+	assert.Equal(t, "b4se", view.StoryTipSHA, "the idea did not move")
+	assert.Empty(t, view.Tasks[0].SquashCommit)
 	assert.Equal(t, "FAILED", flowStatus(t, view)[circuit.StepPublish])
 	assert.Equal(t, []string{"IB-1/" + op}, pubs.released)
 	assert.Empty(t, pubs.records)
 	noWork(t, q)
 
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
-	again := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t9", "b4se")).PublishUnit
+	again := publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t9", "b4se")).PublishTask
 	assert.Equal(t, op, again.OperationID, "the same tip is the same publication")
-	assert.Equal(t, 2, get(t, c, task.ID).Units[0].Publication.Preparations)
+	assert.Equal(t, 2, get(t, c, execution.ID).Tasks[0].Publication.Preparations)
 }
 
 // With the urgency switched on, the checks of the gate are skipped: the
@@ -315,48 +316,48 @@ func TestFailingCheckOnTheCandidateStopsThePublication(t *testing.T) {
 func TestUrgencySkipsTheChecksOfThePublication(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	req := singleUnitTask()
+	req := singleTaskExecution()
 	req.UrgentSkipPublishChecks, req.UrgentSkipBy = true, "api"
-	task, err := c.Create(ctx, req)
+	execution, err := c.Create(ctx, req)
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t9", "b4se"))
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t9"))
 
-	view := get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskDelivered, view.Status, "published without its checks: not green")
+	view := get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionDelivered, view.Status, "published without its checks: not green")
 	assert.Empty(t, view.GreenCommit)
-	assert.True(t, view.Units[0].Publication.UrgentSkip)
-	e := evidenceOf(t, view, circuit.StepTests, workflow.ScopePublish, "sub")
+	assert.True(t, view.Tasks[0].Publication.UrgentSkip)
+	e := evidenceOf(t, view, circuit.StepTests, workflowdef.ScopePublish, "sub")
 	assert.Equal(t, contracts.CheckSkipped, e.Status)
 	assert.Equal(t, "s1", e.Commit)
 	gate := eventsOf(view, contracts.EventGate)
 	require.Len(t, gate, 1)
 	assert.Equal(t, contracts.ReasonUrgentSkip, gate[0].Reason)
-	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, view, circuit.StepTests, workflow.ScopeUnit, "sub").Status, "the tests of the unit ran")
+	assert.Equal(t, contracts.CheckPassed, evidenceOf(t, view, circuit.StepTests, workflowdef.ScopeUnit, "sub").Status, "the tests of the unit ran")
 }
 
 // A unit that leaves the tree of the idea as it was is not committed: it
 // ends as no_changes, the idea stays where it was and the next unit starts
 // there.
-func TestUnitWithoutChangesIsNotCommitted(t *testing.T) {
+func TestTaskWithoutChangesIsNotCommitted(t *testing.T) {
 	c, q := setup(t)
 	pubs := &fakePublications{}
 	c.SetPublications(pubs)
 	ctx := context.Background()
-	task, err := c.Create(ctx, publishTask())
+	execution, err := c.Create(ctx, publishExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t0")
-	publishPhase(t, c, q, contracts.PublishPrepare, contracts.PublishUnitOutput{Outcome: contracts.OutcomeNoChanges, SourceTree: "t0", IdeaTip: "b4se",
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t0")
+	publishPhase(t, c, q, contracts.PublishPrepare, contracts.PublishTaskOutput{Outcome: contracts.OutcomeNoChanges, SourceTree: "t0", StoryTip: "b4se",
 		Reason: "la unidad deja el árbol de la idea como estaba"})
 
-	view := get(t, c, task.ID)
-	u := view.Units[0]
-	assert.Equal(t, contracts.UnitDone, u.Status)
+	view := get(t, c, execution.ID)
+	u := view.Tasks[0]
+	assert.Equal(t, contracts.TaskDone, u.Status)
 	assert.Empty(t, u.SquashCommit, "no empty commit")
 	assert.Equal(t, contracts.OutcomeNoChanges, u.Publication.Outcome)
 	assert.Equal(t, "la unidad deja el árbol de la idea como estaba", u.Publication.Reason)
-	assert.Equal(t, "b4se", view.IdeaTipSHA)
+	assert.Equal(t, "b4se", view.StoryTipSHA)
 	require.Len(t, pubs.records, 1)
 	assert.Equal(t, contracts.OutcomeNoChanges, pubs.records[0].Outcome)
 	assert.Empty(t, pubs.records[0].Commit)
@@ -365,33 +366,33 @@ func TestUnitWithoutChangesIsNotCommitted(t *testing.T) {
 	assert.Equal(t, contracts.ReasonNoChanges, publications[0].Reason)
 
 	_, action := claimFor(t, q, "r1", caps("opus"))
-	assert.Equal(t, &contracts.WorkspaceUnit{Index: 2, ID: "cli", Base: "b4se"}, action.Workspace.Unit)
+	assert.Equal(t, &contracts.WorkspaceTask{Index: 2, ID: "cli", Base: "b4se"}, action.Workspace.Task)
 }
 
 // An idea that is not where the platform published it, or that cannot
 // advance, stops the publication with the reason of the runner; a retry
 // prepares it again.
-func TestMovedIdeaStopsThePublication(t *testing.T) {
+func TestMovedStoryStopsThePublication(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	task, err := c.Create(ctx, singleUnitTask())
+	execution, err := c.Create(ctx, singleTaskExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se"))
-	publishPhase(t, c, q, contracts.PublishAdvance, contracts.PublishUnitOutput{Outcome: contracts.OutcomeIdeaMoved, Candidate: "s1", IdeaTip: "x9",
+	publishPhase(t, c, q, contracts.PublishAdvance, contracts.PublishTaskOutput{Outcome: contracts.OutcomeStoryMoved, Candidate: "s1", StoryTip: "x9",
 		Reason: "la rama de la idea forge/the_idea está en x9, no en su punta publicada b4se: no se toca"})
 
-	view := get(t, c, task.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status)
+	view := get(t, c, execution.ID)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status)
 	assert.Equal(t, "unit sub was not published into forge/the_idea; human intervention required", view.Pause.Message)
 	assert.Contains(t, view.Pause.Diagnostics, "está en x9")
-	assert.Equal(t, "b4se", view.IdeaTipSHA)
+	assert.Equal(t, "b4se", view.StoryTipSHA)
 
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
-	publishPhase(t, c, q, contracts.PublishPrepare, contracts.PublishUnitOutput{Outcome: contracts.OutcomeBlocked, Candidate: "s1", IdeaTip: "b4se",
+	publishPhase(t, c, q, contracts.PublishPrepare, contracts.PublishTaskOutput{Outcome: contracts.OutcomeBlocked, Candidate: "s1", StoryTip: "b4se",
 		Reason: "forge/the_idea está desprotegida en /repo con cambios sin confirmar"})
-	assert.Contains(t, get(t, c, task.ID).Pause.Diagnostics, "desprotegida")
+	assert.Contains(t, get(t, c, execution.ID).Pause.Diagnostics, "desprotegida")
 }
 
 // The publication waits while another operation holds the branch of the
@@ -403,35 +404,35 @@ func TestPublicationWaitsForTheLeaseAndForItsRecord(t *testing.T) {
 	pubs := &fakePublications{other: true}
 	c.SetPublications(pubs)
 	ctx := context.Background()
-	task, err := c.Create(ctx, singleUnitTask())
+	execution, err := c.Create(ctx, singleTaskExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 
-	view := get(t, c, task.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status)
+	view := get(t, c, execution.ID)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status)
 	assert.Contains(t, view.Pause.Message, "the branch of the idea forge/the_idea is held by another operation")
 	noWork(t, q)
 
 	pubs.other = false
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se"))
 	pubs.failRecord = errors.New("database unavailable")
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t1"))
 
-	view = get(t, c, task.ID)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status)
+	view = get(t, c, execution.ID)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status)
 	assert.Contains(t, view.Pause.Message, "unit sub reached forge/the_idea at s1, but the platform could not record it")
 	assert.Contains(t, view.Pause.Diagnostics, "database unavailable")
-	assert.Equal(t, "b4se", view.IdeaTipSHA, "not done until recorded")
-	assert.Empty(t, view.Units[0].SquashCommit)
+	assert.Equal(t, "b4se", view.StoryTipSHA, "not done until recorded")
+	assert.Empty(t, view.Tasks[0].SquashCommit)
 
-	_, err = c.Respond(ctx, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionRetry})
+	_, err = c.Respond(ctx, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRetry})
 	require.NoError(t, err)
 	publishPhase(t, c, q, contracts.PublishPrepare, publishedAt("s1", "t1"))
-	view = get(t, c, task.ID)
-	assert.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
-	assert.Equal(t, "s1", view.Units[0].SquashCommit)
+	view = get(t, c, execution.ID)
+	assert.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
+	assert.Equal(t, "s1", view.Tasks[0].SquashCommit)
 	require.Len(t, pubs.records, 1)
 	assert.Equal(t, "s1", pubs.records[0].Commit)
 }
@@ -443,65 +444,65 @@ func TestPublicationSurvivesARestart(t *testing.T) {
 	c, q := setup(t)
 	store := circuit.NewMemStore()
 	require.NoError(t, c.Restore(ctx, store))
-	task, err := c.Create(ctx, singleUnitTask())
+	execution, err := c.Create(ctx, singleTaskExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se"))
-	before := get(t, c, task.ID)
+	before := get(t, c, execution.ID)
 
 	c = circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, c.Restore(ctx, store))
-	after := get(t, c, task.ID)
-	assert.Equal(t, before.Units, after.Units)
+	after := get(t, c, execution.ID)
+	assert.Equal(t, before.Tasks, after.Tasks)
 	assert.Equal(t, before.Checks, after.Checks)
 
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t1"))
-	assert.Equal(t, contracts.TaskTestsGreen, get(t, c, task.ID).Status)
+	assert.Equal(t, contracts.ExecutionTestsGreen, get(t, c, execution.ID).Status)
 }
 
 // A task with a branch per idea created before units were published gets
 // the publish step when it is restored: its current unit is published when
 // its stage ends.
-func TestRestoredIdeaTaskGetsThePublishStep(t *testing.T) {
+func TestRestoredStoryExecutionGetsThePublishStep(t *testing.T) {
 	ctx := context.Background()
 	c, q := setup(t)
 	store := circuit.NewMemStore()
 	require.NoError(t, c.Restore(ctx, store))
-	task, err := c.Create(ctx, singleUnitTask())
+	execution, err := c.Create(ctx, singleTaskExecution())
 	require.NoError(t, err)
-	rewriteView(t, store, task.ID, func(v *contracts.TaskView) {
+	rewriteView(t, store, execution.ID, func(v *contracts.ExecutionView) {
 		v.Flow.Steps = slicesWithout(v.Flow.Steps, circuit.StepPublish)
 	})
 
 	c = circuit.New(q, func() time.Time { return t0 })
 	require.NoError(t, c.Restore(ctx, store))
-	assert.Equal(t, []string{"implement", "tests", "publish", "finalize"}, stepIDs(get(t, c, task.ID)))
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	assert.Equal(t, []string{"implement", "tests", "publish", "finalize"}, stepIDs(get(t, c, execution.ID)))
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se"))
 }
 
 // A flow that publishes its units with a step of its own is not given
 // another one, and a legacy task or one without units has none.
-func TestOnlyUnitsOfAnIdeaArePublished(t *testing.T) {
+func TestOnlyTasksOfAnStoryArePublished(t *testing.T) {
 	c, _ := setup(t)
 	ctx := context.Background()
-	legacy, err := c.Create(ctx, unitTask(3))
+	legacy, err := c.Create(ctx, taskExecution(3))
 	require.NoError(t, err)
 	assert.NotContains(t, stepIDs(legacy), circuit.StepPublish)
-	whole, err := c.Create(ctx, ideaTask())
+	whole, err := c.Create(ctx, storyExecution())
 	require.NoError(t, err)
 	assert.NotContains(t, stepIDs(whole), circuit.StepPublish, "without units the work is on the branch of the idea itself")
 
 	def := untestedFlow(`{"id": "publish", "kind": "tool", "tool": "noop", "after": ["implement"]}`, `"noop": {"command": "true"}`)
-	req := flowTask(def)
+	req := flowExecution(def)
 	req.Integrate = false
-	req.Lifecycle, req.IdeaBranchID, req.Branch = contracts.LifecycleIdeaBranchV1, "IB-1", "forge/the_idea"
+	req.Lifecycle, req.StoryBranchID, req.Branch = contracts.LifecycleStoryBranchV1, "IB-1", "forge/the_idea"
 	named, err := c.Create(ctx, req)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"implement", "publish", "publish_2", "finalize"}, stepIDs(named), "a free id after every step of the unit")
 }
 
-func stepIDs(v contracts.TaskView) []string {
+func stepIDs(v contracts.ExecutionView) []string {
 	var ids []string
 	for _, s := range v.Flow.Steps {
 		ids = append(ids, s.ID)
@@ -523,13 +524,62 @@ func slicesWithout(steps []contracts.FlowStepView, id string) []contracts.FlowSt
 func TestPublishOutputIsValidated(t *testing.T) {
 	c, q := setup(t)
 	ctx := context.Background()
-	_, err := c.Create(ctx, singleUnitTask())
+	_, err := c.Create(ctx, singleTaskExecution())
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	lease, _ := claimFor(t, q, "r1", caps("opus"))
 	raw, _ := json.Marshal(map[string]any{"candidate": "s1"})
 	_, err = q.Complete(ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
 		InputGitCommit: lease.InputGitCommit, IdempotencyKey: "k", Output: raw})
 	require.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "outcome"), err.Error())
+}
+
+// A runner without agile-v1 answers with the old names (idea_branch,
+// unit_branch, unit_base, idea_tip): the circuit reads them as it reads the
+// new ones, and the schemas of the results check the type of either.
+func TestTaskIsPublishedFromTheResultsOfARunnerWithoutAgileV1(t *testing.T) {
+	c, q := setup(t)
+	pubs := &fakePublications{}
+	c.SetPublications(pubs)
+	ctx := context.Background()
+	execution, err := c.Create(ctx, publishExecution())
+	require.NoError(t, err)
+
+	step(t, c, q, "implement", func(a contracts.RunnerAction) any {
+		return json.RawMessage(`{"outcome":"delivered","commit":"c1","session_id":"` + a.Agent.SessionID + `","handoff":{"summary":"done","commit":"c1"},
+			"unit_base":"b4se","idea_branch":{"name":"forge/the_idea","target":"main","base_sha":"b4se"},"unit_branch":{"name":"agent_1","base_sha":"b4se"}}`)
+	})
+	step(t, c, q, circuit.StepTests, func(contracts.RunnerAction) any { return passedTree("c1", "t1") })
+
+	lease, action := claimFor(t, q, "r1", caps("opus", "haiku"))
+	require.Equal(t, circuit.StepPublish, action.StepID)
+	bad, err := json.Marshal(map[string]any{"outcome": "prepared", "idea_tip": 7})
+	require.NoError(t, err)
+	_, err = q.Complete(ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
+		InputGitCommit: lease.InputGitCommit, IdempotencyKey: "bad", Output: bad})
+	require.ErrorIs(t, err, work.ErrInvalidResult, "idea_tip is a string")
+	bad, err = json.Marshal(map[string]any{"outcome": "prepared", "story_tip": 7})
+	require.NoError(t, err)
+	_, err = q.Complete(ctx, work.ResultSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt,
+		InputGitCommit: lease.InputGitCommit, IdempotencyKey: "bad2", Output: bad})
+	require.ErrorIs(t, err, work.ErrInvalidResult, "and so is story_tip")
+	complete(t, c, q, lease, json.RawMessage(`{"outcome":"prepared","candidate":"s1","candidate_tree":"t1","source_tree":"t1","idea_tip":"b4se"}`))
+
+	lease, action = claimFor(t, q, "r1", caps("opus", "haiku"))
+	require.Equal(t, contracts.PublishAdvance, action.PublishTask.Phase)
+	complete(t, c, q, lease, json.RawMessage(`{"outcome":"published","candidate":"s1","candidate_tree":"t1","source_tree":"t1","idea_tip":"s1","cleaned":[]}`))
+
+	view := get(t, c, execution.ID)
+	assert.Equal(t, contracts.TaskDone, view.Tasks[0].Status)
+	assert.Equal(t, "s1", view.StoryTipSHA)
+	assert.Equal(t, "agent_1", view.Tasks[0].Publication.SourceBranch, "the branch of the unit was reported with the old name")
+	require.Len(t, pubs.records, 1)
+	assert.Equal(t, contracts.OutcomePublished, pubs.records[0].Outcome)
+}
+
+// RecordParentBranch keeps the branches of Tasks with Subtasks it is given.
+func (f *fakePublications) RecordParentBranch(_ context.Context, b circuit.ParentBranch) error {
+	f.parents = append(f.parents, b)
+	return nil
 }

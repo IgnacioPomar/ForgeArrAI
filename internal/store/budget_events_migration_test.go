@@ -41,30 +41,30 @@ func TestUnitBudgetEventsMigrationAndSave(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	q := db.New(pool)
-	assert.Error(t, q.InsertUnitBudgetEvent(ctx, db.InsertUnitBudgetEventParams{TaskID: "T-missing", Seq: 1, UnitID: "a", Kind: "threshold", Payload: []byte(`{}`), CreatedAt: now}),
+	assert.Error(t, q.InsertTaskBudgetEvent(ctx, db.InsertTaskBudgetEventParams{ExecutionID: "T-missing", Seq: 1, TaskID: "a", Kind: "threshold", Payload: []byte(`{}`), CreatedAt: now}),
 		"the task must exist")
 
-	s := NewTaskStore(pool)
-	rec := circuit.Record{ID: "T-1", IdeaID: "I-1", Req: json.RawMessage(`{}`), View: json.RawMessage(`{}`), Executions: json.RawMessage(`[]`), CreatedAt: now, UpdatedAt: now,
-		BudgetEvents: []contracts.UnitBudgetEvent{
-			{Seq: 1, At: now, Unit: "a", Kind: contracts.BudgetThreshold, Dimension: contracts.BudgetCost, Threshold: 0.5, SpentUSD: 1.6, LimitUSD: 3},
-			{Seq: 2, At: now, Unit: "a", Kind: contracts.BudgetPaused, Dimension: contracts.BudgetCost, SpentUSD: 3.1, LimitUSD: 3},
+	s := NewExecutionStore(pool)
+	rec := circuit.Record{ID: "T-1", StoryID: "I-1", Req: json.RawMessage(`{}`), View: json.RawMessage(`{}`), Attempts: json.RawMessage(`[]`), CreatedAt: now, UpdatedAt: now,
+		BudgetEvents: []contracts.TaskBudgetEvent{
+			{Seq: 1, At: now, Task: "a", Kind: contracts.BudgetThreshold, Dimension: contracts.BudgetCost, Threshold: 0.5, SpentUSD: 1.6, LimitUSD: 3},
+			{Seq: 2, At: now, Task: "a", Kind: contracts.BudgetPaused, Dimension: contracts.BudgetCost, SpentUSD: 3.1, LimitUSD: 3},
 		}}
 	require.NoError(t, s.Save(ctx, rec))
-	rec.BudgetEvents = append(rec.BudgetEvents, contracts.UnitBudgetEvent{Seq: 3, At: now, Unit: "a", Kind: contracts.BudgetExtended, ExtraUSD: 2, LimitUSD: 5, Author: "ana"})
+	rec.BudgetEvents = append(rec.BudgetEvents, contracts.TaskBudgetEvent{Seq: 3, At: now, Task: "a", Kind: contracts.BudgetExtended, ExtraUSD: 2, LimitUSD: 5, Author: "ana"})
 	require.NoError(t, s.Save(ctx, rec), "saving an event again is harmless")
-	rows, err := q.ListUnitBudgetEvents(ctx, "T-1")
+	rows, err := q.ListTaskBudgetEvents(ctx, "T-1")
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
-	assert.Equal(t, "I-1", rows[0].IdeaID)
+	assert.Equal(t, "I-1", rows[0].StoryID)
 	assert.Equal(t, 0.5, rows[0].Threshold)
 	assert.Equal(t, "paused", rows[1].Kind)
 	assert.Equal(t, "ana", rows[2].Author)
-	var e contracts.UnitBudgetEvent
+	var e contracts.TaskBudgetEvent
 	require.NoError(t, json.Unmarshal(rows[2].Payload, &e))
 	assert.Equal(t, 2.0, e.ExtraUSD)
 
-	rec.BudgetEvents = []contracts.UnitBudgetEvent{{Seq: 4, At: now, Unit: "a", Kind: "bogus"}}
+	rec.BudgetEvents = []contracts.TaskBudgetEvent{{Seq: 4, At: now, Task: "a", Kind: "bogus"}}
 	require.Error(t, s.Save(ctx, rec), "an unknown kind")
 	got, err := s.List(ctx)
 	require.NoError(t, err)
@@ -75,7 +75,7 @@ func TestUnitBudgetEventsMigrationAndSave(t *testing.T) {
 	exists := func() bool {
 		var n int
 		require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
-			WHERE table_schema = current_schema() AND table_name = 'unit_budget_events'`).Scan(&n))
+			WHERE table_schema = current_schema() AND table_name = 'task_budget_events'`).Scan(&n))
 		return n == 1
 	}
 	_, err = provider.DownTo(ctx, 23)

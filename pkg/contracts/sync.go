@@ -2,7 +2,7 @@ package contracts
 
 import "time"
 
-// Statuses of a TaskSync.
+// Statuses of a ExecutionSync.
 const (
 	SyncRunning   = "running"
 	SyncDone      = "done"
@@ -10,19 +10,19 @@ const (
 	SyncFailed    = "failed"
 )
 
-// TaskSync is the sync of the target branch into the branch of the idea that
+// ExecutionSync is the sync of the target branch into the branch of the idea that
 // precedes a correction unit: a mechanical merge (sync_target) so that the
 // unit starts from the state the integration failed on. ExpectedTip is the
 // tip of the idea before it, Tip and TipTree the merge commit and its tree,
-// TargetTip the target that was merged. PendingUnit is the unit to append once
+// TargetTip the target that was merged. PendingTask is the unit to append once
 // the merge exists; Reopened says that it was appended and the task goes on.
 // A merge in conflict, or an idea that moved, ends it as conflicts or failed
 // with the task untouched. Integration is the failed operation that motivated
 // it.
-type TaskSync struct {
+type ExecutionSync struct {
 	OperationID   string                `json:"operation_id"`
 	Integration   string                `json:"integration,omitempty"`
-	Unit          string                `json:"unit"`
+	Task          string                `json:"task"`
 	Target        string                `json:"target"`
 	Status        string                `json:"status"`
 	Reason        string                `json:"reason,omitempty"`
@@ -31,7 +31,7 @@ type TaskSync struct {
 	TipTree       string                `json:"tip_tree,omitempty"`
 	TargetTip     string                `json:"target_tip,omitempty"`
 	Conflicts     []IntegrationConflict `json:"conflicts,omitempty"`
-	PendingUnit   *TaskUnit             `json:"pending_unit,omitempty"`
+	PendingTask   *ExecutionTask        `json:"pending_task,omitempty"`
 	Reopened      bool                  `json:"reopened,omitempty"`
 	MergeReportID string                `json:"merge_report_id,omitempty"`
 	CreatedAt     time.Time             `json:"created_at"`

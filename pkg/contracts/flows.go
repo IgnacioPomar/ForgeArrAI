@@ -7,7 +7,7 @@ import (
 
 // Where a resolved flow comes from.
 const (
-	FlowSourceIdea   = "idea"
+	FlowSourceStory  = "idea"
 	FlowSourceSpace  = "space"
 	FlowSourceGlobal = "global"
 )
@@ -182,4 +182,7 @@ type RenderPromptResponse struct {
 type PromptVariable struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	// AliasOf is the variable this one is the old name of; both render the
+	// same value. Empty for the current names.
+	AliasOf string `json:"alias_of,omitempty"`
 }

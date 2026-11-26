@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { api } from '../api'
-import IdeaTable from './IdeaTable.vue'
-import type { IdeaSummary } from '../types'
+import StoryTable from './StoryTable.vue'
+import type { StorySummary } from '../types'
 
-// The two most recently archived ideas of a notebook, with a link to all of
-// them. Nothing is shown while the notebook has no archived ideas.
+// The two most recently archived stories of a notebook, with a link to all of
+// them. Nothing is shown while the notebook has no archived stories.
 const props = withDefaults(defineProps<{
   spaceId: string
   includeDescendants: boolean
@@ -14,14 +14,14 @@ const props = withDefaults(defineProps<{
 }>(), { spaceNames: () => ({}) })
 const emit = defineEmits<{ changed: [] }>()
 
-const ideas = ref<IdeaSummary[]>([])
+const stories = ref<StorySummary[]>([])
 const total = ref<number | null>(null)
 const error = ref('')
 
 async function reload() {
   try {
-    const page = await api.archivedIdeas(props.spaceId, props.includeDescendants, 2)
-    ideas.value = page.items
+    const page = await api.archivedStories(props.spaceId, props.includeDescendants, 2)
+    stories.value = page.items
     total.value = page.total
     error.value = ''
   } catch (e) {
@@ -30,9 +30,9 @@ async function reload() {
 }
 watch(() => [props.spaceId, props.includeDescendants], reload, { immediate: true })
 
-async function unarchive(i: IdeaSummary) {
+async function unarchive(i: StorySummary) {
   try {
-    await api.unarchiveIdea(i.id)
+    await api.unarchiveStory(i.id)
     await reload()
     emit('changed')
   } catch (e) {
@@ -51,7 +51,7 @@ defineExpose({ reload, total })
       <h3>Archivadas recientemente</h3>
       <router-link :to="allLink" class="small">Ver todas las archivadas ({{ total }}) →</router-link>
     </div>
-    <IdeaTable :ideas="ideas" :columns="columns" :space-names="spaceNames" date-field="archived_at" show-archive-toggle @toggle-archived="unarchive" />
+    <StoryTable :stories="stories" :columns="columns" :space-names="spaceNames" date-field="archived_at" show-archive-toggle @toggle-archived="unarchive" />
   </section>
 </template>
 

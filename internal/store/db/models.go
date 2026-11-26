@@ -157,7 +157,7 @@ func (ns NullSpaceType) Value() (driver.Value, error) {
 
 type Answer struct {
 	ID          int64
-	IdeaID      string
+	StoryID     string
 	Round       int32
 	QuestionKey string
 	Selected    []string
@@ -169,14 +169,14 @@ type Answer struct {
 
 type CommandRun struct {
 	ID             int64
-	IdeaID         string
-	TaskID         string
+	StoryID        string
+	ExecutionID    string
 	RunID          string
 	StepAttemptID  int64
 	WorkItemID     string
 	LeaseAttempt   int32
 	StepID         string
-	UnitID         string
+	TaskID         string
 	OperationID    string
 	Command        string
 	Dir            string
@@ -195,10 +195,29 @@ type Devcontainer struct {
 	LastSeen  time.Time
 }
 
+type Execution struct {
+	ID        string
+	StoryID   string
+	Req       json.RawMessage
+	View      json.RawMessage
+	Attempts  json.RawMessage
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type ExecutionUrgentSkip struct {
+	ID          int64
+	ExecutionID string
+	Enabled     bool
+	Actor       string
+	Reason      string
+	CreatedAt   time.Time
+}
+
 type Finding struct {
 	ID          string
 	ReviewID    string
-	IdeaID      string
+	StoryID     string
 	Key         string
 	Severity    string
 	PlanSection string
@@ -212,143 +231,14 @@ type Finding struct {
 	Position    int32
 }
 
-type Flow struct {
-	ID            string
-	SpaceID       *string
-	Name          string
-	GlobalDefault bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-}
-
-type FlowVersion struct {
-	FlowID         string
-	Version        int32
-	Status         string
-	DefinitionJson json.RawMessage
-	LayoutJson     json.RawMessage
-	CreatedAt      time.Time
-	PublishedAt    *time.Time
-}
-
-type Idea struct {
-	ID                  string
-	Title               string
-	Status              string
-	StatusReason        string
-	RepoPath            string
-	Branch              string
-	BaseCommit          string
-	BranchHead          string
-	Model               string
-	ReviewModel         string
-	RoundMode           string
-	MaxRounds           int32
-	CurrentVersion      int32
-	SessionID           string
-	ApprovedPlanVersion *int32
-	ApprovedAt          *time.Time
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
-	ExecutionTaskID     string
-	ExecutionModel      string
-	SpaceID             string
-	ArchivedAt          *time.Time
-	LastRunID           string
-	FlowID              *string
-}
-
-type IdeaBranch struct {
-	ID             string
-	IdeaID         string
-	TaskID         string
-	Generation     int32
-	Name           string
-	Target         string
-	BaseSha        string
-	TipSha         string
-	Status         string
-	LeaseOwner     string
-	LeaseExpiresAt *time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-}
-
-type IdeaChat struct {
-	ID             string
-	IdeaID         string
-	Tool           string
-	Model          string
-	PromptKey      string
-	PromptVersion  int32
-	PromptSha256   string
-	OverrideSha256 *string
-	SessionID      string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-}
-
-type IdeaChatDraft struct {
-	ID             string
-	ChatID         string
-	MessageID      *string
-	ContentMd      string
-	Source         string
-	AppliedVersion *int32
-	CreatedAt      time.Time
-}
-
-type IdeaChatMessage struct {
-	ID             string
-	ChatID         string
-	Seq            int32
-	Role           string
-	ContentMd      string
-	RunID          *string
-	Status         string
-	Tool           string
-	ModelRequested string
-	ModelUsed      string
-	OutputJson     json.RawMessage
-	Error          string
-	CreatedAt      time.Time
-}
-
-type IdeaCleanup struct {
-	IdeaID      string
-	State       string
-	Error       string
-	UpdatedAt   time.Time
-	OperationID string
-	RunnerID    string
-	Attempts    int32
-}
-
-type IdeaNote struct {
-	ID          int64
-	IdeaID      string
-	Round       int32
-	Position    int32
-	Text        string
-	RequestKey  *string
-	UsedInRound *int32
-	CreatedAt   time.Time
-}
-
-type IdeaVersion struct {
-	IdeaID    string
-	Version   int32
-	BodyMd    string
-	CreatedAt time.Time
-}
-
 type ImplementationReport struct {
 	ID        string
-	IdeaID    string
+	StoryID   string
 	RunID     string
 	Outcome   string
 	ContentMd string
 	CreatedAt time.Time
+	TaskID    *string
 }
 
 type IntegrationComment struct {
@@ -362,11 +252,11 @@ type IntegrationComment struct {
 
 type IntegrationOperation struct {
 	ID             string
-	IdeaID         string
-	IdeaBranchID   string
+	StoryID        string
+	StoryBranchID  string
 	Strategy       string
 	Target         string
-	IdeaTip        string
+	StoryTip       string
 	TargetTip      string
 	CandidateRef   string
 	CandidateSha   string
@@ -388,8 +278,8 @@ type IntegrationOperation struct {
 
 type LlmCall struct {
 	ID                  int64
-	IdeaID              *string
-	TaskID              string
+	StoryID             *string
+	ExecutionID         string
 	RunID               *string
 	StepAttemptID       *int64
 	WorkItemID          string
@@ -397,7 +287,7 @@ type LlmCall struct {
 	Phase               string
 	Role                string
 	StepID              string
-	UnitID              string
+	TaskID              string
 	OperationID         string
 	Round               *int32
 	Provider            string
@@ -436,8 +326,8 @@ type LlmCall struct {
 
 type MergeReport struct {
 	ID          string
-	IdeaID      string
-	TaskID      string
+	StoryID     string
+	ExecutionID string
 	Operation   string
 	OperationID string
 	Status      string
@@ -451,7 +341,7 @@ type MergeReport struct {
 }
 
 type PlanVersion struct {
-	IdeaID                 string
+	StoryID                string
 	Version                int32
 	RunID                  string
 	Status                 string
@@ -462,38 +352,14 @@ type PlanVersion struct {
 	CreatedAt              time.Time
 	ProposedTitle          string
 	ProposedBranch         string
-	Units                  json.RawMessage
+	Tasks                  json.RawMessage
 	SplitSuggestions       json.RawMessage
 	ProposedRisk           string
 	SelectionPolicyVersion *int32
 }
 
-type PromptBlob struct {
-	Sha256    string
-	Name      string
-	Content   string
-	CreatedAt time.Time
-}
-
-type PromptTemplate struct {
-	Key       string
-	Name      string
-	Role      string
-	CreatedAt time.Time
-}
-
-type PromptVersion struct {
-	Key          string
-	Version      int32
-	Status       string
-	Sha256       string
-	SchemaSha256 *string
-	CreatedAt    time.Time
-	PublishedAt  *time.Time
-}
-
 type Question struct {
-	IdeaID        string
+	StoryID       string
 	Round         int32
 	Key           string
 	Text          string
@@ -508,7 +374,7 @@ type Question struct {
 
 type Review struct {
 	ID          string
-	IdeaID      string
+	StoryID     string
 	PlanVersion int32
 	RunID       string
 	Summary     string
@@ -517,7 +383,7 @@ type Review struct {
 
 type Run struct {
 	ID           string
-	IdeaID       string
+	StoryID      string
 	Kind         string
 	Round        int32
 	WorkItemID   string
@@ -526,7 +392,7 @@ type Run struct {
 	Provider     string
 	Model        string
 	Mode         string
-	IdeaVersion  int32
+	StoryVersion int32
 	PlanVersion  *int32
 	PromptSha256 string
 	SchemaSha256 string
@@ -551,7 +417,7 @@ type Run struct {
 	CreatedAt    time.Time
 	StartedAt    *time.Time
 	EndedAt      *time.Time
-	TaskID       string
+	ExecutionID  string
 }
 
 type RunEvent struct {
@@ -619,21 +485,45 @@ type SelectionPolicyVersion struct {
 	PublishedAt *time.Time
 }
 
+type Skill struct {
+	Key       string
+	Name      string
+	Role      string
+	CreatedAt time.Time
+}
+
+type SkillBlob struct {
+	Sha256    string
+	Name      string
+	Content   string
+	CreatedAt time.Time
+}
+
+type SkillVersion struct {
+	Key          string
+	Version      int32
+	Status       string
+	Sha256       string
+	SchemaSha256 *string
+	CreatedAt    time.Time
+	PublishedAt  *time.Time
+}
+
 type Space struct {
-	ID                   string
-	ParentID             *string
-	Type                 SpaceType
-	Name                 string
-	Slug                 string
-	Description          *string
-	Status               SpaceStatus
-	Color                *string
-	Icon                 *string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-	DefaultFlowID        *string
-	DefaultRisk          *string
-	ElaborationPromptKey *string
+	ID                  string
+	ParentID            *string
+	Type                SpaceType
+	Name                string
+	Slug                string
+	Description         *string
+	Status              SpaceStatus
+	Color               *string
+	Icon                *string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	DefaultWorkflowID   *string
+	DefaultRisk         *string
+	ElaborationSkillKey *string
 }
 
 type SpaceRepository struct {
@@ -654,8 +544,8 @@ type SpaceTag struct {
 type StepAttempt struct {
 	ID           int64
 	RunID        string
+	ExecutionID  string
 	TaskID       string
-	UnitID       string
 	StepID       string
 	OperationID  string
 	WorkItemID   string
@@ -665,6 +555,118 @@ type StepAttempt struct {
 	EndedAt      *time.Time
 }
 
+type Story struct {
+	ID                  string
+	Title               string
+	Status              string
+	StatusReason        string
+	RepoPath            string
+	Branch              string
+	BaseCommit          string
+	BranchHead          string
+	Model               string
+	ReviewModel         string
+	RoundMode           string
+	MaxRounds           int32
+	CurrentVersion      int32
+	SessionID           string
+	ApprovedPlanVersion *int32
+	ApprovedAt          *time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	ExecutionID         string
+	ExecutionModel      string
+	SpaceID             string
+	ArchivedAt          *time.Time
+	LastRunID           string
+	WorkflowID          *string
+}
+
+type StoryBranch struct {
+	ID             string
+	StoryID        string
+	ExecutionID    string
+	Generation     int32
+	Name           string
+	Target         string
+	BaseSha        string
+	TipSha         string
+	Status         string
+	LeaseOwner     string
+	LeaseExpiresAt *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type StoryChat struct {
+	ID             string
+	StoryID        string
+	Tool           string
+	Model          string
+	SkillKey       string
+	SkillVersion   int32
+	SkillSha256    string
+	OverrideSha256 *string
+	SessionID      string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type StoryChatDraft struct {
+	ID             string
+	ChatID         string
+	MessageID      *string
+	ContentMd      string
+	Source         string
+	AppliedVersion *int32
+	CreatedAt      time.Time
+}
+
+type StoryChatMessage struct {
+	ID             string
+	ChatID         string
+	Seq            int32
+	Role           string
+	ContentMd      string
+	RunID          *string
+	Status         string
+	Tool           string
+	ModelRequested string
+	ModelUsed      string
+	OutputJson     json.RawMessage
+	Error          string
+	CreatedAt      time.Time
+}
+
+type StoryCleanup struct {
+	StoryID     string
+	State       string
+	Error       string
+	UpdatedAt   time.Time
+	OperationID string
+	RunnerID    string
+	Attempts    int32
+}
+
+type StoryNote struct {
+	ID          int64
+	StoryID     string
+	Round       int32
+	Position    int32
+	Text        string
+	RequestKey  *string
+	UsedInRound *int32
+	CreatedAt   time.Time
+	Origin      string
+}
+
+type StoryVersion struct {
+	StoryID   string
+	Version   int32
+	BodyMd    string
+	CreatedAt time.Time
+}
+
 type Tag struct {
 	ID        string
 	Name      string
@@ -672,45 +674,28 @@ type Tag struct {
 	CreatedAt time.Time
 }
 
-type Task struct {
-	ID         string
-	IdeaID     string
-	Req        json.RawMessage
-	View       json.RawMessage
-	Executions json.RawMessage
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+type TaskBranch struct {
+	ID            string
+	StoryBranchID string
+	ExecutionID   string
+	TaskID        string
+	Name          string
+	BaseSha       string
+	TipSha        string
+	SquashCommit  string
+	PrivateRef    string
+	Status        string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	ParentTaskID  string
+	Kind          string
 }
 
-type TaskUrgentSkip struct {
-	ID        int64
-	TaskID    string
-	Enabled   bool
-	Actor     string
-	Reason    string
-	CreatedAt time.Time
-}
-
-type UnitBranch struct {
-	ID           string
-	IdeaBranchID string
-	TaskID       string
-	UnitID       string
-	Name         string
-	BaseSha      string
-	TipSha       string
-	SquashCommit string
-	PrivateRef   string
-	Status       string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-}
-
-type UnitBudgetEvent struct {
-	TaskID       string
+type TaskBudgetEvent struct {
+	ExecutionID  string
 	Seq          int32
-	IdeaID       string
-	UnitID       string
+	StoryID      string
+	TaskID       string
 	Kind         string
 	Dimension    string
 	Threshold    float64
@@ -723,10 +708,10 @@ type UnitBudgetEvent struct {
 	CreatedAt    time.Time
 }
 
-type UnitSelection struct {
-	IdeaID          string
+type TaskSelection struct {
+	StoryID         string
 	PlanVersion     int32
-	UnitID          string
+	TaskID          string
 	Position        int32
 	Assessment      json.RawMessage
 	Selection       json.RawMessage
@@ -735,13 +720,14 @@ type UnitSelection struct {
 	ProposedIgnored json.RawMessage
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	ParentTaskID    *string
 }
 
-type UnitSelectionEvent struct {
+type TaskSelectionEvent struct {
 	ID          int64
-	IdeaID      string
+	StoryID     string
 	PlanVersion int32
-	UnitID      string
+	TaskID      string
 	Kind        string
 	Author      string
 	Reason      string
@@ -775,4 +761,23 @@ type WorkResult struct {
 	ResultVersion  int32
 	Output         json.RawMessage
 	CreatedAt      time.Time
+}
+
+type Workflow struct {
+	ID            string
+	SpaceID       *string
+	Name          string
+	GlobalDefault bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type WorkflowVersion struct {
+	WorkflowID     string
+	Version        int32
+	Status         string
+	DefinitionJson json.RawMessage
+	LayoutJson     json.RawMessage
+	CreatedAt      time.Time
+	PublishedAt    *time.Time
 }

@@ -88,7 +88,7 @@ func NewWorker(cfg Config, api *client.Runner, log *slog.Logger) *Worker {
 	}
 	if cfg.Capabilities == nil {
 		cfg.Capabilities = []string{contracts.CapabilityAgent, contracts.CapabilityTool, contracts.CapabilityIntegrate, contracts.CapabilityIntegrateChecked,
-			contracts.CapabilityIdeaBranches}
+			contracts.CapabilityStoryBranches, contracts.CapabilityAgileV1, contracts.CapabilityTaskBranches}
 		if _, err := exec.LookPath(cfg.ClaudeBin); err == nil {
 			cfg.Capabilities = append(cfg.Capabilities, contracts.CapabilityPlanClaude)
 			cfg.Capabilities = append(cfg.Capabilities, modelCapabilities(contracts.CapabilityPlanClaude, cfg.Agents, "claude")...)
@@ -161,7 +161,7 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
-	log := w.log.With("work_item_id", action.ID, "attempt", action.Attempt, "task_id", action.TaskID, "idea_id", action.IdeaID, "step", action.StepID)
+	log := w.log.With("work_item_id", action.ID, "attempt", action.Attempt, "task_id", action.ExecutionID, "idea_id", action.StoryID, "step", action.StepID)
 	started := time.Now()
 	progress := newProgress(log, w.cfg.Progress, w.cfg.ProgressInterval, time.Now)
 	progress.Start("kind", action.Kind, "lease_expires_at", action.LeaseExpiresAt)
@@ -170,9 +170,9 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 	// Every line of the transcript also goes to the console progress.
 	newSink := func() *eventSink { return newEventSink(w.api, w.cfg.RunnerID, action, log, progress.Observe) }
 	w.hub.UpdateStatus(func(s *Status) {
-		s.TaskID, s.StepID, s.Round, s.MaxCorrections = action.TaskID, action.StepID, action.Round, action.MaxCorrections
-		if action.IdeaID != "" {
-			s.TaskID, s.StepID = action.IdeaID, action.Kind
+		s.ExecutionID, s.StepID, s.Round, s.MaxCorrections = action.ExecutionID, action.StepID, action.Round, action.MaxCorrections
+		if action.StoryID != "" {
+			s.ExecutionID, s.StepID = action.StoryID, action.Kind
 		}
 		if action.Plan != nil || action.Review != nil || action.Elaborate != nil {
 			s.SessionID = ""
@@ -191,21 +191,29 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 		} else if action.Integrate != nil {
 			s.State = "integrando en " + action.Integrate.TargetBranch
 		} else if action.SyncTarget != nil {
-			s.State = "trayendo " + action.SyncTarget.Target + " a " + action.SyncTarget.IdeaBranch
-		} else if action.PublishUnit != nil {
-			s.State = "publicando la unidad en " + action.PublishUnit.IdeaBranch
+			s.State = "trayendo " + action.SyncTarget.Target + " a " + action.SyncTarget.StoryBranch
+		} else if action.CreateTaskBranch != nil {
+			s.State = "creando la rama de la Task " + action.CreateTaskBranch.TaskID
+		} else if action.MergeTask != nil {
+			s.State = "fusionando la Task en " + action.MergeTask.StoryBranch
+		} else if action.PublishTask != nil {
+			s.State = "publicando la Task en " + action.PublishTask.StoryBranch
 		} else if action.IntegrationPrepare != nil {
-			s.State = "preparando la integración de " + action.IntegrationPrepare.IdeaBranch + " en " + action.IntegrationPrepare.Target
+			s.State = "preparando la integración de " + action.IntegrationPrepare.StoryBranch + " en " + action.IntegrationPrepare.Target
 		} else if action.IntegrationPublish != nil {
-			s.State = "publicando la integración de " + action.IntegrationPublish.IdeaBranch + " en " + action.IntegrationPublish.Target
+			s.State = "publicando la integración de " + action.IntegrationPublish.StoryBranch + " en " + action.IntegrationPublish.Target
 		} else if action.IntegrationCancel != nil {
 			s.State = "cancelando la integración " + action.IntegrationCancel.OperationID
 		} else if action.ResolveConflicts != nil {
 			s.SessionID = action.ResolveConflicts.SessionID
-			s.State = "resolviendo los conflictos de " + action.ResolveConflicts.IdeaBranch + " en " + action.ResolveConflicts.Target
+			s.State = "resolviendo los conflictos de " + action.ResolveConflicts.StoryBranch + " en " + action.ResolveConflicts.Target
 			s.AgentState = "trabajando"
-		} else if action.CleanupIdea != nil {
-			s.State = "limpiando la copia local de la idea " + action.CleanupIdea.IdeaID
+		} else if action.TaskReport != nil {
+			s.SessionID = action.TaskReport.SessionID
+			s.State = "redactando el informe de la Task " + action.TaskReport.TaskID
+			s.AgentState = "trabajando"
+		} else if action.CleanupStory != nil {
+			s.State = "limpiando la copia local de la historia " + action.CleanupStory.StoryID
 		} else {
 			s.State = "ejecutando herramienta"
 			s.ToolState = "ejecutando"
@@ -299,15 +307,37 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "integrado (" + out.Mode + ")"
 			}
 		})
-	case action.Kind == contracts.KindPublishUnit && action.PublishUnit != nil:
-		var out contracts.PublishUnitOutput
-		out, err = w.runPublishUnit(execCtx, action, log)
+	case action.Kind == contracts.KindPublishTask && action.PublishTask != nil:
+		var out contracts.PublishTaskOutput
+		out, err = w.runPublishTask(execCtx, action, log)
 		output = out
 		w.hub.UpdateStatus(func(s *Status) {
 			if err != nil {
-				s.State = "publicación de la unidad fallida"
+				s.State = "publicación de la Task fallida"
 			} else {
-				s.State = "unidad: " + out.Outcome
+				s.State = "Task: " + out.Outcome
+			}
+		})
+	case action.Kind == contracts.KindCreateTaskBranch && action.CreateTaskBranch != nil:
+		var out contracts.CreateTaskBranchOutput
+		out, err = w.runCreateTaskBranch(execCtx, action, log)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "creación de la rama de la Task fallida"
+			} else {
+				s.State = "rama de la Task: " + out.Outcome
+			}
+		})
+	case action.Kind == contracts.KindMergeTask && action.MergeTask != nil:
+		var out contracts.MergeTaskOutput
+		out, err = w.runMergeTask(execCtx, action, log)
+		output = out
+		w.hub.UpdateStatus(func(s *Status) {
+			if err != nil {
+				s.State = "fusión de la Task fallida"
+			} else {
+				s.State = "fusión de la Task: " + out.Outcome
 			}
 		})
 	case action.Kind == contracts.KindSyncTarget && action.SyncTarget != nil:
@@ -355,15 +385,15 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "integración publicada: " + out.Outcome
 			}
 		})
-	case action.Kind == contracts.KindCleanupIdea && action.CleanupIdea != nil:
-		var out contracts.CleanupIdeaOutput
-		out, err = w.runCleanupIdea(execCtx, action, log)
+	case action.Kind == contracts.KindCleanupStory && action.CleanupStory != nil:
+		var out contracts.CleanupStoryOutput
+		out, err = w.runCleanupStory(execCtx, action, log)
 		output = out
 		w.hub.UpdateStatus(func(s *Status) {
 			if err != nil {
-				s.State = "limpieza de la idea fallida"
+				s.State = "limpieza de la historia fallida"
 			} else {
-				s.State = "idea limpiada"
+				s.State = "historia limpiada"
 			}
 		})
 	case action.Kind == contracts.KindIntegrationCancel && action.IntegrationCancel != nil:
@@ -380,6 +410,14 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "integración cancelada"
 			}
 		})
+	case action.Kind == contracts.KindTaskReport && action.TaskReport != nil:
+		sink := newSink()
+		var out contracts.TaskReportOutput
+		out, err = w.runTaskReport(execCtx, action, sink)
+		sink.Close()
+		out.Metrics.Estimate = sink.Estimate()
+		output = out
+		w.agentDone(err, "informe de Task")
 	case action.Kind == contracts.KindResolveConflicts && action.ResolveConflicts != nil:
 		sink := newSink()
 		var out contracts.ResolveConflictsOutput
@@ -568,26 +606,26 @@ func modelCapabilities(base string, agents []contracts.AgentInfo, cli string) []
 	return out
 }
 
-func (w *Worker) setCurrent(task string) {
+func (w *Worker) setCurrent(execution string) {
 	w.mu.Lock()
-	w.current = task
+	w.current = execution
 	w.mu.Unlock()
 }
 
 // Activity reports whether the worker is executing an action, and which.
-func (w *Worker) Activity() (busy bool, task string) {
+func (w *Worker) Activity() (busy bool, execution string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.current != "", w.current
 }
 
-// actionLabel names an action for the registry: its task, idea or item.
+// actionLabel names an action for the registry: its task, story or item.
 func actionLabel(a *contracts.RunnerAction) string {
 	switch {
-	case a.TaskID != "":
-		return a.TaskID
-	case a.IdeaID != "":
-		return a.IdeaID
+	case a.ExecutionID != "":
+		return a.ExecutionID
+	case a.StoryID != "":
+		return a.StoryID
 	default:
 		return a.ID
 	}

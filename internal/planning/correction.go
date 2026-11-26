@@ -26,12 +26,12 @@ const (
 
 // legacyCorrectionBudget is the budget of a correction when no selection
 // policy is published; it is enforced all the same.
-var legacyCorrectionBudget = contracts.UnitBudget{MaxCostUSD: 5, MaxMinutes: 60}
+var legacyCorrectionBudget = contracts.TaskBudget{MaxCostUSD: 5, MaxMinutes: 60}
 
 // CreateCorrection starts the correction of the idea whose integration
 // integrationID failed (or went stale): a unit, with the title and spec the
 // person reviewed, is appended to its finished task once the target branch
-// has been merged into the branch of the idea (see circuit.AppendCorrectionUnit).
+// has been merged into the branch of the idea (see circuit.AppendCorrectionTask).
 // The sync runs first and the task is not touched until it exists, so a
 // merge in conflict only leaves its report. Only a failed or stale
 // operation can be corrected; one that is ready must be cancelled first, so
@@ -43,78 +43,78 @@ var legacyCorrectionBudget = contracts.UnitBudget{MaxCostUSD: 5, MaxMinutes: 60}
 // a task created through the API. The unit is pinned with a selection that
 // carries the budget of a policy band (see correctionSelection), so that the
 // correction is bound by limits like the units of a plan.
-func (s *Service) CreateCorrection(ctx context.Context, ideaID, integrationID string, req contracts.CorrectionRequest) (contracts.TaskSync, error) {
+func (s *Service) CreateCorrection(ctx context.Context, storyID, integrationID string, req contracts.CorrectionRequest) (contracts.ExecutionSync, error) {
 	title, spec := strings.TrimSpace(redactSecrets(req.Title)), strings.TrimSpace(redactSecrets(req.Spec))
 	switch {
-	case s.tasks == nil:
-		return contracts.TaskSync{}, conflictf("task execution is not enabled")
+	case s.executions == nil:
+		return contracts.ExecutionSync{}, conflictf("task execution is not enabled")
 	case title == "" || strings.ContainsAny(title, "\r\n"):
-		return contracts.TaskSync{}, invalidf("the title of the correction is one line that is not empty")
+		return contracts.ExecutionSync{}, invalidf("the title of the correction is one line that is not empty")
 	case spec == "":
-		return contracts.TaskSync{}, invalidf("the spec of the correction is empty")
+		return contracts.ExecutionSync{}, invalidf("the spec of the correction is empty")
 	case len(title) > 300 || len(spec) > maxCorrectionText:
-		return contracts.TaskSync{}, invalidf("the correction is too long")
+		return contracts.ExecutionSync{}, invalidf("the correction is too long")
 	}
 	q := s.q()
 	op, err := q.GetIntegrationOperation(ctx, integrationID)
-	if store.IsNoRows(err) || (err == nil && op.IdeaID != ideaID) {
-		return contracts.TaskSync{}, ErrNotFound
+	if store.IsNoRows(err) || (err == nil && op.StoryID != storyID) {
+		return contracts.ExecutionSync{}, ErrNotFound
 	}
 	if err != nil {
-		return contracts.TaskSync{}, err
+		return contracts.ExecutionSync{}, err
 	}
 	switch op.Status {
 	case contracts.IntegrationOpFailed, contracts.IntegrationOpStale:
 	case contracts.IntegrationOpReady:
-		return contracts.TaskSync{}, conflictf("the integration %s is ready to be published: cancel it before correcting the idea", op.ID)
+		return contracts.ExecutionSync{}, conflictf("the integration %s is ready to be published: cancel it before correcting the idea", op.ID)
 	default:
-		return contracts.TaskSync{}, conflictf("the integration %s is %s: only a failed or stale one is corrected", op.ID, op.Status)
+		return contracts.ExecutionSync{}, conflictf("the integration %s is %s: only a failed or stale one is corrected", op.ID, op.Status)
 	}
-	idea, err := q.GetIdea(ctx, ideaID)
+	story, err := q.GetStory(ctx, storyID)
 	if err != nil {
-		return contracts.TaskSync{}, err
+		return contracts.ExecutionSync{}, err
 	}
-	if idea.Status != contracts.IdeaReadyToIntegrate {
-		return contracts.TaskSync{}, conflictf("the idea is %s: only an idea ready to integrate is corrected", idea.Status)
+	if story.Status != contracts.StoryReadyToIntegrate {
+		return contracts.ExecutionSync{}, conflictf("the idea is %s: only an idea ready to integrate is corrected", story.Status)
 	}
-	branch, err := q.GetIdeaBranch(ctx, op.IdeaBranchID)
+	branch, err := q.GetStoryBranch(ctx, op.StoryBranchID)
 	if err != nil {
-		return contracts.TaskSync{}, err
+		return contracts.ExecutionSync{}, err
 	}
-	if cur, err := q.GetCurrentIdeaBranch(ctx, ideaID); err != nil || cur.ID != branch.ID || branch.Status != contracts.IdeaBranchReady || branch.TaskID == "" {
-		return contracts.TaskSync{}, conflictf("the branch %s of the idea is not ready to be corrected", branch.Name)
+	if cur, err := q.GetCurrentStoryBranch(ctx, storyID); err != nil || cur.ID != branch.ID || branch.Status != contracts.StoryBranchReady || branch.ExecutionID == "" {
+		return contracts.ExecutionSync{}, conflictf("the branch %s of the idea is not ready to be corrected", branch.Name)
 	}
 	model, effort := orDefault(strings.TrimSpace(req.Model), defaultCorrectionModel), orDefault(strings.TrimSpace(req.Effort), defaultCorrectionEffort)
 	switch {
 	case model == policy.FableModel:
-		return contracts.TaskSync{}, invalidf("model %s is only allowed as an approved exception of the selection policy", model)
+		return contracts.ExecutionSync{}, invalidf("model %s is only allowed as an approved exception of the selection policy", model)
 	case !slices.Contains(legacyEfforts, effort):
-		return contracts.TaskSync{}, invalidf("effort %q is not allowed for a correction (one of %s)", effort, strings.Join(legacyEfforts, ", "))
+		return contracts.ExecutionSync{}, invalidf("effort %q is not allowed for a correction (one of %s)", effort, strings.Join(legacyEfforts, ", "))
 	}
 	if err := s.checkModel(model); err != nil {
-		return contracts.TaskSync{}, err
+		return contracts.ExecutionSync{}, err
 	}
 	sel, err := correctionSelection(ctx, q, model, effort)
 	if err != nil {
-		return contracts.TaskSync{}, err
+		return contracts.ExecutionSync{}, err
 	}
 	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, []string{model}, contracts.RequiredCapabilities(sel)); err != nil {
-		return contracts.TaskSync{}, err
+		return contracts.ExecutionSync{}, err
 	}
-	view, err := s.tasks.Get(ctx, branch.TaskID)
+	view, err := s.executions.Get(ctx, branch.ExecutionID)
 	if err != nil {
-		return contracts.TaskSync{}, integrationTaskError(err, branch.TaskID)
+		return contracts.ExecutionSync{}, integrationExecutionError(err, branch.ExecutionID)
 	}
-	unit := contracts.TaskUnit{ID: nextCorrectionID(view.Units), Title: title, Spec: spec, Model: model, Effort: effort, Selection: sel}
-	task, err := s.tasks.AppendCorrectionUnit(ctx, branch.TaskID, circuit.CorrectionRequest{
-		SyncOperation: newID("SY"), Integration: op.ID, Target: branch.Target, Unit: unit})
+	task := contracts.ExecutionTask{ID: nextCorrectionID(view.Tasks), Title: title, Spec: spec, Model: model, Effort: effort, Selection: sel}
+	execution, err := s.executions.AppendCorrectionTask(ctx, branch.ExecutionID, circuit.CorrectionRequest{
+		SyncOperation: newID("SY"), Integration: op.ID, Target: branch.Target, Task: task})
 	if err != nil {
-		return contracts.TaskSync{}, integrationTaskError(err, branch.TaskID)
+		return contracts.ExecutionSync{}, integrationExecutionError(err, branch.ExecutionID)
 	}
-	if task.Sync == nil {
-		return contracts.TaskSync{}, fmt.Errorf("the correction of task %s left no sync", branch.TaskID)
+	if execution.Sync == nil {
+		return contracts.ExecutionSync{}, fmt.Errorf("the correction of task %s left no sync", branch.ExecutionID)
 	}
-	return *task.Sync, nil
+	return *execution.Sync, nil
 }
 
 // correctionSelection is the selection a correction unit is pinned with. With
@@ -131,7 +131,7 @@ func correctionSelection(ctx context.Context, q *db.Queries, model, effort strin
 	}
 	if !ok {
 		return &contracts.SelectionSnapshot{
-			UnitSelection: contracts.UnitSelection{Model: model, Effort: effort, Budget: legacyCorrectionBudget, Status: contracts.SelectionLegacy},
+			TaskSelection: contracts.TaskSelection{Model: model, Effort: effort, Budget: legacyCorrectionBudget, Status: contracts.SelectionLegacy},
 			BudgetEnforce: true,
 			Legacy:        true,
 		}, nil
@@ -140,9 +140,9 @@ func correctionSelection(ctx context.Context, q *db.Queries, model, effort strin
 	if !ok {
 		return nil, conflictf("the selection policy v%d has no band for %s: choose another model", version, model)
 	}
-	return PinSelection(contracts.UnitSelection{
+	return PinSelection(contracts.TaskSelection{
 		PolicyVersion: version, Total: band.Min, Band: &band, Model: model, Effort: effort, Budget: band.Budget, Delegation: pol.Delegation,
-		Risk:           contracts.UnitRisk{Level: "R1", Reason: "unidad de corrección"},
+		Risk:           contracts.TaskRisk{Level: "R1", Reason: "unidad de corrección"},
 		RequiredChecks: slices.Clone(pol.Risk["R1"].RequiredChecks), Status: contracts.SelectionReady,
 	}, pol, 0, nil), nil
 }
@@ -170,11 +170,11 @@ func correctionBand(bands []contracts.PolicyBand, model, effort string) (contrac
 }
 
 // nextCorrectionID is the id of the next correction unit: fix-1, fix-2…
-func nextCorrectionID(units []contracts.TaskUnitView) string {
+func nextCorrectionID(tasks []contracts.ExecutionTaskView) string {
 	n := 1
 	for {
-		id := fmt.Sprintf("%s%d", circuit.CorrectionUnitPrefix, n)
-		if !slices.ContainsFunc(units, func(u contracts.TaskUnitView) bool { return u.ID == id }) {
+		id := fmt.Sprintf("%s%d", circuit.CorrectionTaskPrefix, n)
+		if !slices.ContainsFunc(tasks, func(u contracts.ExecutionTaskView) bool { return u.ID == id }) {
 			return id
 		}
 		n++
@@ -185,26 +185,26 @@ func nextCorrectionID(units []contracts.TaskUnitView) string {
 // the branch is active again, the idea is IMPLEMENTING and a new
 // implementation run follows the task. It does nothing for an idea that
 // already follows it, so repeating it is harmless.
-func (s *Service) followCorrection(ctx context.Context, view contracts.TaskView) error {
-	if view.IdeaID == "" || view.Sync == nil || !view.Sync.Reopened {
+func (s *Service) followCorrection(ctx context.Context, view contracts.ExecutionView) error {
+	if view.StoryID == "" || view.Sync == nil || !view.Sync.Reopened {
 		return nil
 	}
 	return s.tx(ctx, func(q *db.Queries) error {
-		idea, err := lockIdea(ctx, q, view.IdeaID)
+		story, err := lockStory(ctx, q, view.StoryID)
 		if errors.Is(err, ErrNotFound) {
 			return nil
 		}
-		if err != nil || idea.Status != contracts.IdeaReadyToIntegrate || idea.ExecutionTaskID != view.ID {
+		if err != nil || story.Status != contracts.StoryReadyToIntegrate || story.ExecutionID != view.ID {
 			return err
 		}
 		now := s.now()
-		if view.IdeaBranchID != "" {
-			b, err := q.GetIdeaBranchForUpdate(ctx, view.IdeaBranchID)
+		if view.StoryBranchID != "" {
+			b, err := q.GetStoryBranchForUpdate(ctx, view.StoryBranchID)
 			if err != nil {
 				return err
 			}
-			if b.Status == contracts.IdeaBranchReady {
-				if err := q.SetIdeaBranchStatus(ctx, db.SetIdeaBranchStatusParams{ID: b.ID, Status: contracts.IdeaBranchActive, UpdatedAt: now}); err != nil {
+			if b.Status == contracts.StoryBranchReady {
+				if err := q.SetStoryBranchStatus(ctx, db.SetStoryBranchStatusParams{ID: b.ID, Status: contracts.StoryBranchActive, UpdatedAt: now}); err != nil {
 					return err
 				}
 			}
@@ -213,10 +213,10 @@ func (s *Service) followCorrection(ctx context.Context, view contracts.TaskView)
 		if f := view.Flow; f != nil && f.FlowID != "" {
 			flow = &contracts.FlowRef{FlowID: f.FlowID, Name: f.Name, Version: f.Version}
 		}
-		spec := view.Sync.Unit
-		if n := len(view.Units); n > 0 {
-			spec = view.Units[n-1].Title
+		spec := view.Sync.Task
+		if n := len(view.Tasks); n > 0 {
+			spec = view.Tasks[n-1].Title
 		}
-		return s.startImplementation(ctx, q, idea, view, flow, spec, orDefault(idea.ExecutionModel, idea.Model), nil, now)
+		return s.startImplementation(ctx, q, story, view, flow, spec, orDefault(story.ExecutionModel, story.Model), nil, now)
 	})
 }

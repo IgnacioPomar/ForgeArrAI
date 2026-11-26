@@ -22,7 +22,7 @@ func TestTablesLiveInTheProjectSchema(t *testing.T) {
 	assert.Equal(t, pool.Config().ConnConfig.RuntimeParams["search_path"], schema)
 
 	// Other schemas of a shared database (other runs, demos) are not ours.
-	rows, err := pool.Query(ctx, "SELECT schemaname FROM pg_tables WHERE tablename IN ('ideas', 'work_items', 'goose_db_version') AND schemaname IN ($1, 'public')", schema)
+	rows, err := pool.Query(ctx, "SELECT schemaname FROM pg_tables WHERE tablename IN ('stories', 'work_items', 'goose_db_version') AND schemaname IN ($1, 'public')", schema)
 	require.NoError(t, err)
 	var schemas []string
 	for rows.Next() {

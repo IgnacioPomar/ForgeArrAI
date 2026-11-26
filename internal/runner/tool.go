@@ -37,7 +37,7 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 		return out
 	}
 
-	tw, err := prepareTaskWorkspace(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
+	tw, err := prepareExecutionWorkspace(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.ExecutionID, action.Workspace)
 	if err != nil {
 		var dErr *deliveryError
 		if errors.As(err, &dErr) {
@@ -46,7 +46,7 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 		return execErr("workspace", err.Error())
 	}
 	dir := tw.dir
-	out.IdeaBranch, out.UnitBranch = tw.ideaBranch, tw.unitBranch
+	out.StoryBranch, out.TaskBranch = tw.storyBranch, tw.taskBranch
 	// Verify that the workspace is exactly the delivered commit.
 	head, err := headCommit(ctx, dir)
 	if err != nil {
@@ -126,7 +126,7 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 	// A tool that commits leaves the tree as it found it unless it succeeds.
 	discard := func() {
 		if spec.Commit {
-			out.TreeChanged, out.Discarded = discardAltered(dir, action.TaskID, head)
+			out.TreeChanged, out.Discarded = discardAltered(dir, action.ExecutionID, head)
 		}
 	}
 	if guardErr != nil {
@@ -159,11 +159,11 @@ func (w *Worker) runTool(ctx context.Context, action *contracts.RunnerAction, si
 	out.Outcome, out.Classification, out.Diagnostic = ev.outcome, ev.classification, ev.diagnostic
 	if spec.Commit {
 		if out.Outcome == contracts.OutcomeTestsPassed {
-			unitBase := spec.UnitBase
-			if tw.unit() {
-				unitBase = "" // the unit keeps its commits: it is published as one
+			taskBase := spec.TaskBase
+			if tw.task() {
+				taskBase = "" // the task keeps its commits: it is published as one
 			}
-			commit, err := commitToolChanges(ctx, dir, action.StepID, spec.Command, unitBase)
+			commit, err := commitToolChanges(ctx, dir, action.StepID, spec.Command, taskBase)
 			if err != nil {
 				discard()
 				return execErr("workspace", err.Error())
@@ -217,9 +217,9 @@ func toolPublisher(sink *eventSink, limit int) func(stream string) func(string) 
 
 // commitToolChanges commits what a modifying tool (a formatter, an autofix)
 // changed in the worktree, on top of the commit it ran on, squashed into the
-// commit of the unit when it has a base. It returns the new commit, or ""
+// commit of the task when it has a base. It returns the new commit, or ""
 // when the command changed nothing.
-func commitToolChanges(ctx context.Context, dir, stepID string, command []string, unitBase string) (string, error) {
+func commitToolChanges(ctx context.Context, dir, stepID string, command []string, taskBase string) (string, error) {
 	dirty, err := dirtyFiles(ctx, dir)
 	if err != nil {
 		return "", err
@@ -234,8 +234,8 @@ func commitToolChanges(ctx context.Context, dir, stepID string, command []string
 	if _, err := git(ctx, dir, "commit", "--quiet", "--no-verify", "-m", msg); err != nil {
 		return "", err
 	}
-	if unitBase != "" {
-		return squashUnit(ctx, dir, unitBase)
+	if taskBase != "" {
+		return squashTask(ctx, dir, taskBase)
 	}
 	return headCommit(ctx, dir)
 }
@@ -246,7 +246,7 @@ func commitToolChanges(ctx context.Context, dir, stepID string, command []string
 // tree was altered and whether it was discarded. It is best effort and
 // independent of the action context, which may be the reason the tool
 // stopped.
-func discardAltered(dir, taskID, commit string) (changed, discarded bool) {
+func discardAltered(dir, executionID, commit string) (changed, discarded bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	head, err := headCommit(ctx, dir)
@@ -266,7 +266,7 @@ func discardAltered(dir, taskID, commit string) (changed, discarded bool) {
 				saved = c
 			}
 		}
-		_, _ = git(ctx, dir, "update-ref", "refs/forge/abandoned/"+taskID+"/"+saved, saved)
+		_, _ = git(ctx, dir, "update-ref", "refs/forge/abandoned/"+executionID+"/"+saved, saved)
 	}
 	_, e1 := git(ctx, dir, "reset", "--hard", "--quiet", commit)
 	_, e2 := git(ctx, dir, "clean", "-fdq")

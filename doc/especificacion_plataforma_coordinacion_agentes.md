@@ -10,7 +10,7 @@
 
 La plataforma es un sistema de **coordinación, control, trazabilidad, ejecución y conocimiento para agentes de desarrollo asistidos por IA**.
 
-Su función no es sustituir Git, Forgejo, GitHub, CI/CD, los IDE, los compiladores ni los proveedores de modelos. Su función es mantener el estado estructurado del trabajo, coordinar agentes y humanos, gestionar dependencias, controlar el flujo de ejecución, conservar conocimiento y garantizar trazabilidad.
+Su función no es sustituir Git, Forgejo, GitHub, CI/CD, los IDE, los compiladores ni los proveedores de modelos. Su función es mantener el estado estructurado del trabajo, coordinar agentes y humanos, gestionar dependencias, controlar el workflow de ejecución, conservar conocimiento y garantizar trazabilidad.
 
 El sistema debe permitir que múltiples agentes y usuarios:
 
@@ -44,7 +44,7 @@ La plataforma debe proporcionar:
 3. gestión explícita de dependencias;
 4. identidad y trazabilidad de agentes, sesiones, ejecuciones e intentos;
 5. asignación de agentes/modelos según dificultad, riesgo, rol y coste;
-6. control del ciclo de vida de tareas;
+6. control del ciclo de vida de ejecuciones;
 7. handoffs estructurados y persistentes;
 8. comunicación entre agentes mediante artefactos;
 9. notas ligeras entre agentes;
@@ -62,7 +62,7 @@ La plataforma debe proporcionar:
 21. soporte de varios entornos de desarrollo simultáneos;
 22. decisiones humanas estructuradas;
 23. suspensión y reanudación de trabajos;
-24. multiplexación de tareas mientras existen bloqueos humanos;
+24. multiplexación de ejecuciones mientras existen bloqueos humanos;
 25. observabilidad, auditoría, métricas y costes;
 26. API, CLI y MCP;
 27. seguridad, ACL e identidad criptográfica;
@@ -187,7 +187,7 @@ Ejemplos de lógica determinista:
 - validar schemas;
 - pasar estados;
 - bloquear/desbloquear;
-- seleccionar siguiente tarea compatible;
+- seleccionar siguiente ejecución compatible;
 - comprobar thresholds;
 - registrar resultados;
 - determinar si falta una aprobación.
@@ -693,7 +693,7 @@ Una vez aceptado, el plan debe poder ser gestionado sin IA.
 
 # 15. Task
 
-Unidad principal de trabajo.
+Task principal de trabajo.
 
 ```yaml
 id:
@@ -849,7 +849,7 @@ related_task:
 status:
 ```
 
-Flujo:
+Workflow:
 
 ```text
 Request
@@ -935,7 +935,7 @@ Los cambios de contrato pueden generar:
 
 - nuevas dependencies;
 - mayor risk;
-- tareas consumidoras;
+- ejecuciones consumidoras;
 - architecture review;
 - documentation impact.
 
@@ -1262,7 +1262,7 @@ en vez de precargar demasiado.
 
 # 36. Reutilización de sesiones
 
-Al asignar una tarea:
+Al asignar una ejecución:
 
 ```text
 ¿Existe sesión con contexto relevante?
@@ -1286,7 +1286,7 @@ Factores:
 - contexto consumido;
 - relevancia;
 - antigüedad;
-- número de tareas previas;
+- número de ejecuciones previas;
 - contaminación;
 - modelo;
 - coste de reconstrucción.
@@ -1487,7 +1487,7 @@ La decisión puede tomarse desde la interfaz web.
 
 Un bloqueo humano sólo debe bloquear esa línea de trabajo.
 
-Flujo:
+Workflow:
 
 ```text
 Execution A
@@ -1558,7 +1558,7 @@ READY
 
 # 46. Checkpoint
 
-Durante tareas largas los agentes pueden producir Checkpoints.
+Durante ejecuciones largas los agentes pueden producir Checkpoints.
 
 ```yaml
 id:
@@ -2197,7 +2197,7 @@ Los resultados pueden actuar como gates.
 El sistema debe detectar:
 
 ```text
-dos tareas modifican el mismo contrato
+dos ejecuciones modifican el mismo contrato
 dos agentes modifican el mismo componente
 un Requirement cambia durante una Execution
 dos PRs afectan a la misma API
@@ -3317,7 +3317,7 @@ Con múltiples entornos y agentes trabajando simultáneamente, el objetivo del s
 
 El objetivo es que el usuario no necesite observar las conversaciones salvo cuando quiera inspeccionarlas.
 
-El flujo esperado es:
+El workflow esperado es:
 
 ```text
 Task

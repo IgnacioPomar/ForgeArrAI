@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { integrationStatusLabel, shortSha } from '../format'
-import type { IdeaView, TaskView } from '../types'
+import type { StoryView, ExecutionView } from '../types'
 
-// State of the integration of an idea into its target branch: what was
+// State of the integration of a story into its target branch: what was
 // merged, the candidate, the result and what went wrong. It only reports; the
 // actions (prepare, answer, override, publish, cancel, correct, comment) are in
 // the call or the operation of the integration, in Llamadas.
-const props = defineProps<{ idea: IdeaView; task: TaskView }>()
+const props = defineProps<{ story: StoryView; task: ExecutionView }>()
 
-const op = computed(() => props.task.idea_integration)
+const op = computed(() => props.task.story_integration)
 const target = computed(() => op.value?.target || props.task.base_ref || 'el destino')
 // A publication that could not be done leaves the operation ready, with the reason it was held.
 const publishBlocked = computed(() => op.value?.status === 'ready' && !!op.value.reason)
-const visible = computed(() => props.task.lifecycle === 'idea_branch_v1' && (props.idea.status === 'READY_TO_INTEGRATE' || !!op.value || ['INTEGRATING', 'INTEGRATED'].includes(props.idea.status)))
+const visible = computed(() => props.task.lifecycle === 'story_branch_v1' && (props.story.status === 'READY_TO_INTEGRATE' || !!op.value || ['INTEGRATING', 'INTEGRATED'].includes(props.story.status)))
 </script>
 
 <template>
@@ -30,7 +30,7 @@ const visible = computed(() => props.task.lifecycle === 'idea_branch_v1' && (pro
     </p>
     <p v-if="!op" class="small muted">Todavía no hay operación: las acciones están en la pestaña Llamadas.</p>
     <dl v-if="op" class="kv small">
-      <dt>Destino · historia</dt><dd class="mono">{{ shortSha(op.target_tip) }} · {{ shortSha(op.idea_tip) }}</dd>
+      <dt>Destino · historia</dt><dd class="mono">{{ shortSha(op.target_tip) }} · {{ shortSha(op.story_tip) }}</dd>
       <template v-if="op.candidate"><dt>Candidato</dt><dd class="mono">{{ op.candidate_ref }} · {{ shortSha(op.candidate) }}</dd></template>
       <template v-if="op.fast_forward"><dt>Destino</dt><dd>No se movió desde la base de la historia: se reutilizan las pruebas del árbol de la historia.</dd></template>
       <template v-if="op.result"><dt>Resultado</dt><dd class="mono">{{ shortSha(op.result) }}</dd></template>
@@ -46,13 +46,13 @@ const visible = computed(() => props.task.lifecycle === 'idea_branch_v1' && (pro
       Se integra aunque la operación falló<template v-if="op.override.checks?.length"> (comprobaciones: <span class="mono">{{ op.override.checks.join(', ') }}</span>)</template> por decisión de {{ op.override.by || 'una persona' }}: {{ op.override.reason }}
     </div>
     <div v-if="task.sync" class="small">
-      <div v-if="task.sync.status === 'running'" class="alert warn">Trayendo {{ task.sync.target }} a la rama de la historia para la task {{ task.sync.unit }}…</div>
+      <div v-if="task.sync.status === 'running'" class="alert warn">Trayendo {{ task.sync.target }} a la rama de la historia para la task {{ task.sync.task }}…</div>
       <div v-else-if="task.sync.status === 'conflicts'" class="alert bad">
         Traer {{ task.sync.target }} a la rama de la historia se detiene en conflictos y no se ha tocado nada:
         <span v-for="c in task.sync.conflicts ?? []" :key="c.path" class="mono">{{ c.path }} </span>
       </div>
       <div v-else-if="task.sync.status === 'failed'" class="alert bad">La sincronización con {{ task.sync.target }} no se pudo hacer: {{ task.sync.reason }}</div>
-      <div v-else-if="task.sync.reopened" class="muted">Corrección {{ task.sync.unit }} creada: {{ task.sync.target }} se mezcló en la rama de la historia.</div>
+      <div v-else-if="task.sync.reopened" class="muted">Corrección {{ task.sync.task }} creada: {{ task.sync.target }} se mezcló en la rama de la historia.</div>
     </div>
     <div v-if="op?.conflicts?.length">
       <strong class="small">Conflictos</strong>

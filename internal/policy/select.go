@@ -26,7 +26,7 @@ func DeriveComplexity(total int) string {
 // Total sums the points of the scores. It reports the problems of the
 // scores: unscored lists the factors without points, invalid those out of
 // range.
-func Total(s contracts.UnitScores) (total int, unscored, invalid []string) {
+func Total(s contracts.TaskScores) (total int, unscored, invalid []string) {
 	for _, name := range contracts.ScoreFactors {
 		f, _ := s.Factor(name)
 		switch {
@@ -56,8 +56,8 @@ func BandFor(p contracts.SelectionPolicy, total int) (contracts.PolicyBand, bool
 // planner. An exception request leaves the unit in exception_pending (the
 // band is kept for reference) until Decide is applied; an exception the
 // policy does not allow makes it invalid.
-func Select(a contracts.UnitAssessment, p contracts.SelectionPolicy) contracts.UnitSelection {
-	sel := contracts.UnitSelection{
+func Select(a contracts.TaskAssessment, p contracts.SelectionPolicy) contracts.TaskSelection {
+	sel := contracts.TaskSelection{
 		Scores:     a.Scores,
 		Risk:       a.Risk,
 		Delegation: p.Delegation,
@@ -65,7 +65,7 @@ func Select(a contracts.UnitAssessment, p contracts.SelectionPolicy) contracts.U
 	total, unscored, invalid := Total(a.Scores)
 	sel.Total = total
 
-	if !slices.Contains(contracts.UnitRiskLevels, a.Risk.Level) {
+	if !slices.Contains(contracts.TaskRiskLevels, a.Risk.Level) {
 		invalid = append(invalid, fmt.Sprintf("risk level %q is not one of R0..R3", a.Risk.Level))
 	} else {
 		sel.RequiredChecks = slices.Clone(p.Risk[a.Risk.Level].RequiredChecks)
@@ -142,7 +142,7 @@ func CheckException(r contracts.ExceptionRequest, p contracts.SelectionPolicy) e
 // exception_pending. Approval uses the model and effort of the request (the
 // band's where it left one empty) and adds the extra budget; rejection keeps
 // the unit blocked as exception_rejected.
-func Decide(sel contracts.UnitSelection, d contracts.ExceptionDecision) (contracts.UnitSelection, error) {
+func Decide(sel contracts.TaskSelection, d contracts.ExceptionDecision) (contracts.TaskSelection, error) {
 	if sel.Status != contracts.SelectionExceptionPending || sel.Exception == nil {
 		return sel, fmt.Errorf("the selection has no pending exception")
 	}

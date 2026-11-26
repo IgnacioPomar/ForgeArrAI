@@ -30,7 +30,7 @@ export function followedAttempt(current: ProgressCurrent | undefined, scope: str
 
 // Open decisions. Without following, what the user did not touch stays closed,
 // so the view does not move on its own.
-export function taskOpenFollow(isCurrent: boolean, manual: boolean | undefined, following: boolean): boolean {
+export function executionOpenFollow(isCurrent: boolean, manual: boolean | undefined, following: boolean): boolean {
   return manual ?? (following && isCurrent)
 }
 
@@ -59,15 +59,15 @@ interface Frozen {
 }
 
 // On the first manual choice, turn what following had open into explicit
-// choices (defaultOf: the plain default attempt, tasksView.defaultAttempt), so that turning following off closes nothing by itself.
+// choices (defaultOf: the plain default attempt, executionsView.defaultAttempt), so that turning following off closes nothing by itself.
 export function freezeOpen(
-  p: Frozen, openTasks: Record<string, boolean>, openSteps: Record<string, Record<string, boolean>>,
+  p: Frozen, openExecutions: Record<string, boolean>, openSteps: Record<string, Record<string, boolean>>,
   openAttempts: Record<number, boolean>,
   defaultOf: (attempts: StepAttemptView[]) => StepAttemptView | undefined,
 ): void {
   const scopes = [...p.tasks.map((t) => ({ scope: t.id, steps: t.steps, task: t })), { scope: '', steps: p.final?.steps ?? [], task: undefined }]
   for (const s of scopes) {
-    if (s.task) openTasks[s.scope] ??= taskOpenFollow(s.task.current, undefined, true)
+    if (s.task) openExecutions[s.scope] ??= executionOpenFollow(s.task.current, undefined, true)
     for (const st of s.steps) {
       const m = (openSteps[s.scope] ??= {})
       m[st.id] ??= stepOpenFollow(p.current, s.scope, st.id, {}, true)

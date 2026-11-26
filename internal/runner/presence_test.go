@@ -109,7 +109,7 @@ func TestPresenceUnassignedThenAbsorbed(t *testing.T) {
 	if !p.Ready() || p.Project() == nil || p.Project().ID != "p1" {
 		t.Fatalf("absorbed runner not ready: %+v", p.Project())
 	}
-	if b := fake.beats[0]; b.Status != "busy" || b.Task != "T-1" {
+	if b := fake.beats[0]; b.Status != "busy" || b.Execution != "T-1" {
 		t.Fatalf("heartbeat %+v", b)
 	}
 	p.Deregister(ctx)

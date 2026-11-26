@@ -68,7 +68,7 @@ func correction(t *testing.T, mode string, mutate func(*contracts.AgentSpec)) (c
 	r := newRunnerRepo(t)
 	ctx := context.Background()
 	ws := r.ws("T-fix")
-	tw, err := prepareTaskWorkspace(ctx, r.workdir, r.clone, "T-fix", ws)
+	tw, err := prepareExecutionWorkspace(ctx, r.workdir, r.clone, "T-fix", ws)
 	require.NoError(t, err)
 	head := mustGit(t, tw.dir, "rev-parse", "HEAD")
 	cli, calls := fakeAgentCLI(t)
@@ -77,7 +77,7 @@ func correction(t *testing.T, mode string, mutate func(*contracts.AgentSpec)) (c
 	if mutate != nil {
 		mutate(spec)
 	}
-	out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "fix", TaskID: "T-fix", Attempt: 1, Round: 1, MaxCorrections: 3, Workspace: ws, InputGitCommit: head, Agent: spec}, &eventSink{})
+	out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "fix", ExecutionID: "T-fix", Attempt: 1, Round: 1, MaxCorrections: 3, Workspace: ws, InputGitCommit: head, Agent: spec}, &eventSink{})
 	raw, _ := os.ReadFile(calls)
 	return out, err, string(raw)
 }
@@ -89,12 +89,12 @@ func TestAgentCorrectionFallsBackToANewSessionWithTheWholeContext(t *testing.T) 
 	r := newRunnerRepo(t)
 	ctx := context.Background()
 	ws := r.ws("T-fix")
-	tw, err := prepareTaskWorkspace(ctx, r.workdir, r.clone, "T-fix", ws)
+	tw, err := prepareExecutionWorkspace(ctx, r.workdir, r.clone, "T-fix", ws)
 	require.NoError(t, err)
 	head := mustGit(t, tw.dir, "rev-parse", "HEAD")
 	cli, calls := fakeAgentCLI(t)
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: cli}, hub: NewHub()}
-	out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "fix", TaskID: "T-fix", Attempt: 1, Round: 1, MaxCorrections: 3, Workspace: ws, InputGitCommit: head,
+	out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "fix", ExecutionID: "T-fix", Attempt: 1, Round: 1, MaxCorrections: 3, Workspace: ws, InputGitCommit: head,
 		Agent: &contracts.AgentSpec{Spec: "build the thing", SessionID: "old", Resume: true, TestedCommit: head, Diagnostics: "boom in Sum", TestCommand: []string{"go", "test"}}}, &eventSink{})
 	require.NoError(t, err)
 	assert.Equal(t, contracts.OutcomeDelivered, out.Outcome)
@@ -128,12 +128,12 @@ func TestAgentFirstAttemptSendsTheFullPrompt(t *testing.T) {
 	r := newRunnerRepo(t)
 	ctx := context.Background()
 	ws := r.ws("T-new")
-	tw, err := prepareTaskWorkspace(ctx, r.workdir, r.clone, "T-new", ws)
+	tw, err := prepareExecutionWorkspace(ctx, r.workdir, r.clone, "T-new", ws)
 	require.NoError(t, err)
 	head := mustGit(t, tw.dir, "rev-parse", "HEAD")
 	cli, calls := fakeAgentCLI(t)
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: cli}, hub: NewHub()}
-	out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "new", TaskID: "T-new", Attempt: 1, Workspace: ws, InputGitCommit: head,
+	out, err := w.runAgent(ctx, &contracts.RunnerAction{ID: "new", ExecutionID: "T-new", Attempt: 1, Workspace: ws, InputGitCommit: head,
 		Agent: &contracts.AgentSpec{Spec: "build the thing", SessionID: "brand-new", TestCommand: []string{"go", "test"}}}, &eventSink{})
 	require.NoError(t, err)
 	raw, err := os.ReadFile(calls)
@@ -202,7 +202,7 @@ func TestAgentResumeThatHitsALimitDoesNotFallBack(t *testing.T) {
 // The resolver retries a session of an earlier attempt; when it is gone, the
 // attempt continues on a new one with the same prompt.
 func TestResolverRetryWithALostSessionFallsBack(t *testing.T) {
-	i, prep := conflictedIdea(t)
+	i, prep := conflictedStory(t)
 	fake, err := filepath.Abs("testdata/fake-resolver.sh")
 	require.NoError(t, err)
 	calls := filepath.Join(t.TempDir(), "calls")
@@ -212,7 +212,7 @@ func TestResolverRetryWithALostSessionFallsBack(t *testing.T) {
 	spec := resolveSpec(i, prep, 2)
 	w := &Worker{cfg: Config{Workdir: i.r.workdir, RepoRoot: i.r.clone, ClaudeBin: cli}, hub: NewHub()}
 	out, err := w.runResolveConflicts(context.Background(), &contracts.RunnerAction{ID: "wi-retry", Kind: contracts.KindResolveConflicts,
-		TaskID: "T-1", StepID: "resolve_conflicts", Attempt: 2, Workspace: i.ws(), ResolveConflicts: &spec}, nil)
+		ExecutionID: "T-1", StepID: "resolve_conflicts", Attempt: 2, Workspace: i.ws(), ResolveConflicts: &spec}, nil)
 	require.NoError(t, err)
 	require.Equal(t, contracts.OutcomeResolved, out.Outcome, out.Reason+"\n"+out.Diagnostics)
 	raw, err := os.ReadFile(calls)

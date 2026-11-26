@@ -286,7 +286,7 @@ func TestReadOnlyAPIToken(t *testing.T) {
 		RunnerToken:      "rt",
 		APIToken:         "at",
 		ReadOnlyAPIToken: "ro",
-		Tasks:            fakeTasks{},
+		Executions:       fakeExecutions{},
 		Logger:           slog.New(slog.NewTextHandler(&logs, nil)),
 		NewRequestID:     func() string { return "req-1" },
 	})
@@ -295,29 +295,29 @@ func TestReadOnlyAPIToken(t *testing.T) {
 	runner := map[string]string{"Authorization": "Bearer rt"}
 
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		rec := do(t, h, method, "/api/v1/tasks", "", ro)
+		rec := do(t, h, method, "/api/v1/executions", "", ro)
 		assert.Equal(t, http.StatusOK, rec.Code, method)
 	}
 	assert.Contains(t, logs.String(), "principal=api-token-ro")
 
 	// Unnormalized paths pass the prefix check, but the mux answers them with a
 	// redirect to the clean path and never with API content.
-	for _, path := range []string{"/api/v1/../v1/tasks", "/api/v1//tasks", "/api/v1/./tasks", "/api/v1/tasks/.."} {
+	for _, path := range []string{"/api/v1/../v1/tasks", "/api/v1//tasks", "/api/v1/./tasks", "/api/v1/executions/.."} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			assert.Equal(t, http.StatusTemporaryRedirect, do(t, h, method, path, "", ro).Code, method+" "+path)
 		}
 		assertError(t, do(t, h, http.MethodPost, path, "{}", ro), http.StatusForbidden, server.CodeForbidden)
 	}
-	assert.Contains(t, logs.String(), "path=/api/v1/tasks")
+	assert.Contains(t, logs.String(), "path=/api/v1/executions")
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-		assertError(t, do(t, h, method, "/api/v1/tasks", "{}", ro), http.StatusForbidden, server.CodeForbidden)
+		assertError(t, do(t, h, method, "/api/v1/executions", "{}", ro), http.StatusForbidden, server.CodeForbidden)
 	}
 	assertError(t, do(t, h, http.MethodGet, "/api/x", "", ro), http.StatusForbidden, server.CodeForbidden)
 	assertError(t, do(t, h, http.MethodGet, "/runner/v1/next-action", "", ro), http.StatusUnauthorized, server.CodeUnauthorized)
-	assertError(t, do(t, h, http.MethodPost, "/api/v1/tasks", "{}", map[string]string{"Authorization": "Bearer nope"}), http.StatusUnauthorized, server.CodeUnauthorized)
-	assertError(t, do(t, h, http.MethodPost, "/api/v1/tasks", "{}", nil), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, h, http.MethodPost, "/api/v1/executions", "{}", map[string]string{"Authorization": "Bearer nope"}), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, h, http.MethodPost, "/api/v1/executions", "{}", nil), http.StatusUnauthorized, server.CodeUnauthorized)
 
-	rec := do(t, h, http.MethodPost, "/api/v1/tasks", "{}", full)
+	rec := do(t, h, http.MethodPost, "/api/v1/executions", "{}", full)
 	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rec.Code)
 	rec = do(t, h, http.MethodPost, "/runner/v1/next-action", "{}", runner)
 	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rec.Code)
@@ -328,37 +328,39 @@ func TestReadOnlyAPIToken(t *testing.T) {
 // value never matches an unset token.
 func TestAPIAuthUnsetTokens(t *testing.T) {
 	open := server.NewHandler(server.Deps{NewRequestID: func() string { return "req-1" }})
-	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, do(t, open, http.MethodPost, "/api/v1/tasks", "{}", nil).Code)
+	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, do(t, open, http.MethodPost, "/api/v1/executions", "{}", nil).Code)
 
 	onlyRO := server.NewHandler(server.Deps{ReadOnlyAPIToken: "ro", NewRequestID: func() string { return "req-1" }})
-	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/tasks", "", map[string]string{"Authorization": "Bearer "}), http.StatusUnauthorized, server.CodeUnauthorized)
-	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/tasks", "", nil), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/executions", "", map[string]string{"Authorization": "Bearer "}), http.StatusUnauthorized, server.CodeUnauthorized)
+	assertError(t, do(t, onlyRO, http.MethodGet, "/api/v1/executions", "", nil), http.StatusUnauthorized, server.CodeUnauthorized)
 }
 
-// fakeTasks serves an empty task list; the other operations are not reached
+// fakeExecutions serves an empty task list; the other operations are not reached
 // by these tests.
-type fakeTasks struct{}
+type fakeExecutions struct{}
 
-func (fakeTasks) Create(context.Context, contracts.CreateTaskRequest) (contracts.TaskView, error) {
-	return contracts.TaskView{}, errors.New("not used")
+func (fakeExecutions) Create(context.Context, contracts.CreateExecutionRequest) (contracts.ExecutionView, error) {
+	return contracts.ExecutionView{}, errors.New("not used")
 }
 
-func (fakeTasks) Get(context.Context, string) (contracts.TaskView, error) {
-	return contracts.TaskView{}, errors.New("not used")
+func (fakeExecutions) Get(context.Context, string) (contracts.ExecutionView, error) {
+	return contracts.ExecutionView{}, errors.New("not used")
 }
 
-func (fakeTasks) List(context.Context) []contracts.TaskView { return []contracts.TaskView{} }
+func (fakeExecutions) List(context.Context) []contracts.ExecutionView {
+	return []contracts.ExecutionView{}
+}
 
-func (fakeTasks) ResultAccepted(context.Context, string, json.RawMessage) error {
+func (fakeExecutions) ResultAccepted(context.Context, string, json.RawMessage) error {
 	return errors.New("not used")
 }
 
-func (fakeTasks) FailureRecorded(context.Context, work.FailureSubmission, string) error {
+func (fakeExecutions) FailureRecorded(context.Context, work.FailureSubmission, string) error {
 	return errors.New("not used")
 }
 
-func (fakeTasks) Respond(context.Context, string, contracts.TaskHumanResponse) (contracts.TaskView, error) {
-	return contracts.TaskView{}, errors.New("not used")
+func (fakeExecutions) Respond(context.Context, string, contracts.ExecutionHumanResponse) (contracts.ExecutionView, error) {
+	return contracts.ExecutionView{}, errors.New("not used")
 }
 
 // Without a Deps.Logger the read-only path still answers and logs nothing
@@ -366,9 +368,101 @@ func (fakeTasks) Respond(context.Context, string, contracts.TaskHumanResponse) (
 func TestReadOnlyAPITokenWithoutLogger(t *testing.T) {
 	h := server.NewHandler(server.Deps{
 		ReadOnlyAPIToken: "ro",
-		Tasks:            fakeTasks{},
+		Executions:       fakeExecutions{},
 		NewRequestID:     func() string { return "req-1" },
 	})
-	rec := do(t, h, http.MethodGet, "/api/v1/tasks", "", map[string]string{"Authorization": "Bearer ro"})
+	rec := do(t, h, http.MethodGet, "/api/v1/executions", "", map[string]string{"Authorization": "Bearer ro"})
 	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+// A runner that announces agile-v1 gets the new names; one that does not gets
+// the old format, whichever format the work item was stored in.
+func TestNextActionSpeaksTheFormatOfTheRunner(t *testing.T) {
+	const stored = `{"task_id":"T-1","idea_id":"I-1","step_id":"cleanup_idea","cleanup_idea":{"operation_id":"CL-1","idea_id":"I-1","tasks":["T-1"],"unit_branches":["agent_1"]}}`
+	current, err := json.Marshal(contracts.RunnerAction{ExecutionID: "T-1", StoryID: "I-1", StepID: contracts.KindCleanupStory,
+		CleanupStory: &contracts.CleanupStorySpec{OperationID: "CL-1", StoryID: "I-1", Executions: []string{"T-1"}, TaskBranches: []string{"agent_1"}}})
+	require.NoError(t, err)
+
+	for name, payload := range map[string]string{"stored in the old format": stored, "stored in the current one": string(current)} {
+		for _, kind := range []string{contracts.KindCleanupStoryLegacy, contracts.KindCleanupStory} {
+			q := &fakeQueue{claim: func(runnerID string) (*work.Lease, error) {
+				return &work.Lease{WorkItemID: "CL-1", RunnerID: runnerID, Kind: kind, ExpiresAt: leaseUntil, Attempt: 1, Payload: []byte(payload)}, nil
+			}}
+			h := handler(q)
+
+			rec := do(t, h, http.MethodPost, "/runner/v1/next-action", `{"runner_id":"r1","capabilities":["agent","idea-branches","agile-v1"]}`, nil)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+			assert.Equal(t, "cleanup_story", got["kind"], name)
+			assert.Equal(t, "cleanup_story", got["step_id"], name)
+			assert.Equal(t, "T-1", got["execution_id"], name)
+			assert.Equal(t, "I-1", got["story_id"], name)
+			spec := got["cleanup_story"].(map[string]any)
+			assert.Equal(t, []any{"T-1"}, spec["executions"], name)
+			assert.Equal(t, []any{"agent_1"}, spec["task_branches"], name)
+			assert.NotContains(t, got, "task_id")
+
+			for _, caps := range []string{`"capabilities":["agent","idea-branches"]`, `"capabilities":[]`, `"x":1`} {
+				body := `{"runner_id":"r1",` + caps + `}`
+				if strings.HasPrefix(caps, `"x"`) {
+					body = `{"runner_id":"r1"}`
+				}
+				rec = do(t, h, http.MethodPost, "/runner/v1/next-action", body, nil)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				got = nil
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+				assert.Equal(t, "cleanup_idea", got["kind"], name+caps)
+				assert.Equal(t, "cleanup_idea", got["step_id"], name+caps)
+				assert.Equal(t, "T-1", got["task_id"], name+caps)
+				assert.Equal(t, "I-1", got["idea_id"], name+caps)
+				spec = got["cleanup_idea"].(map[string]any)
+				assert.Equal(t, []any{"T-1"}, spec["tasks"], name+caps)
+				assert.Equal(t, []any{"agent_1"}, spec["unit_branches"], name+caps)
+				assert.NotContains(t, got, "execution_id")
+			}
+		}
+	}
+}
+
+// A plan action stored with the legacy prompts: the runner with agile-v1 gets
+// the prompts as they are and no "legacy" field; one without it gets the
+// legacy prompts in place of them, the old schema and no "legacy" field.
+func TestNextActionPlanPromptsFollowTheRunner(t *testing.T) {
+	payload, err := json.Marshal(contracts.RunnerAction{StoryID: "I-1", Round: 1, Plan: &contracts.PlanSpec{
+		RunID: "R-1", Prompt: "new prompt with `tasks`", StatelessPrompt: "new stateless with `tasks`", SystemPrompt: "new system with subtasks",
+		OutputSchema: json.RawMessage(`{"required":["tasks"],"properties":{"tasks":{"items":{"properties":{"subtasks":{},"id":{}},"required":["subtasks"]}}}}`),
+		Legacy:       &contracts.LegacyPlanPrompts{Prompt: "old prompt with `units`", StatelessPrompt: "old stateless", SystemPrompt: "old system"},
+	}})
+	require.NoError(t, err)
+	q := &fakeQueue{claim: func(runnerID string) (*work.Lease, error) {
+		return &work.Lease{WorkItemID: "W-1", RunnerID: runnerID, Kind: contracts.KindPlan, ExpiresAt: leaseUntil, Attempt: 1, Payload: payload}, nil
+	}}
+	h := handler(q)
+	plan := func(caps string) (map[string]any, string) {
+		rec := do(t, h, http.MethodPost, "/runner/v1/next-action", `{"runner_id":"r1","capabilities":`+caps+`}`, nil)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		return got["plan"].(map[string]any), rec.Body.String()
+	}
+
+	current, body := plan(`["plan:claude","agile-v1"]`)
+	assert.Equal(t, "new prompt with `tasks`", current["prompt"])
+	assert.Equal(t, "new stateless with `tasks`", current["stateless_prompt"])
+	assert.Equal(t, "new system with subtasks", current["system_prompt"])
+	assert.NotContains(t, current, "legacy")
+	assert.Contains(t, body, `"tasks"`)
+
+	old, body := plan(`["plan:claude"]`)
+	assert.Equal(t, "old prompt with `units`", old["prompt"])
+	assert.Equal(t, "old stateless", old["stateless_prompt"])
+	assert.Equal(t, "old system", old["system_prompt"])
+	assert.NotContains(t, old, "legacy")
+	assert.Contains(t, old["output_schema"].(map[string]any)["required"], "units")
+	assert.NotContains(t, body, "subtasks")
+}
+
+func (fakeExecutions) RetryTaskReport(context.Context, string, string) (contracts.ExecutionView, error) {
+	return contracts.ExecutionView{}, errors.New("not used")
 }

@@ -2,26 +2,26 @@
 import { ref, watch } from 'vue'
 import { api } from '../api'
 import { checkModeLabel, cleanupLabel, dateTime, mergeOperationLabel, mergeOutcomeLabel, shortSha } from '../format'
-import type { IdeaView, MergeReport } from '../types'
+import type { StoryView, MergeReport } from '../types'
 import Markdown from './Markdown.vue'
 
-// Merge reports of the idea: one per squash, repair, integration and
+// Merge reports of the story: one per squash, repair, integration and
 // cleanup, including failed, cancelled or empty ones. The content is built
 // by the platform; what an agent said is shown apart and marked as such.
-const props = defineProps<{ idea: IdeaView; reloadKey: string }>()
+const props = defineProps<{ story: StoryView; reloadKey: string }>()
 const reports = ref<MergeReport[] | null>(null)
 const error = ref('')
 const open = ref('')
 
 async function load() {
   try {
-    reports.value = await api.mergeReports(props.idea.id)
+    reports.value = await api.mergeReports(props.story.id)
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
   }
 }
-watch(() => [props.idea.id, props.reloadKey], load, { immediate: true })
+watch(() => [props.story.id, props.reloadKey], load, { immediate: true })
 
 // A report with checks skipped by urgency is never green.
 const skipped = (r: MergeReport) => !!r.content.checks?.some((c) => c.mode === 'skipped_urgent')
@@ -47,10 +47,10 @@ async function download(r: MergeReport) {
   <section class="card stack" style="margin-top: 12px">
     <div class="row spread">
       <h3>Informes de mergeado</h3>
-      <span v-if="idea.cleanup" class="small">
+      <span v-if="story.cleanup" class="small">
         Limpieza de la copia local:
-        <span class="badge" :class="{ ok: idea.cleanup.state === 'done', bad: idea.cleanup.state === 'failed' }">{{ cleanupLabel[idea.cleanup.state] ?? idea.cleanup.state }}</span>
-        <span v-if="idea.cleanup.error" class="muted"> {{ idea.cleanup.error }}</span>
+        <span class="badge" :class="{ ok: story.cleanup.state === 'done', bad: story.cleanup.state === 'failed' }">{{ cleanupLabel[story.cleanup.state] ?? story.cleanup.state }}</span>
+        <span v-if="story.cleanup.error" class="muted"> {{ story.cleanup.error }}</span>
       </span>
     </div>
     <div v-if="error" class="alert bad">{{ error }}</div>
@@ -59,7 +59,7 @@ async function download(r: MergeReport) {
       <div class="row spread">
         <div>
           <strong>{{ mergeOperationLabel[r.operation] ?? r.operation }}</strong>
-          <span v-if="r.content.unit"> · {{ r.content.unit.title }}</span>
+          <span v-if="r.content.task"> · {{ r.content.task.title }}</span>
           <span class="badge" :class="tone(r)" style="margin-left: 6px">{{ mergeOutcomeLabel[r.outcome ?? ''] ?? r.outcome }}</span>
           <span v-if="r.status === 'provisional'" class="badge">provisional</span>
           <span v-if="skipped(r)" class="badge warn">pruebas omitidas por urgencia</span>
@@ -77,6 +77,7 @@ async function download(r: MergeReport) {
           {{ r.content.local_only ? 'Operación local: sin push ni despliegue.' : '' }}
           <span v-if="r.content.reason"> {{ r.content.reason }}</span>
         </p>
+        <p v-if="r.content.into_branch" class="small">Publicada en la rama de la Task <span class="mono">{{ r.content.into_branch }}</span> (la historia no se mueve).</p>
         <dl class="kv small mono">
           <template v-for="(sha, k) in r.content.shas" :key="k"><template v-if="sha"><dt>{{ k }}</dt><dd>{{ k === 'private_ref' ? sha : shortSha(sha as string) }}</dd></template></template>
         </dl>

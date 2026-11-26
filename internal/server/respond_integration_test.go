@@ -17,13 +17,13 @@ import (
 // person to a paused resolution: it keeps what the handler decoded.
 type respondRecorder struct {
 	server.PlanningService
-	idea, op string
-	got      contracts.IntegrationResponse
-	err      error
+	story, op string
+	got       contracts.IntegrationResponse
+	err       error
 }
 
-func (r *respondRecorder) RespondIntegration(_ context.Context, ideaID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error) {
-	r.idea, r.op, r.got = ideaID, id, resp
+func (r *respondRecorder) RespondIntegration(_ context.Context, storyID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error) {
+	r.story, r.op, r.got = storyID, id, resp
 	return contracts.IntegrationOperation{ID: id}, r.err
 }
 
@@ -33,11 +33,11 @@ func (r *respondRecorder) RespondIntegration(_ context.Context, ideaID, id strin
 func TestRespondingToAnIntegrationWithAManualResolution(t *testing.T) {
 	rec := &respondRecorder{}
 	h := server.NewHandler(server.Deps{Planning: rec, NewRequestID: func() string { return "req-1" }})
-	path := "/api/v1/ideas/I-1/integrations/IO-1/respond"
+	path := "/api/v1/stories/I-1/integrations/IO-1/respond"
 
 	out := do(t, h, http.MethodPost, path, `{"decision":"adopt_manual","commit":"abc1234","branch":"ana/merge","by":"ana","note":"a mano"}`, nil)
 	require.Equal(t, http.StatusOK, out.Code, out.Body.String())
-	assert.Equal(t, "I-1", rec.idea)
+	assert.Equal(t, "I-1", rec.story)
 	assert.Equal(t, "IO-1", rec.op)
 	assert.Equal(t, contracts.IntegrationResponse{Decision: contracts.ResolutionAdoptManual, Commit: "abc1234", Branch: "ana/merge", By: "ana", Note: "a mano"}, rec.got)
 

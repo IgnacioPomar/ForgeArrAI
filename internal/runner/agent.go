@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -43,6 +42,25 @@ func metered(err error, s *claudeStream) error {
 	}
 	if m := s.failureMetrics(); m != nil {
 		return &meteredError{de, m}
+	}
+	return err
+}
+
+// confirmInstructions adds to a delivery error the hash of the instructions
+// the CLI ran with, so that the server records them on the failed call. sha is
+// empty when it did not run with any.
+func confirmInstructions(err error, sha string, durationMS int64) error {
+	if sha == "" {
+		return err
+	}
+	var me *meteredError
+	if errors.As(err, &me) {
+		me.metrics.InstructionsSha256 = sha
+		return err
+	}
+	var de *deliveryError
+	if errors.As(err, &de) {
+		return &meteredError{de, &contracts.FailureMetrics{DurationMS: durationMS, InstructionsSha256: sha}}
 	}
 	return err
 }
@@ -140,32 +158,32 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	spec := action.Agent
 	if spec.Recovery {
 		// A missing checkout must never silently become a fresh implementation.
-		dir := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, "worktree")
-		if ws := action.Workspace; ws != nil && ws.IdeaBranch && ws.Unit != nil {
-			dir = filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, "units", strconv.Itoa(ws.Unit.Index), "worktree")
+		dir := filepath.Join(executionDir(w.cfg.Workdir, action.ExecutionID), "worktree")
+		if ws := action.Workspace; ws != nil && ws.StoryBranch && ws.Task != nil {
+			dir = filepath.Join(taskDir(w.cfg.Workdir, action.ExecutionID, ws.Task.Index), "worktree")
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 			return contracts.AgentOutput{}, &deliveryError{"workspace", "recovery requires the original worktree; restore it on the owner runner"}
 		}
 	}
-	tw, err := prepareTaskWorkspace(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, action.Workspace)
+	tw, err := prepareExecutionWorkspace(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.ExecutionID, action.Workspace)
 	if err != nil {
 		return contracts.AgentOutput{}, workspaceError(err)
 	}
 	dir := tw.dir
-	if tw.unit() {
-		// The prompt names the branch of the unit, which the server may
+	if tw.task() {
+		// The prompt names the branch of the task, which the server may
 		// not know yet.
-		ws, u := *action.Workspace, *action.Workspace.Unit
-		u.Branch, ws.Unit = tw.branch, &u
+		ws, u := *action.Workspace, *action.Workspace.Task
+		u.Branch, ws.Task = tw.branch, &u
 		a := *action
 		a.Workspace = &ws
 		action = &a
 	}
 	if !spec.Recovery && spec.ResetTo != "" && !spec.Resume && action.Attempt == 1 {
-		// A unit replanned after a redesign starts over on the last
+		// A task replanned after a redesign starts over on the last
 		// green commit.
-		if err := resetWorktree(ctx, dir, action.TaskID, spec.ResetTo); err != nil {
+		if err := resetWorktree(ctx, dir, action.ExecutionID, spec.ResetTo); err != nil {
 			return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
 		}
 		w.hub.Line(PanelAgent, "↺ rediseño: el worktree vuelve a "+short(spec.ResetTo))
@@ -183,34 +201,34 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, &deliveryError{"workspace", "recovery worktree is on another branch; changes preserved"}
 		}
 		base := action.InputGitCommit
-		if spec.UnitBase != "" {
-			base = spec.UnitBase
+		if spec.TaskBase != "" {
+			base = spec.TaskBase
 		}
 		if _, err := git(ctx, dir, "merge-base", "--is-ancestor", base, "HEAD"); err != nil {
 			return contracts.AgentOutput{}, &deliveryError{"workspace", "recovery HEAD diverged from the saved progress; changes preserved"}
 		}
 	}
-	// A unit starts where the previous one ended green (or, for the first
+	// A task starts where the previous one ended green (or, for the first
 	// one, at HEAD before the agent runs); its commits are squashed on it.
-	unitBase := spec.UnitBase
-	if spec.Unit != nil && unitBase == "" {
-		unitBase = before
+	taskBase := spec.TaskBase
+	if spec.Task != nil && taskBase == "" {
+		taskBase = before
 	}
-	// Only the step that starts the unit runs on its base; later steps of the
+	// Only the step that starts the task runs on its base; later steps of the
 	// flow (a style agent, an adversary) run on the latest commit.
-	startsUnit := action.InputGitCommit == "" || action.InputGitCommit == spec.UnitBase
-	if !spec.Recovery && spec.Unit != nil && !spec.Resume && action.Attempt == 1 && spec.UnitBase != "" && startsUnit && !sameCommit(before, spec.UnitBase) {
-		return contracts.AgentOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the base of the unit %s", before, spec.UnitBase)}
+	startsTask := action.InputGitCommit == "" || action.InputGitCommit == spec.TaskBase
+	if !spec.Recovery && spec.Task != nil && !spec.Resume && action.Attempt == 1 && spec.TaskBase != "" && startsTask && !sameCommit(before, spec.TaskBase) {
+		return contracts.AgentOutput{}, &deliveryError{"workspace", fmt.Sprintf("worktree HEAD %s is not the base of the task %s", before, spec.TaskBase)}
 	}
 
 	name := fmt.Sprintf("handoff-r%d-a%d.json", action.Round, action.Attempt)
-	if spec.Unit != nil {
-		name = fmt.Sprintf("handoff-u%d-r%d-a%d.json", spec.Unit.Index, action.Round, action.Attempt)
+	if spec.Task != nil {
+		name = fmt.Sprintf("handoff-u%d-r%d-a%d.json", spec.Task.Index, action.Round, action.Attempt)
 	}
 	if spec.Recovery {
 		name = action.ID + "-" + name
 	}
-	handoffPath := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, name)
+	handoffPath := filepath.Join(executionDir(w.cfg.Workdir, action.ExecutionID), name)
 	_ = os.Remove(handoffPath)
 	// What a resumed session is sent (delta) and what a new one is (full):
 	// the whole specification, plus the feedback when the step is a correction.
@@ -219,8 +237,8 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	switch {
 	case spec.Prompt != "":
 		delta = withOutputRules(serverPrompt(spec.Prompt, handoffPath), spec, handoffPath)
-		if tw.unit() {
-			delta += "\n\n" + unitBranchRules
+		if tw.task() {
+			delta += "\n\n" + taskBranchRules
 		}
 		if spec.Resume {
 			// A pinned correction (or reply) holds only the feedback: a new
@@ -242,8 +260,8 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, workspaceError(statusErr)
 		}
 		recovery := implementPrompt(action, handoffPath) + "\n\nOriginal pinned step prompt:\n" + delta +
-			"\n\nRECOVERY of failed execution. Continue ONLY the current step/unit. Completed units and their tests remain valid. Inspect staged, unstaged and untracked work and partial commits before editing. Preserve that work; do not reset, clean, discard or redo completed units. Finish and validate the partial implementation.\nCurrent HEAD: " + before + "\nWorktree status:\n" + status
-		recovery += "\nIf the preserved commits already complete this step/unit, validate them and write a fresh handoff at the requested path naming the current HEAD. In recovery a new commit is not required when HEAD already advances the saved step/unit base; do not create an empty commit merely to deliver."
+			"\n\nRECOVERY of failed execution. Continue ONLY the current step/task. Completed tasks and their tests remain valid. Inspect staged, unstaged and untracked work and partial commits before editing. Preserve that work; do not reset, clean, discard or redo completed tasks. Finish and validate the partial implementation.\nCurrent HEAD: " + before + "\nWorktree status:\n" + status
+		recovery += "\nIf the preserved commits already complete this step/task, validate them and write a fresh handoff at the requested path naming the current HEAD. In recovery a new commit is not required when HEAD already advances the saved step/task base; do not create an empty commit merely to deliver."
 		// The recovery prompt already carries the whole context.
 		full, delta = recovery, recovery
 		runnerEvent(sink, map[string]any{"msg": "Recuperación: se conserva el trabajo parcial en " + before, "recovery": true, "head": before, "worktree_status": status, "session_id": spec.SessionID})
@@ -258,6 +276,16 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 	defer logFile.Close()
 
+	instructions, instructionsSha := "", ""
+	if spec.Instructions != nil {
+		path, system, err := writeInstructions(w.cfg.Workdir, action.ExecutionID, spec.Instructions)
+		if err != nil {
+			return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
+		}
+		instructions, instructionsSha = system, spec.Instructions.Sha256()
+		runnerEvent(sink, map[string]any{"msg": "Instrucciones de la Task en " + path, "instructions_path": path, "instructions_sha256": instructionsSha})
+	}
+
 	verb := "implementación"
 	switch {
 	case spec.HumanReply != "":
@@ -267,7 +295,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 	w.hub.Line(PanelAgent, "")
 	stream, res, err := w.invokeAgent(ctx, agentCall{
-		dir: dir, model: spec.Model, effort: spec.Effort, sessionID: spec.SessionID,
+		instructions: instructions, dir: dir, model: spec.Model, effort: spec.Effort, sessionID: spec.SessionID,
 		// A retried first attempt continues the session it already created.
 		resume: spec.Resume || action.Attempt > 1, delta: delta, full: full,
 		handoffPath: handoffPath, log: logFile, sink: sink, enforcement: spec.Enforcement, baseCommit: before,
@@ -277,12 +305,18 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			}
 			return fmt.Sprintf("━━ %s · nueva sesión %s", verb, short(sessionID))
 		},
-		event: map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "effort": spec.Effort, "unit": unitLabel(spec.Unit)},
+		event: map[string]any{"invocation": action.StepID + "-" + fmt.Sprint(action.Round), "effort": spec.Effort, "unit": taskLabel(spec.Task)},
 	})
 	invocation := &res.Invocation
 	// Whatever fails from here on, the CLI has run and spent: its metrics go
 	// with the failure.
-	defer func() { retErr = metered(retErr, stream) }()
+	// A failure confirms the instructions too, once the CLI ran with them.
+	applied := ""
+	if res.Started {
+		applied = instructionsSha
+	}
+	started := stream.elapsedMS
+	defer func() { retErr = confirmInstructions(metered(retErr, stream), applied, started) }()
 	sessionID := stream.sessionID
 	if sessionID == "" {
 		sessionID = cmp.Or(res.SessionID, spec.SessionID)
@@ -305,8 +339,8 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 				// the agent left is committed, so that its session resumes
 				// there.
 				stream.wipCommit = w.commitWIP(ctx, dir, action.StepID, de.kind)
-				if spec.Unit != nil {
-					stream.unitBase = unitBase
+				if spec.Task != nil {
+					stream.taskBase = taskBase
 				}
 			}
 			return contracts.AgentOutput{}, de
@@ -337,9 +371,9 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", err.Error()}
 		}
 		w.hub.Line(PanelAgent, "⏸ el agente necesita a una persona: "+needsHumanLine(ask))
-		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask, IdeaBranch: tw.ideaBranch, UnitBranch: tw.unitBranch, Invocation: invocation}
-		if spec.Unit != nil {
-			out.UnitBase = unitBase
+		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask, StoryBranch: tw.storyBranch, TaskBranch: tw.taskBranch, Invocation: invocation, InstructionsSha256: instructionsSha}
+		if spec.Task != nil {
+			out.TaskBase = taskBase
 		}
 		if stream.done {
 			out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
@@ -351,10 +385,10 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	// A step that outputs findings (an adversary) may find nothing to commit.
 	reviewer := spec.Output == outputFindings
 	// Recovery can deliver work committed before this invocation. Compare it
-	// with the saved step/unit base, never with the invocation's starting HEAD.
+	// with the saved step/task base, never with the invocation's starting HEAD.
 	recoveryBase := action.InputGitCommit
-	if spec.Unit != nil {
-		recoveryBase = spec.UnitBase
+	if spec.Task != nil {
+		recoveryBase = spec.TaskBase
 	}
 	recoveredCommit := spec.Recovery && recoveryBase != "" && !sameCommit(after, recoveryBase)
 	if after == before && !reviewer && !recoveredCommit {
@@ -378,26 +412,26 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", err.Error()}
 		}
 	}
-	// One commit per unit: the commits of the unit are squashed into one on
-	// top of its base, and the handoff names the new commit. A unit on a
+	// One commit per task: the commits of the task are squashed into one on
+	// top of its base, and the handoff names the new commit. A task on a
 	// branch of its own keeps its commits: it is published as one commit.
-	if spec.Unit != nil && (after != before || (!reviewer && recoveredCommit)) && !tw.unit() {
-		squashed, err := squashUnit(ctx, dir, unitBase)
+	if spec.Task != nil && (after != before || (!reviewer && recoveredCommit)) && !tw.task() {
+		squashed, err := squashTask(ctx, dir, taskBase)
 		if err != nil {
 			return contracts.AgentOutput{}, err
 		}
 		after = squashed
 	}
 	normalized := record(after)
-	if spec.Unit != nil {
+	if spec.Task != nil {
 		_ = os.WriteFile(handoffPath, normalized, 0o644)
 	}
 
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ entrega: commit %s — %s", short(after), h.Summary))
 	runnerEvent(sink, map[string]any{"delivery_status": "accepted", "commit": after, "msg": fmt.Sprintf("Entrega aceptada por el runner: commit %s — %s", short(after), h.Summary)})
-	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings, IdeaBranch: tw.ideaBranch, UnitBranch: tw.unitBranch, Invocation: invocation}
-	if spec.Unit != nil {
-		out.UnitBase = unitBase
+	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings, StoryBranch: tw.storyBranch, TaskBranch: tw.taskBranch, Invocation: invocation, InstructionsSha256: instructionsSha}
+	if spec.Task != nil {
+		out.TaskBase = taskBase
 	}
 	if stream.done {
 		out.CostUSD, out.DurationMS, out.NumTurns = &stream.costUSD, &stream.durationMS, &stream.numTurns
@@ -422,12 +456,14 @@ type agentCall struct {
 	header      func(label, sessionID string) string
 	event       map[string]any
 	baseCommit  string
+	// instructions are appended to the system prompt of the CLI.
+	instructions string
 }
 
 // invokeAgent runs the call through Invoke. The stream it returns holds the
 // session id and the metrics of the CLI, added up over the invocations; it
 // is never nil. A non-nil error is a delivery error (a limit, a CLI that
-// cannot impose the controls of the unit) or the failure of the CLI.
+// cannot impose the controls of the task) or the failure of the CLI.
 func (w *Worker) invokeAgent(ctx context.Context, c agentCall) (*claudeStream, Outcome, error) {
 	fam, err := w.newClaudeAgentFamily(ctx, c.effort, c.handoffPath, c.enforcement)
 	if err != nil {
@@ -435,7 +471,7 @@ func (w *Worker) invokeAgent(ctx context.Context, c agentCall) (*claudeStream, O
 	}
 	res, err := w.Invoke(ctx, c.sink, Request{
 		Family: fam, Model: c.model, Dir: c.dir, Base: c.baseCommit, Log: c.log,
-		SessionID: c.sessionID, WantResume: c.resume, DeltaPrompt: c.delta, FullPrompt: c.full,
+		Instructions: c.instructions, SessionID: c.sessionID, WantResume: c.resume, DeltaPrompt: c.delta, FullPrompt: c.full,
 		Acc: &metricsAcc{start: time.Now()}, Event: c.event, Header: c.header,
 		Parse: func(Transcript) (bool, error) { return false, nil },
 	})
@@ -463,9 +499,9 @@ type claudeStream struct {
 	usage      json.RawMessage
 	models     []string
 	// wipCommit is where the worktree was left after a run cut at a limit
-	// (see commitWIP) and unitBase the base of its unit.
+	// (see commitWIP) and taskBase the base of its task.
 	wipCommit string
-	unitBase  string
+	taskBase  string
 	// delegations counts the calls to the tools that launch subagents.
 	delegations int
 	// subagentModels are the models of the events of the subagents, sorted.
@@ -595,15 +631,15 @@ func serverPrompt(text, handoffPath string) string {
 
 func implementPrompt(action *contracts.RunnerAction, handoffPath string) string {
 	var b strings.Builder
-	branch, ownBranch := action.Workspace.Branch, action.Workspace.Unit != nil
+	branch, ownBranch := action.Workspace.Branch, action.Workspace.Task != nil
 	if ownBranch {
-		branch = action.Workspace.Unit.Branch
+		branch = action.Workspace.Task.Branch
 	}
 	b.WriteString("You are the implementer agent of the ForgeArrAI platform, working in a git worktree on branch ")
 	b.WriteString(branch)
 	b.WriteString(".\n\n")
-	if u := action.Agent.Unit; u != nil {
-		writeUnitPrompt(&b, action.Agent, ownBranch)
+	if u := action.Agent.Task; u != nil {
+		writeTaskPrompt(&b, action.Agent, ownBranch)
 	} else {
 		b.WriteString("## Specification\n\n")
 		b.WriteString(action.Agent.Spec)
@@ -627,8 +663,8 @@ func fixPrompt(action *contracts.RunnerAction, handoffPath string) string {
 		b.WriteString("\n```\n\n")
 	}
 	b.WriteString("Fix the cause of the failure without weakening or deleting the tests, unless the specification requires it.\n\n")
-	if u := action.Agent.Unit; u != nil {
-		fmt.Fprintf(&b, "You are still on unit %d/%d (%s): fix it without starting later units.\n\n", u.Index, u.Total, u.Title)
+	if u := action.Agent.Task; u != nil {
+		fmt.Fprintf(&b, "You are still on task %d/%d (%s): fix it without starting later tasks.\n\n", u.Index, u.Total, u.Title)
 	}
 	b.WriteString(deliveryRules(action, handoffPath))
 	return b.String()
@@ -641,8 +677,8 @@ func replyPrompt(action *contracts.RunnerAction, handoffPath string) string {
 	b.WriteString("You stopped to ask a person before going on. This is their response:\n\n")
 	b.WriteString(strings.TrimSpace(action.Agent.HumanReply))
 	b.WriteString("\n\nGo on from where you stopped, taking it into account.")
-	if u := action.Agent.Unit; u != nil {
-		fmt.Fprintf(&b, " You are still on unit %d/%d (%s): finish it without starting later units.", u.Index, u.Total, u.Title)
+	if u := action.Agent.Task; u != nil {
+		fmt.Fprintf(&b, " You are still on task %d/%d (%s): finish it without starting later tasks.", u.Index, u.Total, u.Title)
 	}
 	b.WriteString("\n\n")
 	b.WriteString(deliveryRules(action, handoffPath))
@@ -651,8 +687,8 @@ func replyPrompt(action *contracts.RunnerAction, handoffPath string) string {
 
 func deliveryRules(action *contracts.RunnerAction, handoffPath string) string {
 	rules := baseDeliveryRules(action, handoffPath) + "\n" + needsHumanRules(handoffPath)
-	if action.Workspace != nil && action.Workspace.Unit != nil {
-		rules += "\n" + unitBranchRules
+	if action.Workspace != nil && action.Workspace.Task != nil {
+		rules += "\n" + taskBranchRules
 	}
 	if action.Agent.Output == outputFindings {
 		rules += "\n" + findingsRules
@@ -666,7 +702,7 @@ func baseDeliveryRules(action *contracts.RunnerAction, handoffPath string) strin
 1. Work only inside the current directory. Do not switch branches, rebase or push.
 2. When you are done, commit all your changes on the current branch with git. The working tree must be clean afterwards (no uncommitted or untracked files).
 3. Then write the handoff as a JSON object to this absolute path (outside the repository): %s
-   Fields: "summary" (what you did), "commit" (the full sha of HEAD after your commit), "files_changed" (array of paths), "notes" (risks, open points),
+   Fields: "summary" (required, not empty: what you built, the new contracts or decisions the next tasks must know, and any deviation from the specification; the next agents read only this), "commit" (the full sha of HEAD after your commit), "files_changed" (array of paths), "notes" (risks, open points),
    "report_md" (the implementation report in Markdown, written for the person who reviews the delivery, in the language of the specification, with exactly these sections:
    "## Resumen", "## Cambios" (files and components), "## Decisiones y desviaciones respecto al plan", "## Verificación" (tests and commands you ran, with their result)
    and "## Pendientes y riesgos"; the platform adds the links to the branch and the run).
@@ -692,11 +728,11 @@ func writeContextRepos(b *strings.Builder, repos []contracts.ContextRepo) {
 	b.WriteString("\n")
 }
 
-// unitBranchRules tell an agent on the branch of a unit what the runner
+// taskBranchRules tell an agent on the branch of a task what the runner
 // checks after it (see refGuard).
-const unitBranchRules = `## Branches
+const taskBranchRules = `## Branches
 
-You work on the branch of this unit only. Do not create, move or delete any other branch (the branch of the idea and the target branch least of all), do not fetch or push, and do not change the remotes: the platform checks it after you, puts them back and rejects the delivery.
+You work on the branch of this task only. Do not create, move or delete any other branch (the branch of the story and the target branch least of all), do not fetch or push, and do not change the remotes: the platform checks it after you, puts them back and rejects the delivery.
 `
 
 // outputFindings is AgentSpec.Output of an adversary.
@@ -783,12 +819,12 @@ func (s *claudeStream) spent() string {
 func (s *claudeStream) failureMetrics() *contracts.FailureMetrics {
 	if s.done {
 		return &contracts.FailureMetrics{CostUSD: &s.costUSD, CostCapUSD: s.capUSD, DurationMS: s.durationMS, NumTurns: &s.numTurns, ModelUsage: s.modelUsage, Usage: s.usage, ModelsUsed: s.models,
-			WIPCommit: s.wipCommit, UnitBase: s.unitBase, Delegations: s.delegations, SubagentModels: s.subagentModels}
+			WIPCommit: s.wipCommit, TaskBase: s.taskBase, Delegations: s.delegations, SubagentModels: s.subagentModels}
 	}
 	if s.elapsedMS == 0 {
 		return nil
 	}
-	m := &contracts.FailureMetrics{DurationMS: s.elapsedMS, WIPCommit: s.wipCommit, UnitBase: s.unitBase, Delegations: s.delegations, SubagentModels: s.subagentModels}
+	m := &contracts.FailureMetrics{DurationMS: s.elapsedMS, WIPCommit: s.wipCommit, TaskBase: s.taskBase, Delegations: s.delegations, SubagentModels: s.subagentModels}
 	if s.killed {
 		// Killed before it reported a cost: the circuit counts the cap.
 		m.CostCapUSD = s.capUSD
@@ -798,13 +834,13 @@ func (s *claudeStream) failureMetrics() *contracts.FailureMetrics {
 
 // commitWIP commits what an agent cut at a limit of its budget left in the
 // worktree, as work in progress on its branch, and returns the commit the
-// worktree is left at ("" if git fails). The squash of the unit, or its
+// worktree is left at ("" if git fails). The squash of the task, or its
 // publication, folds the WIP commit into the delivery.
 func (w *Worker) commitWIP(ctx context.Context, dir, stepID, kind string) string {
 	if dirty, err := dirtyFiles(ctx, dir); err == nil && dirty != "" {
 		_, err = git(ctx, dir, "add", "-A")
 		if err == nil {
-			_, err = git(ctx, dir, "commit", "--quiet", "--no-verify", "-m", fmt.Sprintf("wip(%s): stopped by the budget of the unit (%s)", stepID, kind))
+			_, err = git(ctx, dir, "commit", "--quiet", "--no-verify", "-m", fmt.Sprintf("wip(%s): stopped by the budget of the task (%s)", stepID, kind))
 		}
 		if err != nil {
 			w.hub.Line(PanelAgent, "✖ commit WIP: "+err.Error())

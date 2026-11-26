@@ -15,11 +15,11 @@ import (
 )
 
 // runIntegrationPrepare prepares the candidate of the integration of an
-// idea into its target branch, without AI and without pushing (see
+// story into its target branch, without AI and without pushing (see
 // IntegrationPrepareSpec): the candidate branch forge/integrations/<op> is
 // created at the tip of the target and, in its own worktree, receives the
-// merge --no-ff of the idea, always a merge commit of two parents. Neither
-// the target nor the idea move. An idea already contained in the target, or
+// merge --no-ff of the story, always a merge commit of two parents. Neither
+// the target nor the story move. A story already contained in the target, or
 // whose merge leaves the tree of the target as it was, has nothing to
 // integrate; a merge that stops on conflicts is left in the worktree, with
 // the conflicts in its index, for whoever resolves them; any other problem
@@ -36,8 +36,8 @@ func (w *Worker) runIntegrationPrepare(ctx context.Context, action *contracts.Ru
 	if err != nil {
 		return contracts.IntegrationPrepareOutput{}, workspaceError(err)
 	}
-	dir := integrationDir(w.cfg.Workdir, action.TaskID, spec.OperationID)
-	m := candidateMerge{repo: repo, spec: spec, taskID: action.TaskID,
+	dir := integrationDir(w.cfg.Workdir, action.ExecutionID, spec.OperationID)
+	m := candidateMerge{repo: repo, spec: spec, executionID: action.ExecutionID,
 		dir: filepath.Join(dir, "candidate"), checkDir: filepath.Join(dir, "check")}
 	out, err := m.prepare(ctx)
 	if err != nil {
@@ -62,12 +62,12 @@ func checkIntegrationSpec(spec *contracts.IntegrationPrepareSpec, ws *contracts.
 		return unsupported("integration_prepare without its spec")
 	case ws == nil:
 		return unsupported("integration_prepare without a workspace")
-	case spec.OperationID == "" || spec.IdeaTip == "":
-		return unsupported("integration_prepare without operation or idea tip")
+	case spec.OperationID == "" || spec.StoryTip == "":
+		return unsupported("integration_prepare without operation or story tip")
 	case gitname.IntegrationRef(spec.OperationID) == "" || spec.CandidateRef != gitname.IntegrationRef(spec.OperationID):
 		return unsupported("the candidate ref %q is not the one of the operation %q", spec.CandidateRef, spec.OperationID)
-	case !gitname.Valid(spec.IdeaBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
-		return unsupported("integration_prepare with an invalid idea branch %q or target %q", spec.IdeaBranch, spec.Target)
+	case !gitname.Valid(spec.StoryBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
+		return unsupported("integration_prepare with an invalid story branch %q or target %q", spec.StoryBranch, spec.Target)
 	case strings.TrimSpace(spec.Title) == "" || strings.ContainsAny(spec.Title, "\r\n"):
 		return unsupported("the title of the integration must be one line that is not empty: %q", spec.Title)
 	}
@@ -77,16 +77,16 @@ func checkIntegrationSpec(spec *contracts.IntegrationPrepareSpec, ws *contracts.
 // integrationDir is where the worktrees of the integration operation op of a
 // task live: candidate, on the candidate branch, and check, detached at the
 // candidate for the checks of its gate.
-func integrationDir(workdir, taskID, op string) string {
-	return filepath.Join(workdir, "tasks", taskID, "integrations", op)
+func integrationDir(workdir, executionID, op string) string {
+	return filepath.Join(executionDir(workdir, executionID), "integrations", op)
 }
 
 // candidateMerge is one integration_prepare action on repo: the worktree of
 // the candidate branch, and the one where the checks of its gate run.
 type candidateMerge struct {
-	repo, taskID  string
-	spec          *contracts.IntegrationPrepareSpec
-	dir, checkDir string
+	repo, executionID string
+	spec              *contracts.IntegrationPrepareSpec
+	dir, checkDir     string
 }
 
 // branch is the candidate branch, without refs/heads/.
@@ -94,20 +94,20 @@ func (m candidateMerge) branch() string {
 	return strings.TrimPrefix(m.spec.CandidateRef, "refs/heads/")
 }
 
-// prepare creates the candidate and leaves the target and the idea where
+// prepare creates the candidate and leaves the target and the story where
 // they are. Repeated for the same operation, it reuses the candidate while
 // it is the merge of the same tips, and reports again the conflicts of a
 // merge left in the middle.
 func (m candidateMerge) prepare(ctx context.Context) (contracts.IntegrationPrepareOutput, error) {
 	out := contracts.IntegrationPrepareOutput{CandidateRef: m.spec.CandidateRef}
-	idea, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+m.spec.IdeaBranch)
+	story, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+m.spec.StoryBranch)
 	if err != nil {
-		return m.fail(ctx, out, fmt.Sprintf("la rama de la idea %s no está en %s", m.spec.IdeaBranch, m.repo), ""), nil
+		return m.fail(ctx, out, fmt.Sprintf("la rama de la historia %s no está en %s", m.spec.StoryBranch, m.repo), ""), nil
 	}
-	out.IdeaTip = idea
-	if !sameCommit(idea, m.spec.IdeaTip) {
-		out.Outcome = contracts.OutcomeIdeaMoved
-		out.Reason = fmt.Sprintf("la rama de la idea %s está en %s, no en su punta lista para integrar %s: no se toca", m.spec.IdeaBranch, short(idea), short(m.spec.IdeaTip))
+	out.StoryTip = story
+	if !sameCommit(story, m.spec.StoryTip) {
+		out.Outcome = contracts.OutcomeStoryMoved
+		out.Reason = fmt.Sprintf("la rama de la historia %s está en %s, no en su punta lista para integrar %s: no se toca", m.spec.StoryBranch, short(story), short(m.spec.StoryTip))
 		return out, nil
 	}
 	target, why, err := m.target(ctx)
@@ -120,25 +120,25 @@ func (m candidateMerge) prepare(ctx context.Context) (contracts.IntegrationPrepa
 	if out.TargetTip, err = git(ctx, m.repo, "rev-parse", "--verify", target); err != nil {
 		return out, err
 	}
-	if out.IdeaTree, err = treeOf(ctx, m.repo, idea); err != nil {
+	if out.StoryTree, err = treeOf(ctx, m.repo, story); err != nil {
 		return out, err
 	}
 	if out.TargetTree, err = treeOf(ctx, m.repo, out.TargetTip); err != nil {
 		return out, err
 	}
-	if ancestorOf(ctx, m.repo, idea, out.TargetTip) {
+	if ancestorOf(ctx, m.repo, story, out.TargetTip) {
 		out.Outcome = contracts.OutcomeNoChanges
-		out.Reason = fmt.Sprintf("la idea en %s ya está contenida en %s (%s): no hay nada que integrar", short(idea), m.spec.Target, short(out.TargetTip))
+		out.Reason = fmt.Sprintf("la historia en %s ya está contenida en %s (%s): no hay nada que integrar", short(story), m.spec.Target, short(out.TargetTip))
 		m.discard(ctx, &out)
 		return out, nil
 	}
-	out.MergeBase, _ = git(ctx, m.repo, "merge-base", out.TargetTip, idea)
-	out.FastForward = ancestorOf(ctx, m.repo, out.TargetTip, idea)
+	out.MergeBase, _ = git(ctx, m.repo, "merge-base", out.TargetTip, story)
+	out.FastForward = ancestorOf(ctx, m.repo, out.TargetTip, story)
 
-	if candidate, ok := m.existing(ctx, out.TargetTip, idea); ok {
+	if candidate, ok := m.existing(ctx, out.TargetTip, story); ok {
 		return m.prepared(ctx, out, candidate)
 	}
-	conflicts, err := m.candidateAt(ctx, out.TargetTip, idea)
+	conflicts, err := m.candidateAt(ctx, out.TargetTip, story)
 	if err != nil {
 		return out, err
 	}
@@ -147,11 +147,11 @@ func (m candidateMerge) prepare(ctx context.Context) (contracts.IntegrationPrepa
 		// untouched.
 		return m.conflicted(out, conflicts, ""), nil
 	}
-	return m.merge(ctx, out, idea)
+	return m.merge(ctx, out, story)
 }
 
 // target resolves the local target branch, created from the remote one the
-// idea may have started from when it does not exist yet. why says why the
+// story may have started from when it does not exist yet. why says why the
 // target cannot be integrated into.
 func (m candidateMerge) target(ctx context.Context) (ref, why string, err error) {
 	local := "refs/heads/" + m.spec.Target
@@ -173,15 +173,15 @@ func (m candidateMerge) target(ctx context.Context) (ref, why string, err error)
 
 // existing returns the candidate an earlier attempt of the operation
 // prepared for the same tips: the candidate branch at a merge commit whose
-// parents are exactly the target tip and the idea tip, with its worktree, if
+// parents are exactly the target tip and the story tip, with its worktree, if
 // it has one, clean at it.
-func (m candidateMerge) existing(ctx context.Context, targetTip, idea string) (string, bool) {
+func (m candidateMerge) existing(ctx context.Context, targetTip, story string) (string, bool) {
 	cur, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", m.spec.CandidateRef)
 	if err != nil {
 		return "", false
 	}
 	parents, err := git(ctx, m.repo, "rev-list", "--parents", "-n", "1", cur)
-	if err != nil || parents != strings.Join([]string{cur, targetTip, idea}, " ") {
+	if err != nil || parents != strings.Join([]string{cur, targetTip, story}, " ") {
 		return "", false
 	}
 	if _, err := os.Stat(filepath.Join(m.dir, ".git")); err == nil {
@@ -200,7 +200,7 @@ func (m candidateMerge) existing(ctx context.Context, targetTip, idea string) (s
 // worktree held is kept under refs/forge/abandoned/<task>/ first). A merge
 // of the same tips left in conflict by an earlier attempt is not touched:
 // its conflicts are returned.
-func (m candidateMerge) candidateAt(ctx context.Context, targetTip, idea string) ([]contracts.IntegrationConflict, error) {
+func (m candidateMerge) candidateAt(ctx context.Context, targetTip, story string) ([]contracts.IntegrationConflict, error) {
 	ref, branch := m.spec.CandidateRef, m.branch()
 	cur, _ := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", ref)
 	if _, err := os.Stat(filepath.Join(m.dir, ".git")); err == nil {
@@ -211,7 +211,7 @@ func (m candidateMerge) candidateAt(ctx context.Context, targetTip, idea string)
 			return nil, fmt.Errorf("the candidate worktree %s is on %q, not on the candidate branch %s: put it back or remove it by hand", m.dir, head, branch)
 		}
 		if merging, _ := git(ctx, m.dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging != "" {
-			if merging == idea && cur == targetTip {
+			if merging == story && cur == targetTip {
 				if conflicts, err := unmergedPaths(ctx, m.dir); err == nil && len(conflicts) > 0 {
 					return conflicts, nil
 				}
@@ -219,7 +219,7 @@ func (m candidateMerge) candidateAt(ctx context.Context, targetTip, idea string)
 			_, _ = git(ctx, m.dir, "merge", "--abort")
 		}
 		if head, _ := headCommit(ctx, m.dir); head != targetTip || dirtyOrUnknown(ctx, m.dir) {
-			discardAltered(m.dir, m.taskID, targetTip)
+			discardAltered(m.dir, m.executionID, targetTip)
 			if head, err := headCommit(ctx, m.dir); err != nil || head != targetTip || dirtyOrUnknown(ctx, m.dir) {
 				return nil, fmt.Errorf("the candidate worktree %s could not be taken back to %s", m.dir, short(targetTip))
 			}
@@ -247,26 +247,26 @@ func (m candidateMerge) candidateAt(ctx context.Context, targetTip, idea string)
 			return nil, err
 		}
 	}
-	return nil, setBranchConfig(ctx, m.repo, branch, map[string]string{forgeTaskKey: m.taskID, forgeOperationKey: m.spec.OperationID})
+	return nil, setBranchConfig(ctx, m.repo, branch, map[string]string{forgeExecutionKey: m.executionID, forgeOperationKey: m.spec.OperationID})
 }
 
-// merge runs the merge --no-ff of the idea on the candidate branch, at the
+// merge runs the merge --no-ff of the story on the candidate branch, at the
 // target tip, without committing, and tells its outcome (without hooks,
 // rerere or signing: the platform makes the commit, the gate checks it): a merge in
 // conflict is left as it is, a merge that git refuses for another reason
 // is an operational error, and a merge that changes nothing is no change.
 // Otherwise the merge commit is the candidate.
-func (m candidateMerge) merge(ctx context.Context, out contracts.IntegrationPrepareOutput, idea string) (contracts.IntegrationPrepareOutput, error) {
+func (m candidateMerge) merge(ctx context.Context, out contracts.IntegrationPrepareOutput, story string) (contracts.IntegrationPrepareOutput, error) {
 	said, err := gitCombined(ctx, m.dir, "-c", "rerere.enabled=false", "-c", "merge.conflictStyle=diff3", "-c", "core.hooksPath=/dev/null",
-		"merge", "--no-ff", "--no-commit", "--no-edit", idea)
+		"merge", "--no-ff", "--no-commit", "--no-edit", story)
 	if err != nil {
 		if conflicts, cerr := unmergedPaths(ctx, m.dir); cerr == nil && len(conflicts) > 0 {
 			return m.conflicted(out, conflicts, conflictLines(said)), nil
 		}
-		return m.fail(ctx, out, fmt.Sprintf("git no pudo fusionar %s en %s", m.spec.IdeaBranch, m.spec.Target), tail(said, 4096)), nil
+		return m.fail(ctx, out, fmt.Sprintf("git no pudo fusionar %s en %s", m.spec.StoryBranch, m.spec.Target), tail(said, 4096)), nil
 	}
-	if merging, _ := git(ctx, m.dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging != idea {
-		return m.fail(ctx, out, fmt.Sprintf("git no dejó en curso el merge de %s en %s", short(idea), m.spec.Target), tail(said, 4096)), nil
+	if merging, _ := git(ctx, m.dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging != story {
+		return m.fail(ctx, out, fmt.Sprintf("git no dejó en curso el merge de %s en %s", short(story), m.spec.Target), tail(said, 4096)), nil
 	}
 	tree, err := git(ctx, m.dir, "write-tree")
 	if err != nil {
@@ -275,7 +275,7 @@ func (m candidateMerge) merge(ctx context.Context, out contracts.IntegrationPrep
 	if tree == out.TargetTree {
 		_, _ = git(ctx, m.dir, "merge", "--abort")
 		out.Outcome = contracts.OutcomeNoChanges
-		out.Reason = fmt.Sprintf("el merge de la idea en %s deja su árbol como estaba (%s): no hay nada que integrar", m.spec.Target, short(tree))
+		out.Reason = fmt.Sprintf("el merge de la historia en %s deja su árbol como estaba (%s): no hay nada que integrar", m.spec.Target, short(tree))
 		m.discard(ctx, &out)
 		return out, nil
 	}
@@ -294,7 +294,7 @@ func (m candidateMerge) merge(ctx context.Context, out contracts.IntegrationPrep
 }
 
 // prepared reports candidate, which must be a merge of exactly the target
-// tip (first parent) and the idea tip (second) on the candidate branch. The
+// tip (first parent) and the story tip (second) on the candidate branch. The
 // worktree where the merge was made is no longer needed and is removed:
 // the candidate branch is then checked out nowhere, so the guard of the
 // checks of its gate can put it back if one of them moved it.
@@ -303,8 +303,8 @@ func (m candidateMerge) prepared(ctx context.Context, out contracts.IntegrationP
 	if err != nil {
 		return out, err
 	}
-	if parents != strings.Join([]string{candidate, out.TargetTip, out.IdeaTip}, " ") {
-		return out, fmt.Errorf("the candidate %s is not the merge of %s and %s: its parents are %q", short(candidate), short(out.TargetTip), short(out.IdeaTip), parents)
+	if parents != strings.Join([]string{candidate, out.TargetTip, out.StoryTip}, " ") {
+		return out, fmt.Errorf("the candidate %s is not the merge of %s and %s: its parents are %q", short(candidate), short(out.TargetTip), short(out.StoryTip), parents)
 	}
 	if tip, err := git(ctx, m.repo, "rev-parse", "--verify", "--quiet", m.spec.CandidateRef); err != nil || tip != candidate {
 		return out, fmt.Errorf("the candidate branch %s is not at the candidate %s", m.branch(), short(candidate))
@@ -312,7 +312,7 @@ func (m candidateMerge) prepared(ctx context.Context, out contracts.IntegrationP
 	if out.CandidateTree, err = treeOf(ctx, m.repo, candidate); err != nil {
 		return out, err
 	}
-	removed, warning := removeOwnWorktree(ctx, m.repo, m.dir, m.taskID)
+	removed, warning := removeOwnWorktree(ctx, m.repo, m.dir, m.executionID)
 	if removed {
 		out.Cleaned = append(out.Cleaned, m.dir)
 		_, _ = git(ctx, m.repo, "worktree", "prune")
@@ -332,7 +332,7 @@ func (m candidateMerge) conflicted(out contracts.IntegrationPrepareOutput, confl
 	for _, c := range conflicts {
 		paths = append(paths, c.Path+" ("+c.Kind+")")
 	}
-	out.Reason = fmt.Sprintf("el merge de %s en %s se detuvo con %d conflictos: %s", m.spec.IdeaBranch, m.spec.Target, len(conflicts), strings.Join(paths, ", "))
+	out.Reason = fmt.Sprintf("el merge de %s en %s se detuvo con %d conflictos: %s", m.spec.StoryBranch, m.spec.Target, len(conflicts), strings.Join(paths, ", "))
 	return out
 }
 
@@ -345,14 +345,14 @@ func (m candidateMerge) fail(ctx context.Context, out contracts.IntegrationPrepa
 }
 
 // message is the message of the merge commit: the title as it is, one line,
-// and the trailers that tie it to the idea, the operation and the tips it
+// and the trailers that tie it to the story, the operation and the tips it
 // merges.
 func (m candidateMerge) message(out contracts.IntegrationPrepareOutput) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(m.spec.Title) + "\n\n")
 	for _, t := range [][2]string{
-		{"Forge-Idea", m.spec.IdeaID}, {"Forge-Operation", m.spec.OperationID}, {"Forge-Idea-Branch", m.spec.IdeaBranch},
-		{"Forge-Idea-Tip", out.IdeaTip}, {"Forge-Target", m.spec.Target}, {"Forge-Target-Tip", out.TargetTip},
+		{"Forge-Story", m.spec.StoryID}, {"Forge-Operation", m.spec.OperationID}, {"Forge-Story-Branch", m.spec.StoryBranch},
+		{"Forge-Story-Tip", out.StoryTip}, {"Forge-Target", m.spec.Target}, {"Forge-Target-Tip", out.TargetTip},
 	} {
 		if t[1] != "" {
 			fmt.Fprintf(&b, "%s: %s\n", t[0], t[1])
@@ -367,15 +367,15 @@ func (m candidateMerge) message(out contracts.IntegrationPrepareOutput) string {
 // refs/forge/abandoned/<task>/ first; what is not the operation's to remove
 // is left.
 func (m candidateMerge) discard(ctx context.Context, out *contracts.IntegrationPrepareOutput) {
-	cleaned, warnings := discardOperation(ctx, operationFiles{repo: m.repo, taskID: m.taskID, op: m.spec.OperationID, dir: filepath.Dir(m.dir),
-		candidateRef: m.spec.CandidateRef, target: m.spec.Target, idea: m.spec.IdeaBranch})
+	cleaned, warnings := discardOperation(ctx, operationFiles{repo: m.repo, executionID: m.executionID, op: m.spec.OperationID, dir: filepath.Dir(m.dir),
+		candidateRef: m.spec.CandidateRef, target: m.spec.Target, story: m.spec.StoryBranch})
 	out.Cleaned, out.Warnings = append(out.Cleaned, cleaned...), append(out.Warnings, warnings...)
 }
 
 // removeOwnWorktree removes the worktree dir of repo, if there is one and it
 // belongs to the repository. Its uncommitted changes are listed in the
 // warning and kept under refs/forge/abandoned/<task>/ before.
-func removeOwnWorktree(ctx context.Context, repo, dir, taskID string) (removed bool, warning string) {
+func removeOwnWorktree(ctx context.Context, repo, dir, executionID string) (removed bool, warning string) {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return false, ""
 	}
@@ -383,10 +383,10 @@ func removeOwnWorktree(ctx context.Context, repo, dir, taskID string) (removed b
 		return false, fmt.Sprintf("%s no pertenece a %s: se deja como está", dir, repo)
 	}
 	if dirty, err := dirtyFiles(ctx, dir); err == nil && dirty != "" {
-		warning = fmt.Sprintf("%s tenía cambios sin confirmar, guardados en refs/forge/abandoned/%s/:\n%s", dir, taskID, dirty)
+		warning = fmt.Sprintf("%s tenía cambios sin confirmar, guardados en refs/forge/abandoned/%s/:\n%s", dir, executionID, dirty)
 		if head, err := headCommit(ctx, dir); err == nil {
 			if saved, err := saveAltered(ctx, dir, head); err == nil {
-				_, _ = git(ctx, dir, "update-ref", "refs/forge/abandoned/"+taskID+"/"+saved, saved)
+				_, _ = git(ctx, dir, "update-ref", "refs/forge/abandoned/"+executionID+"/"+saved, saved)
 			}
 		}
 	}
@@ -496,7 +496,7 @@ func integrationPrepareLine(spec *contracts.IntegrationPrepareSpec, out contract
 	switch out.Outcome {
 	case contracts.OutcomePrepared:
 		return fmt.Sprintf("✔ candidata %s: merge %s de %s en %s (%s), pendiente de comprobar; %s no se mueve (sin push)",
-			short(out.Candidate), strings.TrimPrefix(spec.CandidateRef, "refs/heads/"), spec.IdeaBranch, spec.Target, short(out.TargetTip), spec.Target)
+			short(out.Candidate), strings.TrimPrefix(spec.CandidateRef, "refs/heads/"), spec.StoryBranch, spec.Target, short(out.TargetTip), spec.Target)
 	case contracts.OutcomeNoChanges:
 		return "✔ integración sin cambios: " + out.Reason
 	case contracts.OutcomeConflicts:
@@ -510,9 +510,9 @@ func integrationPrepareLine(spec *contracts.IntegrationPrepareSpec, out contract
 const forgeOperationKey = "forge-operation"
 
 // integrationRepo is the main worktree of the repository of an action of
-// the integration of an idea, where its branches and worktrees live.
+// the integration of a story, where its branches and worktrees live.
 func integrationRepo(ctx context.Context, repoRoot string, ws *contracts.Workspace) (string, error) {
-	repo, err := taskRepo(ctx, repoRoot, ws)
+	repo, err := executionRepo(ctx, repoRoot, ws)
 	if err != nil {
 		return "", err
 	}
@@ -523,9 +523,9 @@ func integrationRepo(ctx context.Context, repoRoot string, ws *contracts.Workspa
 // operation into its target branch, without AI and without pushing (see
 // IntegrationPublishSpec). The target advances from the tip the candidate
 // was merged on to exactly the candidate, with compare-and-swap
-// (advanceBranch), only while the target, the branch of the idea and the
+// (advanceBranch), only while the target, the branch of the story and the
 // candidate branch are where the candidate was checked: when one moved
-// nothing is published (stale), unless the target already contains the idea
+// nothing is published (stale), unless the target already contains the story
 // some other way (no changes). A target checked out with uncommitted changes
 // blocks it, touching nothing. A target that already holds the candidate is
 // integrated without publishing again, so repeating it is harmless (an
@@ -543,7 +543,7 @@ func (w *Worker) runIntegrationPublish(ctx context.Context, action *contracts.Ru
 	if err != nil {
 		return contracts.IntegrationPublishOutput{}, workspaceError(err)
 	}
-	p := candidatePublication{repo: repo, taskID: action.TaskID, spec: spec, dir: integrationDir(w.cfg.Workdir, action.TaskID, spec.OperationID)}
+	p := candidatePublication{repo: repo, executionID: action.ExecutionID, spec: spec, dir: integrationDir(w.cfg.Workdir, action.ExecutionID, spec.OperationID)}
 	out, err := p.publish(ctx)
 	if err != nil {
 		return out, workspaceError(err)
@@ -566,12 +566,12 @@ func checkPublishIntegrationSpec(spec *contracts.IntegrationPublishSpec, ws *con
 		return unsupported("integration_publish without its spec")
 	case ws == nil:
 		return unsupported("integration_publish without a workspace")
-	case spec.OperationID == "" || spec.Candidate == "" || spec.IdeaTip == "" || spec.TargetTip == "":
-		return unsupported("integration_publish without operation, candidate, idea tip or target tip")
+	case spec.OperationID == "" || spec.Candidate == "" || spec.StoryTip == "" || spec.TargetTip == "":
+		return unsupported("integration_publish without operation, candidate, story tip or target tip")
 	case gitname.IntegrationRef(spec.OperationID) == "" || spec.CandidateRef != gitname.IntegrationRef(spec.OperationID):
 		return unsupported("the candidate ref %q is not the one of the operation %q", spec.CandidateRef, spec.OperationID)
-	case !gitname.Valid(spec.IdeaBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
-		return unsupported("integration_publish with an invalid idea branch %q or target %q", spec.IdeaBranch, spec.Target)
+	case !gitname.Valid(spec.StoryBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
+		return unsupported("integration_publish with an invalid story branch %q or target %q", spec.StoryBranch, spec.Target)
 	}
 	return nil
 }
@@ -579,16 +579,16 @@ func checkPublishIntegrationSpec(spec *contracts.IntegrationPublishSpec, ws *con
 // candidatePublication is one integration_publish action on repo; dir is
 // where the worktrees of the operation live (integrationDir).
 type candidatePublication struct {
-	repo, taskID string
-	spec         *contracts.IntegrationPublishSpec
-	dir          string
+	repo, executionID string
+	spec              *contracts.IntegrationPublishSpec
+	dir               string
 }
 
 // publish advances the target to the candidate if nothing moved since it was
 // checked, and finds out what an earlier attempt did.
 func (p candidatePublication) publish(ctx context.Context) (contracts.IntegrationPublishOutput, error) {
 	out := contracts.IntegrationPublishOutput{Candidate: p.spec.Candidate}
-	candidate, targetTip, ideaTip, err := p.resolve(ctx)
+	candidate, targetTip, storyTip, err := p.resolve(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -599,7 +599,7 @@ func (p candidatePublication) publish(ctx context.Context) (contracts.Integratio
 		return p.stale(ctx, out, fmt.Sprintf("el destino %s ya no es una rama de %s: la candidata no se publica", p.spec.Target, p.repo)), nil
 	}
 	out.TargetTip = tip
-	out.IdeaTip, _ = git(ctx, p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.spec.IdeaBranch)
+	out.StoryTip, _ = git(ctx, p.repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.spec.StoryBranch)
 	if ancestorOf(ctx, p.repo, candidate, tip) {
 		// An earlier attempt advanced it and its result was lost: it is
 		// not published again.
@@ -607,19 +607,19 @@ func (p candidatePublication) publish(ctx context.Context) (contracts.Integratio
 		return p.finish(ctx, out), nil
 	}
 	switch {
-	case tip != targetTip && ancestorOf(ctx, p.repo, ideaTip, tip):
+	case tip != targetTip && ancestorOf(ctx, p.repo, storyTip, tip):
 		out.Outcome = contracts.OutcomeNoChanges
-		out.Reason = fmt.Sprintf("%s se movió de %s a %s, que ya contiene la idea en %s: no queda nada que integrar", p.spec.Target, short(targetTip), short(tip), short(ideaTip))
+		out.Reason = fmt.Sprintf("%s se movió de %s a %s, que ya contiene la historia en %s: no queda nada que integrar", p.spec.Target, short(targetTip), short(tip), short(storyTip))
 		return p.finish(ctx, out), nil
 	case tip != targetTip:
 		return p.stale(ctx, out, fmt.Sprintf("el destino %s se movió de %s a %s desde que se preparó la candidata %s: hay que regenerarla",
 			p.spec.Target, short(targetTip), short(tip), short(candidate))), nil
-	case out.IdeaTip != ideaTip:
-		return p.stale(ctx, out, fmt.Sprintf("la rama de la idea %s %s, no en la punta %s que fusiona la candidata: hay que regenerarla",
-			p.spec.IdeaBranch, refAt(out.IdeaTip), short(ideaTip))), nil
+	case out.StoryTip != storyTip:
+		return p.stale(ctx, out, fmt.Sprintf("la rama de la historia %s %s, no en la punta %s que fusiona la candidata: hay que regenerarla",
+			p.spec.StoryBranch, refAt(out.StoryTip), short(storyTip))), nil
 	}
 	if cur, _ := git(ctx, p.repo, "rev-parse", "--verify", "--quiet", p.spec.CandidateRef); cur != candidate {
-		if !p.repointCandidate(ctx, cur, candidate, targetTip, ideaTip) {
+		if !p.repointCandidate(ctx, cur, candidate, targetTip, storyTip) {
 			return p.stale(ctx, out, fmt.Sprintf("la rama candidata %s %s, no en la candidata comprobada %s: hay que regenerarla",
 				strings.TrimPrefix(p.spec.CandidateRef, "refs/heads/"), refAt(cur), short(candidate))), nil
 		}
@@ -659,25 +659,25 @@ func (p candidatePublication) publish(ctx context.Context) (contracts.Integratio
 // committed. The branch moves with compare-and-swap, once the worktree of the
 // candidate (which may hold the merge in progress of another attempt) is
 // removed. It reports whether the branch is at candidate now.
-func (p candidatePublication) repointCandidate(ctx context.Context, cur, candidate, targetTip, ideaTip string) bool {
+func (p candidatePublication) repointCandidate(ctx context.Context, cur, candidate, targetTip, storyTip string) bool {
 	if !p.spec.RepointCandidateRef || cur == "" {
 		return false
 	}
-	return repointCandidateRef(ctx, p.repo, p.taskID, filepath.Join(p.dir, "candidate"), p.spec.CandidateRef, cur, candidate, targetTip, ideaTip) == nil
+	return repointCandidateRef(ctx, p.repo, p.executionID, filepath.Join(p.dir, "candidate"), p.spec.CandidateRef, cur, candidate, targetTip, storyTip) == nil
 }
 
 // repointCandidateRef moves the candidate branch ref from cur to candidate
 // with compare-and-swap, after removing the worktree dir of the candidate.
 // cur may be empty (the branch is created), the target tip, or a merge of the
 // same two tips: anything else is not a state of the operation and stays.
-func repointCandidateRef(ctx context.Context, repo, taskID, dir, ref, cur, candidate, targetTip, ideaTip string) error {
+func repointCandidateRef(ctx context.Context, repo, executionID, dir, ref, cur, candidate, targetTip, storyTip string) error {
 	if cur != "" && cur != targetTip {
 		parents, err := git(ctx, repo, "rev-list", "--parents", "-n", "1", cur)
-		if err != nil || parents != strings.Join([]string{cur, targetTip, ideaTip}, " ") {
+		if err != nil || parents != strings.Join([]string{cur, targetTip, storyTip}, " ") {
 			return fmt.Errorf("la rama candidata %s está en %s, que no es un estado de la operación", strings.TrimPrefix(ref, "refs/heads/"), short(cur))
 		}
 	}
-	if removed, _ := removeOwnWorktree(ctx, repo, dir, taskID); removed {
+	if removed, _ := removeOwnWorktree(ctx, repo, dir, executionID); removed {
 		_, _ = git(ctx, repo, "worktree", "prune")
 	}
 	// An empty old value only creates the branch if it is absent.
@@ -688,14 +688,14 @@ func repointCandidateRef(ctx context.Context, repo, taskID, dir, ref, cur, candi
 // resolve finds the candidate and the tips it merges, as full shas. The
 // candidate must be the merge commit of exactly those tips, the target
 // first: what the integration gate checked.
-func (p candidatePublication) resolve(ctx context.Context) (candidate, targetTip, ideaTip string, err error) {
+func (p candidatePublication) resolve(ctx context.Context) (candidate, targetTip, storyTip string, err error) {
 	invalid := func(format string, args ...any) error {
 		return &deliveryError{"publish_invalid", fmt.Sprintf(format, args...)}
 	}
 	for _, c := range []struct {
 		sha  string
 		into *string
-	}{{p.spec.Candidate, &candidate}, {p.spec.TargetTip, &targetTip}, {p.spec.IdeaTip, &ideaTip}} {
+	}{{p.spec.Candidate, &candidate}, {p.spec.TargetTip, &targetTip}, {p.spec.StoryTip, &storyTip}} {
 		if *c.into, err = git(ctx, p.repo, "rev-parse", "--verify", "--quiet", c.sha+"^{commit}"); err != nil {
 			return "", "", "", invalid("the commit %s of the integration %s is not in %s", c.sha, p.spec.OperationID, p.repo)
 		}
@@ -704,10 +704,10 @@ func (p candidatePublication) resolve(ctx context.Context) (candidate, targetTip
 	if err != nil {
 		return "", "", "", err
 	}
-	if parents != strings.Join([]string{candidate, targetTip, ideaTip}, " ") {
-		return "", "", "", invalid("the candidate %s is not the merge of %s and %s: its parents are %q", short(candidate), short(targetTip), short(ideaTip), parents)
+	if parents != strings.Join([]string{candidate, targetTip, storyTip}, " ") {
+		return "", "", "", invalid("the candidate %s is not the merge of %s and %s: its parents are %q", short(candidate), short(targetTip), short(storyTip), parents)
 	}
-	return candidate, targetTip, ideaTip, nil
+	return candidate, targetTip, storyTip, nil
 }
 
 // stale reports a candidate that is no longer what would be published:
@@ -721,8 +721,8 @@ func (p candidatePublication) stale(ctx context.Context, out contracts.Integrati
 // finish removes what the operation left once it ended: its worktrees and
 // its candidate branch, which only the operation uses.
 func (p candidatePublication) finish(ctx context.Context, out contracts.IntegrationPublishOutput) contracts.IntegrationPublishOutput {
-	cleaned, warnings := discardOperation(ctx, operationFiles{repo: p.repo, taskID: p.taskID, op: p.spec.OperationID, dir: p.dir,
-		candidateRef: p.spec.CandidateRef, target: p.spec.Target, idea: p.spec.IdeaBranch, known: []string{p.spec.Candidate}})
+	cleaned, warnings := discardOperation(ctx, operationFiles{repo: p.repo, executionID: p.executionID, op: p.spec.OperationID, dir: p.dir,
+		candidateRef: p.spec.CandidateRef, target: p.spec.Target, story: p.spec.StoryBranch, known: []string{p.spec.Candidate}})
 	out.Cleaned, out.Warnings = append(out.Cleaned, cleaned...), append(out.Warnings, warnings...)
 	return out
 }
@@ -731,7 +731,7 @@ func (p candidatePublication) finish(ctx context.Context, out contracts.Integrat
 // in the repository (see IntegrationCancelSpec): its worktrees, after
 // keeping their uncommitted changes under refs/forge/abandoned/<task>/, and
 // its candidate branch when nothing that is not the operation's would be
-// lost. Neither the target nor the branch of the idea is touched; what is not
+// lost. Neither the target nor the branch of the story is touched; what is not
 // the operation's to remove is left, with a warning. Repeating it finds
 // nothing left to remove.
 func (w *Worker) runIntegrationCancel(ctx context.Context, action *contracts.RunnerAction, log *slog.Logger) (contracts.IntegrationCancelOutput, error) {
@@ -744,9 +744,9 @@ func (w *Worker) runIntegrationCancel(ctx context.Context, action *contracts.Run
 		return contracts.IntegrationCancelOutput{}, workspaceError(err)
 	}
 	out := contracts.IntegrationCancelOutput{Outcome: contracts.OutcomeCancelled}
-	out.Cleaned, out.Warnings = discardOperation(ctx, operationFiles{repo: repo, taskID: action.TaskID, op: spec.OperationID,
-		dir: integrationDir(w.cfg.Workdir, action.TaskID, spec.OperationID), candidateRef: spec.CandidateRef, target: spec.Target,
-		idea: spec.IdeaBranch, known: []string{spec.Candidate}})
+	out.Cleaned, out.Warnings = discardOperation(ctx, operationFiles{repo: repo, executionID: action.ExecutionID, op: spec.OperationID,
+		dir: integrationDir(w.cfg.Workdir, action.ExecutionID, spec.OperationID), candidateRef: spec.CandidateRef, target: spec.Target,
+		story: spec.StoryBranch, known: []string{spec.Candidate}})
 	for _, warning := range out.Warnings {
 		log.Warn("the cancellation of the integration left something behind", "operation", spec.OperationID, "warning", warning)
 	}
@@ -767,22 +767,22 @@ func checkCancelIntegrationSpec(spec *contracts.IntegrationCancelSpec, ws *contr
 		return unsupported("integration_cancel without a workspace")
 	case gitname.IntegrationRef(spec.OperationID) == "" || spec.CandidateRef != gitname.IntegrationRef(spec.OperationID):
 		return unsupported("the candidate ref %q is not the one of the operation %q", spec.CandidateRef, spec.OperationID)
-	case !gitname.Valid(spec.IdeaBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
-		return unsupported("integration_cancel with an invalid idea branch %q or target %q", spec.IdeaBranch, spec.Target)
+	case !gitname.Valid(spec.StoryBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
+		return unsupported("integration_cancel with an invalid story branch %q or target %q", spec.StoryBranch, spec.Target)
 	}
 	return nil
 }
 
 // operationFiles is what an integration operation op of a task leaves in
 // repo: its worktrees under dir (candidate, check) and its candidate branch
-// candidateRef. target and idea are the branches whose commits are never
+// candidateRef. target and story are the branches whose commits are never
 // lost by removing it, and known the commits of the candidate the platform
 // knows.
 type operationFiles struct {
-	repo, taskID, op, dir string
-	candidateRef          string
-	target, idea          string
-	known                 []string
+	repo, executionID, op, dir string
+	candidateRef               string
+	target, story              string
+	known                      []string
 }
 
 // discardOperation removes the worktrees of the operation and its candidate
@@ -791,7 +791,7 @@ type operationFiles struct {
 // what is not the operation's to remove is left, with a warning.
 func discardOperation(ctx context.Context, f operationFiles) (cleaned, warnings []string) {
 	for _, dir := range []string{filepath.Join(f.dir, "check"), filepath.Join(f.dir, "candidate")} {
-		removed, warning := removeOwnWorktree(ctx, f.repo, dir, f.taskID)
+		removed, warning := removeOwnWorktree(ctx, f.repo, dir, f.executionID)
 		if removed {
 			cleaned = append(cleaned, dir)
 		}
@@ -815,7 +815,7 @@ func discardOperation(ctx context.Context, f operationFiles) (cleaned, warnings 
 // nothing of others would be lost with it: its tip is a commit the platform
 // knows as the candidate, a commit the operation made (it carries its
 // Forge-Operation trailer), or one already in the target or in the branch of
-// the idea. A candidate branch checked out somewhere, or that holds commits
+// the story. A candidate branch checked out somewhere, or that holds commits
 // that are not the operation's, is left.
 func dropCandidateBranch(ctx context.Context, f operationFiles) (removed, warning string) {
 	tip, err := git(ctx, f.repo, "rev-parse", "--verify", "--quiet", f.candidateRef)
@@ -847,7 +847,7 @@ func operationOwns(ctx context.Context, f operationFiles, tip string) bool {
 	if op, err := git(ctx, f.repo, "log", "-1", "--format=%(trailers:key=Forge-Operation,valueonly)", tip); err == nil && strings.TrimSpace(op) == f.op {
 		return true
 	}
-	for _, b := range []string{f.target, f.idea} {
+	for _, b := range []string{f.target, f.story} {
 		if b != "" && ancestorOf(ctx, f.repo, tip, "refs/heads/"+b) {
 			return true
 		}
@@ -862,7 +862,7 @@ func integrationPublishLine(spec *contracts.IntegrationPublishSpec, out contract
 		if out.AlreadyIntegrated {
 			return fmt.Sprintf("✔ %s ya contenía la candidata %s: integración completada sin volver a publicar (sin push)", spec.Target, short(out.Candidate))
 		}
-		return fmt.Sprintf("✔ %s avanzó a la candidata %s, merge de %s (sin push)", spec.Target, short(out.Candidate), spec.IdeaBranch)
+		return fmt.Sprintf("✔ %s avanzó a la candidata %s, merge de %s (sin push)", spec.Target, short(out.Candidate), spec.StoryBranch)
 	case contracts.OutcomeNoChanges:
 		return "✔ integración sin cambios: " + out.Reason
 	case contracts.OutcomeBlocked:

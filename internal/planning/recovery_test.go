@@ -10,34 +10,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestResumeImplementationKeepsTaskAndFailureReport(t *testing.T) {
+func TestResumeImplementationKeepsExecutionAndFailureReport(t *testing.T) {
 	e := setupImpl(t)
-	idea := e.approvedIdea("")
-	task := e.execute(idea.ID)
-	first := e.get(idea.ID).LastRunID
+	story := e.approvedStory("")
+	execution := e.execute(story.ID)
+	first := e.get(story.ID).LastRunID
 	lease := e.claimAgent()
 	e.fail(lease, "provider_usage_limit", "resets 11:40 UTC")
 	original := e.run(first)
 	req := contracts.ExecuteRequest{ResumeFailedItem: lease.WorkItemID}
 	e.now = e.now.Add(time.Second)
-	resumed, err := e.svc.Execute(e.ctx, idea.ID, req)
+	resumed, err := e.svc.Execute(e.ctx, story.ID, req)
 	require.NoError(t, err)
-	assert.Equal(t, task.ID, resumed.ID)
-	assert.Equal(t, task.Branch, resumed.Branch)
-	second := e.get(idea.ID).LastRunID
+	assert.Equal(t, execution.ID, resumed.ID)
+	assert.Equal(t, execution.Branch, resumed.Branch)
+	second := e.get(story.ID).LastRunID
 	require.NotEqual(t, first, second)
-	replay, err := e.svc.Execute(e.ctx, idea.ID, req)
+	replay, err := e.svc.Execute(e.ctx, story.ID, req)
 	require.NoError(t, err)
 	assert.Equal(t, resumed.ID, replay.ID)
-	assert.Equal(t, second, e.get(idea.ID).LastRunID)
+	assert.Equal(t, second, e.get(story.ID).LastRunID)
 	assert.Equal(t, original, e.run(first))
-	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{})
+	_, err = e.svc.Execute(e.ctx, story.ID, contracts.ExecuteRequest{})
 	assert.ErrorIs(t, err, planning.ErrConflict)
 	e.now = e.now.Add(time.Second)
 	e.deliver(e.claimAgent(), map[string]any{"summary": "recovered", "commit": "abc123def456"})
-	assert.Equal(t, contracts.IdeaDelivered, e.get(idea.ID).Status)
+	assert.Equal(t, contracts.StoryDelivered, e.get(story.ID).Status)
 	assert.Equal(t, original, e.run(first))
-	reports, err := e.svc.ListReports(e.ctx, idea.ID)
+	reports, err := e.svc.ListReports(e.ctx, story.ID)
 	require.NoError(t, err)
 	require.Len(t, reports, 2)
 	assert.Equal(t, contracts.ReportDelivered, reports[0].Outcome)
@@ -45,21 +45,21 @@ func TestResumeImplementationKeepsTaskAndFailureReport(t *testing.T) {
 	assert.Equal(t, 0.75, *e.run(second).CostUSD)
 }
 
-func TestResumeMetricsExcludeCompletedUnitsAndOldRequestCannotRetryAgain(t *testing.T) {
+func TestResumeMetricsExcludeCompletedTasksAndOldRequestCannotRetryAgain(t *testing.T) {
 	e := setupImpl(t)
-	idea := e.idea(3)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(3)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	planLease, _ := e.claim(contracts.KindPlan)
 	output := planOutput("s1", contracts.PlanReady)
-	firstUnit, secondUnit := planning.ScoredUnit("first", 0, 0, 0, 0, "R0"), planning.ScoredUnit("second", 0, 0, 0, 0, "R0")
-	firstUnit.Title, firstUnit.Goal, firstUnit.ScopeMarkdown = "First", "first change", "a"
-	secondUnit.Title, secondUnit.Goal, secondUnit.ScopeMarkdown = "Second", "second change", "b"
-	output.Result.Units = []contracts.PlanUnit{firstUnit, secondUnit}
+	firstTask, secondTask := planning.ScoredTask("first", 0, 0, 0, 0, "R0"), planning.ScoredTask("second", 0, 0, 0, 0, "R0")
+	firstTask.Title, firstTask.Goal, firstTask.ScopeMarkdown = "First", "first change", "a"
+	secondTask.Title, secondTask.Goal, secondTask.ScopeMarkdown = "Second", "second change", "b"
+	output.Result.Tasks = []contracts.PlanTask{firstTask, secondTask}
 	e.publish(planLease, output)
-	require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
-	task := e.execute(idea.ID)
-	first := e.get(idea.ID).LastRunID
+	require.NoError(t, e.svc.Approve(e.ctx, story.ID, 1))
+	execution := e.execute(story.ID)
+	first := e.get(story.ID).LastRunID
 	e.deliver(e.claimAgent(), map[string]any{"summary": "first", "commit": "abc123def456"})
 	lease := e.claimAgent()
 	e.fail(lease, "agent_failed", "interrupted second unit")
@@ -68,23 +68,23 @@ func TestResumeMetricsExcludeCompletedUnitsAndOldRequestCannotRetryAgain(t *test
 	assert.Equal(t, 0.75, *original.CostUSD)
 	e.now = e.now.Add(time.Second)
 	req := contracts.ExecuteRequest{ResumeFailedItem: lease.WorkItemID}
-	_, err = e.svc.Execute(e.ctx, idea.ID, req)
+	_, err = e.svc.Execute(e.ctx, story.ID, req)
 	require.NoError(t, err)
-	second := e.get(idea.ID).LastRunID
+	second := e.get(story.ID).LastRunID
 	retry := e.claimAgent()
 	e.fail(retry, "agent_failed", "failed again")
-	_, err = e.svc.Execute(e.ctx, idea.ID, req)
+	_, err = e.svc.Execute(e.ctx, story.ID, req)
 	require.NoError(t, err)
-	assert.Equal(t, second, e.get(idea.ID).LastRunID)
+	assert.Equal(t, second, e.get(story.ID).LastRunID)
 	e.now = e.now.Add(time.Second)
-	_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{ResumeFailedItem: retry.WorkItemID})
+	_, err = e.svc.Execute(e.ctx, story.ID, contracts.ExecuteRequest{ResumeFailedItem: retry.WorkItemID})
 	require.NoError(t, err)
-	third := e.get(idea.ID).LastRunID
+	third := e.get(story.ID).LastRunID
 	e.deliver(e.claimAgent(), map[string]any{"summary": "second recovered", "commit": "abc123def456"})
 	require.NotNil(t, e.run(third).CostUSD)
 	assert.Equal(t, 0.75, *e.run(third).CostUSD)
 	assert.Equal(t, original, e.run(first))
-	final, err := e.tasks.Get(e.ctx, task.ID)
+	final, err := e.executions.Get(e.ctx, execution.ID)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.UnitDone, final.Units[0].Status)
+	assert.Equal(t, contracts.TaskDone, final.Tasks[0].Status)
 }

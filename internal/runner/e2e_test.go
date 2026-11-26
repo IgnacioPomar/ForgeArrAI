@@ -56,11 +56,11 @@ func TestSum(t *testing.T) {
 }
 
 type env struct {
-	url   string
-	repo  string
-	hub   *runner.Hub
-	tasks *circuit.Circuit // the same circuit the HTTP API serves, for what only the planning drives
-	queue *work.Queue
+	url        string
+	repo       string
+	hub        *runner.Hub
+	executions *circuit.Circuit // the same circuit the HTTP API serves, for what only the planning drives
+	queue      *work.Queue
 }
 
 func start(t *testing.T) env {
@@ -86,8 +86,8 @@ func startWith(t *testing.T, opts startOpts) env {
 	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
 
 	queue := work.New(work.NewMemStore(), time.Now, 5*time.Second)
-	tasks := circuit.New(queue, time.Now)
-	var handler http.Handler = server.NewHandler(server.Deps{Queue: queue, Tasks: tasks})
+	executions := circuit.New(queue, time.Now)
+	var handler http.Handler = server.NewHandler(server.Deps{Queue: queue, Executions: executions})
 	if opts.wrap != nil {
 		handler = opts.wrap(handler)
 	}
@@ -122,30 +122,30 @@ func startWith(t *testing.T, opts startOpts) env {
 		cancel()
 		<-done
 	})
-	return env{url: ts.URL, repo: demoRepo(t), hub: w.Hub(), tasks: tasks, queue: queue}
+	return env{url: ts.URL, repo: demoRepo(t), hub: w.Hub(), executions: executions, queue: queue}
 }
 
-func createTask(t *testing.T, e env, req contracts.CreateTaskRequest) contracts.TaskView {
+func createExecution(t *testing.T, e env, req contracts.CreateExecutionRequest) contracts.ExecutionView {
 	t.Helper()
 	body, err := json.Marshal(req)
 	require.NoError(t, err)
-	resp, err := http.Post(e.url+"/api/v1/tasks", "application/json", bytes.NewReader(body))
+	resp, err := http.Post(e.url+"/api/v1/executions", "application/json", bytes.NewReader(body))
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
-	var view contracts.TaskView
+	var view contracts.ExecutionView
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&view))
 	return view
 }
 
-func waitFor(t *testing.T, e env, id string, statuses ...string) contracts.TaskView {
+func waitFor(t *testing.T, e env, id string, statuses ...string) contracts.ExecutionView {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
-	var view contracts.TaskView
+	var view contracts.ExecutionView
 	for time.Now().Before(deadline) {
-		resp, err := http.Get(e.url + "/api/v1/tasks/" + id)
+		resp, err := http.Get(e.url + "/api/v1/executions/" + id)
 		require.NoError(t, err)
-		view = contracts.TaskView{}
+		view = contracts.ExecutionView{}
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&view))
 		resp.Body.Close()
 		for _, s := range statuses {
@@ -166,26 +166,26 @@ func goTest() []string { return []string{"go", "test", "-json", "-count=1", "./.
 
 func TestImplementFailCorrectGreen(t *testing.T) {
 	e := start(t)
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoPath: e.repo, Spec: "Implement Sum(a, b int) int returning a + b.",
 		TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(3),
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskBlockedCorrectionLimit, contracts.TaskWaitingHuman)
-	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedError, contracts.ExecutionBlockedCorrectionLimit, contracts.ExecutionWaitingHuman)
+	require.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
 	assert.Equal(t, 1, view.Round)
-	require.Len(t, view.Executions, 4)
+	require.Len(t, view.Attempts, 4)
 
 	steps := []string{}
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		steps = append(steps, ex.StepID+":"+ex.Outcome)
 		assert.Equal(t, "done", ex.Status)
 	}
 	assert.Equal(t, []string{"implement:delivered", "tests:tests_failed", "implement:delivered", "tests:tests_passed"}, steps)
-	assert.Equal(t, "tests", view.Executions[2].FeedbackFrom, "the correction resumes implement with the failure of tests")
+	assert.Equal(t, "tests", view.Attempts[2].FeedbackFrom, "the correction resumes implement with the failure of tests")
 
 	var failed, passed contracts.ToolOutput
-	require.NoError(t, json.Unmarshal(view.Executions[1].Output, &failed))
-	require.NoError(t, json.Unmarshal(view.Executions[3].Output, &passed))
+	require.NoError(t, json.Unmarshal(view.Attempts[1].Output, &failed))
+	require.NoError(t, json.Unmarshal(view.Attempts[3].Output, &passed))
 	assert.Equal(t, "test", failed.Classification)
 	assert.Contains(t, failed.Diagnostic, "want 5")
 	assert.NotEqual(t, failed.TargetCommit, passed.TargetCommit, "each run is tied to its commit")
@@ -203,8 +203,8 @@ func TestImplementFailCorrectGreen(t *testing.T) {
 	assert.Equal(t, 1, tested)
 
 	var fix contracts.AgentOutput
-	require.NoError(t, json.Unmarshal(view.Executions[2].Output, &fix))
-	assert.Equal(t, task.SessionID, fix.SessionID, "the correction resumed the same session")
+	require.NoError(t, json.Unmarshal(view.Attempts[2].Output, &fix))
+	assert.Equal(t, execution.SessionID, fix.SessionID, "the correction resumed the same session")
 
 	snapshot, _, cancel := e.hub.Subscribe()
 	cancel()
@@ -219,61 +219,61 @@ func TestImplementFailCorrectGreen(t *testing.T) {
 // Out of corrections the task waits for a person, who may stop it.
 func TestCorrectionLimitPauses(t *testing.T) {
 	e := start(t)
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(),
 		Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(0),
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskWaitingHuman, contracts.TaskTestsGreen, contracts.TaskBlockedFailure)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status)
-	assert.Len(t, view.Executions, 2)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionWaitingHuman, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedFailure)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status)
+	assert.Len(t, view.Attempts, 2)
 	assert.Equal(t, contracts.PauseLimit, view.Pause.Reason)
 
-	status, _ := respond(t, e, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionApprove})
+	status, _ := respond(t, e, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionApprove})
 	assert.Equal(t, http.StatusBadRequest, status)
-	status, view = respond(t, e, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionStop})
+	status, view = respond(t, e, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionStop})
 	require.Equal(t, http.StatusOK, status)
-	assert.Equal(t, contracts.TaskBlockedCorrectionLimit, view.Status)
-	status, _ = respond(t, e, task.ID, contracts.TaskHumanResponse{Decision: contracts.DecisionStop})
+	assert.Equal(t, contracts.ExecutionBlockedCorrectionLimit, view.Status)
+	status, _ = respond(t, e, execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionStop})
 	assert.Equal(t, http.StatusConflict, status)
 }
 
-func TestCommandOnlyTask(t *testing.T) {
+func TestCommandOnlyExecution(t *testing.T) {
 	e := start(t)
-	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, TestCommand: []string{"git", "log", "--oneline"}})
-	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, circuit.TaskTestsFailed, contracts.TaskBlockedExecutionError)
-	require.Equal(t, contracts.TaskTestsGreen, view.Status)
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{RepoPath: e.repo, TestCommand: []string{"git", "log", "--oneline"}})
+	view := waitFor(t, e, execution.ID, contracts.ExecutionTestsGreen, circuit.ExecutionTestsFailed, contracts.ExecutionBlockedError)
+	require.Equal(t, contracts.ExecutionTestsGreen, view.Status)
 	var out contracts.ToolOutput
-	require.NoError(t, json.Unmarshal(view.Executions[0].Output, &out))
+	require.NoError(t, json.Unmarshal(view.Attempts[0].Output, &out))
 	assert.Equal(t, 0, out.ExitCode)
 	assert.NotEmpty(t, out.TargetCommit)
 }
 
 func TestFailingCommandIsRecorded(t *testing.T) {
 	e := start(t)
-	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, TestCommand: []string{"go", "test", "./..."}})
-	view := waitFor(t, e, task.ID, circuit.TaskTestsFailed, contracts.TaskTestsGreen, contracts.TaskBlockedExecutionError)
-	assert.Equal(t, circuit.TaskTestsFailed, view.Status)
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{RepoPath: e.repo, TestCommand: []string{"go", "test", "./..."}})
+	view := waitFor(t, e, execution.ID, circuit.ExecutionTestsFailed, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedError)
+	assert.Equal(t, circuit.ExecutionTestsFailed, view.Status)
 	var out contracts.ToolOutput
-	require.NoError(t, json.Unmarshal(view.Executions[0].Output, &out))
+	require.NoError(t, json.Unmarshal(view.Attempts[0].Output, &out))
 	assert.Equal(t, 1, out.ExitCode)
 	assert.Equal(t, "ambiguous", out.Classification)
 }
 
 func TestMissingCommandIsExecutionError(t *testing.T) {
 	e := start(t)
-	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, TestCommand: []string{"definitely-not-a-command"}})
-	view := waitFor(t, e, task.ID, contracts.TaskBlockedExecutionError, circuit.TaskTestsFailed, contracts.TaskTestsGreen)
-	assert.Equal(t, contracts.TaskBlockedExecutionError, view.Status)
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{RepoPath: e.repo, TestCommand: []string{"definitely-not-a-command"}})
+	view := waitFor(t, e, execution.ID, contracts.ExecutionBlockedError, circuit.ExecutionTestsFailed, contracts.ExecutionTestsGreen)
+	assert.Equal(t, contracts.ExecutionBlockedError, view.Status)
 }
 
 func TestDeliveryWithoutCommitIsRejected(t *testing.T) {
 	t.Setenv("FAKE_CLAUDE_MODE", "no-commit")
 	e := start(t)
-	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
-	view := waitFor(t, e, task.ID, contracts.TaskBlockedFailure, contracts.TaskTesting)
-	assert.Equal(t, contracts.TaskBlockedFailure, view.Status)
-	assert.Equal(t, "agent_delivery_invalid", view.Executions[0].ErrorKind)
-	assert.Len(t, view.Executions, 1, "no tests are enabled without a valid delivery")
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
+	view := waitFor(t, e, execution.ID, contracts.ExecutionBlockedFailure, contracts.ExecutionTesting)
+	assert.Equal(t, contracts.ExecutionBlockedFailure, view.Status)
+	assert.Equal(t, "agent_delivery_invalid", view.Attempts[0].ErrorKind)
+	assert.Len(t, view.Attempts, 1, "no tests are enabled without a valid delivery")
 }
 
 // syncBuffer is a console the worker writes to from several goroutines.
@@ -324,12 +324,12 @@ func TestProgressOnConsoleAndTestOutputInTranscript(t *testing.T) {
 			})
 		},
 	})
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoPath: e.repo, Spec: "Implement Sum(a, b int) int returning a + b.",
 		TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(3),
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskBlockedCorrectionLimit, contracts.TaskWaitingHuman)
-	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedError, contracts.ExecutionBlockedCorrectionLimit, contracts.ExecutionWaitingHuman)
+	require.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
 
 	out := console.String()
 	assert.Contains(t, out, `msg="action started"`)
@@ -338,7 +338,7 @@ func TestProgressOnConsoleAndTestOutputInTranscript(t *testing.T) {
 	assert.Contains(t, out, `tool=Write file=sum.go`)
 	assert.Contains(t, out, "status=tests_failed")
 	assert.Contains(t, out, "status=tests_passed")
-	assert.Contains(t, out, "task_id="+task.ID)
+	assert.Contains(t, out, "task_id="+execution.ID)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -384,42 +384,42 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 func TestDeliveryIsIntegratedIntoTheRunnerRepository(t *testing.T) {
 	e, clone, url := startInClone(t)
 	before := gitOut(t, clone, "rev-parse", "main")
-	task := createTask(t, e, contracts.CreateTaskRequest{RepoURL: url, BaseRef: "main", Spec: "Implement Sum.", Integrate: true})
-	view := waitFor(t, e, task.ID, contracts.TaskDelivered, contracts.TaskBlockedFailure)
-	require.Equal(t, contracts.TaskDelivered, view.Status, view.BlockedReason)
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{RepoURL: url, BaseRef: "main", Spec: "Implement Sum.", Integrate: true})
+	view := waitFor(t, e, execution.ID, contracts.ExecutionDelivered, contracts.ExecutionBlockedFailure)
+	require.Equal(t, contracts.ExecutionDelivered, view.Status, view.BlockedReason)
 	require.NotNil(t, view.Integration)
 	assert.Equal(t, contracts.IntegrateModeCommit, view.Integration.Mode)
 	assert.Equal(t, view.Integration.Commit, gitOut(t, clone, "rev-parse", "main"), "main advanced in the runner repository")
 	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "main~1"))
 	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "origin/main"), "nothing is pushed")
 	assert.Empty(t, gitOut(t, clone, "branch", "--list", view.Branch), "the task branch is deleted")
-	assert.NotContains(t, gitOut(t, clone, "worktree", "list"), task.ID)
+	assert.NotContains(t, gitOut(t, clone, "worktree", "list"), execution.ID)
 }
 
 func TestSeveralCommitsStayAsABranch(t *testing.T) {
 	e, clone, url := startInClone(t)
 	before := gitOut(t, clone, "rev-parse", "main")
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoURL: url, BaseRef: "main", Spec: "Implement Sum.", TestCommand: goTest(),
 		Evaluator: contracts.EvaluatorGoTestJSON, MaxCorrections: intp(1), Integrate: true,
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedCorrectionLimit, contracts.TaskBlockedExecutionError, contracts.TaskWaitingHuman)
-	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedCorrectionLimit, contracts.ExecutionBlockedError, contracts.ExecutionWaitingHuman)
+	require.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
 	require.NotNil(t, view.Integration)
 	assert.Equal(t, contracts.IntegrateModeBranch, view.Integration.Mode)
 	assert.Equal(t, 2, view.Integration.Commits)
 	assert.Equal(t, view.GreenCommit, gitOut(t, clone, "rev-parse", "refs/heads/"+view.Branch))
 	assert.Equal(t, before, gitOut(t, clone, "rev-parse", "main"))
-	assert.Equal(t, "integrate", view.Executions[len(view.Executions)-1].StepID)
+	assert.Equal(t, "integrate", view.Attempts[len(view.Attempts)-1].StepID)
 }
 
 func TestAnotherOriginFailsAtOnce(t *testing.T) {
 	e, _, _ := startInClone(t)
-	task := createTask(t, e, contracts.CreateTaskRequest{RepoURL: "https://git.example.com/other.git", BaseRef: "main", Spec: "Implement Sum.", Integrate: true})
-	view := waitFor(t, e, task.ID, contracts.TaskBlockedFailure, contracts.TaskDelivered)
-	require.Equal(t, contracts.TaskBlockedFailure, view.Status)
-	assert.Equal(t, "repo_mismatch", view.Executions[0].ErrorKind)
-	assert.Equal(t, 1, view.Executions[0].Attempt, "not retried")
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{RepoURL: "https://git.example.com/other.git", BaseRef: "main", Spec: "Implement Sum.", Integrate: true})
+	view := waitFor(t, e, execution.ID, contracts.ExecutionBlockedFailure, contracts.ExecutionDelivered)
+	require.Equal(t, contracts.ExecutionBlockedFailure, view.Status)
+	assert.Equal(t, "repo_mismatch", view.Attempts[0].ErrorKind)
+	assert.Equal(t, 1, view.Attempts[0].Attempt, "not retried")
 }
 
 // An agent that asks a person pauses the task without a commit: the questions
@@ -427,16 +427,16 @@ func TestAnotherOriginFailsAtOnce(t *testing.T) {
 func TestAgentNeedsHumanQuestions(t *testing.T) {
 	t.Setenv("FAKE_CLAUDE_MODE", "ask")
 	e := start(t)
-	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
-	view := waitFor(t, e, task.ID, contracts.TaskWaitingHuman, contracts.TaskBlockedFailure, contracts.TaskTestsGreen)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status, view.BlockedReason)
-	require.Len(t, view.Executions, 1, "no tests run on a request for help")
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
+	view := waitFor(t, e, execution.ID, contracts.ExecutionWaitingHuman, contracts.ExecutionBlockedFailure, contracts.ExecutionTestsGreen)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status, view.BlockedReason)
+	require.Len(t, view.Attempts, 1, "no tests run on a request for help")
 	require.NotNil(t, view.Pause)
 	assert.Equal(t, []string{"Which storage?", "Which port?"}, view.Pause.Questions)
-	assert.Equal(t, contracts.OutcomeNeedsHuman, view.Executions[0].Outcome)
+	assert.Equal(t, contracts.OutcomeNeedsHuman, view.Attempts[0].Outcome)
 
 	var out contracts.AgentOutput
-	require.NoError(t, json.Unmarshal(view.Executions[0].Output, &out))
+	require.NoError(t, json.Unmarshal(view.Attempts[0].Output, &out))
 	require.NotNil(t, out.NeedsHuman)
 	assert.Equal(t, []string{"Which storage?", "Which port?"}, out.NeedsHuman.Questions)
 	assert.Nil(t, out.NeedsHuman.Redesign)
@@ -447,13 +447,13 @@ func TestAgentNeedsHumanQuestions(t *testing.T) {
 func TestAgentRequestsRedesign(t *testing.T) {
 	t.Setenv("FAKE_CLAUDE_MODE", "redesign")
 	e := start(t)
-	task := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
-	view := waitFor(t, e, task.ID, contracts.TaskWaitingHuman, contracts.TaskBlockedFailure, contracts.TaskTestsGreen)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status, view.BlockedReason)
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
+	view := waitFor(t, e, execution.ID, contracts.ExecutionWaitingHuman, contracts.ExecutionBlockedFailure, contracts.ExecutionTestsGreen)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status, view.BlockedReason)
 	require.NotNil(t, view.Pause)
 	assert.Equal(t, contracts.PauseRedesign, view.Pause.Reason)
 	var out contracts.AgentOutput
-	require.NoError(t, json.Unmarshal(view.Executions[0].Output, &out))
+	require.NoError(t, json.Unmarshal(view.Attempts[0].Output, &out))
 	require.NotNil(t, out.NeedsHuman)
 	assert.Equal(t, &contracts.RedesignRequest{Reason: "the plan needs a queue", Proposal: "add a queue unit first"}, out.NeedsHuman.Redesign)
 	assert.Empty(t, out.NeedsHuman.Questions)
@@ -461,14 +461,14 @@ func TestAgentRequestsRedesign(t *testing.T) {
 
 // respond posts the response of a person to a paused task and returns the
 // HTTP status and the task.
-func respond(t *testing.T, e env, id string, resp contracts.TaskHumanResponse) (int, contracts.TaskView) {
+func respond(t *testing.T, e env, id string, resp contracts.ExecutionHumanResponse) (int, contracts.ExecutionView) {
 	t.Helper()
 	body, err := json.Marshal(resp)
 	require.NoError(t, err)
-	r, err := http.Post(e.url+"/api/v1/tasks/"+id+"/respond", "application/json", bytes.NewReader(body))
+	r, err := http.Post(e.url+"/api/v1/executions/"+id+"/respond", "application/json", bytes.NewReader(body))
 	require.NoError(t, err)
 	defer r.Body.Close()
-	var view contracts.TaskView
+	var view contracts.ExecutionView
 	if r.StatusCode == http.StatusOK {
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&view))
 	}
@@ -478,33 +478,33 @@ func respond(t *testing.T, e env, id string, resp contracts.TaskHumanResponse) (
 // While one task waits for a person, the runner goes on with another one in
 // its own worktree until it is green; the answers then resume the session of
 // the paused task, which ends green too.
-func TestPausedTaskLetsTheRunnerGoOn(t *testing.T) {
+func TestPausedExecutionLetsTheRunnerGoOn(t *testing.T) {
 	prompts := filepath.Join(t.TempDir(), "prompts.log")
 	t.Setenv("FAKE_CLAUDE_PROMPT_LOG", prompts)
 	e := start(t)
-	paused := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, Spec: "Implement Sum. FAKE_ASK", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
-	view := waitFor(t, e, paused.ID, contracts.TaskWaitingHuman, contracts.TaskBlockedFailure, contracts.TaskTestsGreen)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status, view.BlockedReason)
+	paused := createExecution(t, e, contracts.CreateExecutionRequest{RepoPath: e.repo, Spec: "Implement Sum. FAKE_ASK", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
+	view := waitFor(t, e, paused.ID, contracts.ExecutionWaitingHuman, contracts.ExecutionBlockedFailure, contracts.ExecutionTestsGreen)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status, view.BlockedReason)
 	stoppedAt := view.Pause.Commit
 
-	other := createTask(t, e, contracts.CreateTaskRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
-	done := waitFor(t, e, other.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskWaitingHuman)
-	require.Equal(t, contracts.TaskTestsGreen, done.Status, done.BlockedReason)
-	view = waitFor(t, e, paused.ID, contracts.TaskWaitingHuman)
-	assert.Len(t, view.Executions, 1, "nothing of the paused task ran meanwhile")
+	other := createExecution(t, e, contracts.CreateExecutionRequest{RepoPath: e.repo, Spec: "Implement Sum.", TestCommand: goTest(), Evaluator: contracts.EvaluatorGoTestJSON})
+	done := waitFor(t, e, other.ID, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedError, contracts.ExecutionWaitingHuman)
+	require.Equal(t, contracts.ExecutionTestsGreen, done.Status, done.BlockedReason)
+	view = waitFor(t, e, paused.ID, contracts.ExecutionWaitingHuman)
+	assert.Len(t, view.Attempts, 1, "nothing of the paused task ran meanwhile")
 
-	status, resumed := respond(t, e, paused.ID, contracts.TaskHumanResponse{Answers: []string{"Postgres", "8080"}})
+	status, resumed := respond(t, e, paused.ID, contracts.ExecutionHumanResponse{Answers: []string{"Postgres", "8080"}})
 	require.Equal(t, http.StatusOK, status)
-	assert.Equal(t, contracts.TaskImplementing, resumed.Status)
-	view = waitFor(t, e, paused.ID, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskWaitingHuman)
-	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	assert.Equal(t, contracts.ExecutionImplementing, resumed.Status)
+	view = waitFor(t, e, paused.ID, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedError, contracts.ExecutionWaitingHuman)
+	require.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
 
-	reply := view.Executions[1]
+	reply := view.Attempts[1]
 	assert.Equal(t, "implement", reply.StepID)
 	assert.Equal(t, "human", reply.FeedbackFrom)
 	assert.Equal(t, stoppedAt, reply.TargetCommit)
 	var first, second contracts.AgentOutput
-	require.NoError(t, json.Unmarshal(view.Executions[0].Output, &first))
+	require.NoError(t, json.Unmarshal(view.Attempts[0].Output, &first))
 	require.NoError(t, json.Unmarshal(reply.Output, &second))
 	assert.Equal(t, first.SessionID, second.SessionID, "the same session goes on")
 	require.Len(t, view.PauseHistory, 1)
@@ -567,14 +567,14 @@ func reviewedFlow(command string) *contracts.FlowRef {
 // integrationRun is how a task ended its integration: the runs of the
 // review, the evidence on the candidate and the base branch.
 type integrationRun struct {
-	view    contracts.TaskView
+	view    contracts.ExecutionView
 	reviews int
 	checks  map[string]string
 }
 
-func integrationOf(view contracts.TaskView) integrationRun {
+func integrationOf(view contracts.ExecutionView) integrationRun {
 	run := integrationRun{view: view, checks: map[string]string{}}
-	for _, ex := range view.Executions {
+	for _, ex := range view.Attempts {
 		if ex.StepID == "adversary" {
 			run.reviews++
 		}
@@ -606,13 +606,13 @@ func TestSumOfNegatives(t *testing.T) {
 GO
 git -C "$CLONE" add neg_test.go
 git -C "$CLONE" commit -q -m "base: test negatives"`
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoURL: url, BaseRef: "main", Spec: "# Plan\n\nSum.", Integrate: true,
-		Units: []contracts.TaskUnit{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
+		Tasks: []contracts.ExecutionTask{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
 		Flow:  reviewedFlow(checkScript(t, clone, inject, false)),
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskWaitingHuman, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskBlockedCorrectionLimit)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status, view.BlockedReason)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionWaitingHuman, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedError, contracts.ExecutionBlockedCorrectionLimit)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status, view.BlockedReason)
 	require.NotNil(t, view.Pause)
 	assert.Equal(t, "integrate", view.Pause.StepID)
 	assert.Contains(t, view.Pause.Diagnostics, "want -6")
@@ -637,13 +637,13 @@ func TestCandidateWithAnotherPatchIsReviewedAgain(t *testing.T) {
 	inject := `{ printf '// Package demo sums numbers.\n'; cat "$CLONE/sum.go"; } > "$CLONE/sum.go.new"
 mv "$CLONE/sum.go.new" "$CLONE/sum.go"
 git -C "$CLONE" commit -q -am "base: document the package"`
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoURL: url, BaseRef: "main", Spec: "# Plan\n\nSum.", Integrate: true,
-		Units: []contracts.TaskUnit{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
+		Tasks: []contracts.ExecutionTask{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
 		Flow:  reviewedFlow(checkScript(t, clone, inject, false)),
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskTestsGreen, contracts.TaskWaitingHuman, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskBlockedCorrectionLimit)
-	require.Equal(t, contracts.TaskTestsGreen, view.Status, view.BlockedReason)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionTestsGreen, contracts.ExecutionWaitingHuman, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedError, contracts.ExecutionBlockedCorrectionLimit)
+	require.Equal(t, contracts.ExecutionTestsGreen, view.Status, view.BlockedReason)
 	require.NotNil(t, view.Integration)
 	assert.Equal(t, contracts.IntegrateModeCommit, view.Integration.Mode)
 
@@ -664,13 +664,13 @@ git -C "$CLONE" commit -q -am "base: document the package"`
 func TestBaseMovingRepeatedlyPausesTheIntegration(t *testing.T) {
 	e, clone, url := startInClone(t)
 	script := checkScript(t, clone, `git -C "$CLONE" commit -q --allow-empty -m moved`, true)
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoURL: url, BaseRef: "main", Spec: "# Plan\n\nSum.", Integrate: true, MaxCorrections: intp(1),
 		TestCommand: []string{"sh", script}, Evaluator: contracts.EvaluatorGoTestJSON,
-		Units: []contracts.TaskUnit{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
+		Tasks: []contracts.ExecutionTask{{ID: "sum", Title: "Fix Sum", Spec: "Make Sum add."}},
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskWaitingHuman, contracts.TaskTestsGreen, contracts.TaskBlockedFailure, contracts.TaskBlockedExecutionError, contracts.TaskBlockedCorrectionLimit)
-	require.Equal(t, contracts.TaskWaitingHuman, view.Status, view.BlockedReason)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionWaitingHuman, contracts.ExecutionTestsGreen, contracts.ExecutionBlockedFailure, contracts.ExecutionBlockedError, contracts.ExecutionBlockedCorrectionLimit)
+	require.Equal(t, contracts.ExecutionWaitingHuman, view.Status, view.BlockedReason)
 	require.NotNil(t, view.Pause)
 	assert.Equal(t, "integrate", view.Pause.StepID)
 	assert.Equal(t, contracts.PauseLimit, view.Pause.Reason)
@@ -685,22 +685,22 @@ func TestBaseMovingRepeatedlyPausesTheIntegration(t *testing.T) {
 
 // A task with a branch per idea gets its branch from the exact tip of the
 // target, reports it, and is delivered on it without touching the target.
-func TestIdeaBranchTaskIsDeliveredOnItsOwnBranch(t *testing.T) {
+func TestStoryBranchExecutionIsDeliveredOnItsOwnBranch(t *testing.T) {
 	e, clone, url := startInClone(t)
 	main := gitOut(t, clone, "rev-parse", "main")
 	// The name the server reserved is taken in the repository without it
 	// knowing: the runner takes the next free one and reports it.
 	gitOut(t, clone, "branch", "forge/the_idea", main)
 
-	task := createTask(t, e, contracts.CreateTaskRequest{
+	execution := createExecution(t, e, contracts.CreateExecutionRequest{
 		RepoURL: url, BaseRef: "main", Spec: "Implement Sum.", Branch: "forge/the_idea",
-		Lifecycle: contracts.LifecycleIdeaBranchV1, IdeaBranchID: "IB-1",
+		Lifecycle: contracts.LifecycleStoryBranchV1, StoryBranchID: "IB-1",
 	})
-	view := waitFor(t, e, task.ID, contracts.TaskDelivered, contracts.TaskBlockedFailure)
-	require.Equal(t, contracts.TaskDelivered, view.Status, view.BlockedReason)
+	view := waitFor(t, e, execution.ID, contracts.ExecutionDelivered, contracts.ExecutionBlockedFailure)
+	require.Equal(t, contracts.ExecutionDelivered, view.Status, view.BlockedReason)
 
 	assert.Equal(t, "forge/the_idea_2", view.Branch)
-	assert.Equal(t, main, view.IdeaBaseSHA)
+	assert.Equal(t, main, view.StoryBaseSHA)
 	assert.Nil(t, view.Integration)
 	assert.Equal(t, main, gitOut(t, clone, "rev-parse", "main"), "the target did not move")
 	assert.Equal(t, main, gitOut(t, clone, "rev-parse", "forge/the_idea"), "the branch that was there did not move")

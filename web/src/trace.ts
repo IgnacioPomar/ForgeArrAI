@@ -1,6 +1,6 @@
 import type { TraceCall, TraceCommand, TraceTokens } from './types'
 
-// Pure helpers over the trace of an idea or a task: grouping of the calls by
+// Pure helpers over the trace of a story or a task: grouping of the calls by
 // round, turn, attempt and task, and the text of the figures. Tokens that are
 // an estimate (chars4-v1: the content that goes in and out, not the billed
 // tokens) carry "≈".
@@ -122,8 +122,8 @@ export function groupByAttempt<T extends { step_attempt_id?: number; started_at:
   return group([...items].sort(byStart), i => (i.step_attempt_id == null ? '' : String(i.step_attempt_id)), k => (k === '' ? 'sin intento' : `intento ${k}`))
 }
 
-export function groupByTask(calls: TraceCall[]): CallGroup<TraceCall>[] {
-  return group(sortedCalls(calls), c => c.task_id, k => (k === '' ? 'sin tarea' : k))
+export function groupByExecution(calls: TraceCall[]): CallGroup<TraceCall>[] {
+  return group(sortedCalls(calls), c => c.task_id, k => (k === '' ? 'sin ejecución' : k))
 }
 
 // forAttempt returns the calls or commands of one step attempt, in order.
@@ -165,15 +165,15 @@ export function commandFailed(c: TraceCommand): boolean {
   return (c.exit_code != null && c.exit_code !== 0) || c.outcome === 'tests_failed' || c.outcome === 'execution_error'
 }
 
-// promptBlobSha extracts the sha of a /api/v1/prompt-blobs/{sha} link.
-export function promptBlobSha(link?: string): string {
+// skillBlobSha extracts the sha of a /api/v1/skill-blobs/{sha} link.
+export function skillBlobSha(link?: string): string {
   return link ? link.slice(link.lastIndexOf('/') + 1) : ''
 }
 
 // transcriptTarget interprets the transcript link of a call: the one of a
 // step attempt or the one of a run.
-export function transcriptTarget(c: TraceCall): { attempt?: { taskId: string; attemptId: number }; runId?: string } {
-  if (c.step_attempt_id != null && c.task_id) return { attempt: { taskId: c.task_id, attemptId: c.step_attempt_id } }
+export function transcriptTarget(c: TraceCall): { attempt?: { executionId: string; attemptId: number }; runId?: string } {
+  if (c.step_attempt_id != null && c.task_id) return { attempt: { executionId: c.task_id, attemptId: c.step_attempt_id } }
   return { runId: c.run_id }
 }
 

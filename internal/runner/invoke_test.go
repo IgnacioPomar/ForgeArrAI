@@ -184,7 +184,7 @@ func TestRunPlanAndElaborateFillTheInvocation(t *testing.T) {
 		fake, err := filepath.Abs("testdata/fake-claude-plan.sh")
 		require.NoError(t, err)
 		w := &Worker{cfg: Config{Workdir: t.TempDir(), ClaudeBin: fake}, hub: NewHub(), log: slog.New(slog.DiscardHandler)}
-		action := &contracts.RunnerAction{ID: "wi1", IdeaID: "idea1", Attempt: 1, Round: 2, MaxCorrections: 3, Plan: &contracts.PlanSpec{
+		action := &contracts.RunnerAction{ID: "wi1", StoryID: "idea1", Attempt: 1, Round: 2, MaxCorrections: 3, Plan: &contracts.PlanSpec{
 			Model: "claude-opus-5-5", Mode: contracts.RoundModeResume, SessionID: sid, Resume: true,
 			Prompt: "Answers to your questions: x", StatelessPrompt: "full", PermissionMode: "plan",
 		}}
@@ -206,7 +206,7 @@ func TestRunPlanAndElaborateFillTheInvocation(t *testing.T) {
 		fake, err := filepath.Abs("testdata/fake-claude-elaborate.sh")
 		require.NoError(t, err)
 		w := &Worker{cfg: Config{Workdir: t.TempDir(), ClaudeBin: fake}, hub: NewHub(), log: slog.New(slog.DiscardHandler)}
-		action := &contracts.RunnerAction{ID: "wi2", IdeaID: "idea1", Attempt: 1, Round: 1, Elaborate: &contracts.ElaborateSpec{
+		action := &contracts.RunnerAction{ID: "wi2", StoryID: "idea1", Attempt: 1, Round: 1, Elaborate: &contracts.ElaborateSpec{
 			Tool: contracts.ChatToolClaude, Model: "claude-opus-5-5", Mode: contracts.RoundModeStateless, SessionID: sid,
 			Prompt: "hola", StatelessPrompt: "hola", PermissionMode: "plan",
 		}}
@@ -315,7 +315,7 @@ func codexWorker(t *testing.T) *Worker {
 func TestRunReviewRepairsWithTheErrorAndFillsTheInvocation(t *testing.T) {
 	t.Setenv("FAKE_CODEX_MODE", "invalid-once")
 	w := codexWorker(t)
-	action := &contracts.RunnerAction{ID: "wi3", IdeaID: "idea1", Attempt: 1, Round: 1, Review: &contracts.ReviewSpec{
+	action := &contracts.RunnerAction{ID: "wi3", StoryID: "idea1", Attempt: 1, Round: 1, Review: &contracts.ReviewSpec{
 		Provider: "codex", Model: "gpt-5", Prompt: "Review the plan.", Input: "# Plan to review\nx",
 	}}
 	out, err := w.runReview(context.Background(), action, nil)
@@ -338,7 +338,7 @@ func TestRunReviewRepairsWithTheErrorAndFillsTheInvocation(t *testing.T) {
 func TestRunReviewFailedRepairIsAgentFailed(t *testing.T) {
 	t.Setenv("FAKE_CODEX_MODE", "fail-repair")
 	w := codexWorker(t)
-	action := &contracts.RunnerAction{ID: "wi4", IdeaID: "idea1", Attempt: 1, Round: 1, Review: &contracts.ReviewSpec{
+	action := &contracts.RunnerAction{ID: "wi4", StoryID: "idea1", Attempt: 1, Round: 1, Review: &contracts.ReviewSpec{
 		Provider: "codex", Model: "gpt-5", Prompt: "Review the plan.", Input: "# Plan to review\nx",
 	}}
 	_, err := w.runReview(context.Background(), action, nil)
@@ -350,7 +350,7 @@ func TestRunReviewFailedRepairIsAgentFailed(t *testing.T) {
 func TestRunElaborateCodexFillsTheInvocation(t *testing.T) {
 	t.Setenv("FAKE_CODEX_MODE", "invalid-once")
 	w := codexWorker(t)
-	action := &contracts.RunnerAction{ID: "wi5", IdeaID: "idea1", Attempt: 1, Round: 1, Elaborate: &contracts.ElaborateSpec{
+	action := &contracts.RunnerAction{ID: "wi5", StoryID: "idea1", Attempt: 1, Round: 1, Elaborate: &contracts.ElaborateSpec{
 		Tool: contracts.ChatToolCodex, Model: "gpt-5", Prompt: "hola", StatelessPrompt: "hola",
 	}}
 	out, err := w.runElaborate(context.Background(), action, nil)
@@ -377,7 +377,7 @@ func TestRunPlanFailedRepairIsInvalidOutput(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("FAKE_PLAN_MODE", "fail-repair")
 	w := &Worker{cfg: Config{Workdir: t.TempDir(), ClaudeBin: fake}, hub: NewHub(), log: slog.New(slog.DiscardHandler)}
-	action := &contracts.RunnerAction{ID: "wi6", IdeaID: "idea1", Attempt: 1, Round: 1, MaxCorrections: 3, Plan: &contracts.PlanSpec{
+	action := &contracts.RunnerAction{ID: "wi6", StoryID: "idea1", Attempt: 1, Round: 1, MaxCorrections: 3, Plan: &contracts.PlanSpec{
 		Model: "claude-opus-5-5", Mode: contracts.RoundModeStateless, SessionID: "00000001-0000-4000-8000-000000000000",
 		Prompt: "full", StatelessPrompt: "full", PermissionMode: "plan",
 	}}

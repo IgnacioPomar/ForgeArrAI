@@ -159,7 +159,7 @@ func agentAction(t *testing.T, r runnerRepo, enf *contracts.AgentEnforcement) (*
 	fake, err := filepath.Abs("testdata/fake-claude.sh")
 	require.NoError(t, err)
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: fake}, hub: NewHub(), log: slog.New(slog.DiscardHandler)}
-	action := &contracts.RunnerAction{ID: "wi-1", TaskID: "T-1", StepID: "implement", Attempt: 1, Workspace: r.ws("T-1"),
+	action := &contracts.RunnerAction{ID: "wi-1", ExecutionID: "T-1", StepID: "implement", Attempt: 1, Workspace: r.ws("T-1"),
 		Agent: &contracts.AgentSpec{Spec: "sum", SessionID: "00000001-0000-4000-8000-000000000000", Enforcement: enf}}
 	return w, action
 }
@@ -246,7 +246,7 @@ func TestRecoveryFallbackKeepsTheEnforcement(t *testing.T) {
 	r := newRunnerRepo(t)
 	ctx := context.Background()
 	ws := r.ws("T-recovery")
-	tw, err := prepareTaskWorkspace(ctx, r.workdir, r.clone, "T-recovery", ws)
+	tw, err := prepareExecutionWorkspace(ctx, r.workdir, r.clone, "T-recovery", ws)
 	require.NoError(t, err)
 	base := mustGit(t, tw.dir, "rev-parse", "HEAD")
 	calls := filepath.Join(t.TempDir(), "calls")
@@ -272,7 +272,7 @@ printf '{"type":"result","subtype":"success","session_id":"new","total_cost_usd"
 `), 0o755))
 	w := &Worker{cfg: Config{Workdir: r.workdir, RepoRoot: r.clone, ClaudeBin: cli}, hub: NewHub(), log: slog.New(slog.DiscardHandler)}
 	enf := &contracts.AgentEnforcement{MaxBudgetUSD: 1.5, DisallowedTools: []string{"Task"}}
-	_, err = w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", TaskID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base,
+	_, err = w.runAgent(ctx, &contracts.RunnerAction{ID: "retry", ExecutionID: "T-recovery", Attempt: 1, Workspace: ws, InputGitCommit: base,
 		Agent: &contracts.AgentSpec{Spec: "finish", SessionID: "old", Recovery: true, Resume: true, Enforcement: enf}}, nil)
 	require.NoError(t, err)
 	raw, err := os.ReadFile(calls)
@@ -381,8 +381,8 @@ func TestRunAgentCommitsTheWorkInProgressOfACutRun(t *testing.T) {
 				t.Setenv(k, v)
 			}
 			w, action := agentAction(t, r, tc.enf)
-			action.Agent.Unit = &contracts.AgentUnit{ID: "a", Title: "A", Index: 1, Total: 1}
-			dir := filepath.Join(r.workdir, "tasks", "T-1", "worktree")
+			action.Agent.Task = &contracts.AgentTask{ID: "a", Title: "A", Index: 1, Total: 1}
+			dir := filepath.Join(r.workdir, "executions", "T-1", "worktree")
 			_, err := w.runAgent(context.Background(), action, nil)
 			var me *meteredError
 			require.True(t, errors.As(err, &me), "%v", err)
@@ -396,7 +396,7 @@ func TestRunAgentCommitsTheWorkInProgressOfACutRun(t *testing.T) {
 			assert.Equal(t, head, me.metrics.WIPCommit)
 			assert.Empty(t, mustGit(t, dir, "status", "--porcelain"), "nothing left uncommitted")
 			assert.Contains(t, mustGit(t, dir, "log", "-1", "--format=%s"), "wip(implement)")
-			assert.Equal(t, mustGit(t, dir, "rev-parse", "HEAD~1"), me.metrics.UnitBase)
+			assert.Equal(t, mustGit(t, dir, "rev-parse", "HEAD~1"), me.metrics.TaskBase)
 		})
 	}
 }

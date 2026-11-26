@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"dor/internal/circuit"
-	"dor/internal/flows"
 	"dor/internal/planning"
 	"dor/internal/policy"
 	"dor/internal/registry"
@@ -26,6 +25,7 @@ import (
 	"dor/internal/space"
 	"dor/internal/store"
 	"dor/internal/work"
+	"dor/internal/workflows"
 )
 
 func main() {
@@ -50,6 +50,9 @@ func main() {
 	runnerToken := flag.String("runner-token", os.Getenv("FORGE_RUNNER_TOKEN"), "bearer token required on /runner/v1 (env FORGE_RUNNER_TOKEN)")
 	runnerHeartbeat := flag.Duration("runner-heartbeat-interval", registry.DefaultConfig().HeartbeatInterval, "how often runners report they are alive; three missed heartbeats make a runner offline")
 	resolverModel := flag.String("conflict-resolver-model", "", "model of the agent that resolves the conflicts of an integration (empty: "+registry.ConflictResolver.DefaultModel+", the default of its role)")
+	reporterModel := flag.String("task-reporter-model", "", "model of the agent that writes the report of a Task with Subtasks (empty: "+registry.TaskReporter.DefaultModel+", the default of its role)")
+	reporterBudget := flag.Float64("task-report-budget-usd", circuit.DefaultTaskReportBudgetUSD, "cost cap in USD of each call of the Task reporter")
+	summaryBudget := flag.Int("summary-budget", circuit.DefaultSummaryBudget, "characters of the summaries of the work done that an agent gets in its prompt; the oldest are compacted past it")
 	webDir := flag.String("web-dir", "web/dist", "built web UI to serve on /; ignored if missing")
 	flag.Parse()
 
@@ -62,7 +65,7 @@ func main() {
 		queue   *work.Queue
 		pool    *pgxpool.Pool
 		plans   *planning.Service
-		flowSvc *flows.Service
+		flowSvc *workflows.Service
 	)
 	if *dbURL == "" {
 		logger.Warn("no DATABASE_URL: queue in memory, planning disabled; state is lost on restart")
@@ -91,42 +94,47 @@ func main() {
 		cfg.MaxBudgetUSD, cfg.PlanTimeout, cfg.ReviewTimeout = *budget, *planTimeout, *reviewTimeout
 		cfg.HeartbeatGrace = *heartbeatGrace
 		cfg.ConflictResolverModel = *resolverModel
+		cfg.TaskReporterModel, cfg.TaskReportBudgetUSD = *reporterModel, *reporterBudget
 		cfg.AuthRequired = authRequired(*apiToken, *readOnlyAPIToken)
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
 		deps.Selection = plans
 		deps.Spaces = space.New(pool, time.Now, logger)
-		flowSvc = flows.New(pool, nil, time.Now, logger)
+		flowSvc = workflows.New(pool, nil, time.Now, logger)
 		deps.Flows = flowSvc
 		deps.Policy = policy.New(pool, cfg.PlanModels, time.Now, logger)
-		deps.Calibration = policy.CalibrationService{Views: store.NewTaskStore(pool).Views}
+		deps.Calibration = policy.CalibrationService{Views: store.NewExecutionStore(pool).Views}
 		deps.Registry = registry.New(pool, registry.Config{HeartbeatInterval: *runnerHeartbeat}, time.Now, logger)
 	}
 	deps.Queue = queue
 	// Tasks created through the API name only the models of the planner.
-	deps.TaskModels = splitList(*planModels)
+	deps.ExecutionModels = splitList(*planModels)
 	tasks := circuit.New(queue, time.Now)
+	circuit.SetSummaryBudget(*summaryBudget)
 	// Tasks created before their conflict resolver was fixed in them.
 	tasks.SetConflictResolver(*registry.ConflictResolver.Pin(*resolverModel, nil))
+	reporter := registry.TaskReporter.Pin(*reporterModel, nil)
+	reporter.MaxBudgetUSD = *reporterBudget
+	tasks.SetTaskReporter(*reporter)
 	if pool != nil {
-		if err := tasks.Restore(ctx, store.NewTaskStore(pool)); err != nil {
+		if err := tasks.Restore(ctx, store.NewExecutionStore(pool)); err != nil {
 			logger.Error("restore tasks", "error", err)
 			os.Exit(1)
 		}
 	}
 	if plans != nil {
-		plans.SetTasks(tasks)
+		plans.SetExecutions(tasks)
 		plans.SetFlows(flowSvc)
-		tasks.SetBranchTaken(plans.IdeaBranchTaken)
-		tasks.SetIdeaBranchRecorder(plans.RecordIdeaBranch)
-		tasks.SetUnitBranchRecorder(plans.RecordUnitBranch)
+		tasks.SetBranchTaken(plans.StoryBranchTaken)
+		tasks.SetStoryBranchRecorder(plans.RecordStoryBranch)
+		tasks.SetTaskBranchRecorder(plans.RecordTaskBranch)
 		tasks.SetPublications(plans)
 		tasks.SetIntegrations(plans)
 		// Once the tasks are restored and wired: the reconciliation also
 		// completes the integrations a restart left pending.
 		go reconcile(ctx, plans, logger)
 	}
-	deps.Tasks = tasks
+	deps.Executions = tasks
 	if st, err := os.Stat(filepath.Join(*webDir, "index.html")); err == nil && !st.IsDir() {
 		deps.Web = spa(*webDir)
 		logger.Info("serving web UI", "dir", *webDir)

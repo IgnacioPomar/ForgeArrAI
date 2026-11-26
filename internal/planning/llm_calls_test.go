@@ -13,9 +13,9 @@ import (
 	"dor/pkg/contracts"
 )
 
-func (e *env) callsOf(ideaID string) []db.LlmCall {
+func (e *env) callsOf(storyID string) []db.LlmCall {
 	e.t.Helper()
-	rows, err := db.New(e.pool).ListLLMCallsByIdea(e.ctx, &ideaID)
+	rows, err := db.New(e.pool).ListLLMCallsByStory(e.ctx, &storyID)
 	require.NoError(e.t, err)
 	return rows
 }
@@ -32,8 +32,8 @@ func TestTokensFromUsage(t *testing.T) {
 
 func TestPlanRunWritesItsLLMCall(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	out := planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion)
@@ -42,10 +42,10 @@ func TestPlanRunWritesItsLLMCall(t *testing.T) {
 	out.Metrics.Estimate = &contracts.TokenEstimate{Method: contracts.TokenEstimateMethod, InputTokens: 40, OutputTokens: 12}
 	e.publish(lease, out)
 
-	calls := e.callsOf(idea.ID)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 1)
 	c := calls[0]
-	run := e.get(idea.ID).Runs[0]
+	run := e.get(story.ID).Runs[0]
 	assert.Equal(t, run.ID, derefStr(c.RunID))
 	assert.Equal(t, "plan", c.Phase)
 	assert.Equal(t, "planner", c.Role)
@@ -75,14 +75,14 @@ func TestPlanRunWritesItsLLMCall(t *testing.T) {
 	// A replay of the same result does not add a call.
 	raw, _ := json.Marshal(out)
 	require.NoError(t, e.svc.ResultAccepted(e.ctx, lease.WorkItemID, raw))
-	assert.Len(t, e.callsOf(idea.ID), 1)
+	assert.Len(t, e.callsOf(story.ID), 1)
 }
 
 func TestPlanWithoutUsageHasNoCLITokens(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	e.planRound(idea.ID, "", contracts.PlanReady)
-	calls := e.callsOf(idea.ID)
+	story := e.story(5)
+	e.planRound(story.ID, "", contracts.PlanReady)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 1)
 	assert.Nil(t, calls[0].InputTokens)
 	assert.Nil(t, calls[0].EstInputTokens)
@@ -91,9 +91,9 @@ func TestPlanWithoutUsageHasNoCLITokens(t *testing.T) {
 
 func TestReviewRunWritesItsLLMCall(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	e.planRound(idea.ID, "", contracts.PlanReady)
-	_, err := e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	story := e.story(5)
+	e.planRound(story.ID, "", contracts.PlanReady)
+	_, err := e.svc.StartReview(e.ctx, story.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindReview)
 	e.publish(lease, contracts.ReviewOutput{
@@ -105,7 +105,7 @@ func TestReviewRunWritesItsLLMCall(t *testing.T) {
 		Metrics: contracts.RunMetrics{CostUSD: 0.4, NumTurns: 1, Estimate: &contracts.TokenEstimate{Method: "chars4-v1", InputTokens: 9, OutputTokens: 3}},
 	})
 	var review db.LlmCall
-	for _, c := range e.callsOf(idea.ID) {
+	for _, c := range e.callsOf(story.ID) {
 		if c.Phase == "review" {
 			review = c
 		}
@@ -123,11 +123,11 @@ func TestReviewRunWritesItsLLMCall(t *testing.T) {
 
 func TestElaborationTurnWritesItsLLMCall(t *testing.T) {
 	e := setupElab(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartChat(e.ctx, idea.ID, contracts.StartChatRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
 	require.NoError(t, err)
-	e.turn(idea.ID, "More", "s-1", "Sure.", nil)
-	calls := e.callsOf(idea.ID)
+	e.turn(story.ID, "More", "s-1", "Sure.", nil)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "elaboration", calls[0].Phase)
 	assert.Equal(t, "elaborator", calls[0].Role)
@@ -141,8 +141,8 @@ func TestElaborationTurnWritesItsLLMCall(t *testing.T) {
 
 func TestFailedRunWritesItsLLMCall(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	cost := 0.8
@@ -151,7 +151,7 @@ func TestFailedRunWritesItsLLMCall(t *testing.T) {
 	require.NoError(t, e.queue.Fail(e.ctx, sub))
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "boom"))
 
-	calls := e.callsOf(idea.ID)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 1)
 	c := calls[0]
 	assert.Equal(t, "failed", c.Status)
@@ -161,26 +161,26 @@ func TestFailedRunWritesItsLLMCall(t *testing.T) {
 	assert.EqualValues(t, 20, *c.EstInputTokens)
 
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "boom"))
-	assert.Len(t, e.callsOf(idea.ID), 1, "a replayed failure does not add a call")
+	assert.Len(t, e.callsOf(story.ID), 1, "a replayed failure does not add a call")
 }
 
 func TestCancelledBeforeAnyRunnerWritesNoCall(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	run, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	run, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	err = e.svc.CancelRun(e.ctx, run.ID)
 	require.NoError(t, err)
-	assert.Empty(t, e.callsOf(idea.ID))
+	assert.Empty(t, e.callsOf(story.ID))
 }
 
 func TestElaborationCallRefsTheChatMessage(t *testing.T) {
 	e := setupElab(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartChat(e.ctx, idea.ID, contracts.StartChatRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
 	require.NoError(t, err)
-	_, chat := e.turn(idea.ID, "More", "s-1", "Sure.", nil)
-	calls := e.callsOf(idea.ID)
+	_, chat := e.turn(story.ID, "More", "s-1", "Sure.", nil)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 1)
 	var refs map[string]any
 	require.NoError(t, json.Unmarshal(calls[0].InputRefs, &refs))
@@ -191,10 +191,10 @@ func TestElaborationCallRefsTheChatMessage(t *testing.T) {
 
 func TestFailedElaborationTurnWritesItsLLMCall(t *testing.T) {
 	e := setupElab(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartChat(e.ctx, idea.ID, contracts.StartChatRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
 	require.NoError(t, err)
-	_, err = e.svc.PostMessage(e.ctx, idea.ID, "", contracts.PostChatMessageRequest{ContentMD: "q"})
+	_, err = e.svc.PostMessage(e.ctx, story.ID, "", contracts.PostChatMessageRequest{ContentMD: "q"})
 	require.NoError(t, err)
 	lease, _ := e.claimTurn()
 	cost := 0.3
@@ -203,7 +203,7 @@ func TestFailedElaborationTurnWritesItsLLMCall(t *testing.T) {
 	require.NoError(t, e.queue.Fail(e.ctx, sub))
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "crashed"))
 
-	calls := e.callsOf(idea.ID)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "elaboration", calls[0].Phase)
 	assert.Equal(t, "failed", calls[0].Status)
@@ -216,17 +216,17 @@ func TestFailedElaborationTurnWritesItsLLMCall(t *testing.T) {
 
 func TestElaborationRunWithoutMessageStillWritesItsCall(t *testing.T) {
 	e := setupElab(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartChat(e.ctx, idea.ID, contracts.StartChatRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
 	require.NoError(t, err)
-	_, err = e.svc.PostMessage(e.ctx, idea.ID, "", contracts.PostChatMessageRequest{ContentMD: "q"})
+	_, err = e.svc.PostMessage(e.ctx, story.ID, "", contracts.PostChatMessageRequest{ContentMD: "q"})
 	require.NoError(t, err)
 	lease, _ := e.claimTurn()
-	_, err = e.pool.Exec(e.ctx, `DELETE FROM idea_chat_messages WHERE run_id = $1`, lease.WorkItemID)
+	_, err = e.pool.Exec(e.ctx, `DELETE FROM story_chat_messages WHERE run_id = $1`, lease.WorkItemID)
 	require.NoError(t, err)
 	e.publish(lease, elabOutput("s-1", "Sure.", nil))
 
-	calls := e.callsOf(idea.ID)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "succeeded", calls[0].Status)
 	var refs map[string]any
@@ -236,15 +236,15 @@ func TestElaborationRunWithoutMessageStillWritesItsCall(t *testing.T) {
 
 func TestInvalidOutputWritesAFailedCallWithItsMetrics(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	bad := planOutput("s1", contracts.PlanNeedsAnswers) // needs_answers without questions
 	bad.Metrics.Estimate = &contracts.TokenEstimate{Method: "chars4-v1", InputTokens: 30, OutputTokens: 6}
 	e.publish(lease, bad)
 
-	calls := e.callsOf(idea.ID)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "failed", calls[0].Status)
 	assert.Equal(t, "invalid_output", calls[0].ErrorKind)
@@ -254,9 +254,9 @@ func TestInvalidOutputWritesAFailedCallWithItsMetrics(t *testing.T) {
 
 func TestFailedReviewWritesItsLLMCall(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	e.planRound(idea.ID, "", contracts.PlanReady)
-	_, err := e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	story := e.story(5)
+	e.planRound(story.ID, "", contracts.PlanReady)
+	_, err := e.svc.StartReview(e.ctx, story.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindReview)
 	sub := work.FailureSubmission{WorkItemID: lease.WorkItemID, RunnerID: lease.RunnerID, Attempt: lease.Attempt, ErrorKind: "timeout"}
@@ -264,7 +264,7 @@ func TestFailedReviewWritesItsLLMCall(t *testing.T) {
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "too slow"))
 
 	var failed []db.LlmCall
-	for _, c := range e.callsOf(idea.ID) {
+	for _, c := range e.callsOf(story.ID) {
 		if c.Phase == "review" {
 			failed = append(failed, c)
 		}
@@ -325,12 +325,12 @@ func (e *env) allCalls(workItemID string) []db.LlmCall {
 
 func TestLeaseRegistersARunningCallThatTheResultCloses(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 
-	calls := e.callsOf(idea.ID)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 1)
 	running := calls[0]
 	assert.Equal(t, "running", running.Status)
@@ -345,18 +345,18 @@ func TestLeaseRegistersARunningCallThatTheResultCloses(t *testing.T) {
 
 	// A second lease write (the reconciler) keeps the same row.
 	e.svc.Leased(e.ctx, lease)
-	assert.Len(t, e.callsOf(idea.ID), 1)
+	assert.Len(t, e.callsOf(story.ID), 1)
 
 	out := planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion)
 	out.Invocation = &contracts.Invocation{Family: "claude", SessionID: "s1", PromptSent: contracts.PromptSentFull}
 	e.publish(lease, out)
 
-	calls = e.callsOf(idea.ID)
+	calls = e.callsOf(story.ID)
 	require.Len(t, calls, 1, "the same row is closed")
 	c := calls[0]
 	assert.Equal(t, running.ID, c.ID)
 	assert.Equal(t, "succeeded", c.Status)
-	assert.Equal(t, e.get(idea.ID).Runs[0].ID, derefStr(c.RunID))
+	assert.Equal(t, e.get(story.ID).Runs[0].ID, derefStr(c.RunID))
 	assert.Equal(t, "s1", c.AgentSessionID)
 	assert.Equal(t, "full", c.PromptSent)
 	assert.False(t, c.Resumed)
@@ -367,17 +367,17 @@ func TestLeaseRegistersARunningCallThatTheResultCloses(t *testing.T) {
 
 func TestResumedRoundLinksItsPreviousAndAnsweredCalls(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	first := planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion)
 	first.Invocation = &contracts.Invocation{Family: "claude", SessionID: "s1", PromptSent: contracts.PromptSentFull}
 	e.publish(lease, first)
-	firstCall := e.callsOf(idea.ID)[0]
-	require.NoError(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}))
+	firstCall := e.callsOf(story.ID)[0]
+	require.NoError(t, e.svc.SubmitAnswers(e.ctx, story.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}))
 
-	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	_, err = e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease2, action := e.claim(contracts.KindPlan)
 	require.True(t, action.Plan.Resume)
@@ -403,8 +403,8 @@ func TestResumedRoundLinksItsPreviousAndAnsweredCalls(t *testing.T) {
 
 func TestFallbackOfTheInvocationIsKept(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	out := planOutput("s2", contracts.PlanReady)
@@ -420,8 +420,8 @@ func TestFallbackOfTheInvocationIsKept(t *testing.T) {
 
 func TestRetryableFailureClosesItsCallAndTheNextAttemptOpensItsOwn(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	cost := 0.4
@@ -435,7 +435,7 @@ func TestRetryableFailureClosesItsCallAndTheNextAttemptOpensItsOwn(t *testing.T)
 	assert.Equal(t, "failed", calls[0].Status)
 	assert.Equal(t, "tool_crashed", calls[0].ErrorKind)
 	require.NotNil(t, calls[0].EndedAt)
-	assert.Equal(t, contracts.RunQueued, e.get(idea.ID).Runs[0].Status, "the run goes back to the queue")
+	assert.Equal(t, contracts.RunQueued, e.get(story.ID).Runs[0].Status, "the run goes back to the queue")
 
 	require.NoError(t, e.svc.FailureRecorded(e.ctx, sub, "crashed"))
 	assert.Len(t, e.allCalls(lease.WorkItemID), 1, "a replay adds nothing")
@@ -454,8 +454,8 @@ func TestRetryableFailureClosesItsCallAndTheNextAttemptOpensItsOwn(t *testing.T)
 
 func TestExpiredLeaseClosesTheCallOfThePreviousAttempt(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 
@@ -476,8 +476,8 @@ func TestExpiredLeaseClosesTheCallOfThePreviousAttempt(t *testing.T) {
 
 func TestReclaimedLeaseClosesTheOrphanCallWithoutReconciling(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	e.expireLease(lease.WorkItemID)
@@ -492,8 +492,8 @@ func TestReclaimedLeaseClosesTheOrphanCallWithoutReconciling(t *testing.T) {
 
 func TestCancelledLeasedRunClosesItsCallAsCancelled(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	run, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	run, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	require.NoError(t, e.svc.CancelRun(e.ctx, run.ID))
@@ -508,8 +508,8 @@ func TestCancelledLeasedRunClosesItsCallAsCancelled(t *testing.T) {
 
 func TestFinalFailureAfterALostLeaseLeavesNoRunningCall(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	e.expireLease(lease.WorkItemID)
@@ -524,13 +524,13 @@ func TestFinalFailureAfterALostLeaseLeavesNoRunningCall(t *testing.T) {
 
 func TestElaborationLeaseRegistersARunningCallAndLinksTheTurn(t *testing.T) {
 	e := setupElab(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartChat(e.ctx, idea.ID, contracts.StartChatRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
 	require.NoError(t, err)
-	e.turn(idea.ID, "More", "s-1", "Sure.", nil)
-	first := e.callsOf(idea.ID)[0]
+	e.turn(story.ID, "More", "s-1", "Sure.", nil)
+	first := e.callsOf(story.ID)[0]
 
-	_, err = e.svc.PostMessage(e.ctx, idea.ID, "", contracts.PostChatMessageRequest{ContentMD: "again"})
+	_, err = e.svc.PostMessage(e.ctx, story.ID, "", contracts.PostChatMessageRequest{ContentMD: "again"})
 	require.NoError(t, err)
 	lease, _ := e.claimTurn()
 	second := e.callOfLease(lease.WorkItemID, 1)
@@ -545,12 +545,12 @@ func TestElaborationLeaseRegistersARunningCallAndLinksTheTurn(t *testing.T) {
 
 func TestPlanAndReviewCallsCarryTheirPromptRef(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	e.planRound(idea.ID, "", contracts.PlanReady)
-	_, err := e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	story := e.story(5)
+	e.planRound(story.ID, "", contracts.PlanReady)
+	_, err := e.svc.StartReview(e.ctx, story.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindReview)
-	for _, c := range e.callsOf(idea.ID) {
+	for _, c := range e.callsOf(story.ID) {
 		switch c.Phase {
 		case "plan":
 			assert.Regexp(t, `^planMode\.md@[0-9a-f]{12}$`, c.PromptRef)
@@ -561,7 +561,7 @@ func TestPlanAndReviewCallsCarryTheirPromptRef(t *testing.T) {
 	}
 	e.publish(lease, contracts.ReviewOutput{Outcome: contracts.OutcomeReviewed, Model: "gpt-x", ThreadID: "th-1",
 		Result: contracts.ReviewResult{Summary: "ok"}, Metrics: contracts.RunMetrics{CostUSD: 0.1}})
-	for _, c := range e.callsOf(idea.ID) {
+	for _, c := range e.callsOf(story.ID) {
 		if c.Phase == "review" {
 			assert.Regexp(t, `^reviewMode\.md@`, c.PromptRef)
 		}
@@ -570,13 +570,13 @@ func TestPlanAndReviewCallsCarryTheirPromptRef(t *testing.T) {
 
 func TestReviewRowIsClosedWithItsSessionSourceAndFindings(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	e.planRound(idea.ID, "", contracts.PlanReady)
-	_, err := e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	story := e.story(5)
+	e.planRound(story.ID, "", contracts.PlanReady)
+	_, err := e.svc.StartReview(e.ctx, story.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindReview)
 	var running db.LlmCall
-	for _, c := range e.callsOf(idea.ID) {
+	for _, c := range e.callsOf(story.ID) {
 		if c.Phase == "review" {
 			running = c
 		}
@@ -603,7 +603,7 @@ func TestReviewRowIsClosedWithItsSessionSourceAndFindings(t *testing.T) {
 	assert.False(t, closed.Resumed)
 	assert.NotEmpty(t, derefStr(closed.RunID))
 	var row db.LlmCall
-	for _, c := range e.callsOf(idea.ID) {
+	for _, c := range e.callsOf(story.ID) {
 		if c.ID == running.ID {
 			row = c
 		}
@@ -614,9 +614,9 @@ func TestReviewRowIsClosedWithItsSessionSourceAndFindings(t *testing.T) {
 
 func TestExpiredReviewLeaseIsClosedByTheReconcilerWithoutANewRow(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	e.planRound(idea.ID, "", contracts.PlanReady)
-	_, err := e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	story := e.story(5)
+	e.planRound(story.ID, "", contracts.PlanReady)
+	_, err := e.svc.StartReview(e.ctx, story.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindReview)
 	e.expireLease(lease.WorkItemID)
@@ -630,17 +630,17 @@ func TestExpiredReviewLeaseIsClosedByTheReconcilerWithoutANewRow(t *testing.T) {
 
 func TestFallbackToANewSessionDropsThePreviousCallLink(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	first := planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion)
 	first.Invocation = &contracts.Invocation{Family: "claude", SessionID: "s1", PromptSent: contracts.PromptSentFull}
 	e.publish(lease, first)
-	firstCall := e.callsOf(idea.ID)[0]
-	require.NoError(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}))
+	firstCall := e.callsOf(story.ID)[0]
+	require.NoError(t, e.svc.SubmitAnswers(e.ctx, story.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}))
 
-	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	_, err = e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease2, _ := e.claim(contracts.KindPlan)
 	running := e.callOfLease(lease2.WorkItemID, 1)
@@ -661,8 +661,8 @@ func TestFallbackToANewSessionDropsThePreviousCallLink(t *testing.T) {
 
 func TestInvalidOutputKeepsTheInvocationOfItsCall(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	bad := planOutput("s9", contracts.PlanNeedsAnswers) // needs_answers without questions

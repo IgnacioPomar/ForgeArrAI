@@ -58,10 +58,10 @@ func TestValid(t *testing.T) {
 	}
 }
 
-func TestIdeaBranchNameIsTheBranchNameOfTheTitle(t *testing.T) {
-	assert.Equal(t, BranchName("Mejora de nombres de rama", day), IdeaBranchName("Mejora de nombres de rama", day))
-	assert.Equal(t, "forge/mejora_de_nombres_de_rama", IdeaBranchName("Mejora de nombres de rama", day))
-	assert.Equal(t, "", IdeaBranchName("¿¡!?", day))
+func TestStoryBranchNameIsTheBranchNameOfTheTitle(t *testing.T) {
+	assert.Equal(t, BranchName("Mejora de nombres de rama", day), StoryBranchName("Mejora de nombres de rama", day))
+	assert.Equal(t, "forge/mejora_de_nombres_de_rama", StoryBranchName("Mejora de nombres de rama", day))
+	assert.Equal(t, "", StoryBranchName("¿¡!?", day))
 }
 
 func TestAgentBranchNameIsTheUTCInstant(t *testing.T) {
@@ -80,15 +80,36 @@ func TestIntegrationRef(t *testing.T) {
 }
 
 func TestHiddenRefs(t *testing.T) {
-	assert.Equal(t, "refs/forge/ideas/I-1/units/U-2", IdeaUnitRef("I-1", "U-2"))
+	assert.Equal(t, "refs/forge/stories/I-1/tasks/U-2", StoryTaskRef("I-1", "U-2"))
+	assert.Equal(t, "refs/forge/ideas/I-1/units/U-2", LegacyStoryTaskRef("I-1", "U-2"))
+	assert.Equal(t, []string{"refs/forge/stories/I-1/", "refs/forge/ideas/I-1/"}, StoryRefPrefixes("I-1"))
 	assert.Equal(t, "refs/forge/abandoned/T-1/0123abcd", AbandonedRef("T-1", "0123abcd"))
 	for _, bad := range []string{"", "a/b", ".x", "x.lock", "a b"} {
-		assert.Empty(t, IdeaUnitRef(bad, "U-2"), bad)
-		assert.Empty(t, IdeaUnitRef("I-1", bad), bad)
+		assert.Empty(t, StoryTaskRef(bad, "U-2"), bad)
+		assert.Empty(t, StoryTaskRef("I-1", bad), bad)
+		assert.Empty(t, LegacyStoryTaskRef(bad, "U-2"), bad)
+		assert.Empty(t, StoryRefPrefixes(bad), bad)
 		assert.Empty(t, AbandonedRef(bad, "0123abcd"), bad)
 		assert.Empty(t, AbandonedRef("T-1", bad), bad)
 	}
-	for _, ref := range []string{IdeaUnitRef("I-1", "U-2"), AbandonedRef("T-1", "0123abcd")} {
+	for _, ref := range []string{StoryTaskRef("I-1", "U-2"), LegacyStoryTaskRef("I-1", "U-2"), AbandonedRef("T-1", "0123abcd")} {
 		assert.True(t, strings.HasPrefix(ref, HiddenPrefix), ref)
 	}
+}
+
+func TestTaskBranchName(t *testing.T) {
+	for _, c := range []struct{ story, task, want string }{
+		{"forge/mi_historia", "T-3", "forge/mi_historia-task-t_3"},
+		{"forge/mi_historia", "Añadir API", "forge/mi_historia-task-anadir_api"},
+		{"forge/mi_historia", "", ""},
+		{"forge/mi_historia", "¿¡!?", ""},
+		{"forge/a b", "t1", ""},
+		{"", "t1", ""},
+		{"forge/" + strings.Repeat("a", 90), "t1", ""},
+	} {
+		assert.Equal(t, c.want, TaskBranchName(c.story, c.task), c.story+" "+c.task)
+	}
+	long := TaskBranchName("forge/x", strings.Repeat("ab ", 30))
+	assert.LessOrEqual(t, len(long), len("forge/x")+len(TaskBranchSep)+MaxSlugLen)
+	assert.True(t, Valid(long))
 }

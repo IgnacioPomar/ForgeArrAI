@@ -47,23 +47,26 @@ type ResultListener interface {
 	FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error
 }
 
-// TaskService creates and reports development tasks and is notified of
+// ExecutionService creates and reports development tasks and is notified of
 // stored results and failures. Implementations return circuit.ErrNotFound
 // and circuit.ErrInvalid.
-type TaskService interface {
-	Create(ctx context.Context, req contracts.CreateTaskRequest) (contracts.TaskView, error)
-	Get(ctx context.Context, id string) (contracts.TaskView, error)
-	List(ctx context.Context) []contracts.TaskView
+type ExecutionService interface {
+	Create(ctx context.Context, req contracts.CreateExecutionRequest) (contracts.ExecutionView, error)
+	Get(ctx context.Context, id string) (contracts.ExecutionView, error)
+	List(ctx context.Context) []contracts.ExecutionView
 	ResultAccepted(ctx context.Context, workItemID string, output json.RawMessage) error
 	FailureRecorded(ctx context.Context, sub work.FailureSubmission, message string) error
 	// Respond applies the response of a person to a task waiting for one;
 	// it returns circuit.ErrConflict when the task is not waiting.
-	Respond(ctx context.Context, id string, resp contracts.TaskHumanResponse) (contracts.TaskView, error)
+	Respond(ctx context.Context, id string, resp contracts.ExecutionHumanResponse) (contracts.ExecutionView, error)
+	// RetryTaskReport queues the report of a Task again when it failed; it
+	// returns circuit.ErrConflict when the Task has none to retry.
+	RetryTaskReport(ctx context.Context, id, taskID string) (contracts.ExecutionView, error)
 }
 
 type Deps struct {
 	Queue       RunnerQueue
-	Tasks       TaskService
+	Executions  ExecutionService
 	Planning    PlanningService
 	Spaces      SpaceService
 	Registry    RegistryService
@@ -71,10 +74,10 @@ type Deps struct {
 	Policy      PolicyService
 	Selection   SelectionService
 	Calibration CalibrationService
-	// TaskModels are the models a task created through the API may name
+	// ExecutionModels are the models a task created through the API may name
 	// (the models allowed to the planner); empty: any but claude-fable-5-1.
-	TaskModels []string
-	Logger     *slog.Logger
+	ExecutionModels []string
+	Logger          *slog.Logger
 	// RunnerToken and APIToken, when set, are required as bearer tokens on
 	// /runner/v1 and /api/v1 respectively. ReadOnlyAPIToken, when set, is
 	// accepted on /api/v1 for GET and HEAD only (the analyst's token).
@@ -109,10 +112,11 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("POST /runner/v1/result", a.result)
 	mux.HandleFunc("POST /runner/v1/failure", a.failure)
 	mux.HandleFunc("POST /runner/v1/events", a.events)
-	mux.HandleFunc("POST /api/v1/tasks", a.createTask)
-	mux.HandleFunc("GET /api/v1/tasks", a.listTasks)
-	mux.HandleFunc("GET /api/v1/tasks/{id}", a.getTask)
-	mux.HandleFunc("POST /api/v1/tasks/{id}/respond", a.respondTask)
+	mux.HandleFunc("POST /api/v1/executions", a.createExecution)
+	mux.HandleFunc("GET /api/v1/executions", a.listExecutions)
+	mux.HandleFunc("GET /api/v1/executions/{id}", a.getExecution)
+	mux.HandleFunc("POST /api/v1/executions/{id}/respond", a.respondExecution)
+	mux.HandleFunc("POST /api/v1/executions/{id}/tasks/{task_id}/report/retry", a.retryTaskReport)
 	a.planningRoutes(mux)
 	a.spaceRoutes(mux)
 	a.registryRoutes(mux)
@@ -129,8 +133,8 @@ func NewHandler(deps Deps) http.Handler {
 // listeners returns the services notified of results and failures.
 func (a *api) listeners() []ResultListener {
 	var ls []ResultListener
-	if a.deps.Tasks != nil {
-		ls = append(ls, a.deps.Tasks)
+	if a.deps.Executions != nil {
+		ls = append(ls, a.deps.Executions)
 	}
 	if a.deps.Planning != nil {
 		ls = append(ls, a.deps.Planning)
@@ -222,14 +226,37 @@ func (a *api) nextAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	action.ID = lease.WorkItemID
-	action.Kind = lease.Kind
+	action.Kind = contracts.NormalizeRunnerKind(lease.Kind)
+	// The cleanup is a step of its own, named like its kind; a payload stored
+	// with the old name has the old step id.
+	if action.StepID != action.Kind && contracts.NormalizeRunnerKind(action.StepID) == action.Kind {
+		action.StepID = action.Kind
+	}
 	action.LeaseExpiresAt = lease.ExpiresAt
 	action.InputGitCommit = lease.InputGitCommit
 	action.Attempt = lease.Attempt
 	if a.deps.Planning != nil {
 		a.deps.Planning.Leased(r.Context(), lease)
 	}
-	writeJSON(w, http.StatusOK, action)
+	if contracts.SpeaksAgile(req.Capabilities) {
+		if action.Plan != nil && action.Plan.Legacy != nil {
+			plan := *action.Plan
+			plan.Legacy = nil
+			action.Plan = &plan
+		}
+		writeJSON(w, http.StatusOK, action)
+		return
+	}
+	// A runner without agile-v1 reads the old names (idea, unit).
+	body, err := contracts.LegacyRunnerAction(action)
+	if err != nil {
+		a.log.Error("legacy action", "work_item_id", lease.WorkItemID, "error", err)
+		a.fail(w, http.StatusInternalServerError, CodeInternal)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(append(body, '\n'))
 }
 
 func (a *api) heartbeat(w http.ResponseWriter, r *http.Request) {
@@ -345,23 +372,23 @@ func (a *api) events(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *api) createTask(w http.ResponseWriter, r *http.Request) {
-	if a.deps.Tasks == nil {
+func (a *api) createExecution(w http.ResponseWriter, r *http.Request) {
+	if a.deps.Executions == nil {
 		a.fail(w, http.StatusNotImplemented, "not_implemented")
 		return
 	}
-	var req contracts.CreateTaskRequest
+	var req contracts.CreateExecutionRequest
 	if err := decode(r, &req); err != nil {
 		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
 		return
 	}
 	// A task created through the API runs outside the selection policy,
 	// with the restrictions of its legacy units.
-	if err := checkDirectTask(req, a.deps.TaskModels); err != nil {
+	if err := checkDirectExecution(req, a.deps.ExecutionModels); err != nil {
 		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, err.Error(), requestID(a.deps))
 		return
 	}
-	view, err := a.deps.Tasks.Create(r.Context(), req)
+	view, err := a.deps.Executions.Create(r.Context(), req)
 	if errors.Is(err, circuit.ErrInvalid) {
 		writeErrorMessage(w, http.StatusBadRequest, CodeInvalidRequest, err.Error(), requestID(a.deps))
 		return
@@ -374,20 +401,20 @@ func (a *api) createTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, view)
 }
 
-func (a *api) listTasks(w http.ResponseWriter, r *http.Request) {
-	if a.deps.Tasks == nil {
+func (a *api) listExecutions(w http.ResponseWriter, r *http.Request) {
+	if a.deps.Executions == nil {
 		a.fail(w, http.StatusNotImplemented, "not_implemented")
 		return
 	}
-	writeJSON(w, http.StatusOK, a.deps.Tasks.List(r.Context()))
+	writeJSON(w, http.StatusOK, a.deps.Executions.List(r.Context()))
 }
 
-func (a *api) getTask(w http.ResponseWriter, r *http.Request) {
-	if a.deps.Tasks == nil {
+func (a *api) getExecution(w http.ResponseWriter, r *http.Request) {
+	if a.deps.Executions == nil {
 		a.fail(w, http.StatusNotImplemented, "not_implemented")
 		return
 	}
-	view, err := a.deps.Tasks.Get(r.Context(), r.PathValue("id"))
+	view, err := a.deps.Executions.Get(r.Context(), r.PathValue("id"))
 	if errors.Is(err, circuit.ErrNotFound) {
 		a.fail(w, http.StatusNotFound, CodeNotFound)
 		return
@@ -399,16 +426,16 @@ func (a *api) getTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
-// respondTask applies the answers or the decision of a person to a task
+// respondExecution applies the answers or the decision of a person to a task
 // waiting for one, and lets planning follow the idea of the task (PAUSED →
 // IMPLEMENTING, or its end). Accepting a redesign (continue or restart)
 // goes through planning, which opens a new planner round for the idea.
-func (a *api) respondTask(w http.ResponseWriter, r *http.Request) {
-	if a.deps.Tasks == nil {
+func (a *api) respondExecution(w http.ResponseWriter, r *http.Request) {
+	if a.deps.Executions == nil {
 		a.fail(w, http.StatusNotImplemented, "not_implemented")
 		return
 	}
-	var req contracts.TaskHumanResponse
+	var req contracts.ExecutionHumanResponse
 	if err := decode(r, &req); err != nil {
 		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
 		return
@@ -430,7 +457,7 @@ func (a *api) respondTask(w http.ResponseWriter, r *http.Request) {
 		})(w, r)
 		return
 	}
-	view, err := a.deps.Tasks.Respond(r.Context(), id, req)
+	view, err := a.deps.Executions.Respond(r.Context(), id, req)
 	switch {
 	case errors.Is(err, circuit.ErrNotFound):
 		a.fail(w, http.StatusNotFound, CodeNotFound)
@@ -447,7 +474,7 @@ func (a *api) respondTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.deps.Planning != nil {
-		if err := a.deps.Planning.TaskChanged(r.Context(), id); err != nil {
+		if err := a.deps.Planning.ExecutionChanged(r.Context(), id); err != nil {
 			a.log.Warn("idea not updated after a task response", "task_id", id, "error", err)
 		}
 	}
@@ -467,3 +494,25 @@ const (
 	CodeInvalidResult          = "invalid_result"
 	CodeInternal               = "internal"
 )
+
+// retryTaskReport asks for the report of a Task that failed to be written
+// again. The Task is done either way: nothing waits for the report.
+func (a *api) retryTaskReport(w http.ResponseWriter, r *http.Request) {
+	if a.deps.Executions == nil {
+		a.fail(w, http.StatusNotImplemented, "not_implemented")
+		return
+	}
+	id := r.PathValue("id")
+	view, err := a.deps.Executions.RetryTaskReport(r.Context(), id, r.PathValue("task_id"))
+	switch {
+	case errors.Is(err, circuit.ErrNotFound):
+		a.fail(w, http.StatusNotFound, CodeNotFound)
+	case errors.Is(err, circuit.ErrConflict):
+		writeErrorMessage(w, http.StatusConflict, CodeConflict, err.Error(), requestID(a.deps))
+	case err != nil:
+		a.log.Error("task report retry failed", "task_id", id, "error", err)
+		a.fail(w, http.StatusInternalServerError, CodeInternal)
+	default:
+		writeJSON(w, http.StatusAccepted, view)
+	}
+}

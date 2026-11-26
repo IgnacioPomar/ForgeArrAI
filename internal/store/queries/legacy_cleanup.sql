@@ -1,24 +1,24 @@
 -- Retirement of the operational history that predates step_attempts (see
 -- internal/legacycleanup). Run by hand, with the server stopped.
 
--- name: ListLegacyTasks :many
+-- name: ListLegacyExecutions :many
 -- Tasks created before the cutoff none of whose steps has an attempt, and
 -- those that did not end whether they have attempts or not: starting the
--- server after the migration queues the steps of a running task again, and
+-- server after the migration queues the steps of a running execution again, and
 -- its first lease gives it attempts, but it is still an old execution.
-SELECT t.id, t.idea_id, t.view, t.executions FROM tasks t
+SELECT t.id, t.story_id, t.view, t.attempts FROM executions t
 WHERE t.created_at < @cutoff::timestamptz
-  AND (NOT EXISTS (SELECT 1 FROM step_attempts a WHERE a.task_id = t.id)
+  AND (NOT EXISTS (SELECT 1 FROM step_attempts a WHERE a.execution_id = t.id)
        OR NOT (COALESCE(t.view->>'status', '') IN ('DELIVERED', 'TESTS_GREEN', 'TESTS_FAILED', 'SUPERSEDED')
                OR COALESCE(t.view->>'status', '') LIKE 'BLOCKED%'))
 ORDER BY t.created_at, t.id
 FOR UPDATE OF t;
 
--- name: UpdateTaskDocuments :exec
-UPDATE tasks SET view = @view, executions = @executions, updated_at = @updated_at WHERE id = @id;
+-- name: UpdateExecutionDocuments :exec
+UPDATE executions SET view = @view, attempts = @attempts, updated_at = @updated_at WHERE id = @id;
 
--- name: ListRunWorkItemsOfTasks :many
-SELECT work_item_id FROM runs WHERE task_id = ANY(@task_ids::text[]);
+-- name: ListRunWorkItemsOfExecutions :many
+SELECT work_item_id FROM runs WHERE execution_id = ANY(@execution_ids::text[]);
 
 -- name: FailOpenWorkItems :execrows
 -- Items nobody finished: they are not leased or queued any more.
@@ -26,13 +26,13 @@ UPDATE work_items SET status = 'FAILED', runner_id = '', lease_expires_at = NULL
 WHERE id = ANY(@ids::text[]) AND status IN ('READY', 'LEASED');
 
 -- name: ListActiveOldImplementationRuns :many
--- Runs that are not of the new storage: of a legacy task, of a task created
--- before the cutoff, of a task that does not exist, or of none.
+-- Runs that are not of the new storage: of a legacy execution, of an execution created
+-- before the cutoff, of an execution that does not exist, or of none.
 SELECT * FROM runs r
 WHERE kind = 'implementation' AND status IN ('queued', 'running')
-  AND (task_id = ANY(@task_ids::text[]) OR task_id = ''
-       OR NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = r.task_id)
-       OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = r.task_id AND t.created_at < @cutoff::timestamptz))
+  AND (execution_id = ANY(@execution_ids::text[]) OR execution_id = ''
+       OR NOT EXISTS (SELECT 1 FROM executions t WHERE t.id = r.execution_id)
+       OR EXISTS (SELECT 1 FROM executions t WHERE t.id = r.execution_id AND t.created_at < @cutoff::timestamptz))
 ORDER BY created_at, id
 FOR UPDATE;
 
@@ -41,23 +41,23 @@ UPDATE runs SET status = 'failed', error_kind = @error_kind, message = @message,
 WHERE id = @id AND status IN ('queued', 'running');
 
 -- name: InsertLegacyCleanupReport :execrows
-INSERT INTO implementation_reports (id, idea_id, run_id, outcome, content_md, created_at)
-VALUES (@id, @idea_id, @run_id, 'failed', @content_md, @created_at)
-ON CONFLICT (run_id) DO NOTHING;
+INSERT INTO implementation_reports (id, story_id, run_id, outcome, content_md, created_at)
+VALUES (@id, @story_id, @run_id, 'failed', @content_md, @created_at)
+ON CONFLICT (run_id) WHERE task_id IS NULL DO NOTHING;
 
--- name: ListIdeasOfTasksInStatus :many
-SELECT * FROM ideas
-WHERE status = ANY(@statuses::text[]) AND execution_task_id = ANY(@task_ids::text[])
+-- name: ListStoriesOfExecutionsInStatus :many
+SELECT * FROM stories
+WHERE status = ANY(@statuses::text[]) AND execution_id = ANY(@execution_ids::text[])
 ORDER BY created_at, id
 FOR UPDATE;
 
--- name: SetIdeaStatusUnarchived :exec
-UPDATE ideas SET status = @status, status_reason = @status_reason, archived_at = NULL, updated_at = @updated_at
+-- name: SetStoryStatusUnarchived :exec
+UPDATE stories SET status = @status, status_reason = @status_reason, archived_at = NULL, updated_at = @updated_at
 WHERE id = @id;
 
--- name: ListIntegrationOperationsInFlightOfTasks :many
-SELECT o.* FROM integration_operations o JOIN idea_branches b ON b.id = o.idea_branch_id
-WHERE o.status IN ('preparing', 'resolving', 'ready', 'publishing') AND b.task_id = ANY(@task_ids::text[])
+-- name: ListIntegrationOperationsInFlightOfExecutions :many
+SELECT o.* FROM integration_operations o JOIN story_branches b ON b.id = o.story_branch_id
+WHERE o.status IN ('preparing', 'resolving', 'ready', 'publishing') AND b.execution_id = ANY(@execution_ids::text[])
 ORDER BY o.created_at, o.id
 FOR UPDATE OF o;
 
@@ -75,18 +75,18 @@ WHERE r.kind = 'implementation' AND e.step_attempt_id IS NULL;
 DELETE FROM run_events e USING runs r
 WHERE r.id = e.run_id AND r.kind = 'implementation' AND e.step_attempt_id IS NULL;
 
--- name: ListIdeaIDs :many
-SELECT id FROM ideas ORDER BY created_at, id;
+-- name: ListStoryIDs :many
+SELECT id FROM stories ORDER BY created_at, id;
 
 -- name: CountActiveOldImplementationRuns :one
 SELECT count(*) FROM runs r
 WHERE kind = 'implementation' AND status IN ('queued', 'running')
-  AND (task_id = ''
-       OR NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = r.task_id)
-       OR EXISTS (SELECT 1 FROM tasks t WHERE t.id = r.task_id AND t.created_at < @cutoff::timestamptz));
+  AND (execution_id = ''
+       OR NOT EXISTS (SELECT 1 FROM executions t WHERE t.id = r.execution_id)
+       OR EXISTS (SELECT 1 FROM executions t WHERE t.id = r.execution_id AND t.created_at < @cutoff::timestamptz));
 
--- name: ListIdeasOfLastRunsInStatus :many
-SELECT * FROM ideas
+-- name: ListStoriesOfLastRunsInStatus :many
+SELECT * FROM stories
 WHERE status = ANY(@statuses::text[]) AND last_run_id = ANY(@run_ids::text[])
 ORDER BY created_at, id
 FOR UPDATE;
@@ -99,7 +99,7 @@ SELECT count(*) FROM work_items WHERE id = ANY(@ids::text[]) AND status IN ('REA
 SELECT (SELECT count(*) FROM runs) AS runs, (SELECT count(*) FROM plan_versions) AS plan_versions,
        (SELECT count(*) FROM questions) AS questions, (SELECT count(*) FROM answers) AS answers,
        (SELECT count(*) FROM implementation_reports) AS reports, (SELECT count(*) FROM merge_reports) AS merge_reports,
-       (SELECT count(*) FROM unit_selections) AS unit_selections, (SELECT count(*) FROM ideas) AS ideas;
+       (SELECT count(*) FROM task_selections) AS task_selections, (SELECT count(*) FROM stories) AS stories;
 
 -- name: LockLegacyCleanup :exec
 -- Two cleanups never run at once.
@@ -108,25 +108,25 @@ SELECT pg_advisory_xact_lock(hashtextextended('legacy_cleanup', 0));
 -- name: CountWorkItems :one
 SELECT count(*) FROM work_items;
 
--- name: CountIdeaReferences :one
--- Ideas whose last run or execution task no longer exists.
-SELECT count(*) FROM ideas i
+-- name: CountStoryReferences :one
+-- Stories whose last run or execution no longer exists.
+SELECT count(*) FROM stories i
 WHERE (i.last_run_id <> '' AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = i.last_run_id))
-   OR (i.execution_task_id <> '' AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = i.execution_task_id));
+   OR (i.execution_id <> '' AND NOT EXISTS (SELECT 1 FROM executions t WHERE t.id = i.execution_id));
 
--- name: ListTaskIDsWithAttempts :many
-SELECT DISTINCT task_id FROM step_attempts WHERE task_id = ANY(@task_ids::text[]);
+-- name: ListExecutionIDsWithAttempts :many
+SELECT DISTINCT execution_id FROM step_attempts WHERE execution_id = ANY(@execution_ids::text[]);
 
 -- name: EndOpenStepAttemptsOfOldWork :execrows
--- The attempts of the runs, tasks and work items the cleanup ended: none
+-- The attempts of the runs, executions and work items the cleanup ended: none
 -- stays open, as when a run ends in the circuit.
 UPDATE step_attempts SET ended_at = @ended_at
 WHERE ended_at IS NULL
-  AND (run_id = ANY(@run_ids::text[]) OR task_id = ANY(@task_ids::text[]) OR work_item_id = ANY(@work_item_ids::text[]));
+  AND (run_id = ANY(@run_ids::text[]) OR execution_id = ANY(@execution_ids::text[]) OR work_item_id = ANY(@work_item_ids::text[]));
 
 -- name: CountOpenStepAttemptsOfOldWork :one
--- Open attempts of the given tasks and of the runs the cleanup failed.
+-- Open attempts of the given executions and of the runs the cleanup failed.
 SELECT count(*) FROM step_attempts a
 WHERE a.ended_at IS NULL
-  AND (a.task_id = ANY(@task_ids::text[])
+  AND (a.execution_id = ANY(@execution_ids::text[])
        OR EXISTS (SELECT 1 FROM runs r WHERE r.id = a.run_id AND r.error_kind = 'legacy_cleanup'));

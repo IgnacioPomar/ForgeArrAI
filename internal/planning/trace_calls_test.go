@@ -12,7 +12,7 @@ import (
 	"dor/pkg/contracts"
 )
 
-func traceCallOf(t *testing.T, v contracts.IdeaTraceView, id int64) contracts.TraceCall {
+func traceCallOf(t *testing.T, v contracts.StoryTraceView, id int64) contracts.TraceCall {
 	t.Helper()
 	for _, c := range v.Calls {
 		if c.ID == id {
@@ -28,11 +28,11 @@ func traceCallOf(t *testing.T, v contracts.IdeaTraceView, id int64) contracts.Tr
 // answers and its result.
 func TestTracePendingQuestionsFollowThePlanRounds(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	e.planRound(idea.ID, "", contracts.PlanNeedsAnswers, cliQuestion)
-	first := e.callsOf(idea.ID)[0]
+	story := e.story(5)
+	e.planRound(story.ID, "", contracts.PlanNeedsAnswers, cliQuestion)
+	first := e.callsOf(story.ID)[0]
 
-	v, err := e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err := e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	c := traceCallOf(t, v, first.ID)
 	assert.Equal(t, contracts.TraceKindCall, c.Kind)
@@ -46,21 +46,21 @@ func TestTracePendingQuestionsFollowThePlanRounds(t *testing.T) {
 	assert.Equal(t, "idea", c.Source.Kind)
 	assert.Equal(t, contracts.TracePendingSummary{Count: 1, OldestCallID: first.ID}, v.PendingSummary)
 
-	v, err = e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{Pending: true})
+	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{Pending: true})
 	require.NoError(t, err)
 	require.Len(t, v.Calls, 1)
 	assert.Equal(t, 0, v.Totals.Commands)
-	v, err = e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{Role: "reviewer", Pending: true})
+	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{Role: "reviewer", Pending: true})
 	require.NoError(t, err)
 	assert.Empty(t, v.Calls)
 	assert.Zero(t, v.PendingSummary.Count)
 
-	require.NoError(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}))
-	e.planRound(idea.ID, "", contracts.PlanReady)
-	calls := e.callsOf(idea.ID)
+	require.NoError(t, e.svc.SubmitAnswers(e.ctx, story.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}))
+	e.planRound(story.ID, "", contracts.PlanReady)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 2)
 
-	v, err = e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	assert.Zero(t, v.PendingSummary.Count)
 	old := traceCallOf(t, v, calls[0].ID)
@@ -77,9 +77,9 @@ func TestTracePendingQuestionsFollowThePlanRounds(t *testing.T) {
 // The findings of a review are pending until they are triaged.
 func TestTracePendingFindingsUntilTriaged(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	e.planRound(idea.ID, "", contracts.PlanReady)
-	_, err := e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	story := e.story(5)
+	e.planRound(story.ID, "", contracts.PlanReady)
+	_, err := e.svc.StartReview(e.ctx, story.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindReview)
 	e.publish(lease, contracts.ReviewOutput{
@@ -88,12 +88,12 @@ func TestTracePendingFindingsUntilTriaged(t *testing.T) {
 		Metrics: contracts.RunMetrics{CostUSD: 0.4, NumTurns: 1},
 	})
 	var review db.LlmCall
-	for _, c := range e.callsOf(idea.ID) {
+	for _, c := range e.callsOf(story.ID) {
 		if c.Phase == "review" {
 			review = c
 		}
 	}
-	v, err := e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err := e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	c := traceCallOf(t, v, review.ID)
 	require.NotNil(t, c.Pending)
@@ -102,12 +102,12 @@ func TestTracePendingFindingsUntilTriaged(t *testing.T) {
 	require.NotNil(t, c.Result)
 	assert.Equal(t, "review", c.Result.Kind)
 
-	for _, r := range e.get(idea.ID).Reviews {
+	for _, r := range e.get(story.ID).Reviews {
 		for _, f := range r.Findings {
 			require.NoError(t, e.svc.TriageFinding(e.ctx, f.ID, contracts.TriageRequest{Decision: contracts.TriageAccepted}))
 		}
 	}
-	v, err = e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	c = traceCallOf(t, v, review.ID)
 	assert.Nil(t, c.Pending)
@@ -120,9 +120,9 @@ func TestTracePendingFindingsUntilTriaged(t *testing.T) {
 // leave out.
 func TestTraceIntegrationOperationRowIsPending(t *testing.T) {
 	e := setupImpl(t)
-	idea, _, op := e.readyCandidate()
+	story, _, op := e.readyCandidate()
 
-	v, err := e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err := e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	var row *contracts.TraceCall
 	for i, c := range v.Calls {
@@ -142,25 +142,25 @@ func TestTraceIntegrationOperationRowIsPending(t *testing.T) {
 		assert.NotEqual(t, "integration", g.Key, "an operation row is not a call")
 	}
 
-	v, err = e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{Pending: true})
+	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{Pending: true})
 	require.NoError(t, err)
 	require.Len(t, v.Calls, 1)
 	assert.Equal(t, contracts.TraceKindOperation, v.Calls[0].Kind)
 
-	v, err = e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{TaskID: "T-other"})
+	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{ExecutionID: "T-other"})
 	require.NoError(t, err)
 	assert.Empty(t, v.Calls)
 }
 
 // A task waiting for a person is pending on the call of the step it paused
 // at, with one item per question; the task trace keeps it too.
-func TestTracePendingTaskPause(t *testing.T) {
+func TestTracePendingExecutionPause(t *testing.T) {
 	e := setupImpl(t)
-	idea := e.approvedIdea("")
-	task := e.execute(idea.ID)
+	story := e.approvedStory("")
+	execution := e.execute(story.ID)
 	e.ask(e.claimAgent(), "Which timeout?", "Which port?")
 
-	v, err := e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err := e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, v.PendingSummary.Count)
 	var paused contracts.TraceCall
@@ -170,11 +170,11 @@ func TestTracePendingTaskPause(t *testing.T) {
 		}
 	}
 	require.NotNil(t, paused.Pending)
-	assert.Equal(t, contracts.PendingTaskPause, paused.Pending.Kind)
+	assert.Equal(t, contracts.PendingExecutionPause, paused.Pending.Kind)
 	assert.Equal(t, 2, paused.Pending.Count)
 	assert.Equal(t, paused.ID, v.PendingSummary.OldestCallID)
 
-	tv, err := e.svc.TaskTrace(e.ctx, task.ID, contracts.TraceFilter{Pending: true})
+	tv, err := e.svc.ExecutionTrace(e.ctx, execution.ID, contracts.TraceFilter{Pending: true})
 	require.NoError(t, err)
 	require.Len(t, tv.Calls, 1)
 	assert.Equal(t, paused.ID, tv.Calls[0].ID)
@@ -182,23 +182,23 @@ func TestTracePendingTaskPause(t *testing.T) {
 
 // A pause that names no step of the task falls back to its latest call.
 func TestPickPauseCall(t *testing.T) {
-	calls := []db.LlmCall{{ID: 1, StepID: "implement", UnitID: "u1"}, {ID: 2, StepID: "implement", UnitID: "u1"}, {ID: 3, StepID: "adversary", UnitID: "u1"}}
-	assert.EqualValues(t, 2, planning.PickPauseCall(calls, &contracts.TaskPause{StepID: "implement", Unit: "u1"}), "the latest of the step")
-	assert.EqualValues(t, 3, planning.PickPauseCall(calls, &contracts.TaskPause{StepID: "unknown"}), "no step matches: the latest of the task")
-	assert.EqualValues(t, 3, planning.PickPauseCall(calls, &contracts.TaskPause{StepID: "implement", Unit: "u9"}))
-	assert.Zero(t, planning.PickPauseCall(nil, &contracts.TaskPause{}))
+	calls := []db.LlmCall{{ID: 1, StepID: "implement", TaskID: "u1"}, {ID: 2, StepID: "implement", TaskID: "u1"}, {ID: 3, StepID: "adversary", TaskID: "u1"}}
+	assert.EqualValues(t, 2, planning.PickPauseCall(calls, &contracts.ExecutionPause{StepID: "implement", Task: "u1"}), "the latest of the step")
+	assert.EqualValues(t, 3, planning.PickPauseCall(calls, &contracts.ExecutionPause{StepID: "unknown"}), "no step matches: the latest of the task")
+	assert.EqualValues(t, 3, planning.PickPauseCall(calls, &contracts.ExecutionPause{StepID: "implement", Task: "u9"}))
+	assert.Zero(t, planning.PickPauseCall(nil, &contracts.ExecutionPause{}))
 }
 
 // A finished elaboration turn waits for the user; the next turn supersedes it.
 func TestTracePendingChatTurn(t *testing.T) {
 	e := setupElab(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartChat(e.ctx, idea.ID, contracts.StartChatRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
 	require.NoError(t, err)
-	e.turn(idea.ID, "More", "s-1", "Sure.", nil)
-	first := e.callsOf(idea.ID)[0]
+	e.turn(story.ID, "More", "s-1", "Sure.", nil)
+	first := e.callsOf(story.ID)[0]
 
-	v, err := e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err := e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	c := traceCallOf(t, v, first.ID)
 	require.NotNil(t, c.Pending)
@@ -207,8 +207,8 @@ func TestTracePendingChatTurn(t *testing.T) {
 	assert.Equal(t, "message", c.Result.Kind)
 	assert.False(t, c.ReadOnly)
 
-	e.turn(idea.ID, "Again", "s-1", "Ok.", nil)
-	v, err = e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	e.turn(story.ID, "Again", "s-1", "Ok.", nil)
+	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, v.PendingSummary.Count)
 	c = traceCallOf(t, v, first.ID)
@@ -221,16 +221,16 @@ func TestTracePendingChatTurn(t *testing.T) {
 // read-only once the operation is over.
 func TestTraceIntegrationWithACall(t *testing.T) {
 	e := setupImpl(t)
-	idea, _ := e.readyIdea()
-	op, err := e.svc.PrepareIntegration(e.ctx, idea.ID, "")
+	story, _ := e.readyStory()
+	op, err := e.svc.PrepareIntegration(e.ctx, story.ID, "")
 	require.NoError(t, err)
 	lease, spec := e.claimPrepare()
-	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, IdeaTip: "abc123def456",
+	e.complete(lease, contracts.IntegrationPrepareOutput{Outcome: contracts.OutcomeConflicts, CandidateRef: spec.CandidateRef, StoryTip: "abc123def456",
 		TargetTip: "m0ved0000000", Reason: "1 conflicto", Conflicts: []contracts.IntegrationConflict{{Path: "a.go", Kind: contracts.ConflictContent, Code: "UU"}}})
 	lease, resolve := e.claimResolver()
 	e.svc.Leased(e.ctx, lease)
 
-	resolver := func(v contracts.IdeaTraceView) contracts.TraceCall {
+	resolver := func(v contracts.StoryTraceView) contracts.TraceCall {
 		t.Helper()
 		var out []contracts.TraceCall
 		for _, c := range v.Calls {
@@ -242,7 +242,7 @@ func TestTraceIntegrationWithACall(t *testing.T) {
 		require.Len(t, out, 1)
 		return out[0]
 	}
-	v, err := e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err := e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	running := resolver(v)
 	assert.Nil(t, running.Pending)
@@ -250,7 +250,7 @@ func TestTraceIntegrationWithACall(t *testing.T) {
 
 	e.complete(lease, contracts.ResolveConflictsOutput{Outcome: contracts.OutcomeNeedsHuman, NeedsHuman: &contracts.NeedsHuman{Questions: []string{"Which timeout?"}},
 		Model: resolve.Model, CostUSD: f64(0.4)})
-	v, err = e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	c := resolver(v)
 	require.NotNil(t, c.Pending)
@@ -259,9 +259,9 @@ func TestTraceIntegrationWithACall(t *testing.T) {
 	assert.False(t, c.ReadOnly)
 	assert.Equal(t, c.ID, v.PendingSummary.OldestCallID)
 
-	_, err = e.svc.CancelIntegration(e.ctx, idea.ID, op.ID)
+	_, err = e.svc.CancelIntegration(e.ctx, story.ID, op.ID)
 	require.NoError(t, err)
-	v, err = e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	c = resolver(v)
 	assert.Nil(t, c.Pending)
@@ -272,24 +272,24 @@ func TestTraceIntegrationWithACall(t *testing.T) {
 // and the trace shows the session, the call it continues and the delta.
 func TestTraceShowsHowAResumedCallReachedTheModel(t *testing.T) {
 	e := setup(t)
-	idea := e.idea(5)
-	_, err := e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	story := e.story(5)
+	_, err := e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease, _ := e.claim(contracts.KindPlan)
 	first := planOutput("s1", contracts.PlanNeedsAnswers, cliQuestion)
 	first.Invocation = &contracts.Invocation{Family: "claude", SessionID: "s1", PromptSent: contracts.PromptSentFull}
 	e.publish(lease, first)
-	require.NoError(t, e.svc.SubmitAnswers(e.ctx, idea.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}))
-	_, err = e.svc.StartRound(e.ctx, idea.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, e.svc.SubmitAnswers(e.ctx, story.ID, "", contracts.AnswersRequest{Round: 1, Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}))
+	_, err = e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
 	require.NoError(t, err)
 	lease2, _ := e.claim(contracts.KindPlan)
 	done := planOutput("s1", contracts.PlanReady)
 	done.ModeUsed = contracts.RoundModeResume
 	e.publish(lease2, done)
 
-	calls := e.callsOf(idea.ID)
+	calls := e.callsOf(story.ID)
 	require.Len(t, calls, 2)
-	v, err := e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err := e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	a, b := traceCallOf(t, v, calls[0].ID), traceCallOf(t, v, calls[1].ID)
 	assert.Equal(t, contracts.PromptSentFull, a.PromptSent)
@@ -307,52 +307,52 @@ func TestTraceShowsHowAResumedCallReachedTheModel(t *testing.T) {
 
 // A task that pauses while its idea is in another status (a correction task of
 // an idea ready to integrate does not move it to PAUSED) is still pending.
-func TestTracePendingTaskPauseWithTheIdeaNotPaused(t *testing.T) {
+func TestTracePendingExecutionPauseWithTheStoryNotPaused(t *testing.T) {
 	e := setupImpl(t)
-	idea := e.approvedIdea("")
-	e.execute(idea.ID)
+	story := e.approvedStory("")
+	e.execute(story.ID)
 	e.ask(e.claimAgent(), "Which timeout?")
-	_, err := e.pool.Exec(e.ctx, `UPDATE ideas SET status = $2 WHERE id = $1`, idea.ID, contracts.IdeaReadyToIntegrate)
+	_, err := e.pool.Exec(e.ctx, `UPDATE stories SET status = $2 WHERE id = $1`, story.ID, contracts.StoryReadyToIntegrate)
 	require.NoError(t, err)
 
-	v, err := e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err := e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, v.PendingSummary.Count)
 	for _, c := range v.Calls {
 		if c.Pending != nil {
-			assert.Equal(t, contracts.PendingTaskPause, c.Pending.Kind)
+			assert.Equal(t, contracts.PendingExecutionPause, c.Pending.Kind)
 		}
 	}
 }
 
-// countingTasks counts the views built through Get.
-type countingTasks struct {
-	planning.Tasks
+// countingExecutions counts the views built through Get.
+type countingExecutions struct {
+	planning.Executions
 	gets int
 }
 
-func (c *countingTasks) Get(ctx context.Context, id string) (contracts.TaskView, error) {
+func (c *countingExecutions) Get(ctx context.Context, id string) (contracts.ExecutionView, error) {
 	c.gets++
-	return c.Tasks.Get(ctx, id)
+	return c.Executions.Get(ctx, id)
 }
 
 // The trace builds the view of a task only when the task waits for a person.
-func TestTraceBuildsNoTaskViewForATaskThatDoesNotWait(t *testing.T) {
+func TestTraceBuildsNoExecutionViewForAExecutionThatDoesNotWait(t *testing.T) {
 	e := setupImpl(t)
-	idea := e.approvedIdea("")
-	e.execute(idea.ID)
+	story := e.approvedStory("")
+	e.execute(story.ID)
 	lease := e.claimAgent()
-	counter := &countingTasks{Tasks: e.tasks}
-	e.svc.SetTasks(counter)
+	counter := &countingExecutions{Executions: e.executions}
+	e.svc.SetExecutions(counter)
 
-	v, err := e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err := e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	require.NotEmpty(t, v.Calls)
 	assert.Zero(t, counter.gets, "a running task is not looked up")
 
 	e.ask(lease, "Which timeout?")
 	counter.gets = 0
-	v, err = e.svc.IdeaTrace(e.ctx, idea.ID, contracts.TraceFilter{})
+	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, v.PendingSummary.Count)
 	assert.Equal(t, 1, counter.gets, "the paused task is read once")

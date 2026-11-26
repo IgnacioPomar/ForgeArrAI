@@ -8,16 +8,16 @@ import (
 
 func pts(n int) contracts.FactorScore { return contracts.FactorScore{Points: &n, Reason: "r"} }
 
-func assess(u, c, co, v int, risk string) contracts.UnitAssessment {
-	return contracts.UnitAssessment{
-		Scores: contracts.UnitScores{Uncertainty: pts(u), Coupling: pts(c), Coordination: pts(co), Verification: pts(v)},
-		Risk:   contracts.UnitRisk{Level: risk, Reason: "r"},
+func assess(u, c, co, v int, risk string) contracts.TaskAssessment {
+	return contracts.TaskAssessment{
+		Scores: contracts.TaskScores{Uncertainty: pts(u), Coupling: pts(c), Coordination: pts(co), Verification: pts(v)},
+		Risk:   contracts.TaskRisk{Level: risk, Reason: "r"},
 	}
 }
 
 func TestSelectBands(t *testing.T) {
 	cases := []struct {
-		a      contracts.UnitAssessment
+		a      contracts.TaskAssessment
 		total  int
 		model  string
 		effort string

@@ -42,7 +42,7 @@ func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerActio
 	default:
 		return contracts.IntegrateOutput{}, &deliveryError{"unsupported_action", fmt.Sprintf("unknown integrate phase %q", spec.Phase)}
 	}
-	repo, err := taskRepo(ctx, w.cfg.RepoRoot, ws)
+	repo, err := executionRepo(ctx, w.cfg.RepoRoot, ws)
 	if err != nil {
 		return contracts.IntegrateOutput{}, workspaceError(err)
 	}
@@ -51,13 +51,13 @@ func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerActio
 	}
 	// Without its worktree and branch there is nothing left to integrate:
 	// creating them again would start from the base.
-	dir := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, "worktree")
+	dir := filepath.Join(executionDir(w.cfg.Workdir, action.ExecutionID), "worktree")
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		if _, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+ws.Branch); err != nil {
 			return contracts.IntegrateOutput{}, &deliveryError{"workspace", fmt.Sprintf("task branch %s not found in %s", ws.Branch, repo)}
 		}
 	}
-	if dir, err = ensureWorktree(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.TaskID, ws); err != nil {
+	if dir, err = ensureWorktree(ctx, w.cfg.Workdir, w.cfg.RepoRoot, action.ExecutionID, ws); err != nil {
 		return contracts.IntegrateOutput{}, workspaceError(err)
 	}
 	head, err := headCommit(ctx, dir)
@@ -88,9 +88,9 @@ func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerActio
 		w.hub.Line(PanelTools, integrationLine(out))
 		return out, nil
 	}
-	out.Reason = unitsReason(out, spec.Units)
-	if spec.Units > 0 && out.Commits != spec.Units {
-		log.Warn("the task branch does not have one commit per unit", "branch", ws.Branch, "commits", out.Commits, "units", spec.Units)
+	out.Reason = tasksReason(out, spec.Tasks)
+	if spec.Tasks > 0 && out.Commits != spec.Tasks {
+		log.Warn("the task branch does not have one commit per task", "branch", ws.Branch, "commits", out.Commits, "tasks", spec.Tasks)
 	}
 	if out.Outcome == contracts.OutcomeIntegrated {
 		// The task branch stays (branch mode) or is already on the base
@@ -109,18 +109,18 @@ func (w *Worker) runIntegrate(ctx context.Context, action *contracts.RunnerActio
 	return out, nil
 }
 
-// unitsReason explains the branch mode of a task with several units of
-// development, and a number of commits that is not one per unit.
-func unitsReason(out contracts.IntegrateOutput, units int) string {
+// tasksReason explains the branch mode of a task with several tasks of
+// development, and a number of commits that is not one per task.
+func tasksReason(out contracts.IntegrateOutput, tasks int) string {
 	reason := out.Reason
-	if units > 1 && out.Mode == contracts.IntegrateModeBranch && reason == "" {
-		reason = fmt.Sprintf("%d unidades de desarrollo, un commit por unidad: la rama queda pendiente de integrar a mano", units)
+	if tasks > 1 && out.Mode == contracts.IntegrateModeBranch && reason == "" {
+		reason = fmt.Sprintf("%d Tasks, un commit por Task: la rama queda pendiente de integrar a mano", tasks)
 	}
-	if units > 0 && out.Commits != units {
+	if tasks > 0 && out.Commits != tasks {
 		if reason != "" {
 			reason += "; "
 		}
-		reason += fmt.Sprintf("aviso: %d commits para %d unidades", out.Commits, units)
+		reason += fmt.Sprintf("aviso: %d commits para %d Tasks", out.Commits, tasks)
 	}
 	return reason
 }

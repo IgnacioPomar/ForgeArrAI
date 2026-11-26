@@ -2,28 +2,28 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { api } from '../api'
 import {
-  askFlags, callKey, callTitle, integrationRowOpen, chatTurn, findingsEditable, pendingText, phaseIcon, promptText, readOnlyBadge, resultText, sourceText, statusText, statusTone, turnSeqOf,
+  askFlags, callKey, callTitle, integrationRowOpen, chatTurn, findingsEditable, pendingText, phaseIcon, skillText, readOnlyBadge, resultText, sourceText, statusText, statusTone, turnSeqOf,
 } from '../callList'
 import { dateTime } from '../format'
 import {
-  costText, durationText, phaseLabel, promptBlobSha, refEntries, roleLabel, tokensText, transcriptTarget,
+  costText, durationText, phaseLabel, skillBlobSha, refEntries, roleLabel, tokensText, transcriptTarget,
 } from '../trace'
-import type { IdeaChatView, IdeaView, PromptBlobView, TaskView, TraceCall } from '../types'
+import type { StoryChatView, StoryView, SkillBlobView, ExecutionView, TraceCall } from '../types'
 import CallChatComposer from './CallChatComposer.vue'
 import CallChatTurn from './CallChatTurn.vue'
 import CallFindings from './CallFindings.vue'
 import CallIntegrationActions from './CallIntegrationActions.vue'
 import CallQuestions from './CallQuestions.vue'
-import TaskPausePanel from './TaskPausePanel.vue'
+import ExecutionPausePanel from './ExecutionPausePanel.vue'
 import Transcript from './Transcript.vue'
 
 // One call of the list: closed, a line with what it cost; open, what it was
 // sent, what it produced and, while it waits for a person, the actions.
-// Without an idea (the page of a task) only the calls of a task can be shown; the task
+// Without a story (the page of a task) only the calls of a task can be shown; the task
 // lets a pause be answered from its call. The row that hosts the integration
 // of the story (its latest call or operation) carries its actions.
-const props = defineProps<{ call: TraceCall; idea?: IdeaView; chat: IdeaChatView | null; busy: boolean; focusNonce?: number; task?: TaskView | null; hostsIntegration?: boolean; integrationOpen?: boolean }>()
-const emit = defineEmits<{ changed: []; chat: [IdeaChatView]; finished: []; 'task-changed': [task: TaskView]; focused: [nonce: number] }>()
+const props = defineProps<{ call: TraceCall; story?: StoryView; chat: StoryChatView | null; busy: boolean; focusNonce?: number; task?: ExecutionView | null; hostsIntegration?: boolean; integrationOpen?: boolean }>()
+const emit = defineEmits<{ changed: []; chat: [StoryChatView]; finished: []; 'task-changed': [task: ExecutionView]; focused: [nonce: number] }>()
 
 const c = computed(() => props.call)
 const manual = ref<boolean | null>(null)
@@ -31,7 +31,7 @@ const manual = ref<boolean | null>(null)
 const open = computed(() => integrationRowOpen(c.value, manual.value, !!props.hostsIntegration, !!props.integrationOpen))
 const el = ref<HTMLElement>()
 const showTranscript = ref(false)
-const prompt = ref<PromptBlobView | string>()
+const prompt = ref<SkillBlobView | string>()
 
 watch(() => props.focusNonce, async (n) => {
   if (!n) return
@@ -41,14 +41,14 @@ watch(() => props.focusNonce, async (n) => {
   el.value?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }, { immediate: true })
 
-const latestPlan = computed(() => props.idea?.plans.at(-1)?.version ?? 0)
+const latestPlan = computed(() => props.story?.plans.at(-1)?.version ?? 0)
 const isOperation = computed(() => c.value.kind === 'operation')
 const turn = computed(() => (c.value.phase === 'elaboration' ? chatTurn(props.chat?.messages ?? [], turnSeqOf(c.value)) : []))
 const askRound = computed(() => (c.value.phase === 'plan' && c.value.role === 'planner' ? c.value.round : undefined))
 // The answers freeze with the call; notes and the next round stay with the latest plan.
 const ask = computed(() => askFlags(c.value, latestPlan.value))
 const reviews = computed(() => {
-  const mine = (props.idea?.reviews ?? []).filter((r) => (c.value.role === 'reviewer' ? r.id === c.value.result?.id || r.run_id === c.value.run_id : r.source === 'policy' && r.run_id === c.value.run_id))
+  const mine = (props.story?.reviews ?? []).filter((r) => (c.value.role === 'reviewer' ? r.id === c.value.result?.id || r.run_id === c.value.run_id : r.source === 'policy' && r.run_id === c.value.run_id))
   // Triage can change until the finding goes in a round; only older versions are fixed.
   return mine.map((r) => ({ review: r, editable: findingsEditable(r, latestPlan.value) }))
 })
@@ -56,17 +56,17 @@ const hosts = computed(() => c.value.pending?.kind === 'chat' && !!props.chat)
 const live = computed(() => c.value.status === 'running' || showTranscript.value)
 const target = computed(() => transcriptTarget(c.value))
 const refs = computed(() => refEntries(c.value.input_refs))
-const template = computed(() => promptBlobSha(c.value.links?.prompt))
+const template = computed(() => skillBlobSha(c.value.links?.prompt))
 const roleClass = computed(() => (c.value.role === 'adversary' ? 'warn' : c.value.role === 'resolver' ? 'info' : ''))
 
-async function togglePrompt() {
+async function toggleSkill() {
   if (prompt.value) {
     prompt.value = undefined
     return
   }
   prompt.value = 'cargando…'
   try {
-    prompt.value = await api.promptBlob(template.value)
+    prompt.value = await api.skillBlob(template.value)
   } catch (e) {
     prompt.value = e instanceof Error ? e.message : String(e)
   }
@@ -100,8 +100,8 @@ async function togglePrompt() {
       <dl v-if="!isOperation" class="kv small">
         <dt>Prompt</dt>
         <dd>
-          <span class="mono">{{ promptText(c) }}</span>
-          <template v-if="template"> · <a href="#" @click.prevent="togglePrompt">plantilla {{ template.slice(0, 10) }}</a></template>
+          <span class="mono">{{ skillText(c) }}</span>
+          <template v-if="template"> · <a href="#" @click.prevent="toggleSkill">plantilla {{ template.slice(0, 10) }}</a></template>
         </dd>
         <template v-if="c.skill_ref"><dt>Skill</dt><dd class="mono">{{ c.skill_ref }}</dd></template>
         <template v-if="c.source"><dt>Origen</dt><dd>{{ sourceText(c) }}</dd></template>
@@ -121,17 +121,17 @@ async function togglePrompt() {
         </template>
       </dl>
 
-      <CallIntegrationActions v-if="idea && task && hostsIntegration" :idea="idea" :task="task" @changed="emit('changed')" />
+      <CallIntegrationActions v-if="story && task && hostsIntegration" :story="story" :task="task" @changed="emit('changed')" />
 
-      <TaskPausePanel v-if="c.pending?.kind === 'task_pause' && task" :task="task" @changed="emit('task-changed', $event)" />
+      <ExecutionPausePanel v-if="c.pending?.kind === 'task_pause' && task" :task="task" @changed="emit('task-changed', $event)" />
 
       <CallChatTurn v-if="turn.length" :messages="turn" />
-      <CallChatComposer v-if="idea && hosts" :idea="idea" :chat="chat!" @chat="emit('chat', $event)" @changed="emit('changed')" @finished="emit('finished')" />
+      <CallChatComposer v-if="story && hosts" :story="story" :chat="chat!" @chat="emit('chat', $event)" @changed="emit('changed')" @finished="emit('finished')" />
 
-      <CallQuestions v-if="idea && askRound != null" :idea="idea" :busy="busy" :round="askRound" :editable="ask.editable" :current="ask.current" @changed="emit('changed')" />
-      <div v-for="r in idea ? reviews : []" :key="r.review.run_id + (r.review.id ?? '')" class="stack">
+      <CallQuestions v-if="story && askRound != null" :story="story" :busy="busy" :round="askRound" :editable="ask.editable" :current="ask.current" @changed="emit('changed')" />
+      <div v-for="r in story ? reviews : []" :key="r.review.run_id + (r.review.id ?? '')" class="stack">
         <h4>{{ r.review.source === 'policy' ? 'Política de selección del plan' : 'Revisión del plan' }} v{{ r.review.plan_version }}</h4>
-        <CallFindings :idea="idea!" :review="r.review" :busy="busy" :editable="r.editable" @changed="emit('changed')" />
+        <CallFindings :story="story!" :review="r.review" :busy="busy" :editable="r.editable" @changed="emit('changed')" />
       </div>
 
       <div v-if="c.run_id" class="small"><router-link :to="`/runs/${c.run_id}`">Ejecución {{ c.run_id }}</router-link></div>

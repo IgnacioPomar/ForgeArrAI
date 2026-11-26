@@ -2,7 +2,7 @@
 import { dateTime } from '../format'
 import { attemptOpenFollow, stepOpenFollow } from '../follow'
 import type { ProgressCurrent, ProgressStepView, StepAttemptView } from '../types'
-import { attemptBody, attemptOpen, stepEmptyText, stepStatusClass, stepStatusLabel } from '../tasksView'
+import { attemptBody, attemptOpen, stepEmptyText, stepStatusClass, stepStatusLabel } from '../executionsView'
 import Transcript from './Transcript.vue'
 
 // Steps of a task (scope = its id) or of the final stage (scope = ''), each
@@ -51,7 +51,7 @@ function toggleAttempt(s: ProgressStepView, a: StepAttemptView) {
             {{ isAttemptOpen(s, a) ? '▾' : '▸' }} Intento {{ a.number }} · {{ dateTime(a.started_at) }}<template v-if="!a.ended_at"> · en curso</template>
           </div>
           <template v-if="isAttemptOpen(s, a)">
-            <Transcript v-if="attemptBody(s).transcript && !liveAttempts?.has(a.id)" :key="a.id" :attempt="{ taskId: a.task_id, attemptId: a.id }" />
+            <Transcript v-if="attemptBody(s).transcript && !liveAttempts?.has(a.id)" :key="a.id" :attempt="{ executionId: a.task_id, attemptId: a.id }" />
             <p v-else-if="!attemptBody(s).transcript" class="small muted">{{ attemptBody(s).text }}</p>
           </template>
         </div>

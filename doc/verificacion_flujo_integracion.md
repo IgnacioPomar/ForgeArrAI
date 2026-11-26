@@ -1,6 +1,6 @@
-# Verificación del flujo de integración: matriz de escenarios
+# Verificación del workflow de integración: matriz de escenarios
 
-Cada escenario del flujo de integración de una idea (preparar → gate → resolutor → publicar, con `stale` cuando el destino se mueve), de las unidades de corrección bajo la política de selección, del bloqueo de publicación y del prompt del resolutor, con el test que lo cubre. Los tests de extremo a extremo añadidos con esta matriz, y varios de los de las unidades anteriores, llevan en un comentario el ID de su escenario (`grep -rn "F3.manual" internal`); otros tests anteriores que la matriz cita por su nombre no lo llevan, así que la fuente de verdad es esta tabla y no el `grep`.
+Cada escenario del workflow de integración de una historia (preparar → gate → resolutor → publicar, con `stale` cuando el destino se mueve), de las Tasks de corrección bajo la política de selección, del bloqueo de publicación y del prompt del resolutor, con el test que lo cubre. Los tests de extremo a extremo añadidos con esta matriz, y varios de los de las Tasks anteriores, llevan en un comentario el ID de su escenario (`grep -rn "F3.manual" internal`); otros tests anteriores que la matriz cita por su nombre no lo llevan, así que la fuente de verdad es esta tabla y no el `grep`.
 
 Los tests de extremo a extremo (`E2E`) están en `internal/runner/idea_e2e_test.go`: repositorios temporales, el circuito del servidor y un runner reales, con un Claude simulado (`testdata/fake-claude-idea.sh`, `testdata/fake-resolver.sh`). Los de «circuito» están en `internal/circuit`, los de «planning» en `internal/planning`, y los de «runner» (acciones sueltas sobre un repositorio) en `internal/runner`.
 
@@ -34,7 +34,7 @@ Toda operación con un merge resuelto (padres exactamente `target_tip` e `idea_t
 | P2.noblock | Un archivo sin seguimiento que no colisiona → no bloquea | runner `TestAdvanceBranchIgnoresAnUntrackedFileThatDoesNotCollide`; E2E `TestPublishingOverAnUntrackedFileIsBlockedUntilItIsCleanedEndToEnd` (`scratch.txt`) | cubierto |
 | P2.retry | Bloqueado → se limpia → «Integrar» de nuevo → integrated | E2E `TestPublishingOverAnUntrackedFileIsBlockedUntilItIsCleanedEndToEnd`, `TestPublishingIntoADirtyTargetIsHeld` (cambios sin confirmar) | cubierto |
 | P2.log | El log muestra `outcome=` en las publicaciones | runner `TestProgressFinishShowsThePublicationOutcome` | cubierto |
-| P3.prompt | `conflict-resolver@2` publicada y por defecto; las tareas con @1 la conservan | registry `TestTheConflictResolverRole`; planning `TestTheConflictResolverPromptIsPinned` | cubierto |
+| P3.prompt | `conflict-resolver@2` publicada y por defecto; las ejecuciones con @1 la conservan | registry `TestTheConflictResolverRole`; planning `TestTheConflictResolverPromptIsPinned` | cubierto |
 
 ## Fuera de alcance
 
@@ -48,8 +48,8 @@ Toda operación con un merge resuelto (padres exactamente `target_tip` e `idea_t
 
 Revisión del código contra la matriz:
 
-- Los constructores de `TaskUnit` pasan por la selección: `CreateCorrection` fija la de la corrección y `execute.go` la del plan. El `TaskUnit{Model: model}` de `execute.go` solo calcula modelos para comprobar capacidades, y el `replan` de `redesign.go` es una unidad marcador que no se ejecuta.
-- Los cuatro usos de `advanceBranch` (publicación del destino, publicación de la unidad, sincronización de la corrección y base de `integrate`) tratan `why` y devuelven el motivo con los archivos.
+- Los constructores de `TaskUnit` pasan por la selección: `CreateCorrection` fija la de la corrección y `execute.go` la del plan. El `TaskUnit{Model: model}` de `execute.go` solo calcula modelos para comprobar capacidades, y el `replan` de `redesign.go` es una Task marcador que no se ejecuta.
+- Los cuatro usos de `advanceBranch` (publicación del destino, publicación de la Task, sincronización de la corrección y base de `integrate`) tratan `why` y devuelven el motivo con los archivos.
 - Encontrado y corregido: `budgetSpent(*IntegrationResolution)` de `circuit/resolve.go` era código muerto (0 %) y se elimina.
 
 ## Estado final

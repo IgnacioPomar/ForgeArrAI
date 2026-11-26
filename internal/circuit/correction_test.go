@@ -10,16 +10,16 @@ import (
 
 	"dor/internal/circuit"
 	"dor/internal/work"
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
-func fixUnit(n string) contracts.TaskUnit {
-	return contracts.TaskUnit{ID: "fix-" + n, Title: "Corregir las pruebas", Spec: "Las pruebas fallan tras mezclar main"}
+func fixTask(n string) contracts.ExecutionTask {
+	return contracts.ExecutionTask{ID: "fix-" + n, Title: "Corregir las pruebas", Spec: "Las pruebas fallan tras mezclar main"}
 }
 
-func correct(c *circuit.Circuit, id, op, unit string) (contracts.TaskView, error) {
-	return c.AppendCorrectionUnit(context.Background(), id, circuit.CorrectionRequest{SyncOperation: op, Integration: "IO-1", Target: "main", Unit: fixUnit(unit)})
+func correct(c *circuit.Circuit, id, op, task string) (contracts.ExecutionView, error) {
+	return c.AppendCorrectionTask(context.Background(), id, circuit.CorrectionRequest{SyncOperation: op, Integration: "IO-1", Target: "main", Task: fixTask(task)})
 }
 
 // claimSync leases the sync of a correction, which must be the next item.
@@ -32,42 +32,42 @@ func claimSync(t *testing.T, q *work.Queue) (*work.Lease, contracts.SyncTargetSp
 }
 
 func synced(tip, tree, target string) contracts.SyncTargetOutput {
-	return contracts.SyncTargetOutput{Outcome: contracts.OutcomeSynced, Candidate: tip, CandidateTree: tree, IdeaTip: tip, IdeaTree: tree, TargetTip: target}
+	return contracts.SyncTargetOutput{Outcome: contracts.OutcomeSynced, Candidate: tip, CandidateTree: tree, StoryTip: tip, StoryTree: tree, TargetTip: target}
 }
 
 // The target is merged into the branch of the idea first, under its lease;
 // once the merge exists the unit is appended and the task goes back to the
 // unit stage: the idea tip is the merge, the evidence of the final stage is
 // stale, and the unit starts on the merge.
-func TestCorrectionSyncsTheTargetThenStartsTheUnit(t *testing.T) {
-	c, q, pubs, _, id := readyTask(t, false)
+func TestCorrectionSyncsTheTargetThenStartsTheTask(t *testing.T) {
+	c, q, pubs, _, id := readyExecution(t, false)
 	view, err := correct(c, id, "SY-1", "1")
 	require.NoError(t, err)
 	require.NotNil(t, view.Sync)
 	assert.Equal(t, contracts.SyncRunning, view.Sync.Status)
 	assert.Equal(t, "s1", view.Sync.ExpectedTip)
-	assert.Equal(t, contracts.TaskDelivered, view.Status, "the task is not touched until the merge exists")
-	assert.Len(t, view.Units, 1)
+	assert.Equal(t, contracts.ExecutionDelivered, view.Status, "the task is not touched until the merge exists")
+	assert.Len(t, view.Tasks, 1)
 	assert.Equal(t, []string{"IB-1/SY-1"}, pubs.acquired)
 
 	lease, spec := claimSync(t, q)
-	assert.Equal(t, contracts.SyncTargetSpec{OperationID: "SY-1", IdeaID: "I-1", IdeaBranch: view.Branch, ExpectedTip: "s1", Target: "main"}, spec)
+	assert.Equal(t, contracts.SyncTargetSpec{OperationID: "SY-1", StoryID: "I-1", StoryBranch: view.Branch, ExpectedTip: "s1", Target: "main"}, spec)
 	complete(t, c, q, lease, synced("y1", "ty", "t2"))
 
 	view = get(t, c, id)
-	assert.Equal(t, contracts.TaskImplementing, view.Status)
-	assert.Equal(t, "y1", view.IdeaTipSHA)
-	assert.Equal(t, "ty", view.IdeaTipTree)
-	require.Len(t, view.Units, 2)
-	assert.Equal(t, "fix-1", view.Units[1].ID)
-	assert.Equal(t, 1, view.CurrentUnit)
-	assert.Equal(t, string(workflow.StageUnit), view.Flow.Stage)
+	assert.Equal(t, contracts.ExecutionImplementing, view.Status)
+	assert.Equal(t, "y1", view.StoryTipSHA)
+	assert.Equal(t, "ty", view.StoryTipTree)
+	require.Len(t, view.Tasks, 2)
+	assert.Equal(t, "fix-1", view.Tasks[1].ID)
+	assert.Equal(t, 1, view.CurrentTask)
+	assert.Equal(t, string(workflowdef.StageTask), view.Flow.Stage)
 	assert.Nil(t, view.Finalization)
 	require.NotNil(t, view.Sync)
 	assert.Equal(t, contracts.SyncDone, view.Sync.Status)
 	assert.True(t, view.Sync.Reopened)
-	assert.Nil(t, view.Sync.PendingUnit)
-	assert.Equal(t, []circuit.SyncedIdea{{IdeaBranchID: "IB-1", TaskID: id, ExpectedTip: "s1", Tip: "y1"}}, pubs.synced)
+	assert.Nil(t, view.Sync.PendingTask)
+	assert.Equal(t, []circuit.SyncedStory{{StoryBranchID: "IB-1", ExecutionID: id, ExpectedTip: "s1", Tip: "y1"}}, pubs.synced)
 	assert.Equal(t, []string{"IB-1/SY-1"}, pubs.released)
 	events := eventsOf(view, contracts.EventCorrection)
 	require.Len(t, events, 2)
@@ -79,18 +79,18 @@ func TestCorrectionSyncsTheTargetThenStartsTheUnit(t *testing.T) {
 	assert.True(t, last.Final)
 	assert.Equal(t, contracts.MergeOpSyncTarget, last.Content.Operation)
 	assert.Equal(t, contracts.MergeOutcomeSynced, last.Content.Outcome)
-	assert.Equal(t, "y1", last.Content.SHAs.IdeaTipAfter)
+	assert.Equal(t, "y1", last.Content.SHAs.StoryTipAfter)
 
 	// The unit starts on the merge, in a session of its own.
 	step(t, c, q, circuit.StepImplement, func(a contracts.RunnerAction) any {
 		require.NotNil(t, a.Agent)
-		assert.Equal(t, "y1", a.Agent.UnitBase)
-		require.NotNil(t, a.Workspace.Unit)
-		assert.Equal(t, "fix-1", a.Workspace.Unit.ID)
-		assert.Equal(t, "y1", a.Workspace.Unit.Base)
-		assert.Equal(t, 2, a.Workspace.Unit.Index)
-		require.NotNil(t, a.Agent.Unit)
-		assert.Equal(t, "Las pruebas fallan tras mezclar main", a.Agent.Unit.Spec)
+		assert.Equal(t, "y1", a.Agent.TaskBase)
+		require.NotNil(t, a.Workspace.Task)
+		assert.Equal(t, "fix-1", a.Workspace.Task.ID)
+		assert.Equal(t, "y1", a.Workspace.Task.Base)
+		assert.Equal(t, 2, a.Workspace.Task.Index)
+		require.NotNil(t, a.Agent.Task)
+		assert.Equal(t, "Las pruebas fallan tras mezclar main", a.Agent.Task.Spec)
 		return delivered("c2", a.Agent.SessionID)
 	})
 }
@@ -98,14 +98,14 @@ func TestCorrectionSyncsTheTargetThenStartsTheUnit(t *testing.T) {
 // A target the idea already contains gives nothing to merge: the unit starts
 // on the tip as it is.
 func TestCorrectionWithNothingToSync(t *testing.T) {
-	c, q, pubs, _, id := readyTask(t, false)
+	c, q, pubs, _, id := readyExecution(t, false)
 	_, err := correct(c, id, "SY-1", "1")
 	require.NoError(t, err)
 	lease, _ := claimSync(t, q)
-	complete(t, c, q, lease, contracts.SyncTargetOutput{Outcome: contracts.OutcomeNoChanges, IdeaTip: "s1", IdeaTree: "t1", TargetTip: "b4se"})
+	complete(t, c, q, lease, contracts.SyncTargetOutput{Outcome: contracts.OutcomeNoChanges, StoryTip: "s1", StoryTree: "t1", TargetTip: "b4se"})
 	view := get(t, c, id)
-	assert.Equal(t, contracts.TaskImplementing, view.Status)
-	assert.Equal(t, "s1", view.IdeaTipSHA)
+	assert.Equal(t, contracts.ExecutionImplementing, view.Status)
+	assert.Equal(t, "s1", view.StoryTipSHA)
 	assert.Empty(t, pubs.synced, "the tip did not move: nothing to record")
 	assert.Equal(t, contracts.MergeOutcomeNoChanges, pubs.reports[len(pubs.reports)-1].Content.Outcome)
 }
@@ -113,7 +113,7 @@ func TestCorrectionWithNothingToSync(t *testing.T) {
 // A merge in conflict, an idea that moved and a sync that fails leave the
 // task as it was, with the lease given back and a report; a new correction
 // can be asked afterwards.
-func TestCorrectionThatCannotSyncLeavesTheTaskAlone(t *testing.T) {
+func TestCorrectionThatCannotSyncLeavesTheExecutionAlone(t *testing.T) {
 	cases := []struct {
 		name   string
 		out    contracts.SyncTargetOutput
@@ -121,21 +121,21 @@ func TestCorrectionThatCannotSyncLeavesTheTaskAlone(t *testing.T) {
 	}{
 		{"conflicts", contracts.SyncTargetOutput{Outcome: contracts.OutcomeConflicts, Reason: "se detiene en a.txt",
 			Conflicts: []contracts.IntegrationConflict{{Path: "a.txt", Kind: "content"}}}, contracts.SyncConflicts},
-		{"idea moved", contracts.SyncTargetOutput{Outcome: contracts.OutcomeIdeaMoved, Reason: "la idea se movió"}, contracts.SyncFailed},
+		{"idea moved", contracts.SyncTargetOutput{Outcome: contracts.OutcomeStoryMoved, Reason: "la idea se movió"}, contracts.SyncFailed},
 		{"blocked", contracts.SyncTargetOutput{Outcome: contracts.OutcomeBlocked, Reason: "está abierta con cambios"}, contracts.SyncFailed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c, q, pubs, _, id := readyTask(t, false)
+			c, q, pubs, _, id := readyExecution(t, false)
 			_, err := correct(c, id, "SY-1", "1")
 			require.NoError(t, err)
 			lease, _ := claimSync(t, q)
 			complete(t, c, q, lease, tc.out)
 
 			view := get(t, c, id)
-			assert.Equal(t, contracts.TaskDelivered, view.Status)
-			assert.Len(t, view.Units, 1)
-			assert.Equal(t, "s1", view.IdeaTipSHA)
+			assert.Equal(t, contracts.ExecutionDelivered, view.Status)
+			assert.Len(t, view.Tasks, 1)
+			assert.Equal(t, "s1", view.StoryTipSHA)
 			assert.NotNil(t, view.Finalization, "still finalized")
 			assert.Equal(t, tc.status, view.Sync.Status)
 			assert.Equal(t, tc.out.Reason, view.Sync.Reason)
@@ -152,7 +152,7 @@ func TestCorrectionThatCannotSyncLeavesTheTaskAlone(t *testing.T) {
 		})
 	}
 	t.Run("the item fails", func(t *testing.T) {
-		c, q, pubs, _, id := readyTask(t, false)
+		c, q, pubs, _, id := readyExecution(t, false)
 		_, err := correct(c, id, "SY-1", "1")
 		require.NoError(t, err)
 		lease, _ := claimSync(t, q)
@@ -160,7 +160,7 @@ func TestCorrectionThatCannotSyncLeavesTheTaskAlone(t *testing.T) {
 		require.NoError(t, q.Fail(context.Background(), sub))
 		require.NoError(t, c.FailureRecorded(context.Background(), sub, "git exploded"))
 		view := get(t, c, id)
-		assert.Equal(t, contracts.TaskDelivered, view.Status, "the task is not blocked")
+		assert.Equal(t, contracts.ExecutionDelivered, view.Status, "the task is not blocked")
 		assert.Equal(t, contracts.SyncFailed, view.Sync.Status)
 		assert.Contains(t, view.Sync.Reason, "workspace_error")
 		assert.Equal(t, []string{"IB-1/SY-1"}, pubs.released)
@@ -174,21 +174,21 @@ func TestCorrectionPreconditions(t *testing.T) {
 		assert.ErrorIs(t, err, circuit.ErrNotFound)
 	})
 	t.Run("requests", func(t *testing.T) {
-		c, _, _, _, id := readyTask(t, false)
+		c, _, _, _, id := readyExecution(t, false)
 		for _, req := range []circuit.CorrectionRequest{
-			{Target: "main", Unit: fixUnit("1")},
-			{SyncOperation: "SY-1", Target: "main", Unit: contracts.TaskUnit{ID: "other", Title: "t", Spec: "s"}},
-			{SyncOperation: "SY-1", Target: "main", Unit: contracts.TaskUnit{ID: "fix-1", Title: " ", Spec: "s"}},
-			{SyncOperation: "SY-1", Target: "main", Unit: contracts.TaskUnit{ID: "fix-1", Title: "t"}},
-			{SyncOperation: "SY-1", Target: "bad branch", Unit: fixUnit("1")},
+			{Target: "main", Task: fixTask("1")},
+			{SyncOperation: "SY-1", Target: "main", Task: contracts.ExecutionTask{ID: "other", Title: "t", Spec: "s"}},
+			{SyncOperation: "SY-1", Target: "main", Task: contracts.ExecutionTask{ID: "fix-1", Title: " ", Spec: "s"}},
+			{SyncOperation: "SY-1", Target: "main", Task: contracts.ExecutionTask{ID: "fix-1", Title: "t"}},
+			{SyncOperation: "SY-1", Target: "bad branch", Task: fixTask("1")},
 		} {
-			_, err := c.AppendCorrectionUnit(context.Background(), id, req)
+			_, err := c.AppendCorrectionTask(context.Background(), id, req)
 			assert.ErrorIs(t, err, circuit.ErrInvalid, "%+v", req)
 		}
 		assert.Nil(t, get(t, c, id).Sync)
 	})
 	t.Run("one sync at a time, the same one asked again answers the same", func(t *testing.T) {
-		c, q, _, _, id := readyTask(t, false)
+		c, q, _, _, id := readyExecution(t, false)
 		_, err := correct(c, id, "SY-1", "1")
 		require.NoError(t, err)
 		again, err := correct(c, id, "SY-1", "1")
@@ -200,13 +200,13 @@ func TestCorrectionPreconditions(t *testing.T) {
 		noWork(t, q)
 	})
 	t.Run("not while an integration is in flight", func(t *testing.T) {
-		c, _, _, _, id := readyTask(t, false)
+		c, _, _, _, id := readyExecution(t, false)
 		prepareIO1(t, c, id)
 		_, err := correct(c, id, "SY-1", "1")
 		assert.ErrorIs(t, err, circuit.ErrConflict)
 	})
 	t.Run("the branch of the idea is held", func(t *testing.T) {
-		c, q, pubs, _, id := readyTask(t, false)
+		c, q, pubs, _, id := readyExecution(t, false)
 		pubs.other = true
 		_, err := correct(c, id, "SY-1", "1")
 		assert.ErrorIs(t, err, circuit.ErrConflict)
@@ -214,25 +214,25 @@ func TestCorrectionPreconditions(t *testing.T) {
 		noWork(t, q)
 	})
 	t.Run("a unit id that exists, and a limit", func(t *testing.T) {
-		c, q, _, _, id := readyTask(t, false)
-		_, err := c.AppendCorrectionUnit(context.Background(), id, circuit.CorrectionRequest{SyncOperation: "SY-1", Target: "main", Unit: contracts.TaskUnit{ID: "fix-1", Title: "t", Spec: "s"}})
+		c, q, _, _, id := readyExecution(t, false)
+		_, err := c.AppendCorrectionTask(context.Background(), id, circuit.CorrectionRequest{SyncOperation: "SY-1", Target: "main", Task: contracts.ExecutionTask{ID: "fix-1", Title: "t", Spec: "s"}})
 		require.NoError(t, err)
 		lease, _ := claimSync(t, q)
 		complete(t, c, q, lease, synced("y1", "ty", "t2"))
-		require.Len(t, get(t, c, id).Units, 2)
-		assert.Equal(t, circuit.MaxCorrectionUnits, 3)
+		require.Len(t, get(t, c, id).Tasks, 2)
+		assert.Equal(t, circuit.MaxCorrectionTasks, 3)
 	})
 }
 
 // A correction survives a restart of the circuit: the sync that runs and the
 // unit that waits for it are in the task.
 func TestCorrectionSurvivesARestart(t *testing.T) {
-	c, q, _, _, id := readyTask(t, false)
+	c, q, _, _, id := readyExecution(t, false)
 	_, err := correct(c, id, "SY-1", "1")
 	require.NoError(t, err)
 	view := get(t, c, id)
-	require.NotNil(t, view.Sync.PendingUnit)
-	assert.Equal(t, "fix-1", view.Sync.PendingUnit.ID)
+	require.NotNil(t, view.Sync.PendingTask)
+	assert.Equal(t, "fix-1", view.Sync.PendingTask.ID)
 	lease, _ := claimSync(t, q)
 	complete(t, c, q, lease, synced("y1", "ty", "t2"))
 	assert.Equal(t, contracts.SyncDone, get(t, c, id).Sync.Status)
@@ -243,11 +243,11 @@ func TestCorrectionSurvivesARestart(t *testing.T) {
 // was on the old one, run once more) before the idea is ready again; a new
 // integration can then be prepared on it, the failed one staying as it was.
 func TestCorrectionRunsTheWholeCycleAndFinalizesAgain(t *testing.T) {
-	c, q, pubs, _, id := readyTask(t, false)
+	c, q, pubs, _, id := readyExecution(t, false)
 	prepareIO1(t, c, id)
 	preparation(t, c, q, mergedAt("m4in", "t2"))
 	step(t, c, q, circuit.StepTests, func(a contracts.RunnerAction) any { return tested(contracts.OutcomeTestsFailed, "m1") })
-	require.Equal(t, contracts.IntegrationOpFailed, get(t, c, id).IdeaIntegration.Status)
+	require.Equal(t, contracts.IntegrationOpFailed, get(t, c, id).StoryIntegration.Status)
 	finalizedBefore := len(pubs.finalized)
 
 	_, err := correct(c, id, "SY-1", "1")
@@ -255,20 +255,20 @@ func TestCorrectionRunsTheWholeCycleAndFinalizesAgain(t *testing.T) {
 	lease, _ := claimSync(t, q)
 	complete(t, c, q, lease, synced("y1", "ty", "m4in"))
 
-	implementUnit(t, c, q, "c2", "agent_2", "y1", "t3")
+	implementTask(t, c, q, "c2", "agent_2", "y1", "t3")
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s2", "t3", "y1"))
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s2", "t3"))
 	view := get(t, c, id)
-	assert.Equal(t, "s2", view.IdeaTipSHA)
-	assert.Equal(t, string(workflow.StageFinal), view.Flow.Stage)
-	assert.Equal(t, "done", view.Units[1].Status)
-	assert.NotEmpty(t, view.Units[0].Steps, "the earlier unit keeps its copy")
-	assert.NotEmpty(t, view.Units[1].Steps, "the correction unit fills its own when it closes")
+	assert.Equal(t, "s2", view.StoryTipSHA)
+	assert.Equal(t, string(workflowdef.StageFinal), view.Flow.Stage)
+	assert.Equal(t, "done", view.Tasks[1].Status)
+	assert.NotEmpty(t, view.Tasks[0].Steps, "the earlier unit keeps its copy")
+	assert.NotEmpty(t, view.Tasks[1].Steps, "the correction unit fills its own when it closes")
 
 	// The final stage runs its system tests again: the old evidence is stale.
 	systemTests(t, c, q, "s2", nil)
 	view = get(t, c, id)
-	assert.Equal(t, contracts.TaskDelivered, view.Status, view.BlockedReason)
+	assert.Equal(t, contracts.ExecutionDelivered, view.Status, view.BlockedReason)
 	require.NotNil(t, view.Finalization)
 	assert.Equal(t, contracts.FinalizationDone, view.Finalization.Phase)
 	assert.Equal(t, "s2", view.Finalization.Tip)
@@ -277,17 +277,17 @@ func TestCorrectionRunsTheWholeCycleAndFinalizesAgain(t *testing.T) {
 	noWork(t, q)
 
 	// The failed integration stays as history; a new one is prepared on the new tip.
-	assert.Equal(t, contracts.IntegrationOpFailed, view.IdeaIntegration.Status)
+	assert.Equal(t, contracts.IntegrationOpFailed, view.StoryIntegration.Status)
 	next, err := c.PrepareIntegration(context.Background(), id, circuit.IntegrationRequest{OperationID: "IO-2", Target: "main"})
 	require.NoError(t, err)
-	assert.Equal(t, "IO-2", next.IdeaIntegration.OperationID)
-	assert.Equal(t, "s2", next.IdeaIntegration.IdeaTip)
+	assert.Equal(t, "IO-2", next.StoryIntegration.OperationID)
+	assert.Equal(t, "s2", next.StoryIntegration.StoryTip)
 }
 
 // A sync whose item ended but whose result was never applied (a restart lost
 // it) does not block the person: a new correction supersedes it.
 func TestCorrectionSupersedesASyncWhoseResultWasLost(t *testing.T) {
-	c, q, pubs, _, id := readyTask(t, false)
+	c, q, pubs, _, id := readyExecution(t, false)
 	_, err := correct(c, id, "SY-1", "1")
 	require.NoError(t, err)
 	lease, _ := claimSync(t, q)
@@ -302,22 +302,22 @@ func TestCorrectionSupersedesASyncWhoseResultWasLost(t *testing.T) {
 	assert.Contains(t, pubs.released, "IB-1/SY-1")
 	lease2, _ := claimSync(t, q)
 	complete(t, c, q, lease2, synced("y1", "ty", "t2"))
-	assert.Equal(t, contracts.TaskImplementing, get(t, c, id).Status)
+	assert.Equal(t, contracts.ExecutionImplementing, get(t, c, id).Status)
 }
 
 // fixWith is the correction unit fix-1 with a selection snapshot.
-func fixWith(sel *contracts.SelectionSnapshot) contracts.TaskUnit {
-	u := fixUnit("1")
+func fixWith(sel *contracts.SelectionSnapshot) contracts.ExecutionTask {
+	u := fixTask("1")
 	u.Model, u.Effort, u.Selection = "opus", "high", sel
 	return u
 }
 
 // correctWith asks for the correction fixWith(sel) and completes its sync.
-func correctWith(t *testing.T, c *circuit.Circuit, q *work.Queue, id string, sel *contracts.SelectionSnapshot) (contracts.TaskView, error) {
+func correctWith(t *testing.T, c *circuit.Circuit, q *work.Queue, id string, sel *contracts.SelectionSnapshot) (contracts.ExecutionView, error) {
 	t.Helper()
-	_, err := c.AppendCorrectionUnit(context.Background(), id, circuit.CorrectionRequest{SyncOperation: "SY-1", Integration: "IO-1", Target: "main", Unit: fixWith(sel)})
+	_, err := c.AppendCorrectionTask(context.Background(), id, circuit.CorrectionRequest{SyncOperation: "SY-1", Integration: "IO-1", Target: "main", Task: fixWith(sel)})
 	if err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	lease, _ := claimSync(t, q)
 	complete(t, c, q, lease, synced("y1", "ty", "t2"))
@@ -328,20 +328,20 @@ func correctWith(t *testing.T, c *circuit.Circuit, q *work.Queue, id string, sel
 // for the units of a plan: the model and the effort of the snapshot win
 // over the ones the unit was asked with, and the agent runs bound by its
 // budget. (Scenario P1.default.)
-func TestCorrectionUnitIsPinnedToItsSelection(t *testing.T) {
-	c, q, _, _, id := readyTask(t, false)
+func TestCorrectionTaskIsPinnedToItsSelection(t *testing.T) {
+	c, q, _, _, id := readyExecution(t, false)
 	sel := readySnapshot("haiku", "medium", "medium")
-	sel.Budget = contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}
+	sel.Budget = contracts.TaskBudget{MaxCostUSD: 3, MaxMinutes: 40}
 	view, err := correctWith(t, c, q, id, sel)
 	require.NoError(t, err)
 
-	require.Len(t, view.Units, 2)
-	u := view.Units[1]
+	require.Len(t, view.Tasks, 2)
+	u := view.Tasks[1]
 	assert.Equal(t, "haiku", u.Model)
 	assert.Equal(t, "medium", u.Effort)
 	require.NotNil(t, u.Selection)
 	assert.False(t, u.Legacy)
-	assert.Equal(t, contracts.UnitBudget{MaxCostUSD: 3, MaxMinutes: 40}, u.Selection.Budget)
+	assert.Equal(t, contracts.TaskBudget{MaxCostUSD: 3, MaxMinutes: 40}, u.Selection.Budget)
 	require.NotNil(t, u.Budget)
 	assert.True(t, u.Budget.Enforced)
 	assert.Equal(t, 3.0, u.Budget.LimitUSD)
@@ -366,7 +366,7 @@ func TestCorrectionWithASelectionThatCannotRunIsRefused(t *testing.T) {
 		"no model":  func(s *contracts.SelectionSnapshot) { s.Model = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			c, q, pubs, _, id := readyTask(t, false)
+			c, q, pubs, _, id := readyExecution(t, false)
 			sel := readySnapshot("haiku", "medium", "medium")
 			edit(sel)
 			_, err := correctWith(t, c, q, id, sel)
@@ -381,10 +381,10 @@ func TestCorrectionWithASelectionThatCannotRunIsRefused(t *testing.T) {
 // A correction without a selection keeps the model and effort it was asked
 // with, as before the policy. (Scenario P1.legacy.)
 func TestCorrectionWithoutASelectionKeepsItsModelAndEffort(t *testing.T) {
-	c, q, _, _, id := readyTask(t, false)
+	c, q, _, _, id := readyExecution(t, false)
 	view, err := correctWith(t, c, q, id, nil)
 	require.NoError(t, err)
-	u := view.Units[1]
+	u := view.Tasks[1]
 	assert.Equal(t, "opus", u.Model)
 	assert.Equal(t, "high", u.Effort)
 	assert.Nil(t, u.Selection)
@@ -392,23 +392,23 @@ func TestCorrectionWithoutASelectionKeepsItsModelAndEffort(t *testing.T) {
 	assert.False(t, u.Budget.Enforced)
 }
 
-// readyTaskWithFeedback is readyTask for a flow whose failed unit tests go
+// readyExecutionWithFeedback is readyExecution for a flow whose failed unit tests go
 // back to the implementation.
-func readyTaskWithFeedback(t *testing.T) (*circuit.Circuit, *work.Queue, string) {
+func readyExecutionWithFeedback(t *testing.T) (*circuit.Circuit, *work.Queue, string) {
 	t.Helper()
 	c, q := setup(t)
 	c.SetPublications(&fakePublications{})
 	c.SetIntegrations(&fakeIntegrations{})
 	flow := strings.Replace(finalizeFlow(false, ""), `"after": ["implement"], "check": "unit-tests"`,
 		`"after": ["implement"], "check": "unit-tests", "on_fail": {"feedback_to": "implement", "max_attempts": 2}`, 1)
-	task, err := c.Create(context.Background(), finalizeTask(flow))
+	execution, err := c.Create(context.Background(), finalizeExecution(flow))
 	require.NoError(t, err)
-	implementUnit(t, c, q, "c1", "agent_1", "b4se", "t1")
+	implementTask(t, c, q, "c1", "agent_1", "b4se", "t1")
 	publishPhase(t, c, q, contracts.PublishPrepare, prepared1("s1", "t1", "b4se"))
 	publishPhase(t, c, q, contracts.PublishAdvance, publishedAt("s1", "t1"))
 	systemTests(t, c, q, "s1", nil)
-	require.Equal(t, contracts.TaskDelivered, get(t, c, task.ID).Status)
-	return c, q, task.ID
+	require.Equal(t, contracts.ExecutionDelivered, get(t, c, execution.ID).Status)
+	return c, q, execution.ID
 }
 
 // The correction that spends its budget is cut: no invocation is launched
@@ -418,12 +418,12 @@ func readyTaskWithFeedback(t *testing.T) (*circuit.Circuit, *work.Queue, string)
 func TestCorrectionThatSpendsItsBudgetIsCut(t *testing.T) {
 	policySnap := readySnapshot("haiku", "medium", "medium")
 	legacySnap := &contracts.SelectionSnapshot{
-		UnitSelection: contracts.UnitSelection{Model: "haiku", Effort: "medium", Budget: contracts.UnitBudget{MaxCostUSD: 1, MaxMinutes: 20}, Status: contracts.SelectionLegacy},
+		TaskSelection: contracts.TaskSelection{Model: "haiku", Effort: "medium", Budget: contracts.TaskBudget{MaxCostUSD: 1, MaxMinutes: 20}, Status: contracts.SelectionLegacy},
 		BudgetEnforce: true, Legacy: true,
 	}
 	for name, sel := range map[string]*contracts.SelectionSnapshot{"policy": policySnap, "legacy with a budget": legacySnap} {
 		t.Run(name, func(t *testing.T) {
-			c, q, id := readyTaskWithFeedback(t)
+			c, q, id := readyExecutionWithFeedback(t)
 			_, err := correctWith(t, c, q, id, sel)
 			require.NoError(t, err)
 			all := append(caps("opus", "haiku"), contracts.CapabilityBudgetCap, contracts.CapabilityEffort, contracts.CapabilityDisallowTools)
@@ -437,14 +437,14 @@ func TestCorrectionThatSpendsItsBudgetIsCut(t *testing.T) {
 			complete(t, c, q, lease, tested(contracts.OutcomeTestsFailed, "c2"))
 
 			view := get(t, c, id)
-			assert.Equal(t, contracts.TaskWaitingHuman, view.Status, view.BlockedReason)
+			assert.Equal(t, contracts.ExecutionWaitingHuman, view.Status, view.BlockedReason)
 			require.NotNil(t, view.Pause)
 			assert.Equal(t, contracts.PauseLimit, view.Pause.Reason)
 			require.NotNil(t, view.Pause.Budget, view.BlockedReason)
 			assert.Equal(t, contracts.BudgetCost, view.Pause.Budget.Dimension)
-			assert.True(t, view.Units[1].Budget.Enforced)
-			assert.True(t, view.Units[1].Budget.Exhausted)
-			assert.Equal(t, "fix-1", view.Pause.Unit)
+			assert.True(t, view.Tasks[1].Budget.Enforced)
+			assert.True(t, view.Tasks[1].Budget.Exhausted)
+			assert.Equal(t, "fix-1", view.Pause.Task)
 			_, err = q.ClaimFor(context.Background(), "r1", all)
 			assert.ErrorIs(t, err, work.ErrNoWork, "no invocation without balance")
 		})

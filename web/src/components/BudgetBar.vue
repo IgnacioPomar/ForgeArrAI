@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { money } from '../format'
-import { budgetBars } from '../unitSelection'
-import type { UnitBudgetView } from '../types'
+import { budgetBars } from '../taskSelection'
+import type { TaskBudgetView } from '../types'
 
-const props = defineProps<{ budget?: UnitBudgetView }>()
+const props = defineProps<{ budget?: TaskBudgetView }>()
 const bars = computed(() => budgetBars(props.budget))
 const fmt = (dim: string, v: number) => (dim === 'cost' ? money(v) : `${v.toFixed(1)} min`)
 </script>

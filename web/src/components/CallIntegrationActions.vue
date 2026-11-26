@@ -5,14 +5,14 @@ import { useIdempotencyKey } from '../composables/idempotencyKey'
 import { dateTime, shortSha } from '../format'
 import { BAND_EFFORTS, FABLE } from '../policyEdit'
 import { useSession } from '../stores/session'
-import type { IdeaView, IntegrationComment, TaskView } from '../types'
+import type { StoryView, IntegrationComment, ExecutionView } from '../types'
 
 // What a person can do with the integration of a story, from the call (or the
 // operation) that holds it: prepare creates the candidate (merge --no-ff,
 // checked, conflicts resolved if any) without touching the target; integrate
 // publishes exactly that candidate. Everything is local: nothing is pushed or
 // deployed. The state of the operation is read in the integration report.
-const props = defineProps<{ idea: IdeaView; task: TaskView }>()
+const props = defineProps<{ story: StoryView; task: ExecutionView }>()
 const emit = defineEmits<{ changed: [] }>()
 const prepareKey = useIdempotencyKey()
 const publishKey = useIdempotencyKey()
@@ -22,10 +22,10 @@ const acting = ref(false)
 const error = ref('')
 const note = ref('')
 
-const op = computed(() => props.task.idea_integration)
+const op = computed(() => props.task.story_integration)
 const target = computed(() => op.value?.target || props.task.base_ref || 'el destino')
 const inFlight = computed(() => ['preparing', 'resolving', 'ready', 'publishing'].includes(op.value?.status ?? ''))
-const ready = computed(() => props.idea.status === 'READY_TO_INTEGRATE')
+const ready = computed(() => props.story.status === 'READY_TO_INTEGRATE')
 const canPrepare = computed(() => ready.value && !inFlight.value)
 const canPublish = computed(() => op.value?.status === 'ready' && !!op.value.candidate)
 // A publication that could not be done leaves the operation ready, with the reason it was held.
@@ -42,7 +42,7 @@ const failingTests = computed(() =>
     .filter((c) => c.scope === 'integration' && c.status === 'failed' && c.commit === op.value?.candidate && ['unit', 'system', 'mutation'].includes(c.type))
     .map((c) => c.check_id),
 )
-// A failed or stale operation of an idea ready to integrate can be corrected with a new unit; one that is ready is cancelled first.
+// A failed or stale operation of a story ready to integrate can be corrected with a new unit; one that is ready is cancelled first.
 const syncing = computed(() => props.task.sync?.status === 'running')
 const canCorrect = computed(() => ready.value && ['failed', 'stale'].includes(op.value?.status ?? '') && !syncing.value)
 const correctionHint = computed(() => (ready.value && op.value?.status === 'ready' ? 'Cancela la integración antes de crear una task de corrección.' : ''))
@@ -76,7 +76,7 @@ function openCorrection() {
 }
 const createCorrection = () =>
   act(async () => {
-    await api.createCorrection(props.idea.id, op.value!.operation_id, {
+    await api.createCorrection(props.story.id, op.value!.operation_id, {
       title: corrTitle.value.trim(),
       spec: corrSpec.value.trim(),
       model: corrModel.value || undefined,
@@ -85,7 +85,7 @@ const createCorrection = () =>
     showCorrection.value = false
   })
 const pause = computed(() => (op.value?.status === 'resolving' ? op.value.resolution?.pause : undefined))
-const visible = computed(() => props.task.lifecycle === 'idea_branch_v1' && (ready.value || !!op.value))
+const visible = computed(() => props.task.lifecycle === 'story_branch_v1' && (ready.value || !!op.value))
 
 // What people said about the operation (any status); they are also copied into its merge report.
 const comments = ref<IntegrationComment[]>([])
@@ -95,12 +95,12 @@ async function loadComments() {
     comments.value = []
     return
   }
-  comments.value = await api.integrationComments(props.idea.id, op.value.operation_id).catch(() => [])
+  comments.value = await api.integrationComments(props.story.id, op.value.operation_id).catch(() => [])
 }
 watch(() => [op.value?.operation_id, op.value?.status], loadComments, { immediate: true })
 const addComment = () =>
   act(async () => {
-    await api.addIntegrationComment(props.idea.id, op.value!.operation_id, commentText.value)
+    await api.addIntegrationComment(props.story.id, op.value!.operation_id, commentText.value)
     commentText.value = ''
     await loadComments()
   })
@@ -119,7 +119,7 @@ async function act(fn: () => Promise<unknown>) {
 }
 
 const prepare = () => act(async () => {
-  await api.prepareIntegration(props.idea.id, await prepareKey.ensure())
+  await api.prepareIntegration(props.story.id, await prepareKey.ensure())
   await prepareKey.refresh()
 })
 
@@ -128,8 +128,8 @@ const prepare = () => act(async () => {
 const publish = () => {
   if (!confirm(`¿Integrar la historia en ${target.value}? Avanzará la rama local ${target.value} hasta el candidato comprobado (sin push ni despliegue) y la historia se archivará.`)) return
   act(async () => {
-    const current = await api.integration(props.idea.id, op.value!.operation_id)
-    await api.publishIntegration(props.idea.id, current, await publishKey.ensure())
+    const current = await api.integration(props.story.id, op.value!.operation_id)
+    await api.publishIntegration(props.story.id, current, await publishKey.ensure())
     await publishKey.refresh()
   })
 }
@@ -138,28 +138,28 @@ const override = () => {
   if (failingTests.value.length && !ackTests.value) return
   if (!confirm(`¿Ignorar las comprobaciones fallidas e integrar en ${target.value}? Quedará registrado con tu motivo y las comprobaciones seguirán constando como fallidas.`)) return
   act(async () => {
-    const current = await api.integration(props.idea.id, op.value!.operation_id)
-    await api.overrideIntegration(props.idea.id, op.value!, current.revision, overrideReason.value.trim(), await overrideKey.ensure(), ackTests.value)
+    const current = await api.integration(props.story.id, op.value!.operation_id)
+    await api.overrideIntegration(props.story.id, op.value!, current.revision, overrideReason.value.trim(), await overrideKey.ensure(), ackTests.value)
     await overrideKey.refresh()
     overrideReason.value = ''
     ackTests.value = false
   })
 }
 const cancel = () => {
-  if (confirm('¿Cancelar la integración? Se borra el candidato; la rama de la historia y el destino no cambian.')) act(() => api.cancelIntegration(props.idea.id, op.value!.operation_id))
+  if (confirm('¿Cancelar la integración? Se borra el candidato; la rama de la historia y el destino no cambian.')) act(() => api.cancelIntegration(props.story.id, op.value!.operation_id))
 }
 // Every attempt that committed a resolution can be accepted (the publication moves the candidate branch to it); the latest one is the default.
 const acceptables = computed(() => (op.value?.resolution?.attempts ?? []).filter((a) => a.candidate && a.candidate_tree))
 const chosenAttempt = ref<number | undefined>()
 const acceptable = computed(() => acceptables.value.find((a) => a.n === chosenAttempt.value) ?? acceptables.value[acceptables.value.length - 1])
-// Resolving by hand: the person merges the idea into the target in their own copy, pushes it and gives the sha and the branch.
+// Resolving by hand: the person merges the story into the target in their own copy, pushes it and gives the sha and the branch.
 const manualCommit = ref('')
 const manualBranch = ref('')
-const manualCommand = computed(() => `git switch --detach ${shortSha(op.value?.target_tip)} && git merge --no-ff ${shortSha(op.value?.idea_tip)}`)
+const manualCommand = computed(() => `git switch --detach ${shortSha(op.value?.target_tip)} && git merge --no-ff ${shortSha(op.value?.story_tip)}`)
 const canAdopt = computed(() => !!manualCommit.value.trim() && !!manualBranch.value.trim())
 const adopt = () =>
   act(async () => {
-    await api.respondIntegration(props.idea.id, op.value!.operation_id, {
+    await api.respondIntegration(props.story.id, op.value!.operation_id, {
       decision: 'adopt_manual',
       note: note.value || undefined,
       commit: manualCommit.value.trim(),
@@ -205,7 +205,7 @@ const nextSteps = computed(() => {
 })
 const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
   act(async () => {
-    await api.respondIntegration(props.idea.id, op.value!.operation_id, {
+    await api.respondIntegration(props.story.id, op.value!.operation_id, {
       decision,
       note: note.value || undefined,
       attempt: decision === 'accept_attempt' ? acceptable.value?.n : undefined,
@@ -274,7 +274,7 @@ const respond = (decision: 'retry' | 'approve' | 'accept_attempt') =>
           <pre class="small mono">{{ manualCommand }}
 # resuelve, git add, git commit, git push origin &lt;rama&gt;</pre>
           <div class="small">
-            Padres esperados, en este orden: <span class="mono">{{ op?.target_tip }}</span> (destino) y <span class="mono">{{ op?.idea_tip }}</span> (historia).
+            Padres esperados, en este orden: <span class="mono">{{ op?.target_tip }}</span> (destino) y <span class="mono">{{ op?.story_tip }}</span> (historia).
             Se rechaza un commit con otros padres, con marcadores de conflicto o que descarte la historia.
           </div>
           <input v-model="manualBranch" placeholder="Rama que empujaste" />

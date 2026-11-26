@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  commandFailed, commandResultText, forAttempt, forPlanVersion, failedAfterVersion, sortedCalls, groupByAttempt, groupByRound, groupByTurn, groupByTask,
-  promptBlobSha, refEntries, tokensText, tokenText, transcriptTarget, costText, durationText,
+  commandFailed, commandResultText, forAttempt, forPlanVersion, failedAfterVersion, sortedCalls, groupByAttempt, groupByRound, groupByTurn, groupByExecution,
+  skillBlobSha, refEntries, tokensText, tokenText, transcriptTarget, costText, durationText,
 } from '../src/trace.ts'
 
 const tokens = (input, output, estimated = 0) => ({ input_tokens: input, output_tokens: output, estimated_calls: estimated })
@@ -44,7 +44,7 @@ test('elaboration calls are grouped by chat turn', () => {
 test('attempts and tasks group calls and commands', () => {
   const calls = [call(2, { step_attempt_id: 7, task_id: 'T-a' }), call(1, { step_attempt_id: 7, task_id: 'T-a' }), call(3, { task_id: 'T-b' })]
   assert.deepEqual(groupByAttempt(calls).map(g => [g.key, g.items.map(c => c.id)]), [['7', [1, 2]], ['', [3]]])
-  assert.deepEqual(groupByTask(calls).map(g => [g.label, g.items.length]), [['T-a', 2], ['T-b', 1]])
+  assert.deepEqual(groupByExecution(calls).map(g => [g.label, g.items.length]), [['T-a', 2], ['T-b', 1]])
   assert.deepEqual(forAttempt(calls, 7).map(c => c.id), [1, 2])
   assert.deepEqual(forAttempt(calls, 9), [])
 })
@@ -79,9 +79,9 @@ test('commands: failure and result text', () => {
 })
 
 test('links: blob sha and transcript target', () => {
-  assert.equal(promptBlobSha('/api/v1/prompt-blobs/abc'), 'abc')
-  assert.equal(promptBlobSha(undefined), '')
-  assert.deepEqual(transcriptTarget(call(1, { step_attempt_id: 5, task_id: 'T-a' })), { attempt: { taskId: 'T-a', attemptId: 5 } })
+  assert.equal(skillBlobSha('/api/v1/skill-blobs/abc'), 'abc')
+  assert.equal(skillBlobSha(undefined), '')
+  assert.deepEqual(transcriptTarget(call(1, { step_attempt_id: 5, task_id: 'T-a' })), { attempt: { executionId: 'T-a', attemptId: 5 } })
   assert.deepEqual(transcriptTarget(call(2)), { runId: 'R-2' })
 })
 

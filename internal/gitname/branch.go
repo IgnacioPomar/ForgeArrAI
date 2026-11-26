@@ -67,9 +67,9 @@ func Valid(name string) bool {
 	return true
 }
 
-// IdeaBranchName is the branch of an idea: "forge/" + the slug of its title
+// StoryBranchName is the branch of an idea: "forge/" + the slug of its title
 // (or of the proposed branch), cut and dated like BranchName.
-func IdeaBranchName(title string, date time.Time) string {
+func StoryBranchName(title string, date time.Time) string {
 	return BranchName(title, date)
 }
 
@@ -78,6 +78,30 @@ func IdeaBranchName(title string, date time.Time) string {
 // a numeric suffix from the caller.
 func AgentBranchName(at time.Time) string {
 	return "agent_" + at.UTC().Format("20060102T150405")
+}
+
+// TaskBranchSep joins the branch of a story and the id of a Task with
+// Subtasks in the branch of the Task. It cannot be "/": git does not keep
+// refs/heads/forge/<slug> and refs/heads/forge/<slug>/task-<id> together.
+const TaskBranchSep = "-task-"
+
+// TaskBranchName is the branch a Task with Subtasks accumulates the squash of
+// its Subtasks in: the branch of its story, TaskBranchSep and the slug of the
+// task id (cut at MaxSlugLen). It returns "" when the result is not a valid
+// branch name.
+func TaskBranchName(storyBranch, taskID string) string {
+	s := Slug(taskID)
+	if len(s) > MaxSlugLen {
+		s = strings.TrimRight(s[:MaxSlugLen], "_")
+	}
+	if s == "" || !Valid(storyBranch) {
+		return ""
+	}
+	name := storyBranch + TaskBranchSep + s
+	if !Valid(name) {
+		return ""
+	}
+	return name
 }
 
 // IntegrationRef is the full ref of the candidate branch of an integration
@@ -97,24 +121,45 @@ const IntegrationPrefix = Prefix + "integrations/"
 // the branches, so that git gc and the branch lists do not show them.
 const HiddenPrefix = "refs/forge/"
 
-// IdeaUnitRef keeps the tip of a unit after its branch is removed:
-// refs/forge/ideas/<idea>/units/<op>. It returns "" when an id is not a
+// StoryTaskRef keeps the tip of a task after its branch is removed:
+// refs/forge/stories/<story>/tasks/<op>. It returns "" when an id is not a
 // single component of a ref name.
-func IdeaUnitRef(idea, op string) string {
-	if !component(idea) || !component(op) {
+func StoryTaskRef(story, op string) string {
+	if !component(story) || !component(op) {
 		return ""
 	}
-	return HiddenPrefix + "ideas/" + idea + "/units/" + op
+	return HiddenPrefix + "stories/" + story + "/tasks/" + op
+}
+
+// LegacyStoryTaskRef is the reference the tip of a unit was kept in before
+// the agile vocabulary: refs/forge/ideas/<idea>/units/<op>. Nothing creates
+// it any more (a runner without agile-v1 is given it by the server); cleanup
+// and reconciliation still recognise it.
+func LegacyStoryTaskRef(story, op string) string {
+	if !component(story) || !component(op) {
+		return ""
+	}
+	return HiddenPrefix + "ideas/" + story + "/units/" + op
+}
+
+// StoryRefPrefixes are the namespaces under which the references of a story
+// live, the current one first and then the old one: refs/forge/stories/<story>/
+// and refs/forge/ideas/<story>/.
+func StoryRefPrefixes(story string) []string {
+	if !component(story) {
+		return nil
+	}
+	return []string{HiddenPrefix + "stories/" + story + "/", HiddenPrefix + "ideas/" + story + "/"}
 }
 
 // AbandonedRef keeps a head discarded from a task:
 // refs/forge/abandoned/<task>/<sha>. It returns "" when an id is not a
 // single component of a ref name.
-func AbandonedRef(task, sha string) string {
-	if !component(task) || !component(sha) {
+func AbandonedRef(execution, sha string) string {
+	if !component(execution) || !component(sha) {
 		return ""
 	}
-	return HiddenPrefix + "abandoned/" + task + "/" + sha
+	return HiddenPrefix + "abandoned/" + execution + "/" + sha
 }
 
 // component reports whether s can be one component of a ref name: non-empty,

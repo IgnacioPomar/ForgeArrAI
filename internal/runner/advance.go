@@ -12,8 +12,8 @@ import (
 // fast-forward, with compare-and-swap: with merge --ff-only in the worktree
 // that has it checked out (only if that tree is clean and its HEAD is old),
 // or atomically with update-ref otherwise. It is how the runner moves a
-// branch it does not own: the base of an integration, the branch of an idea
-// when a unit is published. why says why it did not move; moved reports that
+// branch it does not own: the base of an integration, the branch of a story
+// when a task is published. why says why it did not move; moved reports that
 // the branch was no longer at old, and then it is left as it is.
 func advanceBranch(ctx context.Context, repo, branch, old, next string) (moved bool, why string, err error) {
 	local := "refs/heads/" + branch

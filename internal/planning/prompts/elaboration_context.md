@@ -2,6 +2,8 @@
 
 You are elaborating a story with the user. This message carries everything you need: the story as it stands, the draft in progress and the whole conversation so far. Answer the last user message(s) following your instructions and the output schema.
 
+The goal is a complete story: context, goal, decisions, scope, what is out of scope and acceptance criteria. Do not split it into tasks and do not plan how to implement it.
+
 ## Story
 
 Version: v{{.StoryVersion}}

@@ -26,24 +26,24 @@ const mergeContextPlaceholder = "{{merge_context}}"
 
 // runResolveConflicts runs one attempt of the conflict resolver (see
 // ResolveConflictsSpec) in the worktree of the candidate of an integration,
-// in the middle of the merge --no-ff of the idea: the agent edits the files
+// in the middle of the merge --no-ff of the story: the agent edits the files
 // and the index, with the model and prompt of the spec and within its time
 // limit. The runner then verifies what it left, deterministically: no ref
-// moved (the target, the idea, the remotes; the candidate branch did not
+// moved (the target, the story, the remotes; the candidate branch did not
 // get a commit), the merge is still the one of the tips of the spec, no
 // path is unmerged, nothing is unstaged or untracked, no conflict marker is
 // left in a conflicted path, every conflicted path is explained and every
 // other path the resolution changed from the automatic merge is justified.
 // Only then it makes the merge commit itself (two parents: the target tip,
-// then the idea tip), on the candidate branch, and removes the worktree. An
+// then the story tip), on the candidate branch, and removes the worktree. An
 // attempt that does not pass is rejected with the reason and its worktree
 // left for the next one; a question for a person leaves it as it is. Nothing
-// is pushed and neither the target nor the idea moves. Only an action that
+// is pushed and neither the target nor the story moves. Only an action that
 // cannot be run as asked (an invalid spec, a repository it cannot read, a
 // worktree that is not the candidate's) is a failure.
 func (w *Worker) runResolveConflicts(ctx context.Context, action *contracts.RunnerAction, sink *eventSink) (contracts.ResolveConflictsOutput, error) {
 	spec, ws := action.ResolveConflicts, action.Workspace
-	out := contracts.ResolveConflictsOutput{TargetTip: spec.TargetTip, IdeaTip: spec.IdeaTip, Model: spec.Model, PromptRef: spec.PromptRef, SessionID: spec.SessionID}
+	out := contracts.ResolveConflictsOutput{TargetTip: spec.TargetTip, StoryTip: spec.StoryTip, Model: spec.Model, PromptRef: spec.PromptRef, SessionID: spec.SessionID}
 	if err := checkResolveSpec(spec, ws); err != nil {
 		return out, err
 	}
@@ -51,10 +51,10 @@ func (w *Worker) runResolveConflicts(ctx context.Context, action *contracts.Runn
 	if err != nil {
 		return out, workspaceError(err)
 	}
-	dir := integrationDir(w.cfg.Workdir, action.TaskID, spec.OperationID)
-	r := resolution{spec: spec, repo: repo, taskID: action.TaskID, m: candidateMerge{repo: repo, taskID: action.TaskID,
+	dir := integrationDir(w.cfg.Workdir, action.ExecutionID, spec.OperationID)
+	r := resolution{spec: spec, repo: repo, executionID: action.ExecutionID, m: candidateMerge{repo: repo, executionID: action.ExecutionID,
 		dir: filepath.Join(dir, "candidate"), checkDir: filepath.Join(dir, "check"), spec: &contracts.IntegrationPrepareSpec{
-			OperationID: spec.OperationID, IdeaID: spec.IdeaID, IdeaBranch: spec.IdeaBranch, IdeaTip: spec.IdeaTip, Target: spec.Target,
+			OperationID: spec.OperationID, StoryID: spec.StoryID, StoryBranch: spec.StoryBranch, StoryTip: spec.StoryTip, Target: spec.Target,
 			CandidateRef: spec.CandidateRef, Title: spec.Title}}}
 	conflicts, why, err := r.ensure(ctx)
 	if err != nil {
@@ -64,15 +64,15 @@ func (w *Worker) runResolveConflicts(ctx context.Context, action *contracts.Runn
 		return r.reject(out, why, ""), nil
 	}
 	out.Conflicted = r.conflicted(conflicts)
-	if out.AutoMergeTree, err = autoMergeTree(ctx, repo, spec.TargetTip, spec.IdeaTip); err != nil {
+	if out.AutoMergeTree, err = autoMergeTree(ctx, repo, spec.TargetTip, spec.StoryTip); err != nil {
 		return out, workspaceError(err)
 	}
-	guard, err := guardRefs(ctx, repo, r.m.dir, r.m.branch(), action.TaskID, spec.Target, spec.IdeaBranch)
+	guard, err := guardRefs(ctx, repo, r.m.dir, r.m.branch(), action.ExecutionID, spec.Target, spec.StoryBranch)
 	if err != nil {
 		return out, workspaceError(err)
 	}
 
-	handoffPath := filepath.Join(w.cfg.Workdir, "tasks", action.TaskID, fmt.Sprintf("handoff-resolve-%s-%d-a%d.json", spec.OperationID, spec.Attempt, action.Attempt))
+	handoffPath := filepath.Join(executionDir(w.cfg.Workdir, action.ExecutionID), fmt.Sprintf("handoff-resolve-%s-%d-a%d.json", spec.OperationID, spec.Attempt, action.Attempt))
 	_ = os.Remove(handoffPath)
 	prompt := resolverPrompt(spec, r.mergeContext(ctx, conflicts), handoffPath)
 	logPath := filepath.Join(w.cfg.Workdir, "logs", fmt.Sprintf("%s-a%d.resolve.jsonl", action.ID, action.Attempt))
@@ -96,7 +96,7 @@ func (w *Worker) runResolveConflicts(ctx context.Context, action *contracts.Runn
 	}
 	w.hub.Line(PanelAgent, "")
 	resolveHeader := fmt.Sprintf("━━ resolución de conflictos · intento %d/%d · %s · %s · sesión %s — %s en %s",
-		spec.Attempt, spec.MaxAttempts, model, orDefault(spec.PromptRef, "prompt integrado"), short(spec.SessionID), spec.IdeaBranch, spec.Target)
+		spec.Attempt, spec.MaxAttempts, model, orDefault(spec.PromptRef, "prompt integrado"), short(spec.SessionID), spec.StoryBranch, spec.Target)
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	stream, res, runErr := w.invokeAgent(runCtx, agentCall{
 		dir: r.m.dir, model: spec.Model, sessionID: spec.SessionID,
@@ -170,12 +170,12 @@ func checkResolveSpec(spec *contracts.ResolveConflictsSpec, ws *contracts.Worksp
 		return unsupported("resolve_conflicts without its spec")
 	case ws == nil:
 		return unsupported("resolve_conflicts without a workspace")
-	case spec.OperationID == "" || spec.IdeaTip == "" || spec.TargetTip == "" || spec.SessionID == "":
+	case spec.OperationID == "" || spec.StoryTip == "" || spec.TargetTip == "" || spec.SessionID == "":
 		return unsupported("resolve_conflicts without operation, tips or session")
 	case gitname.IntegrationRef(spec.OperationID) == "" || spec.CandidateRef != gitname.IntegrationRef(spec.OperationID):
 		return unsupported("the candidate ref %q is not the one of the operation %q", spec.CandidateRef, spec.OperationID)
-	case !gitname.Valid(spec.IdeaBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
-		return unsupported("resolve_conflicts with an invalid idea branch %q or target %q", spec.IdeaBranch, spec.Target)
+	case !gitname.Valid(spec.StoryBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
+		return unsupported("resolve_conflicts with an invalid story branch %q or target %q", spec.StoryBranch, spec.Target)
 	case strings.TrimSpace(spec.Title) == "" || strings.ContainsAny(spec.Title, "\r\n"):
 		return unsupported("the title of the integration must be one line that is not empty: %q", spec.Title)
 	}
@@ -185,9 +185,9 @@ func checkResolveSpec(spec *contracts.ResolveConflictsSpec, ws *contracts.Worksp
 // resolution is one resolve_conflicts action on repo, in the worktree of the
 // candidate (m.dir).
 type resolution struct {
-	spec         *contracts.ResolveConflictsSpec
-	repo, taskID string
-	m            candidateMerge
+	spec              *contracts.ResolveConflictsSpec
+	repo, executionID string
+	m                 candidateMerge
 }
 
 // ensure leaves the worktree of the candidate in the middle of the merge of
@@ -205,7 +205,7 @@ func (r resolution) ensure(ctx context.Context) (conflicts []contracts.Integrati
 		head, _ := git(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD")
 		merging, _ := git(ctx, dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD")
 		tip, _ := headCommit(ctx, dir)
-		if head == branch && merging == r.spec.IdeaTip && tip == r.spec.TargetTip {
+		if head == branch && merging == r.spec.StoryTip && tip == r.spec.TargetTip {
 			conflicts, err := unmergedPaths(ctx, dir)
 			return conflicts, "", err
 		}
@@ -216,31 +216,31 @@ func (r resolution) ensure(ctx context.Context) (conflicts []contracts.Integrati
 	prev := r.spec.PreviousCandidate
 	if prev != "" {
 		parents, err := git(ctx, r.repo, "rev-list", "--parents", "-n", "1", prev)
-		if err != nil || parents != strings.Join([]string{prev, r.spec.TargetTip, r.spec.IdeaTip}, " ") {
-			return nil, fmt.Sprintf("the previous resolution %s is not a merge of %s and %s", short(prev), short(r.spec.TargetTip), short(r.spec.IdeaTip)), nil
+		if err != nil || parents != strings.Join([]string{prev, r.spec.TargetTip, r.spec.StoryTip}, " ") {
+			return nil, fmt.Sprintf("the previous resolution %s is not a merge of %s and %s", short(prev), short(r.spec.TargetTip), short(r.spec.StoryTip)), nil
 		}
 		// The candidate branch goes back to the target tip: the rejected
-		// resolution is kept until the idea is archived.
-		if keep := gitname.AbandonedRef(r.taskID, prev); keep != "" {
+		// resolution is kept until the story is archived.
+		if keep := gitname.AbandonedRef(r.executionID, prev); keep != "" {
 			if _, err := git(ctx, r.repo, "update-ref", keep, prev); err != nil {
 				return nil, "", err
 			}
 		}
 	}
-	if conflicts, err = r.m.candidateAt(ctx, r.spec.TargetTip, r.spec.IdeaTip); err != nil {
+	if conflicts, err = r.m.candidateAt(ctx, r.spec.TargetTip, r.spec.StoryTip); err != nil {
 		return nil, "", err
 	}
 	if len(conflicts) == 0 {
 		said, _ := gitCombined(ctx, dir, "-c", "rerere.enabled=false", "-c", "merge.conflictStyle=diff3", "-c", "core.hooksPath=/dev/null",
-			"merge", "--no-ff", "--no-commit", "--no-edit", r.spec.IdeaTip)
-		if merging, _ := git(ctx, dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging != r.spec.IdeaTip {
-			return nil, fmt.Sprintf("git did not leave the merge of %s in %s in progress: %s", short(r.spec.IdeaTip), branch, tail(said, 2000)), nil
+			"merge", "--no-ff", "--no-commit", "--no-edit", r.spec.StoryTip)
+		if merging, _ := git(ctx, dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging != r.spec.StoryTip {
+			return nil, fmt.Sprintf("git did not leave the merge of %s in %s in progress: %s", short(r.spec.StoryTip), branch, tail(said, 2000)), nil
 		}
 		if conflicts, err = unmergedPaths(ctx, dir); err != nil {
 			return nil, "", err
 		}
 		if len(conflicts) == 0 && prev == "" {
-			return nil, "the merge of the idea no longer stops on conflicts: prepare the integration again", nil
+			return nil, "the merge of the story no longer stops on conflicts: prepare the integration again", nil
 		}
 	}
 	if prev != "" {
@@ -281,8 +281,8 @@ func (r resolution) commit(ctx context.Context, out contracts.ResolveConflictsOu
 	if head, _ := headCommit(ctx, dir); head != spec.TargetTip {
 		return r.reject(out, fmt.Sprintf("the worktree is at %s, not at the target tip %s: the resolver must not commit", short(head), short(spec.TargetTip)), "")
 	}
-	if merging, _ := git(ctx, dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging != spec.IdeaTip {
-		return r.reject(out, "the merge of the idea is no longer in progress: the resolver must not abort or conclude it", "")
+	if merging, _ := git(ctx, dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging != spec.StoryTip {
+		return r.reject(out, "the merge of the story is no longer in progress: the resolver must not abort or conclude it", "")
 	}
 	if left, err := unmergedPaths(ctx, dir); err != nil || len(left) > 0 {
 		var paths []string
@@ -326,9 +326,9 @@ func (r resolution) commit(ctx context.Context, out contracts.ResolveConflictsOu
 	// paths. One the agent did not justify is only reported.
 	unjustified := unexplained(out.OutsidePaths, out.OutsideChanges)
 	if targetTree, err := treeOf(ctx, r.repo, spec.TargetTip); err == nil && targetTree == tree {
-		return r.reject(out, fmt.Sprintf("the resolution leaves the tree of %s as it was: it drops everything the idea adds", spec.Target), "")
+		return r.reject(out, fmt.Sprintf("the resolution leaves the tree of %s as it was: it drops everything the story adds", spec.Target), "")
 	}
-	prep := contracts.IntegrationPrepareOutput{CandidateRef: spec.CandidateRef, IdeaTip: spec.IdeaTip, TargetTip: spec.TargetTip}
+	prep := contracts.IntegrationPrepareOutput{CandidateRef: spec.CandidateRef, StoryTip: spec.StoryTip, TargetTip: spec.TargetTip}
 	if _, err := gitInput(ctx, dir, nil, r.message(prep), "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null",
 		"commit", "--quiet", "--no-verify", "--cleanup=verbatim", "-F", "-"); err != nil {
 		return r.reject(out, "the merge commit of the resolution could not be made", err.Error())
@@ -434,7 +434,7 @@ func (r resolution) mergeContext(ctx context.Context, conflicts []contracts.Inte
 	if len(conflicts) == 0 {
 		b.WriteString("\nNo path is unmerged: the worktree holds, staged, the resolution of an earlier attempt to correct.\n")
 	}
-	sides := []struct{ stage, label string }{{"1", "base (merge base)"}, {"2", "ours (" + r.spec.Target + ")"}, {"3", "theirs (" + r.spec.IdeaBranch + ")"}}
+	sides := []struct{ stage, label string }{{"1", "base (merge base)"}, {"2", "ours (" + r.spec.Target + ")"}, {"3", "theirs (" + r.spec.StoryBranch + ")"}}
 	for _, k := range conflicts {
 		fmt.Fprintf(&b, "\n### %s (%s, %s)\n\n", k.Path, k.Kind, k.Code)
 		for _, s := range sides {
@@ -513,14 +513,14 @@ func resolverPrompt(spec *contracts.ResolveConflictsSpec, mergeContext, handoffP
 func builtinResolverPrompt(spec *contracts.ResolveConflictsSpec, mergeContext, handoffPath string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are the conflict resolver of the ForgeArrAI platform. You work in a git worktree of the candidate branch of an integration, "+
-		"in the middle of a merge (%s) of the idea branch %s into %s that stopped on conflicts.\n\n", spec.Strategy, spec.IdeaBranch, spec.Target)
+		"in the middle of a merge (%s) of the story branch %s into %s that stopped on conflicts.\n\n", spec.Strategy, spec.StoryBranch, spec.Target)
 	fmt.Fprintf(&b, "- Target %s at %s: \"ours\", the first parent.\n- Idea %s at %s: \"theirs\", the second parent.\n- Merge base: %s.\n\n",
-		spec.Target, spec.TargetTip, spec.IdeaBranch, spec.IdeaTip, spec.MergeBase)
+		spec.Target, spec.TargetTip, spec.StoryBranch, spec.StoryTip, spec.MergeBase)
 	fmt.Fprintf(&b, "This is attempt %d of %d.\n\n## Conflicts\n\n", spec.Attempt, spec.MaxAttempts)
 	for _, k := range spec.Conflicts {
 		fmt.Fprintf(&b, "- %s (%s, %s)\n", k.Path, k.Kind, k.Code)
 	}
-	fmt.Fprintf(&b, "\n## Merge context\n\n%s\n## Plan of the idea (what the idea must achieve)\n\n%s\n\n", mergeContext, spec.Spec)
+	fmt.Fprintf(&b, "\n## Merge context\n\n%s\n## Plan of the story (what the story must achieve)\n\n%s\n\n", mergeContext, spec.Spec)
 	if len(spec.HumanDecisions) > 0 {
 		b.WriteString("## Decisions of people\n\nFollow them; they prevail over the rest:\n\n- " + strings.Join(spec.HumanDecisions, "\n- ") + "\n\n")
 	}
@@ -529,7 +529,7 @@ func builtinResolverPrompt(spec *contracts.ResolveConflictsSpec, mergeContext, h
 	}
 	b.WriteString(`## How to resolve
 
-- Keep the intent of both sides: what the target gained since the merge base and what the idea implements. Drop a change of either side only when the other makes it obsolete, and say so.
+- Keep the intent of both sides: what the target gained since the merge base and what the story implements. Drop a change of either side only when the other makes it obsolete, and say so.
 - Resolve every conflicted path: edit the file, remove every conflict marker and stage it with git add (git rm for a path that must go). For a binary file take a whole version only as a person decided.
 - Change a path outside the conflicted ones only when the merge needs it to build or to pass its tests, and justify each one.
 - Do NOT commit, do not run git merge --continue or --abort, do not reset, do not switch, create, move or delete branches, do not fetch or push and do not change the remotes: the platform verifies your resolution and makes the merge commit.
@@ -560,7 +560,7 @@ If you cannot resolve the conflicts without a decision from a person, stop and w
 func resolutionLine(spec *contracts.ResolveConflictsSpec, out contracts.ResolveConflictsOutput) string {
 	if out.Outcome == contracts.OutcomeResolved {
 		return fmt.Sprintf("✔ conflictos resueltos: candidata %s, merge de %s en %s (%s), pendiente de comprobar; %s no se mueve (sin push)",
-			short(out.Candidate), spec.IdeaBranch, spec.Target, short(spec.TargetTip), spec.Target)
+			short(out.Candidate), spec.StoryBranch, spec.Target, short(spec.TargetTip), spec.Target)
 	}
 	return "✖ resolución rechazada: " + out.Reason
 }

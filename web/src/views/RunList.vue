@@ -13,12 +13,12 @@ const router = useRouter()
 const runs = ref<RunListItem[] | null>(null)
 const error = ref('')
 const type = ref(typeof route.query.type === 'string' ? route.query.type : '')
-const ideaId = ref(typeof route.query.idea_id === 'string' ? route.query.idea_id : '')
+const storyId = ref(typeof route.query.idea_id === 'string' ? route.query.idea_id : '')
 let timer: number | undefined
 
 async function load() {
   try {
-    runs.value = await api.runs(type.value, ideaId.value)
+    runs.value = await api.runs(type.value, storyId.value)
     error.value = ''
   } catch (e) {
     error.value = (e as Error).message
@@ -29,8 +29,8 @@ onMounted(() => {
   timer = window.setInterval(load, 5000)
 })
 onUnmounted(() => window.clearInterval(timer))
-watch([type, ideaId], () => {
-  router.replace({ query: { type: type.value || undefined, idea_id: ideaId.value || undefined } })
+watch([type, storyId], () => {
+  router.replace({ query: { type: type.value || undefined, idea_id: storyId.value || undefined } })
   load()
 })
 </script>
@@ -42,9 +42,9 @@ watch([type, ideaId], () => {
       <option value="">Todos los tipos</option>
       <option v-for="(label, k) in runKindLabel" :key="k" :value="k">{{ label }}</option>
     </select>
-    <span v-if="ideaId" class="row small">
-      Historia <router-link :to="`/ideas/${ideaId}`" class="mono">{{ ideaId }}</router-link>
-      <button class="link small" @click="ideaId = ''">quitar filtro</button>
+    <span v-if="storyId" class="row small">
+      Historia <router-link :to="`/stories/${storyId}`" class="mono">{{ storyId }}</router-link>
+      <button class="link small" @click="storyId = ''">quitar filtro</button>
     </span>
   </div>
   <div v-if="error" class="alert bad">{{ error }}</div>
@@ -64,8 +64,8 @@ watch([type, ideaId], () => {
             <div class="small muted mono">{{ r.id }}</div>
           </td>
           <td>
-            <router-link :to="`/ideas/${r.idea_id}`" @click.stop>{{ r.idea_title }}</router-link>
-            <div><button class="link small" @click.stop="ideaId = r.idea_id">solo esta historia</button></div>
+            <router-link :to="`/stories/${r.idea_id}`" @click.stop>{{ r.idea_title }}</router-link>
+            <div><button class="link small" @click.stop="storyId = r.idea_id">solo esta historia</button></div>
           </td>
           <td class="small">{{ runKindLabel[r.kind] ?? r.kind }}</td>
           <td>

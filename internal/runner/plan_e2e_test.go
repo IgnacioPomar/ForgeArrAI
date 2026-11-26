@@ -123,19 +123,19 @@ func (e *planEnv) call(method, path string, body, out any, wantStatus int) {
 	}
 }
 
-func (e *planEnv) idea(id string) contracts.IdeaView {
-	var v contracts.IdeaView
-	e.call(http.MethodGet, "/api/v1/ideas/"+id, nil, &v, http.StatusOK)
+func (e *planEnv) story(id string) contracts.StoryView {
+	var v contracts.StoryView
+	e.call(http.MethodGet, "/api/v1/stories/"+id, nil, &v, http.StatusOK)
 	return v
 }
 
 // waitIdle waits until the idea has no active run and returns it.
-func (e *planEnv) waitIdle(id string) contracts.IdeaView {
+func (e *planEnv) waitIdle(id string) contracts.StoryView {
 	e.t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
-	var v contracts.IdeaView
+	var v contracts.StoryView
 	for time.Now().Before(deadline) {
-		v = e.idea(id)
+		v = e.story(id)
 		if v.ActiveRun == nil {
 			return v
 		}
@@ -146,20 +146,20 @@ func (e *planEnv) waitIdle(id string) contracts.IdeaView {
 	return v
 }
 
-func (e *planEnv) create(req contracts.CreateIdeaRequest) contracts.IdeaView {
-	var v contracts.IdeaView
-	e.call(http.MethodPost, "/api/v1/ideas", req, &v, http.StatusCreated)
+func (e *planEnv) create(req contracts.CreateStoryRequest) contracts.StoryView {
+	var v contracts.StoryView
+	e.call(http.MethodPost, "/api/v1/stories", req, &v, http.StatusCreated)
 	return v
 }
 
 func TestPlanPhaseEndToEnd(t *testing.T) {
 	e := startPlanning(t)
-	idea := e.create(contracts.CreateIdeaRequest{Title: "Sub and CLI", Body: "Add Sub(a, b) and a CLI that prints Sum and Sub.", RepoPath: e.repo, Branch: "main"})
+	story := e.create(contracts.CreateStoryRequest{Title: "Sub and CLI", Body: "Add Sub(a, b) and a CLI that prints Sum and Sub.", RepoPath: e.repo, Branch: "main"})
 
 	var run contracts.RunSummary
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/rounds", nil, &run, http.StatusAccepted)
-	v := e.waitIdle(idea.ID)
-	require.Equal(t, contracts.IdeaAwaitingAnswers, v.Status, v.StatusReason)
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/rounds", nil, &run, http.StatusAccepted)
+	v := e.waitIdle(story.ID)
+	require.Equal(t, contracts.StoryAwaitingAnswers, v.Status, v.StatusReason)
 	assert.Len(t, v.BaseCommit, 40, "the runner records the base commit of the branch")
 	assert.False(t, v.Stale)
 	require.Len(t, v.Questions, 1)
@@ -189,32 +189,32 @@ func TestPlanPhaseEndToEnd(t *testing.T) {
 	assert.Equal(t, 10, streams["claude"], "the whole transcript is stored")
 
 	// Answer and run the next round in one call; the session is resumed.
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/answers", contracts.AnswersRequest{Round: 1, StartNextRound: true,
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/answers", contracts.AnswersRequest{Round: 1, StartNextRound: true,
 		Answers: []contracts.AnswerInput{{QuestionID: "cli-input", Selected: []string{"args"}}}}, nil, http.StatusOK)
-	v = e.waitIdle(idea.ID)
-	require.Equal(t, contracts.IdeaPlanReady, v.Status, v.StatusReason)
+	v = e.waitIdle(story.ID)
+	require.Equal(t, contracts.StoryPlanReady, v.Status, v.StatusReason)
 	require.Len(t, v.Runs, 2)
 	assert.Equal(t, contracts.RoundModeResume, v.Runs[1].ModeUsed)
-	assert.Equal(t, idea.ID, v.ID)
+	assert.Equal(t, story.ID, v.ID)
 	require.Len(t, v.Plans, 2)
 	assert.Equal(t, "Sub y CLI", v.Plans[1].ProposedTitle, "the proposal travels from the planner to the plan")
 	assert.Equal(t, "sub_y_cli", v.Plans[1].ProposedBranch)
 	assert.Equal(t, v.SessionID, detail.SessionID, "same provider session")
 
 	// Adversarial review of v2, triage and approval.
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/reviews", contracts.StartReviewRequest{PlanVersion: 2}, nil, http.StatusAccepted)
-	v = e.waitIdle(idea.ID)
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/reviews", contracts.StartReviewRequest{PlanVersion: 2}, nil, http.StatusAccepted)
+	v = e.waitIdle(story.ID)
 	require.Len(t, v.Reviews, 1)
 	require.Equal(t, contracts.RunSucceeded, v.Reviews[0].RunStatus)
 	require.Len(t, v.Reviews[0].Findings, 2)
 	var conflict contracts.ErrorResponse
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/approve", contracts.PlanVersionRequest{PlanVersion: 2}, &conflict, http.StatusConflict)
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/approve", contracts.PlanVersionRequest{PlanVersion: 2}, &conflict, http.StatusConflict)
 	assert.Contains(t, conflict.Message, "pending")
 	for _, f := range v.Reviews[0].Findings {
 		e.call(http.MethodPost, "/api/v1/findings/"+f.ID+"/triage", contracts.TriageRequest{Decision: contracts.TriageAccepted}, nil, http.StatusNoContent)
 	}
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/approve", contracts.PlanVersionRequest{PlanVersion: 2}, &v, http.StatusOK)
-	assert.Equal(t, contracts.IdeaApproved, v.Status)
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/approve", contracts.PlanVersionRequest{PlanVersion: 2}, &v, http.StatusOK)
+	assert.Equal(t, contracts.StoryApproved, v.Status)
 
 	// Nothing was written in the repository or the checkout.
 	assert.Empty(t, gitStatus(t, e.repo))
@@ -222,8 +222,8 @@ func TestPlanPhaseEndToEnd(t *testing.T) {
 	// A new server on the same database serves the same state.
 	restarted := newServer(t, e.pool)
 	e.url = restarted.URL
-	after := e.idea(idea.ID)
-	assert.Equal(t, contracts.IdeaApproved, after.Status)
+	after := e.story(story.ID)
+	assert.Equal(t, contracts.StoryApproved, after.Status)
 	assert.Len(t, after.Plans, 2)
 	assert.Len(t, after.Runs, 3)
 	e.call(http.MethodGet, "/api/v1/runs/"+run.ID+"/events?limit=1000", nil, &page, http.StatusOK)
@@ -232,7 +232,7 @@ func TestPlanPhaseEndToEnd(t *testing.T) {
 
 func TestPlanAuth(t *testing.T) {
 	e := startPlanning(t)
-	resp, err := http.Get(e.url + "/api/v1/ideas")
+	resp, err := http.Get(e.url + "/api/v1/stories")
 	require.NoError(t, err)
 	resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
@@ -246,24 +246,24 @@ func TestPlanAuth(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 }
 
-func secondRound(t *testing.T, e *planEnv, mode string) contracts.IdeaView {
+func secondRound(t *testing.T, e *planEnv, mode string) contracts.StoryView {
 	t.Helper()
-	idea := e.create(contracts.CreateIdeaRequest{Body: "# Sub\n\nAdd Sub.", RepoPath: e.repo})
-	assert.Equal(t, "Sub", idea.Title, "title from the first line")
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/rounds", nil, nil, http.StatusAccepted)
-	v := e.waitIdle(idea.ID)
-	require.Equal(t, contracts.IdeaAwaitingAnswers, v.Status, v.StatusReason)
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/answers", contracts.AnswersRequest{Round: 1,
+	story := e.create(contracts.CreateStoryRequest{Body: "# Sub\n\nAdd Sub.", RepoPath: e.repo})
+	assert.Equal(t, "Sub", story.Title, "title from the first line")
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/rounds", nil, nil, http.StatusAccepted)
+	v := e.waitIdle(story.ID)
+	require.Equal(t, contracts.StoryAwaitingAnswers, v.Status, v.StatusReason)
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/answers", contracts.AnswersRequest{Round: 1,
 		Answers: []contracts.AnswerInput{{QuestionID: "cli-input", FreeText: "stdin"}}}, nil, http.StatusOK)
 	t.Setenv("FAKE_PLAN_MODE", mode)
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/rounds", nil, nil, http.StatusAccepted)
-	return e.waitIdle(idea.ID)
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/rounds", nil, nil, http.StatusAccepted)
+	return e.waitIdle(story.ID)
 }
 
 func TestResumeFailureFallsBackToStateless(t *testing.T) {
 	e := startPlanning(t)
 	v := secondRound(t, e, "resume-fails")
-	require.Equal(t, contracts.IdeaPlanReady, v.Status, v.StatusReason)
+	require.Equal(t, contracts.StoryPlanReady, v.Status, v.StatusReason)
 	r := v.Runs[1]
 	assert.Equal(t, contracts.RoundModeResume, r.Mode)
 	assert.Equal(t, contracts.RoundModeStateless, r.ModeUsed)
@@ -278,10 +278,10 @@ func TestResumeFailureFallsBackToStateless(t *testing.T) {
 func TestInvalidOutputIsRepairedOnce(t *testing.T) {
 	e := startPlanning(t)
 	t.Setenv("FAKE_PLAN_MODE", "invalid-once")
-	idea := e.create(contracts.CreateIdeaRequest{Body: "Add Sub."})
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/rounds", nil, nil, http.StatusAccepted)
-	v := e.waitIdle(idea.ID)
-	require.Equal(t, contracts.IdeaAwaitingAnswers, v.Status, v.StatusReason)
+	story := e.create(contracts.CreateStoryRequest{Body: "Add Sub."})
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/rounds", nil, nil, http.StatusAccepted)
+	v := e.waitIdle(story.ID)
+	require.Equal(t, contracts.StoryAwaitingAnswers, v.Status, v.StatusReason)
 	var d contracts.RunDetail
 	e.call(http.MethodGet, "/api/v1/runs/"+v.Runs[0].ID, nil, &d, http.StatusOK)
 	var out contracts.PlanOutput
@@ -297,10 +297,10 @@ func TestInvalidOutputIsRepairedOnce(t *testing.T) {
 func TestReadOnlyViolationFailsTheRound(t *testing.T) {
 	e := startPlanning(t)
 	t.Setenv("FAKE_PLAN_MODE", "write")
-	idea := e.create(contracts.CreateIdeaRequest{Body: "Add Sub.", RepoPath: e.repo})
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/rounds", nil, nil, http.StatusAccepted)
-	v := e.waitIdle(idea.ID)
-	assert.Equal(t, contracts.IdeaFailed, v.Status)
+	story := e.create(contracts.CreateStoryRequest{Body: "Add Sub.", RepoPath: e.repo})
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/rounds", nil, nil, http.StatusAccepted)
+	v := e.waitIdle(story.ID)
+	assert.Equal(t, contracts.StoryFailed, v.Status)
 	assert.Contains(t, v.StatusReason, "readonly_violation")
 	assert.Empty(t, v.Plans)
 	assert.Equal(t, "readonly_violation", v.Runs[0].ErrorKind)
@@ -309,35 +309,35 @@ func TestReadOnlyViolationFailsTheRound(t *testing.T) {
 func TestCancelRunningPlan(t *testing.T) {
 	e := startPlanning(t)
 	t.Setenv("FAKE_PLAN_MODE", "slow")
-	idea := e.create(contracts.CreateIdeaRequest{Body: "Add Sub."})
+	story := e.create(contracts.CreateStoryRequest{Body: "Add Sub."})
 	var run contracts.RunSummary
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/rounds", nil, &run, http.StatusAccepted)
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/rounds", nil, &run, http.StatusAccepted)
 	deadline := time.Now().Add(10 * time.Second)
-	for e.idea(idea.ID).Runs[0].Status != contracts.RunRunning {
+	for e.story(story.ID).Runs[0].Status != contracts.RunRunning {
 		require.True(t, time.Now().Before(deadline), "run never started")
 		time.Sleep(20 * time.Millisecond)
 	}
 	start := time.Now()
 	e.call(http.MethodPost, "/api/v1/runs/"+run.ID+"/cancel", nil, nil, http.StatusAccepted)
-	v := e.waitIdle(idea.ID)
+	v := e.waitIdle(story.ID)
 	assert.Less(t, time.Since(start), 10*time.Second)
 	assert.Equal(t, contracts.RunCancelled, v.Runs[0].Status)
-	assert.Equal(t, contracts.IdeaDraft, v.Status)
+	assert.Equal(t, contracts.StoryDraft, v.Status)
 }
 
 func TestReviewInvalidOutputIsRetriedThenFails(t *testing.T) {
 	e := startPlanning(t)
-	idea := e.create(contracts.CreateIdeaRequest{Body: "Add Sub."})
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/rounds", nil, nil, http.StatusAccepted)
-	e.waitIdle(idea.ID)
+	story := e.create(contracts.CreateStoryRequest{Body: "Add Sub."})
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/rounds", nil, nil, http.StatusAccepted)
+	e.waitIdle(story.ID)
 	t.Setenv("FAKE_CODEX_MODE", "invalid")
-	e.call(http.MethodPost, "/api/v1/ideas/"+idea.ID+"/reviews", contracts.StartReviewRequest{PlanVersion: 1}, nil, http.StatusAccepted)
-	v := e.waitIdle(idea.ID)
+	e.call(http.MethodPost, "/api/v1/stories/"+story.ID+"/reviews", contracts.StartReviewRequest{PlanVersion: 1}, nil, http.StatusAccepted)
+	v := e.waitIdle(story.ID)
 	require.Len(t, v.Reviews, 1)
 	assert.Equal(t, contracts.RunFailed, v.Reviews[0].RunStatus)
 	i := slices.IndexFunc(v.Runs, func(r contracts.RunSummary) bool { return r.Kind == contracts.KindReview })
 	assert.Equal(t, "invalid_output", v.Runs[i].ErrorKind)
-	assert.Equal(t, contracts.IdeaAwaitingAnswers, v.Status, "a failed review does not change the plan loop")
+	assert.Equal(t, contracts.StoryAwaitingAnswers, v.Status, "a failed review does not change the plan loop")
 }
 
 func gitStatus(t *testing.T, dir string) string {

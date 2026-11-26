@@ -36,7 +36,7 @@ func openIdeaBranchesSchema(t *testing.T) (context.Context, *pgxpool.Pool, *goos
 	require.NoError(t, Migrate(ctx, pool))
 	provider, err := goose.NewProvider(goose.DialectPostgres, stdlib.OpenDBFromPool(pool), mustSub(migrations, "migrations"))
 	require.NoError(t, err)
-	_, err = pool.Exec(ctx, `INSERT INTO ideas (id, title, status, model, round_mode, max_rounds, space_id)
+	_, err = pool.Exec(ctx, `INSERT INTO stories (id, title, status, model, round_mode, max_rounds, space_id)
 		VALUES ('I-1', 't', 'APPROVED', 'm', 'resume', 3, '01900000-0000-7000-8000-000000000001')`)
 	require.NoError(t, err)
 	return ctx, pool, provider
@@ -53,7 +53,7 @@ func tableExists(t *testing.T, ctx context.Context, pool *pgxpool.Pool, name str
 // The tables of the branches per idea roll back and apply again.
 func TestIdeaBranchesMigrationRollsBack(t *testing.T) {
 	ctx, pool, provider := openIdeaBranchesSchema(t)
-	tables := []string{"idea_branches", "unit_branches", "integration_operations", "merge_reports", "idea_cleanups", "task_urgent_skips"}
+	tables := []string{"story_branches", "task_branches", "integration_operations", "merge_reports", "story_cleanups", "execution_urgent_skips"}
 	for _, name := range tables {
 		assert.True(t, tableExists(t, ctx, pool, name), name)
 	}
@@ -76,36 +76,36 @@ func TestIdeaBranchesConstraints(t *testing.T) {
 	q := db.New(pool)
 	now := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 
-	branch := func(id string, gen int, name, status string) db.InsertIdeaBranchParams {
-		return db.InsertIdeaBranchParams{ID: id, IdeaID: "I-1", Generation: int32(gen), Name: name, Target: "main",
+	branch := func(id string, gen int, name, status string) db.InsertStoryBranchParams {
+		return db.InsertStoryBranchParams{ID: id, StoryID: "I-1", Generation: int32(gen), Name: name, Target: "main",
 			BaseSha: "aaa", TipSha: "aaa", Status: status, CreatedAt: now}
 	}
-	require.NoError(t, q.InsertIdeaBranch(ctx, branch("B-1", 1, "forge/x", "active")))
+	require.NoError(t, q.InsertStoryBranch(ctx, branch("B-1", 1, "forge/x", "active")))
 	// The same name or generation is refused while the branch exists…
-	assert.Error(t, q.InsertIdeaBranch(ctx, branch("B-2", 2, "forge/x", "active")))
-	assert.Error(t, q.InsertIdeaBranch(ctx, branch("B-3", 1, "forge/y", "active")))
-	assert.Error(t, q.InsertIdeaBranch(ctx, branch("B-4", 2, "forge/y", "bogus")))
-	taken, err := q.IdeaBranchNameTaken(ctx, "forge/x")
+	assert.Error(t, q.InsertStoryBranch(ctx, branch("B-2", 2, "forge/x", "active")))
+	assert.Error(t, q.InsertStoryBranch(ctx, branch("B-3", 1, "forge/y", "active")))
+	assert.Error(t, q.InsertStoryBranch(ctx, branch("B-4", 2, "forge/y", "bogus")))
+	taken, err := q.StoryBranchNameTaken(ctx, "forge/x")
 	require.NoError(t, err)
 	assert.True(t, taken)
 	// …and the name is free again once the branch is cleaned.
-	require.NoError(t, q.SetIdeaBranchStatus(ctx, db.SetIdeaBranchStatusParams{ID: "B-1", Status: "cleaned", UpdatedAt: now}))
-	taken, err = q.IdeaBranchNameTaken(ctx, "forge/x")
+	require.NoError(t, q.SetStoryBranchStatus(ctx, db.SetStoryBranchStatusParams{ID: "B-1", Status: "cleaned", UpdatedAt: now}))
+	taken, err = q.StoryBranchNameTaken(ctx, "forge/x")
 	require.NoError(t, err)
 	assert.False(t, taken)
-	require.NoError(t, q.InsertIdeaBranch(ctx, branch("B-5", 2, "forge/x", "active")))
+	require.NoError(t, q.InsertStoryBranch(ctx, branch("B-5", 2, "forge/x", "active")))
 
 	// The tip of the idea only advances from the tip expected.
-	n, err := q.AdvanceIdeaBranchTip(ctx, db.AdvanceIdeaBranchTipParams{ID: "B-5", ExpectedTip: "zzz", NewTip: "bbb", UpdatedAt: now})
+	n, err := q.AdvanceStoryBranchTip(ctx, db.AdvanceStoryBranchTipParams{ID: "B-5", ExpectedTip: "zzz", NewTip: "bbb", UpdatedAt: now})
 	require.NoError(t, err)
 	assert.Zero(t, n)
-	n, err = q.AdvanceIdeaBranchTip(ctx, db.AdvanceIdeaBranchTipParams{ID: "B-5", ExpectedTip: "aaa", NewTip: "bbb", UpdatedAt: now})
+	n, err = q.AdvanceStoryBranchTip(ctx, db.AdvanceStoryBranchTipParams{ID: "B-5", ExpectedTip: "aaa", NewTip: "bbb", UpdatedAt: now})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, n)
 
 	// The lease is exclusive until it expires.
 	lease := func(owner string, at time.Time) int64 {
-		n, err := q.AcquireIdeaBranchLease(ctx, db.AcquireIdeaBranchLeaseParams{ID: "B-5", Owner: owner, ExpiresAt: &[]time.Time{at.Add(time.Minute)}[0], Now: at})
+		n, err := q.AcquireStoryBranchLease(ctx, db.AcquireStoryBranchLeaseParams{ID: "B-5", Owner: owner, ExpiresAt: &[]time.Time{at.Add(time.Minute)}[0], Now: at})
 		require.NoError(t, err)
 		return n
 	}
@@ -116,8 +116,8 @@ func TestIdeaBranchesConstraints(t *testing.T) {
 
 	// One operation in flight per idea; a finished one lets the next start.
 	op := func(id, key string) db.InsertIntegrationOperationParams {
-		return db.InsertIntegrationOperationParams{ID: id, IdeaID: "I-1", IdeaBranchID: "B-5", Strategy: "merge_no_ff",
-			Target: "main", IdeaTip: "bbb", TargetTip: "aaa", Status: "preparing", IdempotencyKey: key, CreatedAt: now}
+		return db.InsertIntegrationOperationParams{ID: id, StoryID: "I-1", StoryBranchID: "B-5", Strategy: "merge_no_ff",
+			Target: "main", StoryTip: "bbb", TargetTip: "aaa", Status: "preparing", IdempotencyKey: key, CreatedAt: now}
 	}
 	require.NoError(t, q.InsertIntegrationOperation(ctx, op("O-1", "k1")))
 	assert.Error(t, q.InsertIntegrationOperation(ctx, op("O-2", "k2")))
@@ -136,7 +136,7 @@ func TestIdeaBranchesConstraints(t *testing.T) {
 
 	// A report is provisional until it is finalized, then immutable; the
 	// status and finalized_at always agree.
-	rep := db.InsertMergeReportParams{ID: "R-1", IdeaID: "I-1", Operation: "integration", OperationID: "O-3",
+	rep := db.InsertMergeReportParams{ID: "R-1", StoryID: "I-1", Operation: "integration", OperationID: "O-3",
 		Status: "provisional", Content: []byte(`{}`), CreatedAt: now}
 	require.NoError(t, q.InsertMergeReport(ctx, rep))
 	bad := rep
@@ -163,15 +163,15 @@ func TestIdeaBranchesConstraints(t *testing.T) {
 	assert.JSONEq(t, `{"a":2}`, string(r.Content))
 
 	// Cleanup state and the history of the urgent skip.
-	require.NoError(t, q.UpsertIdeaCleanup(ctx, db.UpsertIdeaCleanupParams{IdeaID: "I-1", State: "pending", UpdatedAt: now}))
-	require.NoError(t, q.UpsertIdeaCleanup(ctx, db.UpsertIdeaCleanupParams{IdeaID: "I-1", State: "done", UpdatedAt: now}))
-	c, err := q.GetIdeaCleanup(ctx, "I-1")
+	require.NoError(t, q.UpsertStoryCleanup(ctx, db.UpsertStoryCleanupParams{StoryID: "I-1", State: "pending", UpdatedAt: now}))
+	require.NoError(t, q.UpsertStoryCleanup(ctx, db.UpsertStoryCleanupParams{StoryID: "I-1", State: "done", UpdatedAt: now}))
+	c, err := q.GetStoryCleanup(ctx, "I-1")
 	require.NoError(t, err)
 	assert.Equal(t, "done", c.State)
-	assert.Error(t, q.UpsertIdeaCleanup(ctx, db.UpsertIdeaCleanupParams{IdeaID: "I-1", State: "bogus", UpdatedAt: now}))
-	require.NoError(t, q.InsertTaskUrgentSkip(ctx, db.InsertTaskUrgentSkipParams{TaskID: "T-1", Enabled: true, Actor: "api", CreatedAt: now}))
-	require.NoError(t, q.InsertTaskUrgentSkip(ctx, db.InsertTaskUrgentSkipParams{TaskID: "T-1", Enabled: false, Actor: "api", CreatedAt: now}))
-	skips, err := q.ListTaskUrgentSkips(ctx, "T-1")
+	assert.Error(t, q.UpsertStoryCleanup(ctx, db.UpsertStoryCleanupParams{StoryID: "I-1", State: "bogus", UpdatedAt: now}))
+	require.NoError(t, q.InsertExecutionUrgentSkip(ctx, db.InsertExecutionUrgentSkipParams{ExecutionID: "T-1", Enabled: true, Actor: "api", CreatedAt: now}))
+	require.NoError(t, q.InsertExecutionUrgentSkip(ctx, db.InsertExecutionUrgentSkipParams{ExecutionID: "T-1", Enabled: false, Actor: "api", CreatedAt: now}))
+	skips, err := q.ListExecutionUrgentSkips(ctx, "T-1")
 	require.NoError(t, err)
 	require.Len(t, skips, 2)
 	assert.True(t, skips[0].Enabled)
@@ -187,12 +187,12 @@ func TestHoldingAnIdeaDoesNotBlockItsReferences(t *testing.T) {
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
-	_, err = db.New(tx).GetIdeaForUpdate(ctx, "I-1")
+	_, err = db.New(tx).GetStoryForUpdate(ctx, "I-1")
 	require.NoError(t, err)
 
 	quick, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	require.NoError(t, db.New(pool).InsertMergeReport(quick, db.InsertMergeReportParams{ID: "MR-IO-1", IdeaID: "I-1", Operation: "integration",
+	require.NoError(t, db.New(pool).InsertMergeReport(quick, db.InsertMergeReportParams{ID: "MR-IO-1", StoryID: "I-1", Operation: "integration",
 		OperationID: "IO-1", Status: "provisional", Content: []byte(`{}`), CreatedAt: time.Now()}), "the reference is not blocked")
 
 	held, cancelHeld := context.WithTimeout(ctx, 300*time.Millisecond)
@@ -200,7 +200,7 @@ func TestHoldingAnIdeaDoesNotBlockItsReferences(t *testing.T) {
 	other, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	defer func() { _ = other.Rollback(ctx) }()
-	_, err = db.New(other).GetIdeaForUpdate(held, "I-1")
+	_, err = db.New(other).GetStoryForUpdate(held, "I-1")
 	assert.Error(t, err, "another holder waits")
 }
 
@@ -212,37 +212,37 @@ func TestIdeaCleanupLifecycle(t *testing.T) {
 	q := db.New(pool)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
-	require.NoError(t, q.RequestIdeaCleanup(ctx, db.RequestIdeaCleanupParams{IdeaID: "I-1", UpdatedAt: now}))
-	require.NoError(t, q.WaitIdeaCleanup(ctx, db.WaitIdeaCleanupParams{IdeaID: "I-1", Error: "waiting", UpdatedAt: now}))
-	c, err := q.GetIdeaCleanup(ctx, "I-1")
+	require.NoError(t, q.RequestStoryCleanup(ctx, db.RequestStoryCleanupParams{StoryID: "I-1", UpdatedAt: now}))
+	require.NoError(t, q.WaitStoryCleanup(ctx, db.WaitStoryCleanupParams{StoryID: "I-1", Error: "waiting", UpdatedAt: now}))
+	c, err := q.GetStoryCleanup(ctx, "I-1")
 	require.NoError(t, err)
 	assert.Equal(t, "pending", c.State)
 	assert.Equal(t, "waiting", c.Error)
 
-	rows, err := q.StartIdeaCleanup(ctx, db.StartIdeaCleanupParams{IdeaID: "I-1", OperationID: "CL-I-1-1", RunnerID: "r1", UpdatedAt: now})
+	rows, err := q.StartStoryCleanup(ctx, db.StartStoryCleanupParams{StoryID: "I-1", OperationID: "CL-I-1-1", RunnerID: "r1", UpdatedAt: now})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, rows)
-	rows, err = q.StartIdeaCleanup(ctx, db.StartIdeaCleanupParams{IdeaID: "I-1", OperationID: "CL-I-1-2", RunnerID: "r1", UpdatedAt: now})
+	rows, err = q.StartStoryCleanup(ctx, db.StartStoryCleanupParams{StoryID: "I-1", OperationID: "CL-I-1-2", RunnerID: "r1", UpdatedAt: now})
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, rows, "queued once")
-	require.NoError(t, q.RequestIdeaCleanup(ctx, db.RequestIdeaCleanupParams{IdeaID: "I-1", UpdatedAt: now}))
-	c, err = q.GetIdeaCleanupByOperation(ctx, "CL-I-1-1")
+	require.NoError(t, q.RequestStoryCleanup(ctx, db.RequestStoryCleanupParams{StoryID: "I-1", UpdatedAt: now}))
+	c, err = q.GetStoryCleanupByOperation(ctx, "CL-I-1-1")
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), c.Attempts)
 	assert.Empty(t, c.Error)
-	pending, err := q.ListPendingIdeaCleanups(ctx)
+	pending, err := q.ListPendingStoryCleanups(ctx)
 	require.NoError(t, err)
 	assert.Len(t, pending, 1)
 
-	rows, err = q.FinishIdeaCleanup(ctx, db.FinishIdeaCleanupParams{IdeaID: "I-1", OperationID: "CL-I-1-0", State: "done", UpdatedAt: now})
+	rows, err = q.FinishStoryCleanup(ctx, db.FinishStoryCleanupParams{StoryID: "I-1", OperationID: "CL-I-1-0", State: "done", UpdatedAt: now})
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, rows, "only the cleanup queued ends it")
-	rows, err = q.FinishIdeaCleanup(ctx, db.FinishIdeaCleanupParams{IdeaID: "I-1", OperationID: "CL-I-1-1", State: "failed", Error: "boom", UpdatedAt: now})
+	rows, err = q.FinishStoryCleanup(ctx, db.FinishStoryCleanupParams{StoryID: "I-1", OperationID: "CL-I-1-1", State: "failed", Error: "boom", UpdatedAt: now})
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, rows)
 
-	require.NoError(t, q.RequestIdeaCleanup(ctx, db.RequestIdeaCleanupParams{IdeaID: "I-1", UpdatedAt: now}))
-	c, err = q.GetIdeaCleanup(ctx, "I-1")
+	require.NoError(t, q.RequestStoryCleanup(ctx, db.RequestStoryCleanupParams{StoryID: "I-1", UpdatedAt: now}))
+	c, err = q.GetStoryCleanup(ctx, "I-1")
 	require.NoError(t, err)
 	assert.Equal(t, "pending", c.State)
 	assert.Empty(t, c.OperationID, "requested again, it is queued anew")

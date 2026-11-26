@@ -40,7 +40,7 @@ export function integrationText(i: IntegrateOutput | undefined, base?: string): 
   return i.reason ? `${text} — ${i.reason}` : text
 }
 
-export const ideaStatusLabel: Record<string, string> = {
+export const storyStatusLabel: Record<string, string> = {
   DRAFT: 'Borrador',
   PLANNING: 'Planificando',
   AWAITING_ANSWERS: 'Esperando respuestas',
@@ -69,8 +69,8 @@ export const ideaStatusLabel: Record<string, string> = {
   IMPLEMENTATION_FAILED: 'Fallido',
 }
 
-// Statuses offered in the status filter of the idea list.
-export const ideaStatusFilter = [
+// Statuses offered in the status filter of the story list.
+export const storyStatusFilter = [
   'DRAFT', 'PLANNING', 'AWAITING_ANSWERS', 'PLAN_READY', 'ROUND_LIMIT', 'FAILED', 'APPROVED',
   'IMPLEMENTING', 'PAUSED', 'DELIVERED', 'READY_TO_INTEGRATE', 'IMPLEMENTATION_FAILED', 'CANCELLED',
 ]
@@ -109,7 +109,7 @@ export function modelLabel(model?: string): string {
   return model ? model : 'predeterminado del CLI'
 }
 
-// Delivery profiles of a flow (internal/workflow/policy.go).
+// Delivery profiles of a flow (internal/workflowdef/policy.go).
 export const policyLabel: Record<string, string> = {
   development: 'desarrollo (pruebas + revisión)',
   development_system: 'desarrollo + sistema',
@@ -196,7 +196,7 @@ export const cleanupLabel: Record<string, string> = {
 
 export const lifecycleLabel: Record<string, string> = {
   legacy_integrate: 'Integración heredada',
-  idea_branch_v1: 'Rama por historia',
+  story_branch_v1: 'Rama por historia',
 }
 
 export const gateLabel: Record<string, string> = {

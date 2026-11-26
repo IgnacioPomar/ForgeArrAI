@@ -1,7 +1,7 @@
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 
-// Plans and ideas are Markdown written by people and by agents: the HTML is
+// Plans and stories are Markdown written by people and by agents: the HTML is
 // always sanitized before it reaches the page.
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   if (node.tagName === 'A') {

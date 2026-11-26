@@ -61,11 +61,12 @@ func newRunnerRepo(t *testing.T) runnerRepo {
 	return runnerRepo{origin: origin, clone: clone, url: "file://" + origin, workdir: t.TempDir()}
 }
 
-func (r runnerRepo) ws(task string) *contracts.Workspace {
-	return &contracts.Workspace{RepoURL: r.url, Branch: "forge/" + task, BaseRef: "main"}
+func (r runnerRepo) ws(execution string) *contracts.Workspace {
+	return &contracts.Workspace{RepoURL: r.url, Branch: "forge/" + execution, BaseRef: "main"}
 }
 
 func TestEnsureWorktreeDefaultsToTheRepositoryTheRunnerRunsIn(t *testing.T) {
+	isolateGit(t) // the commit below must not depend on the global git configuration (signing)
 	ctx := context.Background()
 	repo := t.TempDir()
 	for _, args := range [][]string{
@@ -81,7 +82,7 @@ func TestEnsureWorktreeDefaultsToTheRepositoryTheRunnerRunsIn(t *testing.T) {
 	workdir := t.TempDir()
 	dir, err := ensureWorktree(ctx, workdir, "", "T-1", &contracts.Workspace{Branch: "forge/T-1", BaseRef: "HEAD"})
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(workdir, "tasks", "T-1", "worktree"), dir)
+	assert.Equal(t, filepath.Join(workdir, "executions", "T-1", "worktree"), dir)
 	branch, err := git(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
 	require.NoError(t, err)
 	assert.Equal(t, "forge/T-1", branch)
@@ -109,7 +110,7 @@ func TestWorkspaceFromRepositoryURLUsesTheRunnerRepository(t *testing.T) {
 
 	dir, err := ensureWorktree(ctx, r.workdir, linked, "T-1", r.ws("T-1"))
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(r.workdir, "tasks", "T-1", "worktree"), dir)
+	assert.Equal(t, filepath.Join(r.workdir, "executions", "T-1", "worktree"), dir)
 	head, err := headCommit(ctx, dir)
 	require.NoError(t, err)
 	assert.Equal(t, pushed, head, "the task starts from the fetched remote branch")
@@ -150,7 +151,7 @@ func TestWorkspaceRejectsAnotherOrigin(t *testing.T) {
 	assert.Contains(t, dErr.msg, "git.example.com/org/other.git")
 	assert.NotContains(t, dErr.msg, "secret", "URLs are sanitized")
 	assert.Equal(t, dErr, workspaceError(err), "the kind survives, so the failure is not retried")
-	assert.NoDirExists(t, filepath.Join(r.workdir, "tasks", "T-1"), "nothing is created")
+	assert.NoDirExists(t, filepath.Join(r.workdir, "executions", "T-1"), "nothing is created")
 
 	_, _, _, err = prepareReadOnly(ctx, r.workdir, r.clone, "I-1", ws)
 	require.True(t, errors.As(err, &dErr))
@@ -181,16 +182,16 @@ func TestWorkspaceLeftByAnOlderRunner(t *testing.T) {
 	// checkout in the workdir.
 	old := filepath.Join(r.workdir, "repos", "old.git")
 	mustGit(t, r.workdir, "clone", "-q", "--bare", r.origin, old)
-	task := filepath.Join(r.workdir, "tasks", "T-1", "worktree")
-	mustGit(t, old, "worktree", "add", "-q", "-b", "forge/T-1", task, "main")
-	checkout := filepath.Join(r.workdir, "ideas", "I-1", "checkout")
+	execution := filepath.Join(r.workdir, "executions", "T-1", "worktree")
+	mustGit(t, old, "worktree", "add", "-q", "-b", "forge/T-1", execution, "main")
+	checkout := filepath.Join(r.workdir, "stories", "I-1", "checkout")
 	mustGit(t, old, "worktree", "add", "-q", "--detach", checkout, "main")
 
 	// The task worktree may hold work: error, nothing removed.
 	_, err := ensureWorktree(ctx, r.workdir, r.clone, "T-1", r.ws("T-1"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not belong")
-	assert.FileExists(t, filepath.Join(task, "a.txt"))
+	assert.FileExists(t, filepath.Join(execution, "a.txt"))
 
 	// A clean planning checkout is recreated in the runner repository.
 	ro, _, _, err := prepareReadOnly(ctx, r.workdir, r.clone, "I-1", &contracts.Workspace{RepoURL: r.url, BaseRef: "main", ReadOnly: true})
@@ -202,12 +203,12 @@ func TestWorkspaceLeftByAnOlderRunner(t *testing.T) {
 	assert.NotContains(t, mustGit(t, old, "worktree", "list"), checkout, "pruned from the old clone")
 
 	// One with changes is an error.
-	ideaCheckout := filepath.Join(r.workdir, "ideas", "I-2", "checkout")
-	mustGit(t, old, "worktree", "add", "-q", "--detach", ideaCheckout, "main")
-	require.NoError(t, os.WriteFile(filepath.Join(ideaCheckout, "a.txt"), []byte("edited\n"), 0o644))
+	storyCheckout := filepath.Join(r.workdir, "stories", "I-2", "checkout")
+	mustGit(t, old, "worktree", "add", "-q", "--detach", storyCheckout, "main")
+	require.NoError(t, os.WriteFile(filepath.Join(storyCheckout, "a.txt"), []byte("edited\n"), 0o644))
 	_, _, _, err = prepareReadOnly(ctx, r.workdir, r.clone, "I-2", &contracts.Workspace{RepoURL: r.url, BaseRef: "main", ReadOnly: true})
 	require.Error(t, err)
-	assert.FileExists(t, filepath.Join(ideaCheckout, "a.txt"))
+	assert.FileExists(t, filepath.Join(storyCheckout, "a.txt"))
 }
 
 // A unit replanned after a redesign starts over on the last green commit:
@@ -271,7 +272,7 @@ func TestCreateRefAtomicReturnsOtherFailures(t *testing.T) {
 
 // The branch of an idea starts at the exact tip of whichever branch is the
 // target, whatever its name, and the target is not touched.
-func TestEnsureTaskWorktreeCreatesTheIdeaBranchFromTheTarget(t *testing.T) {
+func TestEnsureExecutionWorktreeCreatesTheStoryBranchFromTheTarget(t *testing.T) {
 	for _, target := range []string{"main", "master", "production"} {
 		t.Run(target, func(t *testing.T) {
 			r := newRunnerRepo(t)
@@ -287,11 +288,11 @@ func TestEnsureTaskWorktreeCreatesTheIdeaBranchFromTheTarget(t *testing.T) {
 			dirty := filepath.Join(r.clone, "a.txt")
 			require.NoError(t, os.WriteFile(dirty, []byte("local edit\n"), 0o644))
 
-			ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: target, IdeaBranch: true}
-			dir, created, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+			ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: target, StoryBranch: true}
+			dir, created, err := ensureExecutionWorktree(ctx, r.workdir, "", "T-1", ws)
 			require.NoError(t, err)
 			require.NotNil(t, created)
-			assert.Equal(t, contracts.IdeaBranchCreated{Name: "forge/idea", Target: target, BaseSHA: tip}, *created)
+			assert.Equal(t, contracts.StoryBranchCreated{Name: "forge/idea", Target: target, BaseSHA: tip}, *created)
 
 			assert.Equal(t, tip, mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea"))
 			assert.Equal(t, tip, mustGit(t, dir, "rev-parse", "HEAD"))
@@ -307,7 +308,7 @@ func TestEnsureTaskWorktreeCreatesTheIdeaBranchFromTheTarget(t *testing.T) {
 
 // With a remote repository the target is the branch of origin, not a
 // stale local one.
-func TestEnsureTaskWorktreeCreatesTheIdeaBranchFromTheRemoteTarget(t *testing.T) {
+func TestEnsureExecutionWorktreeCreatesTheStoryBranchFromTheRemoteTarget(t *testing.T) {
 	r := newRunnerRepo(t)
 	ctx := context.Background()
 	other := t.TempDir()
@@ -316,8 +317,8 @@ func TestEnsureTaskWorktreeCreatesTheIdeaBranchFromTheRemoteTarget(t *testing.T)
 	mustGit(t, other, "push", "-q", "origin", "HEAD:main")
 
 	ws := r.ws("idea")
-	ws.IdeaBranch = true
-	_, created, err := ensureTaskWorktree(ctx, r.workdir, r.clone, "T-1", ws)
+	ws.StoryBranch = true
+	_, created, err := ensureExecutionWorktree(ctx, r.workdir, r.clone, "T-1", ws)
 	require.NoError(t, err)
 	require.NotNil(t, created)
 	assert.Equal(t, tip, created.BaseSHA)
@@ -326,10 +327,10 @@ func TestEnsureTaskWorktreeCreatesTheIdeaBranchFromTheRemoteTarget(t *testing.T)
 }
 
 // A target of HEAD is reported as the branch it names.
-func TestEnsureTaskWorktreeNamesTheTargetOfHEAD(t *testing.T) {
+func TestEnsureExecutionWorktreeNamesTheTargetOfHEAD(t *testing.T) {
 	r := newRunnerRepo(t)
-	ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: "HEAD", IdeaBranch: true}
-	_, created, err := ensureTaskWorktree(context.Background(), r.workdir, "", "T-1", ws)
+	ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: "HEAD", StoryBranch: true}
+	_, created, err := ensureExecutionWorktree(context.Background(), r.workdir, "", "T-1", ws)
 	require.NoError(t, err)
 	require.NotNil(t, created)
 	assert.Equal(t, "main", created.Target)
@@ -337,7 +338,7 @@ func TestEnsureTaskWorktreeNamesTheTargetOfHEAD(t *testing.T) {
 
 // A branch that already exists is never taken: the idea gets the next free
 // name and reports it.
-func TestEnsureTaskWorktreeDoesNotTakeAnExistingBranch(t *testing.T) {
+func TestEnsureExecutionWorktreeDoesNotTakeAnExistingBranch(t *testing.T) {
 	r := newRunnerRepo(t)
 	ctx := context.Background()
 	mustGit(t, r.clone, "branch", "forge/idea")
@@ -345,8 +346,8 @@ func TestEnsureTaskWorktreeDoesNotTakeAnExistingBranch(t *testing.T) {
 	mustGit(t, r.clone, "branch", "-f", "forge/idea", taken)
 	mustGit(t, r.clone, "checkout", "-q", "-b", "other", "main~0")
 
-	ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: "main", IdeaBranch: true}
-	dir, created, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+	ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: "main", StoryBranch: true}
+	dir, created, err := ensureExecutionWorktree(ctx, r.workdir, "", "T-1", ws)
 	require.NoError(t, err)
 	require.NotNil(t, created)
 	assert.Equal(t, "forge/idea_2", created.Name)
@@ -356,30 +357,30 @@ func TestEnsureTaskWorktreeDoesNotTakeAnExistingBranch(t *testing.T) {
 
 // The report is repeated until the server has it, and the branch is only
 // reused afterwards.
-func TestEnsureTaskWorktreeRepeatsTheReportUntilRecorded(t *testing.T) {
+func TestEnsureExecutionWorktreeRepeatsTheReportUntilRecorded(t *testing.T) {
 	r := newRunnerRepo(t)
 	ctx := context.Background()
-	ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: "main", IdeaBranch: true}
-	dir, first, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+	ws := &contracts.Workspace{RepoPath: r.clone, Branch: "forge/idea", BaseRef: "main", StoryBranch: true}
+	dir, first, err := ensureExecutionWorktree(ctx, r.workdir, "", "T-1", ws)
 	require.NoError(t, err)
 	require.NotNil(t, first)
 
 	// The agent moved the branch on: the base reported does not change.
 	commitFile(t, dir, "work.txt", "work\n")
-	dir2, again, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+	dir2, again, err := ensureExecutionWorktree(ctx, r.workdir, "", "T-1", ws)
 	require.NoError(t, err)
 	assert.Equal(t, dir, dir2)
 	assert.Equal(t, first, again)
 
-	ws.IdeaBaseSHA = first.BaseSHA
-	_, recorded, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+	ws.StoryBaseSHA = first.BaseSHA
+	_, recorded, err := ensureExecutionWorktree(ctx, r.workdir, "", "T-1", ws)
 	require.NoError(t, err)
 	assert.Nil(t, recorded)
 
 	// The worktree is lost but the branch is there: it is taken as it is.
 	mustGit(t, r.clone, "worktree", "remove", "--force", dir)
 	head := mustGit(t, r.clone, "rev-parse", "refs/heads/forge/idea")
-	dir3, recorded, err := ensureTaskWorktree(ctx, r.workdir, "", "T-1", ws)
+	dir3, recorded, err := ensureExecutionWorktree(ctx, r.workdir, "", "T-1", ws)
 	require.NoError(t, err)
 	assert.Nil(t, recorded)
 	assert.Equal(t, head, mustGit(t, dir3, "rev-parse", "HEAD"))
@@ -388,9 +389,9 @@ func TestEnsureTaskWorktreeRepeatsTheReportUntilRecorded(t *testing.T) {
 
 // A task without an idea branch creates its branch as before, and reports
 // nothing.
-func TestEnsureTaskWorktreeLegacyReportsNothing(t *testing.T) {
+func TestEnsureExecutionWorktreeLegacyReportsNothing(t *testing.T) {
 	r := newRunnerRepo(t)
-	_, created, err := ensureTaskWorktree(context.Background(), r.workdir, r.clone, "T-1", r.ws("legacy"))
+	_, created, err := ensureExecutionWorktree(context.Background(), r.workdir, r.clone, "T-1", r.ws("legacy"))
 	require.NoError(t, err)
 	assert.Nil(t, created)
 }
@@ -405,7 +406,7 @@ func TestWorkspaceStartsFromTheLocalBranchWhenItIsAheadOfOrigin(t *testing.T) {
 	require.NotEqual(t, behind, local)
 
 	// The task branch is taken from the local tip.
-	_, created, err := ensureTaskWorktree(ctx, r.workdir, r.clone, "T-1", &contracts.Workspace{RepoURL: r.url, Branch: "forge/idea", BaseRef: "main", IdeaBranch: true})
+	_, created, err := ensureExecutionWorktree(ctx, r.workdir, r.clone, "T-1", &contracts.Workspace{RepoURL: r.url, Branch: "forge/idea", BaseRef: "main", StoryBranch: true})
 	require.NoError(t, err)
 	require.NotNil(t, created)
 	assert.Equal(t, local, created.BaseSHA, "the branch of the idea does not start from origin/main")
@@ -426,14 +427,14 @@ func TestWorkspaceStartsFromTheLocalBranchWhenItIsAheadOfOrigin(t *testing.T) {
 	assert.Equal(t, "refs/heads/main", remoteRef(ctx, r.clone, "main"))
 }
 
-func TestTheBranchOfAnIdeaIsNotCreatedWhereThePlanWasNotWrittenAgainst(t *testing.T) {
+func TestTheBranchOfAnStoryIsNotCreatedWhereThePlanWasNotWrittenAgainst(t *testing.T) {
 	ctx := context.Background()
 	r := newRunnerRepo(t)
 	planned := mustGit(t, r.clone, "rev-parse", "HEAD")
 	moved := commitFile(t, r.clone, "later.txt", "another idea integrated\n")
-	ws := &contracts.Workspace{RepoURL: r.url, Branch: "forge/idea", BaseRef: "main", IdeaBranch: true, IdeaExpectedBase: planned}
+	ws := &contracts.Workspace{RepoURL: r.url, Branch: "forge/idea", BaseRef: "main", StoryBranch: true, StoryExpectedBase: planned}
 
-	_, created, err := ensureTaskWorktree(ctx, r.workdir, r.clone, "T-1", ws)
+	_, created, err := ensureExecutionWorktree(ctx, r.workdir, r.clone, "T-1", ws)
 	require.Error(t, err)
 	assert.Nil(t, created)
 	assert.Contains(t, err.Error(), "base_moved")
@@ -443,12 +444,12 @@ func TestTheBranchOfAnIdeaIsNotCreatedWhereThePlanWasNotWrittenAgainst(t *testin
 	assert.Error(t, err, "no branch is left behind")
 
 	// Accepting the change, or a base that did not move, creates it.
-	ws.IdeaExpectedBase = ""
-	_, created, err = ensureTaskWorktree(ctx, r.workdir, r.clone, "T-1", ws)
+	ws.StoryExpectedBase = ""
+	_, created, err = ensureExecutionWorktree(ctx, r.workdir, r.clone, "T-1", ws)
 	require.NoError(t, err)
 	assert.Equal(t, moved, created.BaseSHA)
-	ws2 := &contracts.Workspace{RepoURL: r.url, Branch: "forge/idea2", BaseRef: "main", IdeaBranch: true, IdeaExpectedBase: moved}
-	_, created, err = ensureTaskWorktree(ctx, r.workdir, r.clone, "T-2", ws2)
+	ws2 := &contracts.Workspace{RepoURL: r.url, Branch: "forge/idea2", BaseRef: "main", StoryBranch: true, StoryExpectedBase: moved}
+	_, created, err = ensureExecutionWorktree(ctx, r.workdir, r.clone, "T-2", ws2)
 	require.NoError(t, err)
 	assert.Equal(t, moved, created.BaseSHA)
 }

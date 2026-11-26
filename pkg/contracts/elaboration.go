@@ -242,12 +242,12 @@ type ChatDraftView struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
-// IdeaChatView is the elaboration conversation of a story. ReadOnly is true
+// StoryChatView is the elaboration conversation of a story. ReadOnly is true
 // once the story is closed; HasCode tells whether the assistant can read a
 // repository (without one it can only answer "not_possible" checks).
-type IdeaChatView struct {
+type StoryChatView struct {
 	ID           string            `json:"id"`
-	IdeaID       string            `json:"idea_id"`
+	StoryID      string            `json:"idea_id"`
 	Tool         string            `json:"tool"`
 	Model        string            `json:"model"`
 	Prompt       ChatPromptView    `json:"prompt"`

@@ -241,7 +241,7 @@ func (s *Service) Publish(ctx context.Context, author string) (contracts.Selecti
 
 // Preview simulates the selection of an assessment with p, or with the
 // active version when p is nil. A policy that does not validate is refused.
-func (s *Service) Preview(ctx context.Context, p *contracts.SelectionPolicy, a contracts.UnitAssessment) (contracts.SelectionPolicyPreviewResponse, error) {
+func (s *Service) Preview(ctx context.Context, p *contracts.SelectionPolicy, a contracts.TaskAssessment) (contracts.SelectionPolicyPreviewResponse, error) {
 	version := 0
 	var pol contracts.SelectionPolicy
 	if p != nil {

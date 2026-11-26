@@ -293,7 +293,7 @@ func (s *Service) Heartbeat(ctx context.Context, runnerID string, req contracts.
 			projectID = &project.ID
 		}
 		_, err = q.TouchRunnerProcess(ctx, db.TouchRunnerProcessParams{
-			ID: p.ID, Activity: activity, Task: req.Task, Branch: req.Branch, Commit: req.Commit, ProjectID: projectID, Now: now,
+			ID: p.ID, Activity: activity, Task: req.Execution, Branch: req.Branch, Commit: req.Commit, ProjectID: projectID, Now: now,
 		})
 		if store.IsNoRows(err) {
 			return ErrNotFound
@@ -549,7 +549,7 @@ func (s *Service) Runners(ctx context.Context, unassigned bool) (contracts.Runne
 func (s *Service) view(r db.ListRunnerProcessesRow, now time.Time) contracts.RunnerProcessView {
 	v := contracts.RunnerProcessView{
 		ID: r.ID, InstanceID: r.InstanceID, Role: deref(r.Role), DevcontainerID: r.DevcontainerID,
-		WorkingCopyID: r.WorkingCopyID, RootPath: r.RootPath, Cwd: r.Cwd, Status: r.Activity, Task: r.Task,
+		WorkingCopyID: r.WorkingCopyID, RootPath: r.RootPath, Cwd: r.Cwd, Status: r.Activity, Execution: r.Task,
 		Branch: r.Branch, Commit: r.Commit, Hostname: r.Hostname, Version: r.Version,
 		StartedAt: r.StartedAt, LastHeartbeatAt: r.LastHeartbeatAt, EndedAt: r.EndedAt,
 	}

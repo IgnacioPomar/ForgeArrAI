@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"dor/internal/workflow"
+	"dor/internal/workflowdef"
 	"dor/pkg/contracts"
 )
 
@@ -24,24 +24,24 @@ const feedbackFromHuman = "human"
 // meanwhile, so the runners go on with other tasks. The step that paused
 // keeps its status (running for an agent that asked or a human step, failed
 // for a limit).
-func (t *task) pause(p contracts.TaskPause) {
+func (t *execution) pause(p contracts.ExecutionPause) {
 	p.Stage = t.view.Flow.Stage
-	if u := t.unit(); u != nil {
-		p.Unit = u.ID
+	if u := t.task(); u != nil {
+		p.Task = u.ID
 	}
 	p.CreatedAt = t.view.UpdatedAt // the time of the transition
-	t.view.Status = contracts.TaskWaitingHuman
-	t.view.BlockedReason = unitPrefix(t) + p.Message
+	t.view.Status = contracts.ExecutionWaitingHuman
+	t.view.BlockedReason = taskPrefix(t) + p.Message
 	t.view.Pause = &p
-	if u := t.unit(); u != nil {
-		u.Status = contracts.UnitWaiting
+	if u := t.task(); u != nil {
+		u.Status = contracts.TaskWaiting
 	}
 }
 
 // askHuman pauses the task on the questions or the redesign request of an
 // agent step. Commit is where the agent stopped: its session resumes there.
-func (t *task) askHuman(step workflow.Step, out contracts.AgentOutput) {
-	p := contracts.TaskPause{Reason: contracts.PauseQuestions, StepID: step.ID, Commit: out.Commit}
+func (t *execution) askHuman(step workflowdef.Step, out contracts.AgentOutput) {
+	p := contracts.ExecutionPause{Reason: contracts.PauseQuestions, StepID: step.ID, Commit: out.Commit}
 	n := out.NeedsHuman
 	if n != nil && n.Redesign != nil {
 		p.Reason, p.Redesign = contracts.PauseRedesign, n.Redesign
@@ -60,39 +60,39 @@ func (t *task) askHuman(step workflow.Step, out contracts.AgentOutput) {
 // the agent that asked (on the runner that holds it), an approval passes a
 // human step, a retry gives the step out of corrections a new budget, and a
 // stop ends the task as blocked.
-func (c *Circuit) Respond(ctx context.Context, id string, resp contracts.TaskHumanResponse) (contracts.TaskView, error) {
+func (c *Circuit) Respond(ctx context.Context, id string, resp contracts.ExecutionHumanResponse) (contracts.ExecutionView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	t, ok := c.tasks[id]
+	t, ok := c.executions[id]
 	if !ok {
-		return contracts.TaskView{}, ErrNotFound
+		return contracts.ExecutionView{}, ErrNotFound
 	}
-	if t.view.Status == contracts.TaskAwaitingPlan {
+	if t.view.Status == contracts.ExecutionAwaitingPlan {
 		return c.awaitingPlanResponse(ctx, t, resp)
 	}
-	if t.view.Status != contracts.TaskWaitingHuman || t.view.Pause == nil {
-		return contracts.TaskView{}, fmt.Errorf("%w: task %s is not waiting for a person (%s)", ErrConflict, id, t.view.Status)
+	if t.view.Status != contracts.ExecutionWaitingHuman || t.view.Pause == nil {
+		return contracts.ExecutionView{}, fmt.Errorf("%w: task %s is not waiting for a person (%s)", ErrConflict, id, t.view.Status)
 	}
 	p := *t.view.Pause
 	if err := checkResponse(p, &resp); err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	if err := t.checkBudgetResponse(p, resp); err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	if p.Budget != nil && p.Budget.Failure != nil && resp.Decision == contracts.DecisionRetry {
 		// The extension recovers the failed run: it must still be recoverable.
 		if _, _, err := c.budgetRecovery(ctx, t, p); err != nil {
-			return contracts.TaskView{}, err
+			return contracts.ExecutionView{}, err
 		}
 	}
 	step, ok := t.flow.stepOK(p.StepID)
 	if !ok {
-		return contracts.TaskView{}, fmt.Errorf("%w: step %q is not in the flow of the task", ErrConflict, p.StepID)
+		return contracts.ExecutionView{}, fmt.Errorf("%w: step %q is not in the flow of the task", ErrConflict, p.StepID)
 	}
 	if resp.Decision == contracts.DecisionContinue {
 		if err := t.checkContinue(); err != nil {
-			return contracts.TaskView{}, err
+			return contracts.ExecutionView{}, err
 		}
 	}
 	now := c.clock()
@@ -105,22 +105,22 @@ func (c *Circuit) Respond(ctx context.Context, id string, resp contracts.TaskHum
 		err = serr
 	}
 	if err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	return c.viewLocked(ctx, t), nil
 }
 
 // stepOK finds a step of the flow; false also without a flow.
-func (f *flowRun) stepOK(id string) (workflow.Step, bool) {
+func (f *flowRun) stepOK(id string) (workflowdef.Step, bool) {
 	if f == nil {
-		return workflow.Step{}, false
+		return workflowdef.Step{}, false
 	}
 	return f.step(id)
 }
 
 // checkResponse validates a response against the pause and normalizes its
 // decision.
-func checkResponse(p contracts.TaskPause, resp *contracts.TaskHumanResponse) error {
+func checkResponse(p contracts.ExecutionPause, resp *contracts.ExecutionHumanResponse) error {
 	invalid := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 	}
@@ -161,19 +161,19 @@ func checkResponse(p contracts.TaskPause, resp *contracts.TaskHumanResponse) err
 }
 
 // resume applies a valid response to the task paused at step.
-func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p contracts.TaskPause, resp contracts.TaskHumanResponse) error {
+func (c *Circuit) resume(ctx context.Context, t *execution, step workflowdef.Step, p contracts.ExecutionPause, resp contracts.ExecutionHumanResponse) error {
 	st := t.flowStep(step.ID)
 	if resp.Decision == contracts.DecisionStop {
-		st.Status = string(workflow.StepFailed)
-		t.view.Status = contracts.TaskBlockedHumanStep
+		st.Status = string(workflowdef.StepFailed)
+		t.view.Status = contracts.ExecutionBlockedHumanStep
 		if p.Reason == contracts.PauseLimit {
-			t.view.Status = contracts.TaskBlockedCorrectionLimit
+			t.view.Status = contracts.ExecutionBlockedCorrectionLimit
 		}
-		t.view.BlockedReason = unitPrefix(t) + fmt.Sprintf("stopped by a person at %s (%s)", step.ID, p.Message)
+		t.view.BlockedReason = taskPrefix(t) + fmt.Sprintf("stopped by a person at %s (%s)", step.ID, p.Message)
 		if resp.Note != "" {
 			t.view.BlockedReason += ": " + resp.Note
 		}
-		t.failUnit()
+		t.failTask()
 		return nil
 	}
 	if redesignDecision(resp.Decision) {
@@ -188,10 +188,10 @@ func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p con
 		} else {
 			fb.decision = rejectionText(p.Redesign, resp.Note)
 		}
-		st.Status, st.Runs = string(workflow.StepRunning), st.Runs+1
-		t.view.Status = contracts.TaskImplementing
-		if u := t.unit(); u != nil {
-			u.Status = contracts.UnitImplementing
+		st.Status, st.Runs = string(workflowdef.StepRunning), st.Runs+1
+		t.view.Status = contracts.ExecutionImplementing
+		if u := t.task(); u != nil {
+			u.Status = contracts.TaskImplementing
 		}
 		return c.enqueueAgent(ctx, t, step, &fb)
 	case contracts.PauseGate:
@@ -219,8 +219,8 @@ func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p con
 		// A step out of attempts (failed) runs again with all of them; one
 		// out of passes gets a new budget of them, and the checks its last
 		// change reopened run.
-		if st.Status == string(workflow.StepFailed) {
-			st.Status, st.Runs = string(workflow.StepPending), 0
+		if st.Status == string(workflowdef.StepFailed) {
+			st.Status, st.Runs = string(workflowdef.StepPending), 0
 		}
 		st.Passes = 0
 		return c.advance(ctx, t)
@@ -229,7 +229,7 @@ func (c *Circuit) resume(ctx context.Context, t *task, step workflow.Step, p con
 }
 
 // answersText renders the answers of a person for the agent that asked.
-func answersText(questions []string, resp contracts.TaskHumanResponse) string {
+func answersText(questions []string, resp contracts.ExecutionHumanResponse) string {
 	var b strings.Builder
 	if len(questions) > 0 {
 		b.WriteString("The person answered your questions:\n\n")
@@ -263,8 +263,8 @@ func rejectionText(r *contracts.RedesignRequest, note string) string {
 // pauseResolution stops the resolution for a person, with why (and the
 // questions of the agent): nothing of it runs meanwhile, and the lease of
 // the branch of the idea is given back.
-func (c *Circuit) pauseResolution(ctx context.Context, t *task, reason, message string, questions []string) {
-	in := t.view.IdeaIntegration
+func (c *Circuit) pauseResolution(ctx context.Context, t *execution, reason, message string, questions []string) {
+	in := t.view.StoryIntegration
 	in.Resolution.Pause = &contracts.IntegrationPause{Reason: reason, Message: message, Questions: questions, CreatedAt: c.clock()}
 	in.Status, in.Reason = contracts.IntegrationOpResolving, message
 	c.integrationEvent(t, contracts.ReasonResolutionPaused, in.TargetTip, in.Candidate)
@@ -287,20 +287,20 @@ func (c *Circuit) pauseResolution(ctx context.Context, t *task, reason, message 
 // give up, the integration is cancelled. It fails with ErrConflict when the
 // resolution is not waiting for a person, and with ErrInvalid for a
 // decision that does not fit the pause.
-func (c *Circuit) RespondIntegration(ctx context.Context, id, op string, resp contracts.IntegrationResponse) (contracts.TaskView, error) {
+func (c *Circuit) RespondIntegration(ctx context.Context, id, op string, resp contracts.IntegrationResponse) (contracts.ExecutionView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	t, ok := c.tasks[id]
+	t, ok := c.executions[id]
 	if !ok {
-		return contracts.TaskView{}, ErrNotFound
+		return contracts.ExecutionView{}, ErrNotFound
 	}
 	in, err := t.currentIntegration(op)
 	if err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	r := in.Resolution
 	if in.Status != contracts.IntegrationOpResolving || r == nil || r.Pause == nil {
-		return contracts.TaskView{}, fmt.Errorf("%w: the integration %s is %s: its resolution is not waiting for a person", ErrConflict, op, in.Status)
+		return contracts.ExecutionView{}, fmt.Errorf("%w: the integration %s is %s: its resolution is not waiting for a person", ErrConflict, op, in.Status)
 	}
 	resp.Decision, resp.Note, resp.By = strings.ToLower(strings.TrimSpace(resp.Decision)), strings.TrimSpace(resp.Note), strings.TrimSpace(resp.By)
 	if resp.By == "" {
@@ -318,25 +318,25 @@ func (c *Circuit) RespondIntegration(ctx context.Context, id, op string, resp co
 	switch resp.Decision {
 	case contracts.ResolutionRetry:
 		if (pause.Reason == contracts.ResolutionPauseBinary || pause.Reason == contracts.ResolutionPauseAmbiguous) && resp.Note == "" && len(resp.Answers) == 0 {
-			return contracts.TaskView{}, fmt.Errorf("%w: a retry of a resolution paused for %s needs a note or answers that say how to resolve it", ErrInvalid, pause.Reason)
+			return contracts.ExecutionView{}, fmt.Errorf("%w: a retry of a resolution paused for %s needs a note or answers that say how to resolve it", ErrInvalid, pause.Reason)
 		}
 	case contracts.ResolutionApprove:
 		if (pause.Reason != contracts.ResolutionPauseNoReview && pause.Reason != contracts.ResolutionPauseFindings) || !t.resolvedCandidate() {
-			return contracts.TaskView{}, fmt.Errorf("%w: only a committed resolution that the flow cannot review, or whose review has findings, is approved by a person", ErrInvalid)
+			return contracts.ExecutionView{}, fmt.Errorf("%w: only a committed resolution that the flow cannot review, or whose review has findings, is approved by a person", ErrInvalid)
 		}
 	case contracts.ResolutionAcceptAttempt:
 		var aerr error
 		if accepted, aerr = acceptableAttempt(r, resp.Attempt); aerr != nil {
-			return contracts.TaskView{}, fmt.Errorf("%w: %v", ErrInvalid, aerr)
+			return contracts.ExecutionView{}, fmt.Errorf("%w: %v", ErrInvalid, aerr)
 		}
 		resp.Attempt = accepted.N
 	case contracts.ResolutionAdoptManual:
 		resp.Commit, resp.Branch = strings.TrimSpace(resp.Commit), strings.TrimSpace(resp.Branch)
 		if resp.Commit == "" || resp.Branch == "" {
-			return contracts.TaskView{}, fmt.Errorf("%w: adopting a manual resolution needs the sha of the merge commit and the branch it was pushed to", ErrInvalid)
+			return contracts.ExecutionView{}, fmt.Errorf("%w: adopting a manual resolution needs the sha of the merge commit and the branch it was pushed to", ErrInvalid)
 		}
 	default:
-		return contracts.TaskView{}, fmt.Errorf("%w: unknown decision %q (want %s, %s, %s or %s; cancel the integration to give up)", ErrInvalid, resp.Decision,
+		return contracts.ExecutionView{}, fmt.Errorf("%w: unknown decision %q (want %s, %s, %s or %s; cancel the integration to give up)", ErrInvalid, resp.Decision,
 			contracts.ResolutionRetry, contracts.ResolutionApprove, contracts.ResolutionAcceptAttempt, contracts.ResolutionAdoptManual)
 	}
 	now := c.clock()
@@ -364,7 +364,7 @@ func (c *Circuit) RespondIntegration(ctx context.Context, id, op string, resp co
 		err = serr
 	}
 	if err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	return c.viewLocked(ctx, t), nil
 }
@@ -373,15 +373,15 @@ func (c *Circuit) RespondIntegration(ctx context.Context, id, op string, resp co
 // again) for the units the task publishes from now on; who and when are
 // recorded on the task. Units already published keep the evidence they have.
 // Only a task with a branch per idea has such a gate.
-func (c *Circuit) SetUrgentSkip(ctx context.Context, id string, enabled bool, by string) (contracts.TaskView, error) {
+func (c *Circuit) SetUrgentSkip(ctx context.Context, id string, enabled bool, by string) (contracts.ExecutionView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	t, ok := c.tasks[id]
+	t, ok := c.executions[id]
 	if !ok {
-		return contracts.TaskView{}, ErrNotFound
+		return contracts.ExecutionView{}, ErrNotFound
 	}
-	if contracts.EffectiveLifecycle(t.view.Lifecycle) != contracts.LifecycleIdeaBranchV1 {
-		return contracts.TaskView{}, fmt.Errorf("%w: urgent_skip_publish_checks requires the %s lifecycle", ErrInvalid, contracts.LifecycleIdeaBranchV1)
+	if contracts.EffectiveLifecycle(t.view.Lifecycle) != contracts.LifecycleStoryBranchV1 {
+		return contracts.ExecutionView{}, fmt.Errorf("%w: urgent_skip_publish_checks requires the %s lifecycle", ErrInvalid, contracts.LifecycleStoryBranchV1)
 	}
 	if t.view.UrgentSkipPublishChecks == enabled {
 		return c.viewLocked(ctx, t), nil
@@ -394,7 +394,7 @@ func (c *Circuit) SetUrgentSkip(ctx context.Context, id string, enabled bool, by
 		t.view.UrgentSkipBy, t.view.UrgentSkipAt = "", nil
 	}
 	if err := c.save(ctx, t); err != nil {
-		return contracts.TaskView{}, err
+		return contracts.ExecutionView{}, err
 	}
 	return c.viewLocked(ctx, t), nil
 }

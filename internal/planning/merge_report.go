@@ -38,7 +38,7 @@ func (s *Service) RecordMergeReport(ctx context.Context, r circuit.PublicationRe
 	err := s.tx(ctx, func(q *db.Queries) error {
 		var err error
 		id, err = s.recordMergeReport(ctx, q, mergeReportInput{
-			IdeaID: r.IdeaID, IdeaBranchID: r.IdeaBranchID, TaskID: r.TaskID, Final: r.Final, Content: r.Content,
+			StoryID: r.StoryID, StoryBranchID: r.StoryBranchID, ExecutionID: r.ExecutionID, Final: r.Final, Content: r.Content,
 		})
 		return err
 	})
@@ -48,11 +48,11 @@ func (s *Service) RecordMergeReport(ctx context.Context, r circuit.PublicationRe
 // mergeReportInput is a report to store: its operation and outcome are those
 // of Content.
 type mergeReportInput struct {
-	IdeaID       string
-	IdeaBranchID string
-	TaskID       string
-	Final        bool
-	Content      contracts.MergeReportContent
+	StoryID       string
+	StoryBranchID string
+	ExecutionID   string
+	Final         bool
+	Content       contracts.MergeReportContent
 }
 
 // recordMergeReport creates the report of an operation or moves it forward.
@@ -63,25 +63,25 @@ func (s *Service) recordMergeReport(ctx context.Context, q *db.Queries, in merge
 	if c.OperationID == "" || c.Operation == "" {
 		return "", fmt.Errorf("a merge report names its operation and the id of it")
 	}
-	if in.IdeaBranchID != "" {
-		b, err := q.GetIdeaBranch(ctx, in.IdeaBranchID)
+	if in.StoryBranchID != "" {
+		b, err := q.GetStoryBranch(ctx, in.StoryBranchID)
 		switch {
 		case err == nil:
-			c.IdeaBranch, c.Target = b.Name, b.Target
-			if c.SHAs.IdeaBase == "" {
-				c.SHAs.IdeaBase = b.BaseSha
+			c.StoryBranch, c.Target = b.Name, b.Target
+			if c.SHAs.StoryBase == "" {
+				c.SHAs.StoryBase = b.BaseSha
 			}
-			if in.IdeaID == "" {
-				in.IdeaID = b.IdeaID
+			if in.StoryID == "" {
+				in.StoryID = b.StoryID
 			}
 		case !store.IsNoRows(err):
 			return "", err
 		}
 	}
-	if in.IdeaID == "" {
+	if in.StoryID == "" {
 		return "", fmt.Errorf("the merge report of %s %s belongs to no idea", c.Operation, c.OperationID)
 	}
-	c.Version, c.IdeaID, c.TaskID = contracts.MergeReportVersion, in.IdeaID, in.TaskID
+	c.Version, c.StoryID, c.ExecutionID = contracts.MergeReportVersion, in.StoryID, in.ExecutionID
 	if c.Operation == contracts.MergeOpIntegration {
 		comments, err := s.integrationComments(ctx, q, c.OperationID)
 		if err != nil {
@@ -112,7 +112,7 @@ func (s *Service) recordMergeReport(ctx context.Context, q *db.Queries, in merge
 	if !exists {
 		id := mergeReportID(c.OperationID)
 		if err := q.InsertMergeReport(ctx, db.InsertMergeReportParams{
-			ID: id, IdeaID: in.IdeaID, TaskID: in.TaskID, Operation: c.Operation, OperationID: c.OperationID, Status: status,
+			ID: id, StoryID: in.StoryID, ExecutionID: in.ExecutionID, Operation: c.Operation, OperationID: c.OperationID, Status: status,
 			Outcome: c.Outcome, Content: body, ContentMd: md, Narrative: narrative, CreatedAt: now, FinalizedAt: finalized,
 		}); err != nil {
 			return "", err
@@ -141,8 +141,8 @@ func (s *Service) recordMergeReport(ctx context.Context, q *db.Queries, in merge
 }
 
 // MergeReports returns the merge reports of an idea, newest first.
-func (s *Service) MergeReports(ctx context.Context, ideaID string) ([]contracts.MergeReport, error) {
-	rows, err := s.q().ListMergeReports(ctx, ideaID)
+func (s *Service) MergeReports(ctx context.Context, storyID string) ([]contracts.MergeReport, error) {
+	rows, err := s.q().ListMergeReports(ctx, storyID)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +193,7 @@ func (s *Service) SetMergeReportNarrative(ctx context.Context, id, narrative str
 
 func mergeReportView(r db.MergeReport) contracts.MergeReport {
 	v := contracts.MergeReport{
-		ID: r.ID, IdeaID: r.IdeaID, TaskID: r.TaskID, Operation: r.Operation, OperationID: r.OperationID, Status: r.Status,
+		ID: r.ID, StoryID: r.StoryID, ExecutionID: r.ExecutionID, Operation: r.Operation, OperationID: r.OperationID, Status: r.Status,
 		Outcome: r.Outcome, Content: r.Content, ContentMD: r.ContentMd, Narrative: r.Narrative, CreatedAt: r.CreatedAt, FinalizedAt: r.FinalizedAt,
 	}
 	if r.ReportID != nil {
@@ -203,7 +203,7 @@ func mergeReportView(r db.MergeReport) contracts.MergeReport {
 }
 
 var operationLabels = map[string]string{
-	contracts.MergeOpPublishUnit: "publicación de unidad",
+	contracts.MergeOpPublishTask: "publicación de unidad",
 	contracts.MergeOpRepair:      "reparación",
 	contracts.MergeOpIntegration: "integración",
 	contracts.MergeOpCleanup:     "limpieza",
@@ -356,11 +356,11 @@ var checkStatusLabels = map[string]string{
 func RenderMergeReport(c contracts.MergeReportContent, status, narrative string) string {
 	var b strings.Builder
 	title := labelOf(operationLabels, c.Operation)
-	if c.Unit != nil {
-		title += " «" + singleLine(c.Unit.Title) + "»"
+	if c.Task != nil {
+		title += " «" + singleLine(c.Task.Title) + "»"
 	}
-	if c.Operation == contracts.MergeOpIntegration && c.IdeaBranch != "" && c.Target != "" {
-		title += fmt.Sprintf(" de `%s` en `%s`", c.IdeaBranch, c.Target)
+	if c.Operation == contracts.MergeOpIntegration && c.StoryBranch != "" && c.Target != "" {
+		title += fmt.Sprintf(" de `%s` en `%s`", c.StoryBranch, c.Target)
 	}
 	fmt.Fprintf(&b, "# Informe de mergeado: %s\n\n", title)
 	if status == contracts.MergeReportFinal {
@@ -375,8 +375,11 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 	if c.Phase != "" {
 		fmt.Fprintf(&b, "- **Fase:** %s\n", c.Phase)
 	}
-	if c.IdeaBranch != "" {
-		fmt.Fprintf(&b, "- **Rama de la idea:** `%s`\n", c.IdeaBranch)
+	if c.StoryBranch != "" {
+		fmt.Fprintf(&b, "- **Rama de la idea:** `%s`\n", c.StoryBranch)
+	}
+	if c.IntoBranch != "" {
+		fmt.Fprintf(&b, "- **Publicada en la rama de la Task:** `%s` (la historia no se mueve).\n", c.IntoBranch)
 	}
 	target := "la rama destino"
 	if c.Target != "" {
@@ -403,9 +406,11 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 	b.WriteString("\n## Commits\n\n")
 	b.WriteString("| Qué | SHA |\n|---|---|\n")
 	for _, row := range [][2]string{
-		{"Base de la idea", c.SHAs.IdeaBase},
-		{"Punta de la idea antes", c.SHAs.IdeaTipBefore},
-		{"Punta de la idea después", c.SHAs.IdeaTipAfter},
+		{"Base de la idea", c.SHAs.StoryBase},
+		{"Punta de la idea antes", c.SHAs.StoryTipBefore},
+		{"Punta de la idea después", c.SHAs.StoryTipAfter},
+		{"Punta de la rama de la Task antes", c.SHAs.BranchTipBefore},
+		{"Punta de la rama de la Task después", c.SHAs.BranchTipAfter},
 		{"Punta privada de la unidad", c.SHAs.SourceTip},
 		{"Punta del destino antes", c.SHAs.TargetTipBefore},
 		{"Base del merge", c.SHAs.MergeBase},
@@ -421,8 +426,8 @@ func RenderMergeReport(c contracts.MergeReportContent, status, narrative string)
 	if c.SHAs.PrivateRef != "" {
 		fmt.Fprintf(&b, "\nLa punta privada se conserva en `%s` hasta que la idea se archive.\n", c.SHAs.PrivateRef)
 	}
-	if c.Unit != nil && c.Unit.Branch != "" {
-		fmt.Fprintf(&b, "\nRama de trabajo de la unidad `%s` (se elimina al publicar).\n", c.Unit.Branch)
+	if c.Task != nil && c.Task.Branch != "" {
+		fmt.Fprintf(&b, "\nRama de trabajo de la unidad `%s` (se elimina al publicar).\n", c.Task.Branch)
 	}
 
 	b.WriteString("\n## Comprobaciones\n\n")

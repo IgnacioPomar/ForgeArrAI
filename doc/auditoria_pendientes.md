@@ -156,7 +156,7 @@ Verificación sobre el árbol final de la rama, con `DATABASE_URL` (base aislada
 | `go test -count=1 -v ./...` | sin ningún FAIL: **370 tests de primer nivel en PASS y 14 en SKIP** (línea base: 373 PASS y 30 SKIP) |
 | `npm ci && npm run typecheck` (`web/`) | correcto |
 | `npm run build` (`web/`) | correcto |
-| Arranque del servidor (`cmd/server`, esquema temporal eliminado después) | arranca con persistencia; `GET /healthz` 200, `GET /` sirve la web, `GET /api/v1/tasks` 401 sin token y 200 con el token de API, `POST /runner/v1/next-action` con el token de runner responde 400 a un cuerpo vacío (llega al handler) |
+| Arranque del servidor (`cmd/server`, esquema temporal eliminado después) | arranca con persistencia; `GET /healthz` 200, `GET /` sirve la web, `GET /api/v1/executions` 401 sin token y 200 con el token de API, `POST /runner/v1/next-action` con el token de runner responde 400 a un cuerpo vacío (llega al handler) |
 
 ### 5.1 Diferencia frente a la línea base
 

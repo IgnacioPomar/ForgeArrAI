@@ -3,50 +3,53 @@ import { computed, ref, watch } from 'vue'
 import { api, selectionApi } from '../api'
 import { dateTime } from '../format'
 import { forPlanVersion } from '../trace'
-import type { IdeaTraceView, IdeaView, SplitSuggestion, UnitSelectionView } from '../types'
-import { STATUS_CLASS, STATUS_LABEL } from '../unitSelection'
+import type { StoryTraceView, StoryView, SplitSuggestion, TaskSelectionView } from '../types'
+import { STATUS_CLASS, STATUS_LABEL, foldRows, planRows } from '../taskSelection'
 import DiffView from './DiffView.vue'
 import Markdown from './Markdown.vue'
-import UnitSelectionPanel from './UnitSelectionPanel.vue'
+import TaskSelectionPanel from './TaskSelectionPanel.vue'
 
-const props = defineProps<{ idea: IdeaView; trace?: IdeaTraceView | null }>()
+const props = defineProps<{ story: StoryView; trace?: StoryTraceView | null }>()
 const emit = defineEmits<{ changed: []; 'go-calls': [version: number] }>()
 const selected = ref(0)
 const compare = ref(false)
 
-const latest = computed(() => props.idea.plans.at(-1)?.version ?? 0)
+const latest = computed(() => props.story.plans.at(-1)?.version ?? 0)
 watch(latest, (v, old) => {
   // Follow the newest version unless the user is looking at an older one.
   if (selected.value === 0 || selected.value === old) selected.value = v
 }, { immediate: true })
-const plan = computed(() => props.idea.plans.find((p) => p.version === selected.value))
-const previous = computed(() => props.idea.plans.find((p) => p.version === selected.value - 1))
+const plan = computed(() => props.story.plans.find((p) => p.version === selected.value))
+const previous = computed(() => props.story.plans.find((p) => p.version === selected.value - 1))
 
 // Calls of the version (plan and review): listed in Llamadas, filtered. Versions
 // older than the traceability have none.
 const versionCalls = computed(() => forPlanVersion(props.trace?.calls ?? [], selected.value))
 
 // NOTE: the title/branch proposal piggybacks on the planner round for now.
-// If ideas are restructured (e.g. an idea tree), move it to wherever ideas
+// If stories are restructured (e.g. a story tree), move it to wherever stories
 // are created or reorganized.
 const canAdoptTitle = computed(() =>
-  !!plan.value?.proposed_title && plan.value.proposed_title !== props.idea.title && props.idea.status !== 'CANCELLED')
+  !!plan.value?.proposed_title && plan.value.proposed_title !== props.story.title && props.story.status !== 'CANCELLED')
 const adopting = ref(false)
 const error = ref('')
 
-// Units of development: a compact table, folded beyond UNITS_FOLD rows.
+// Tasks and their subtasks: a compact table, folded beyond UNITS_FOLD rows
+// (a task is never cut from its subtasks). The leaves are the rows that run.
 const UNITS_FOLD = 10
 const units = computed(() => plan.value?.units ?? [])
-const showAllUnits = ref(false)
-watch(selected, () => { showAllUnits.value = false })
-const visibleUnits = computed(() => (showAllUnits.value ? units.value : units.value.slice(0, UNITS_FOLD)))
+const rows = computed(() => planRows(units.value))
+const leafCount = computed(() => rows.value.filter((r) => r.leaf).length)
+const showAllTasks = ref(false)
+watch(selected, () => { showAllTasks.value = false })
+const visibleRows = computed(() => (showAllTasks.value ? rows.value : foldRows(rows.value, UNITS_FOLD)))
 const complexityLabel: Record<string, string> = { low: 'baja', medium: 'media', high: 'alta' }
 const complexityClass: Record<string, string> = { low: 'ok', medium: 'warn', high: 'bad' }
 
 // Selection the active policy gives each unit, by unit id.
-const selections = ref<Record<string, UnitSelectionView>>({})
+const selections = ref<Record<string, TaskSelectionView>>({})
 watch(
-  () => [props.idea.id, selected.value, props.idea.updated_at, units.value.length] as const,
+  () => [props.story.id, selected.value, props.story.updated_at, units.value.length] as const,
   async ([id, version]) => {
     if (!version || !units.value.length) {
       selections.value = {}
@@ -61,16 +64,16 @@ watch(
   },
   { immediate: true },
 )
-function selectionUpdated(v: UnitSelectionView) {
+function selectionUpdated(v: TaskSelectionView) {
   selections.value = { ...selections.value, [v.unit_id]: v }
   emit('changed')
 }
 
-// Parts unrelated to the rest become ideas only when the user creates them:
+// Parts unrelated to the rest become stories only when the user creates them:
 // a DRAFT in the same notebook and repository. Each one is created once.
 const splits = computed(() => plan.value?.split_suggestions ?? [])
 const creating = ref<Record<string, boolean>>({})
-const created = ref<Record<string, string>>({}) // suggestion key -> new idea id
+const created = ref<Record<string, string>>({}) // suggestion key -> new story id
 const splitKey = (s: SplitSuggestion) => `${selected.value}:${s.title}`
 
 async function createSplit(s: SplitSuggestion) {
@@ -79,18 +82,18 @@ async function createSplit(s: SplitSuggestion) {
   creating.value[k] = true
   error.value = ''
   try {
-    const idea = await api.createIdea({
+    const story = await api.createStory({
       title: s.title,
       body_md: s.body_md,
-      space_id: props.idea.space_id || undefined,
-      repo_path: props.idea.repo_path || undefined,
-      branch: props.idea.branch || undefined,
-      model: props.idea.model,
-      review_model: props.idea.review_model,
-      round_mode: props.idea.round_mode,
-      max_rounds: props.idea.max_rounds,
+      space_id: props.story.space_id || undefined,
+      repo_path: props.story.repo_path || undefined,
+      branch: props.story.branch || undefined,
+      model: props.story.model,
+      review_model: props.story.review_model,
+      round_mode: props.story.round_mode,
+      max_rounds: props.story.max_rounds,
     })
-    created.value[k] = idea.id
+    created.value[k] = story.id
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -102,7 +105,7 @@ async function adoptTitle() {
   adopting.value = true
   error.value = ''
   try {
-    await api.updateIdea(props.idea.id, { title: plan.value!.proposed_title })
+    await api.updateStory(props.story.id, { title: plan.value!.proposed_title })
     emit('changed')
   } catch (e) {
     error.value = (e as Error).message
@@ -113,13 +116,13 @@ async function adoptTitle() {
 </script>
 
 <template>
-  <div v-if="!idea.plans.length" class="muted">Todavía no hay plan. Lanza la primera ronda del planificador.</div>
+  <div v-if="!story.plans.length" class="muted">Todavía no hay plan. Lanza la primera ronda del planificador.</div>
   <div v-else class="stack">
     <div class="row spread">
       <div class="row versions">
         <span class="small muted">Versión</span>
         <button
-          v-for="p in idea.plans"
+          v-for="p in story.plans"
           :key="p.version"
           class="small"
           :class="{ primary: p.version === selected }"
@@ -133,7 +136,7 @@ async function adoptTitle() {
         <span class="badge" :class="plan.status === 'plan_ready' ? 'ok' : 'warn'">{{ plan.status === 'plan_ready' ? 'plan listo' : 'necesita respuestas' }}</span>
         <span v-if="plan.forced_ready" class="badge accent">dado por bueno por el usuario</span>
         <span v-if="plan.base_changed" class="badge warn" title="El código de la rama base cambió desde la ronda anterior; este plan se escribió ya sobre el nuevo">la rama base cambió desde la ronda anterior</span>
-        <span v-if="idea.approved_plan_version === plan.version" class="badge ok">aprobado</span>
+        <span v-if="story.approved_plan_version === plan.version" class="badge ok">aprobado</span>
         <span class="small muted">ronda {{ plan.version }} · historia v{{ plan.idea_version }} · {{ dateTime(plan.created_at) }} ·
           <router-link :to="`/runs/${plan.run_id}`">ejecución</router-link></span>
       </div>
@@ -155,7 +158,7 @@ async function adoptTitle() {
     <div v-if="plan && units.length" class="card stack" style="padding: 0">
       <div class="row spread units-head">
         <strong>Tasks ({{ units.length }})</strong>
-        <span class="small muted">un commit por task, en orden</span>
+        <span class="small muted">un commit por task o subtask, en orden<template v-if="leafCount !== units.length"> · {{ leafCount }} commits</template></span>
       </div>
       <div class="table-wrap">
         <table class="units">
@@ -163,33 +166,36 @@ async function adoptTitle() {
             <tr><th>N.º</th><th>Task</th><th>Complejidad</th><th>Modelo</th><th>Esfuerzo</th></tr>
           </thead>
           <tbody>
-            <tr v-for="(u, i) in visibleUnits" :key="u.id">
-              <td class="small muted">{{ i + 1 }}</td>
+            <tr v-for="r in visibleRows" :key="r.task.id" :class="{ subtask: r.depth === 1 }">
+              <td class="small muted">{{ r.number }}</td>
               <td>
                 <details>
-                  <summary>{{ u.title }}</summary>
-                  <p v-if="u.goal" class="small">{{ u.goal }}</p>
-                  <Markdown v-if="u.scope_md" :source="u.scope_md" />
-                  <UnitSelectionPanel v-if="selections[u.id]" :idea-id="idea.id" :version="selected" :view="selections[u.id]" @updated="selectionUpdated" />
+                  <summary>{{ r.task.title }}<span v-if="!r.leaf" class="small muted"> · {{ r.task.subtasks?.length }} subtasks</span></summary>
+                  <p v-if="r.task.goal" class="small">{{ r.task.goal }}</p>
+                  <Markdown v-if="r.task.scope_md" :source="r.task.scope_md" />
+                  <TaskSelectionPanel v-if="selections[r.task.id]" :story-id="story.id" :version="selected" :view="selections[r.task.id]" @updated="selectionUpdated" />
                 </details>
               </td>
-              <td>
-                <span v-if="u.complexity" class="badge" :class="complexityClass[u.complexity]" :title="u.complexity_reason">{{ complexityLabel[u.complexity] }}</span>
-                <span v-else class="muted">—</span>
-                <div v-if="u.complexity_reason" class="small muted">{{ u.complexity_reason }}</div>
-              </td>
-              <td class="small mono">
-                {{ selections[u.id]?.selection.model || u.model || (u.assessment ? 'sin asignar (bloqueada por la política)' : 'el de la ejecución') }}
-                <div v-if="selections[u.id]" class="badge" :class="STATUS_CLASS[selections[u.id].selection.status]">{{ STATUS_LABEL[selections[u.id].selection.status] ?? selections[u.id].selection.status }}</div>
-              </td>
-              <td class="small">{{ selections[u.id]?.selection.effort || u.effort || (u.assessment ? 'sin asignar' : 'por defecto') }}</td>
+              <template v-if="r.leaf">
+                <td>
+                  <span v-if="r.task.complexity" class="badge" :class="complexityClass[r.task.complexity]" :title="r.task.complexity_reason">{{ complexityLabel[r.task.complexity] }}</span>
+                  <span v-else class="muted">—</span>
+                  <div v-if="r.task.complexity_reason" class="small muted">{{ r.task.complexity_reason }}</div>
+                </td>
+                <td class="small mono">
+                  {{ selections[r.task.id]?.selection.model || r.task.model || (r.task.assessment ? 'sin asignar (bloqueada por la política)' : 'el de la ejecución') }}
+                  <div v-if="selections[r.task.id]" class="badge" :class="STATUS_CLASS[selections[r.task.id].selection.status]">{{ STATUS_LABEL[selections[r.task.id].selection.status] ?? selections[r.task.id].selection.status }}</div>
+                </td>
+                <td class="small">{{ selections[r.task.id]?.selection.effort || r.task.effort || (r.task.assessment ? 'sin asignar' : 'por defecto') }}</td>
+              </template>
+              <td v-else colspan="3" class="small muted">agrupa sus subtasks</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <div v-if="units.length > UNITS_FOLD" class="units-head">
-        <button class="small" @click="showAllUnits = !showAllUnits">
-          {{ showAllUnits ? 'Mostrar menos' : `Mostrar las ${units.length} tasks` }}
+      <div v-if="rows.length > UNITS_FOLD" class="units-head">
+        <button class="small" @click="showAllTasks = !showAllTasks">
+          {{ showAllTasks ? 'Mostrar menos' : `Mostrar las ${rows.length} filas` }}
         </button>
       </div>
     </div>
@@ -199,7 +205,7 @@ async function adoptTitle() {
       <div v-for="s in splits" :key="s.title" class="split stack">
         <div class="row spread">
           <strong>{{ s.title }}</strong>
-          <router-link v-if="created[splitKey(s)]" :to="`/ideas/${created[splitKey(s)]}`">Historia creada</router-link>
+          <router-link v-if="created[splitKey(s)]" :to="`/stories/${created[splitKey(s)]}`">Historia creada</router-link>
           <button v-else class="small" :disabled="creating[splitKey(s)]" @click="createSplit(s)">Crear historia</button>
         </div>
         <p v-if="s.reason" class="small muted">{{ s.reason }}</p>
@@ -221,5 +227,6 @@ async function adoptTitle() {
 .units-head { padding: 10px 14px; }
 .units td { vertical-align: top; }
 .units summary { cursor: pointer; }
+.units .subtask td:nth-child(2) { padding-left: 24px; }
 .split { border-top: 1px solid var(--border, #ddd); padding-top: 8px; }
 </style>

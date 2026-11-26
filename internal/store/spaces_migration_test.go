@@ -41,7 +41,7 @@ func TestSpacesMigrationMovesExistingIdeasToInbox(t *testing.T) {
 	require.NoError(t, err)
 
 	var space, name, parent, typ string
-	require.NoError(t, pool.QueryRow(ctx, `SELECT i.space_id, s.name, s.parent_id, s.type FROM ideas i JOIN space s ON s.id = i.space_id WHERE i.id = 'I-old'`).Scan(&space, &name, &parent, &typ))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT i.space_id, s.name, s.parent_id, s.type FROM stories i JOIN space s ON s.id = i.space_id WHERE i.id = 'I-old'`).Scan(&space, &name, &parent, &typ))
 	assert.Equal(t, "Inbox", name)
 	assert.Equal(t, "sandbox", typ)
 	assert.Equal(t, "01900000-0000-7000-8000-000000000001", parent)

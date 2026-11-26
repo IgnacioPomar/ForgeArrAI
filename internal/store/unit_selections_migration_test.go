@@ -39,7 +39,7 @@ func TestUnitSelectionsMigration(t *testing.T) {
 
 	tables := func() []string {
 		rows, err := pool.Query(ctx, `SELECT table_name FROM information_schema.tables
-			WHERE table_schema = current_schema() AND table_name IN ('unit_selections', 'unit_selection_events')
+			WHERE table_schema = current_schema() AND table_name IN ('task_selections', 'task_selection_events')
 			ORDER BY table_name`)
 		require.NoError(t, err)
 		defer rows.Close()
@@ -58,17 +58,17 @@ func TestUnitSelectionsMigration(t *testing.T) {
 			WHERE table_schema = current_schema() AND table_name = 'plan_versions' AND column_name = 'selection_policy_version'`).Scan(&n))
 		return n == 1
 	}
-	all := []string{"unit_selection_events", "unit_selections"}
+	all := []string{"task_selection_events", "task_selections"}
 	assert.Equal(t, all, tables())
 	assert.True(t, hasColumn(), "plan versions record the policy version they were assessed with")
 
 	q := db.New(pool)
 	now := time.Now().UTC()
-	assert.Error(t, q.InsertUnitSelection(ctx, db.InsertUnitSelectionParams{
-		IdeaID: "I-missing", PlanVersion: 1, UnitID: "a", Selection: []byte(`{}`), Status: "ready", CreatedAt: now,
+	assert.Error(t, q.InsertTaskSelection(ctx, db.InsertTaskSelectionParams{
+		StoryID: "I-missing", PlanVersion: 1, TaskID: "a", Selection: []byte(`{}`), Status: "ready", CreatedAt: now,
 	}), "the plan version must exist")
-	assert.Error(t, q.InsertUnitSelectionEvent(ctx, db.InsertUnitSelectionEventParams{
-		IdeaID: "I-missing", PlanVersion: 1, UnitID: "a", Kind: "assessed", Author: "planner", Payload: []byte(`{}`), CreatedAt: now,
+	assert.Error(t, q.InsertTaskSelectionEvent(ctx, db.InsertTaskSelectionEventParams{
+		StoryID: "I-missing", PlanVersion: 1, TaskID: "a", Kind: "assessed", Author: "planner", Payload: []byte(`{}`), CreatedAt: now,
 	}), "the selection must exist")
 
 	_, err = provider.DownTo(ctx, 22)

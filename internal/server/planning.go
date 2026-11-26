@@ -25,70 +25,70 @@ type PlanningService interface {
 
 	Config(ctx context.Context) (contracts.PlanningConfigView, error)
 	Runners(ctx context.Context) ([]contracts.RunnerView, error)
-	CreateIdea(ctx context.Context, req contracts.CreateIdeaRequest) (contracts.IdeaView, error)
-	ListIdeas(ctx context.Context, f contracts.IdeaFilter) ([]contracts.IdeaSummary, error)
-	ListArchivedIdeas(ctx context.Context, spaceIDs []string, limit, offset int) (contracts.IdeaPage, error)
-	GetIdea(ctx context.Context, id string) (contracts.IdeaView, error)
-	UpdateIdea(ctx context.Context, id string, req contracts.UpdateIdeaRequest) (contracts.IdeaView, error)
-	CancelIdea(ctx context.Context, id string) (contracts.IdeaView, error)
-	DeleteIdea(ctx context.Context, id string) error
-	AddVersion(ctx context.Context, id string, req contracts.NewIdeaVersionRequest) (contracts.IdeaView, error)
+	CreateStory(ctx context.Context, req contracts.CreateStoryRequest) (contracts.StoryView, error)
+	ListStories(ctx context.Context, f contracts.StoryFilter) ([]contracts.StorySummary, error)
+	ListArchivedStories(ctx context.Context, spaceIDs []string, limit, offset int) (contracts.StoryPage, error)
+	GetStory(ctx context.Context, id string) (contracts.StoryView, error)
+	UpdateStory(ctx context.Context, id string, req contracts.UpdateStoryRequest) (contracts.StoryView, error)
+	CancelStory(ctx context.Context, id string) (contracts.StoryView, error)
+	DeleteStory(ctx context.Context, id string) error
+	AddVersion(ctx context.Context, id string, req contracts.NewStoryVersionRequest) (contracts.StoryView, error)
 	StartRound(ctx context.Context, id, requestKey string, req contracts.StartRoundRequest) (contracts.RunSummary, error)
 	SubmitAnswers(ctx context.Context, id, requestKey string, req contracts.AnswersRequest) error
 	ForceReady(ctx context.Context, id string, version int) error
 	Approve(ctx context.Context, id string, version int) error
-	Execute(ctx context.Context, id string, req contracts.ExecuteRequest) (contracts.TaskView, error)
+	Execute(ctx context.Context, id string, req contracts.ExecuteRequest) (contracts.ExecutionView, error)
 	StartReview(ctx context.Context, id, requestKey string, req contracts.StartReviewRequest) (contracts.RunSummary, error)
 	TriageFinding(ctx context.Context, findingID string, req contracts.TriageRequest) error
 	GetRun(ctx context.Context, id string) (contracts.RunDetail, error)
 	RunEvents(ctx context.Context, runID string, after int64, limit int) (contracts.RunEventsPage, error)
 	// StepAttemptTranscript reads the transcript of one attempt of a step of a
 	// task, by the identity of the attempt.
-	StepAttemptTranscript(ctx context.Context, taskID string, attemptID, after int64, limit int) (contracts.RunEventsPage, error)
-	// IdeaTrace and TaskTrace are the read-only trace of the calls and
+	StepAttemptTranscript(ctx context.Context, executionID string, attemptID, after int64, limit int) (contracts.RunEventsPage, error)
+	// StoryTrace and ExecutionTrace are the read-only trace of the calls and
 	// commands of an idea or a task; PromptBlob a template or schema by hash.
-	IdeaTrace(ctx context.Context, ideaID string, f contracts.TraceFilter) (contracts.IdeaTraceView, error)
-	TaskTrace(ctx context.Context, taskID string, f contracts.TraceFilter) (contracts.TaskTraceView, error)
+	StoryTrace(ctx context.Context, storyID string, f contracts.TraceFilter) (contracts.StoryTraceView, error)
+	ExecutionTrace(ctx context.Context, executionID string, f contracts.TraceFilter) (contracts.ExecutionTraceView, error)
 	PromptBlob(ctx context.Context, sha string) (contracts.PromptBlobView, error)
-	// IdeaProgress is how far the development of an idea is, by task and step.
-	IdeaProgress(ctx context.Context, ideaID string) (contracts.IdeaProgressView, error)
+	// StoryProgress is how far the development of an idea is, by task and step.
+	StoryProgress(ctx context.Context, storyID string) (contracts.StoryProgressView, error)
 	CancelRun(ctx context.Context, runID string) error
-	ArchiveIdea(ctx context.Context, id string, archived bool) (contracts.IdeaView, error)
-	ListReports(ctx context.Context, ideaID string) ([]contracts.ImplementationReportView, error)
+	ArchiveStory(ctx context.Context, id string, archived bool) (contracts.StoryView, error)
+	ListReports(ctx context.Context, storyID string) ([]contracts.ImplementationReportView, error)
 	GetReport(ctx context.Context, id string) (contracts.ImplementationReportView, error)
-	ListRuns(ctx context.Context, kind, ideaID, taskID string, limit int) ([]contracts.RunListItem, error)
-	// TaskChanged follows a development task changed outside a result (a
+	ListRuns(ctx context.Context, kind, storyID, executionID string, limit int) ([]contracts.RunListItem, error)
+	// ExecutionChanged follows a development task changed outside a result (a
 	// person responded to its pause).
-	TaskChanged(ctx context.Context, taskID string) error
+	ExecutionChanged(ctx context.Context, executionID string) error
 	// AcceptRedesign applies continue or restart to the redesign requested
 	// by a task: a new planner round, and the task waits for its plan.
-	AcceptRedesign(ctx context.Context, taskID string, resp contracts.TaskHumanResponse) (contracts.TaskView, error)
-	// UpdateTask switches the urgent skip of the publish_unit checks of a
+	AcceptRedesign(ctx context.Context, executionID string, resp contracts.ExecutionHumanResponse) (contracts.ExecutionView, error)
+	// UpdateExecution switches the urgent skip of the publish_unit checks of a
 	// task on or off, recording who did it.
-	UpdateTask(ctx context.Context, taskID string, req contracts.UpdateTaskRequest) (contracts.TaskView, error)
+	UpdateExecution(ctx context.Context, executionID string, req contracts.UpdateExecutionRequest) (contracts.ExecutionView, error)
 
-	PrepareIntegration(ctx context.Context, ideaID, idempotencyKey string) (contracts.IntegrationOperation, error)
-	IntegrationOperation(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error)
-	IntegrationTranscript(ctx context.Context, ideaID, id string, after int64, limit int) (contracts.RunEventsPage, error)
-	OverrideIntegration(ctx context.Context, ideaID, id string, req contracts.OverrideIntegrationRequest, publish bool, idempotencyKey string) (contracts.IntegrationOperation, error)
-	CreateCorrection(ctx context.Context, ideaID, integrationID string, req contracts.CorrectionRequest) (contracts.TaskSync, error)
-	IntegrationComments(ctx context.Context, ideaID, id string) ([]contracts.IntegrationComment, error)
-	AddIntegrationComment(ctx context.Context, ideaID, id string, req contracts.AddIntegrationCommentRequest) (contracts.IntegrationComment, error)
-	PublishIntegration(ctx context.Context, ideaID, id string, req contracts.PublishIntegrationRequest, idempotencyKey string) (contracts.IntegrationOperation, error)
-	CancelIntegration(ctx context.Context, ideaID, id string) (contracts.IntegrationOperation, error)
-	RespondIntegration(ctx context.Context, ideaID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error)
-	MergeReports(ctx context.Context, ideaID string) ([]contracts.MergeReport, error)
+	PrepareIntegration(ctx context.Context, storyID, idempotencyKey string) (contracts.IntegrationOperation, error)
+	IntegrationOperation(ctx context.Context, storyID, id string) (contracts.IntegrationOperation, error)
+	IntegrationTranscript(ctx context.Context, storyID, id string, after int64, limit int) (contracts.RunEventsPage, error)
+	OverrideIntegration(ctx context.Context, storyID, id string, req contracts.OverrideIntegrationRequest, publish bool, idempotencyKey string) (contracts.IntegrationOperation, error)
+	CreateCorrection(ctx context.Context, storyID, integrationID string, req contracts.CorrectionRequest) (contracts.ExecutionSync, error)
+	IntegrationComments(ctx context.Context, storyID, id string) ([]contracts.IntegrationComment, error)
+	AddIntegrationComment(ctx context.Context, storyID, id string, req contracts.AddIntegrationCommentRequest) (contracts.IntegrationComment, error)
+	PublishIntegration(ctx context.Context, storyID, id string, req contracts.PublishIntegrationRequest, idempotencyKey string) (contracts.IntegrationOperation, error)
+	CancelIntegration(ctx context.Context, storyID, id string) (contracts.IntegrationOperation, error)
+	RespondIntegration(ctx context.Context, storyID, id string, resp contracts.IntegrationResponse) (contracts.IntegrationOperation, error)
+	MergeReports(ctx context.Context, storyID string) ([]contracts.MergeReport, error)
 	MergeReport(ctx context.Context, id string) (contracts.MergeReport, error)
 
 	// Elaboration conversation of a story (see elaboration.go).
-	StartChat(ctx context.Context, ideaID string, req contracts.StartChatRequest) (contracts.IdeaChatView, error)
-	GetChat(ctx context.Context, ideaID string) (contracts.IdeaChatView, error)
-	PostMessage(ctx context.Context, ideaID, requestKey string, req contracts.PostChatMessageRequest) (contracts.IdeaChatView, error)
-	RetryMessage(ctx context.Context, ideaID, messageID, requestKey string, req contracts.RetryChatMessageRequest) (contracts.IdeaChatView, error)
-	CancelMessage(ctx context.Context, ideaID, messageID string) (contracts.IdeaChatView, error)
-	SaveDraft(ctx context.Context, ideaID string, req contracts.SaveDraftRequest) (contracts.IdeaChatView, error)
-	ApplyDraft(ctx context.Context, ideaID, draftID string, req contracts.ApplyDraftRequest) (contracts.IdeaView, error)
-	SetChatPrompt(ctx context.Context, ideaID string, req contracts.SetChatPromptRequest) (contracts.IdeaChatView, error)
+	StartChat(ctx context.Context, storyID string, req contracts.StartChatRequest) (contracts.StoryChatView, error)
+	GetChat(ctx context.Context, storyID string) (contracts.StoryChatView, error)
+	PostMessage(ctx context.Context, storyID, requestKey string, req contracts.PostChatMessageRequest) (contracts.StoryChatView, error)
+	RetryMessage(ctx context.Context, storyID, messageID, requestKey string, req contracts.RetryChatMessageRequest) (contracts.StoryChatView, error)
+	CancelMessage(ctx context.Context, storyID, messageID string) (contracts.StoryChatView, error)
+	SaveDraft(ctx context.Context, storyID string, req contracts.SaveDraftRequest) (contracts.StoryChatView, error)
+	ApplyDraft(ctx context.Context, storyID, draftID string, req contracts.ApplyDraftRequest) (contracts.StoryView, error)
+	SetChatPrompt(ctx context.Context, storyID string, req contracts.SetChatPromptRequest) (contracts.StoryChatView, error)
 }
 
 const CodeConflict = "conflict"
@@ -124,27 +124,27 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		planningRunners(w, r)
 	})
-	mux.HandleFunc("POST /api/v1/ideas", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		var req contracts.CreateIdeaRequest
+	mux.HandleFunc("POST /api/v1/stories", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.CreateStoryRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		view, err := a.deps.Planning.CreateIdea(r.Context(), req)
+		view, err := a.deps.Planning.CreateStory(r.Context(), req)
 		if err == nil {
 			writeJSON(w, http.StatusCreated, view)
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		// Archived ideas are left out unless include_archived=true; status
 		// keeps the given statuses (comma separated).
-		filter := contracts.IdeaFilter{IncludeArchived: r.URL.Query().Get("include_archived") == "true"}
+		filter := contracts.StoryFilter{IncludeArchived: r.URL.Query().Get("include_archived") == "true"}
 		if st := r.URL.Query().Get("status"); st != "" {
 			filter.Statuses = strings.Split(st, ",")
 		}
-		ideas, err := a.deps.Planning.ListIdeas(r.Context(), filter)
-		if err == nil && r.URL.Query().Get("include_cancelled") != "true" && !slices.Contains(filter.Statuses, contracts.IdeaCancelled) {
-			ideas = slices.DeleteFunc(ideas, func(i contracts.IdeaSummary) bool { return i.Status == contracts.IdeaCancelled })
+		stories, err := a.deps.Planning.ListStories(r.Context(), filter)
+		if err == nil && r.URL.Query().Get("include_cancelled") != "true" && !slices.Contains(filter.Statuses, contracts.StoryCancelled) {
+			stories = slices.DeleteFunc(stories, func(i contracts.StorySummary) bool { return i.Status == contracts.StoryCancelled })
 		}
 		// space_id keeps the ideas of one notebook; include_descendants adds
 		// those of every notebook below it.
@@ -156,17 +156,17 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 					return nil
 				}
 			}
-			ideas = slices.DeleteFunc(ideas, func(i contracts.IdeaSummary) bool { return !slices.Contains(ids, i.SpaceID) })
+			stories = slices.DeleteFunc(stories, func(i contracts.StorySummary) bool { return !slices.Contains(ids, i.SpaceID) })
 		}
 		if err == nil {
-			writeJSON(w, http.StatusOK, ideas)
+			writeJSON(w, http.StatusOK, stories)
 		}
 		return err
 	}))
 	// One page of the archived ideas of a notebook (and, with
 	// include_descendants, of the notebooks below it), most recently archived
 	// first. Cancelled ideas are included.
-	mux.HandleFunc("GET /api/v1/ideas/archived", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/archived", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		query := r.URL.Query()
 		spaceID := query.Get("space_id")
 		if spaceID == "" {
@@ -200,46 +200,46 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 				return nil
 			}
 		}
-		page, err := a.deps.Planning.ListArchivedIdeas(r.Context(), ids, limit, offset)
+		page, err := a.deps.Planning.ListArchivedStories(r.Context(), ids, limit, offset)
 		if err == nil {
 			writeJSON(w, http.StatusOK, page)
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		view, err := a.deps.Planning.GetIdea(r.Context(), r.PathValue("id"))
+	mux.HandleFunc("GET /api/v1/stories/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		view, err := a.deps.Planning.GetStory(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, view)
 		}
 		return err
 	}))
-	mux.HandleFunc("PATCH /api/v1/ideas/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		var req contracts.UpdateIdeaRequest
+	mux.HandleFunc("PATCH /api/v1/stories/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.UpdateStoryRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		view, err := a.deps.Planning.UpdateIdea(r.Context(), r.PathValue("id"), req)
+		view, err := a.deps.Planning.UpdateStory(r.Context(), r.PathValue("id"), req)
 		if err == nil {
 			writeJSON(w, http.StatusOK, view)
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		view, err := a.deps.Planning.CancelIdea(r.Context(), r.PathValue("id"))
+	mux.HandleFunc("POST /api/v1/stories/{id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		view, err := a.deps.Planning.CancelStory(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, view)
 		}
 		return err
 	}))
-	mux.HandleFunc("DELETE /api/v1/ideas/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		if err := a.deps.Planning.DeleteIdea(r.Context(), r.PathValue("id")); err != nil {
+	mux.HandleFunc("DELETE /api/v1/stories/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		if err := a.deps.Planning.DeleteStory(r.Context(), r.PathValue("id")); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/versions", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		var req contracts.NewIdeaVersionRequest
+	mux.HandleFunc("POST /api/v1/stories/{id}/versions", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.NewStoryVersionRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
@@ -249,7 +249,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/rounds", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/rounds", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.StartRoundRequest
 		if err := decodeOptional(r, &req); err != nil {
 			return badRequest(err)
@@ -260,7 +260,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/answers", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/answers", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.AnswersRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -275,9 +275,9 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 				return err
 			}
 		}
-		return a.writeIdea(w, r, id)
+		return a.writeStory(w, r, id)
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/force-ready", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/force-ready", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.PlanVersionRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -285,9 +285,9 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		if err := a.deps.Planning.ForceReady(r.Context(), r.PathValue("id"), req.PlanVersion); err != nil {
 			return err
 		}
-		return a.writeIdea(w, r, r.PathValue("id"))
+		return a.writeStory(w, r, r.PathValue("id"))
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/approve", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/approve", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.PlanVersionRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -295,20 +295,20 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		if err := a.deps.Planning.Approve(r.Context(), r.PathValue("id"), req.PlanVersion); err != nil {
 			return err
 		}
-		return a.writeIdea(w, r, r.PathValue("id"))
+		return a.writeStory(w, r, r.PathValue("id"))
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/execute", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/execute", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.ExecuteRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		task, err := a.deps.Planning.Execute(r.Context(), r.PathValue("id"), req)
+		execution, err := a.deps.Planning.Execute(r.Context(), r.PathValue("id"), req)
 		if err == nil {
-			writeJSON(w, http.StatusAccepted, task)
+			writeJSON(w, http.StatusAccepted, execution)
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/reviews", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/reviews", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.StartReviewRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -357,7 +357,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		return err
 	}))
 	// The transcript of one attempt of a step of a task, paged by cursor.
-	mux.HandleFunc("GET /api/v1/tasks/{id}/attempts/{attempt_id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/executions/{id}/attempts/{attempt_id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		attemptID, err := strconv.ParseInt(r.PathValue("attempt_id"), 10, 64)
 		if err != nil || attemptID <= 0 {
 			return planning.ErrNotFound
@@ -371,8 +371,8 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		return err
 	}))
 	// How far the development of the idea is: tasks, steps, attempts.
-	mux.HandleFunc("GET /api/v1/ideas/{id}/progress", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		progress, err := a.deps.Planning.IdeaProgress(r.Context(), r.PathValue("id"))
+	mux.HandleFunc("GET /api/v1/stories/{id}/progress", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		progress, err := a.deps.Planning.StoryProgress(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, progress)
 		}
@@ -386,42 +386,42 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/archive", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		view, err := a.deps.Planning.ArchiveIdea(r.Context(), r.PathValue("id"), true)
+	mux.HandleFunc("POST /api/v1/stories/{id}/archive", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		view, err := a.deps.Planning.ArchiveStory(r.Context(), r.PathValue("id"), true)
 		if err == nil {
 			writeJSON(w, http.StatusOK, view)
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/unarchive", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		view, err := a.deps.Planning.ArchiveIdea(r.Context(), r.PathValue("id"), false)
+	mux.HandleFunc("POST /api/v1/stories/{id}/unarchive", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		view, err := a.deps.Planning.ArchiveStory(r.Context(), r.PathValue("id"), false)
 		if err == nil {
 			writeJSON(w, http.StatusOK, view)
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}/reports", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/reports", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		reports, err := a.deps.Planning.ListReports(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, reports)
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integration/prepare", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integration/prepare", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		op, err := a.deps.Planning.PrepareIntegration(r.Context(), r.PathValue("id"), r.Header.Get("Idempotency-Key"))
 		if err == nil {
 			writeJSON(w, http.StatusAccepted, op)
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}/integrations/{integration_id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/integrations/{integration_id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		op, err := a.deps.Planning.IntegrationOperation(r.Context(), r.PathValue("id"), r.PathValue("integration_id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, op)
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}/integrations/{integration_id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/integrations/{integration_id}/transcript", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		cursor, _ := strconv.ParseInt(r.URL.Query().Get("cursor"), 10, 64)
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		page, err := a.deps.Planning.IntegrationTranscript(r.Context(), r.PathValue("id"), r.PathValue("integration_id"), cursor, limit)
@@ -430,14 +430,14 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}/integrations/{integration_id}/comments", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/integrations/{integration_id}/comments", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		comments, err := a.deps.Planning.IntegrationComments(r.Context(), r.PathValue("id"), r.PathValue("integration_id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, comments)
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/comments", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/comments", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.AddIntegrationCommentRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -448,7 +448,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/publish", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/publish", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.PublishIntegrationRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -460,7 +460,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		return err
 	}))
 	// Integrates the candidate of a failed operation although its checks failed; ?publish=false only accepts it.
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/override", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/override", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.OverrideIntegrationRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -472,7 +472,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		return err
 	}))
 	// Appends a correction unit to the idea after bringing the target into its branch.
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/correction", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/correction", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var req contracts.CorrectionRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
@@ -483,14 +483,14 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/cancel", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		op, err := a.deps.Planning.CancelIntegration(r.Context(), r.PathValue("id"), r.PathValue("integration_id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, op)
 		}
 		return err
 	}))
-	mux.HandleFunc("POST /api/v1/ideas/{id}/integrations/{integration_id}/respond", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("POST /api/v1/stories/{id}/integrations/{integration_id}/respond", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		var resp contracts.IntegrationResponse
 		if err := decode(r, &resp); err != nil {
 			return badRequest(err)
@@ -501,7 +501,7 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		}
 		return err
 	}))
-	mux.HandleFunc("GET /api/v1/ideas/{id}/merge-reports", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+	mux.HandleFunc("GET /api/v1/stories/{id}/merge-reports", a.planning(func(w http.ResponseWriter, r *http.Request) error {
 		reports, err := a.deps.Planning.MergeReports(r.Context(), r.PathValue("id"))
 		if err == nil {
 			writeJSON(w, http.StatusOK, reports)
@@ -524,12 +524,12 @@ func (a *api) planningRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, report)
 		return nil
 	}))
-	mux.HandleFunc("PATCH /api/v1/tasks/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
-		var req contracts.UpdateTaskRequest
+	mux.HandleFunc("PATCH /api/v1/executions/{id}", a.planning(func(w http.ResponseWriter, r *http.Request) error {
+		var req contracts.UpdateExecutionRequest
 		if err := decode(r, &req); err != nil {
 			return badRequest(err)
 		}
-		view, err := a.deps.Planning.UpdateTask(r.Context(), r.PathValue("id"), req)
+		view, err := a.deps.Planning.UpdateExecution(r.Context(), r.PathValue("id"), req)
 		if err == nil {
 			writeJSON(w, http.StatusOK, view)
 		}
@@ -589,8 +589,8 @@ func (a *api) planningError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (a *api) writeIdea(w http.ResponseWriter, r *http.Request, id string) error {
-	view, err := a.deps.Planning.GetIdea(r.Context(), id)
+func (a *api) writeStory(w http.ResponseWriter, r *http.Request, id string) error {
+	view, err := a.deps.Planning.GetStory(r.Context(), id)
 	if err == nil {
 		writeJSON(w, http.StatusOK, view)
 	}

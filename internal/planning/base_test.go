@@ -22,7 +22,7 @@ const (
 // have code and run with a branch per idea.
 func (e *env) notebookWithCode() string {
 	e.t.Helper()
-	e.svc.SetTasks(circuit.New(e.queue, func() time.Time { return e.now }))
+	e.svc.SetExecutions(circuit.New(e.queue, func() time.Time { return e.now }))
 	e.svc.RunnerSeen(e.ctx, "runner-1", implementCaps, nil)
 	spaces := space.New(e.pool, time.Now, nil)
 	nb, err := spaces.Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "service", Name: "api"})
@@ -33,14 +33,14 @@ func (e *env) notebookWithCode() string {
 }
 
 // planRound runs one round of the planner that read the code at base.
-func (e *env) planRound(ideaID, base, status string, questions ...contracts.PlanQuestion) contracts.RunnerAction {
+func (e *env) planRound(storyID, base, status string, questions ...contracts.PlanQuestion) contracts.RunnerAction {
 	e.t.Helper()
-	_, err := e.svc.StartRound(e.ctx, ideaID, "", contracts.StartRoundRequest{})
+	_, err := e.svc.StartRound(e.ctx, storyID, "", contracts.StartRoundRequest{})
 	require.NoError(e.t, err)
 	lease, action := e.claim(contracts.KindPlan)
 	out := planOutput("s1", status, questions...)
 	out.BaseCommit = base
-	out.Result.Units = nil
+	out.Result.Tasks = nil
 	e.publish(lease, out)
 	return action
 }
@@ -49,17 +49,17 @@ func (e *env) planRound(ideaID, base, status string, questions ...contracts.Plan
 // plan says whether the base moved since the one before.
 func TestPlansRecordTheBaseTheyReadAndWhetherItMoved(t *testing.T) {
 	e := setup(t)
-	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add Sub.", SpaceID: e.notebookWithCode(), MaxRounds: 5})
+	story, err := e.svc.CreateStory(e.ctx, contracts.CreateStoryRequest{Body: "Add Sub.", SpaceID: e.notebookWithCode(), MaxRounds: 5})
 	require.NoError(t, err)
 
-	first := e.planRound(idea.ID, baseOne, contracts.PlanNeedsAnswers, cliQuestion)
-	second := e.planRound(idea.ID, baseOne, contracts.PlanNeedsAnswers, cliQuestion)
-	third := e.planRound(idea.ID, baseTwo, contracts.PlanReady)
+	first := e.planRound(story.ID, baseOne, contracts.PlanNeedsAnswers, cliQuestion)
+	second := e.planRound(story.ID, baseOne, contracts.PlanNeedsAnswers, cliQuestion)
+	third := e.planRound(story.ID, baseTwo, contracts.PlanReady)
 	for _, a := range []contracts.RunnerAction{first, second, third} {
 		assert.Equal(t, "main", a.Workspace.BaseRef, "every round reads the branch as it is now")
 	}
 
-	view := e.get(idea.ID)
+	view := e.get(story.ID)
 	require.Len(t, view.Plans, 3)
 	assert.Equal(t, baseTwo, view.BaseCommit)
 	assert.Equal(t, []string{baseOne, baseOne, baseTwo}, []string{view.Plans[0].BaseCommit, view.Plans[1].BaseCommit, view.Plans[2].BaseCommit})
@@ -71,13 +71,13 @@ func TestPlansRecordTheBaseTheyReadAndWhetherItMoved(t *testing.T) {
 func TestExecuteExpectsTheBaseOfThePlan(t *testing.T) {
 	for _, accept := range []bool{false, true} {
 		e := setup(t)
-		idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add Sub.", SpaceID: e.notebookWithCode(), MaxRounds: 5})
+		story, err := e.svc.CreateStory(e.ctx, contracts.CreateStoryRequest{Body: "Add Sub.", SpaceID: e.notebookWithCode(), MaxRounds: 5})
 		require.NoError(t, err)
-		e.planRound(idea.ID, baseTwo, contracts.PlanReady)
-		e.predatePolicy(idea.ID, 1)
-		require.NoError(t, e.svc.Approve(e.ctx, idea.ID, 1))
+		e.planRound(story.ID, baseTwo, contracts.PlanReady)
+		e.predatePolicy(story.ID, 1)
+		require.NoError(t, e.svc.Approve(e.ctx, story.ID, 1))
 
-		_, err = e.svc.Execute(e.ctx, idea.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5", AcceptBaseChange: accept})
+		_, err = e.svc.Execute(e.ctx, story.ID, contracts.ExecuteRequest{Model: "claude-haiku-5-5", AcceptBaseChange: accept})
 		require.NoError(t, err)
 		claimed, err := e.queue.ClaimFor(e.ctx, "runner-1", implementCaps)
 		require.NoError(t, err)
@@ -85,21 +85,21 @@ func TestExecuteExpectsTheBaseOfThePlan(t *testing.T) {
 		require.NoError(t, json.Unmarshal(claimed.Payload, &action))
 		require.NotNil(t, action.Workspace)
 		if accept {
-			assert.Empty(t, action.Workspace.IdeaExpectedBase)
+			assert.Empty(t, action.Workspace.StoryExpectedBase)
 		} else {
-			assert.Equal(t, baseTwo, action.Workspace.IdeaExpectedBase)
+			assert.Equal(t, baseTwo, action.Workspace.StoryExpectedBase)
 		}
 	}
 }
 
 func TestAReviewReadsTheBaseOfThePlanItReviews(t *testing.T) {
 	e := setup(t)
-	idea, err := e.svc.CreateIdea(e.ctx, contracts.CreateIdeaRequest{Body: "Add Sub.", SpaceID: e.notebookWithCode(), MaxRounds: 5})
+	story, err := e.svc.CreateStory(e.ctx, contracts.CreateStoryRequest{Body: "Add Sub.", SpaceID: e.notebookWithCode(), MaxRounds: 5})
 	require.NoError(t, err)
-	e.planRound(idea.ID, baseOne, contracts.PlanNeedsAnswers, cliQuestion)
-	e.planRound(idea.ID, baseTwo, contracts.PlanReady)
+	e.planRound(story.ID, baseOne, contracts.PlanNeedsAnswers, cliQuestion)
+	e.planRound(story.ID, baseTwo, contracts.PlanReady)
 
-	_, err = e.svc.StartReview(e.ctx, idea.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
+	_, err = e.svc.StartReview(e.ctx, story.ID, "", contracts.StartReviewRequest{PlanVersion: 1, Model: "gpt-x"})
 	require.NoError(t, err)
 	_, action := e.claim(contracts.KindReview)
 	assert.Equal(t, baseOne, action.Workspace.BaseRef, "not the base the later plan read")

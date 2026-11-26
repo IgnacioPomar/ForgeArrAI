@@ -12,14 +12,14 @@ import (
 	"dor/pkg/contracts"
 )
 
-func (i readyIdea) syncSpec(op string) contracts.SyncTargetSpec {
-	return contracts.SyncTargetSpec{OperationID: op, IdeaID: "I-1", IdeaBranch: "forge/idea", ExpectedTip: i.tip, Target: i.target}
+func (i readyStory) syncSpec(op string) contracts.SyncTargetSpec {
+	return contracts.SyncTargetSpec{OperationID: op, StoryID: "I-1", StoryBranch: "forge/idea", ExpectedTip: i.tip, Target: i.target}
 }
 
-func runSync(t *testing.T, i readyIdea, spec contracts.SyncTargetSpec) (contracts.SyncTargetOutput, error) {
+func runSync(t *testing.T, i readyStory, spec contracts.SyncTargetSpec) (contracts.SyncTargetOutput, error) {
 	t.Helper()
 	w := &Worker{cfg: Config{Workdir: i.r.workdir, RepoRoot: i.r.clone}, hub: NewHub()}
-	return w.runSyncTarget(context.Background(), &contracts.RunnerAction{Kind: contracts.KindSyncTarget, TaskID: "T-1", StepID: "sync_target",
+	return w.runSyncTarget(context.Background(), &contracts.RunnerAction{Kind: contracts.KindSyncTarget, ExecutionID: "T-1", StepID: "sync_target",
 		Workspace: i.ws(), SyncTarget: &spec}, slog.New(slog.DiscardHandler))
 }
 
@@ -27,9 +27,9 @@ func runSync(t *testing.T, i readyIdea, spec contracts.SyncTargetSpec) (contract
 // idea first and the target second, with both changes, and the idea moves to
 // it while the target stays. Repeating it (an earlier result lost) finds the
 // idea at the same commit.
-func TestSyncBringsTheTargetIntoTheIdea(t *testing.T) {
+func TestSyncBringsTheTargetIntoTheStory(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 	targetTip := i.moveTarget(t, [2]string{"other.txt", "other\n"})
 
 	out, err := runSync(t, i, i.syncSpec("SY-1"))
@@ -38,10 +38,10 @@ func TestSyncBringsTheTargetIntoTheIdea(t *testing.T) {
 	assert.Equal(t, out.Candidate+" "+i.tip+" "+targetTip, mustGit(t, r.clone, "rev-list", "--parents", "-n", "1", out.Candidate))
 	assert.Equal(t, out.Candidate, mustGit(t, r.clone, "rev-parse", "forge/idea"), "the idea moved to the merge")
 	assert.Equal(t, targetTip, mustGit(t, r.clone, "rev-parse", "main"), "the target did not move")
-	assert.Equal(t, out.Candidate, out.IdeaTip)
+	assert.Equal(t, out.Candidate, out.StoryTip)
 	assert.Equal(t, targetTip, out.TargetTip)
 	assert.Equal(t, mustGit(t, r.clone, "rev-parse", out.Candidate+"^{tree}"), out.CandidateTree)
-	assert.Equal(t, "Merge branch 'main' into forge/idea\n\nForge-Idea: I-1\nForge-Operation: SY-1\nForge-Sync-Target: main\nForge-Target-Tip: "+targetTip,
+	assert.Equal(t, "Merge branch 'main' into forge/idea\n\nForge-Story: I-1\nForge-Operation: SY-1\nForge-Sync-Target: main\nForge-Target-Tip: "+targetTip,
 		mustGit(t, r.clone, "log", "-1", "--format=%B", out.Candidate))
 	files := mustGit(t, r.clone, "ls-tree", "--name-only", out.Candidate)
 	assert.Contains(t, files, "sub.txt")
@@ -55,14 +55,14 @@ func TestSyncBringsTheTargetIntoTheIdea(t *testing.T) {
 
 	other, err := runSync(t, i, i.syncSpec("SY-2"))
 	require.NoError(t, err)
-	assert.Equal(t, contracts.OutcomeIdeaMoved, other.Outcome, "another operation does not own that merge")
+	assert.Equal(t, contracts.OutcomeStoryMoved, other.Outcome, "another operation does not own that merge")
 }
 
 // The merge is signed by whoever wrote the tip of the idea, with its dates,
 // and not signed at all: the same tips always give the same commit.
 func TestSyncIsDeterministic(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 	i.moveTarget(t, [2]string{"other.txt", "other\n"})
 	format := "%an|%ae|%ad|%cn|%ce|%cd|%G?"
 	want := mustGit(t, r.clone, "log", "-1", "--date=raw", "--format="+format, i.tip)
@@ -75,18 +75,18 @@ func TestSyncIsDeterministic(t *testing.T) {
 // An idea that already contains the target has nothing to bring.
 func TestSyncWithNothingToBring(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 	out, err := runSync(t, i, i.syncSpec("SY-1"))
 	require.NoError(t, err)
 	assert.Equal(t, contracts.OutcomeNoChanges, out.Outcome)
 	assert.Equal(t, i.tip, mustGit(t, r.clone, "rev-parse", "forge/idea"))
-	assert.Equal(t, mustGit(t, r.clone, "rev-parse", i.tip+"^{tree}"), out.IdeaTree)
+	assert.Equal(t, mustGit(t, r.clone, "rev-parse", i.tip+"^{tree}"), out.StoryTree)
 }
 
 // A merge that stops on a conflict touches nothing and names the paths.
 func TestSyncInConflictTouchesNothing(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"a.txt", "idea\n"})
+	i := newReadyStory(t, r, "main", [2]string{"a.txt", "idea\n"})
 	targetTip := i.moveTarget(t, [2]string{"a.txt", "target\n"})
 	out, err := runSync(t, i, i.syncSpec("SY-1"))
 	require.NoError(t, err)
@@ -101,20 +101,20 @@ func TestSyncInConflictTouchesNothing(t *testing.T) {
 // that does not name what it needs is refused.
 func TestSyncPreconditions(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 	i.moveTarget(t, [2]string{"other.txt", "other\n"})
 	spec := i.syncSpec("SY-1")
 	spec.ExpectedTip = mustGit(t, r.clone, "rev-parse", "main")
 	out, err := runSync(t, i, spec)
 	require.NoError(t, err)
-	assert.Equal(t, contracts.OutcomeIdeaMoved, out.Outcome)
+	assert.Equal(t, contracts.OutcomeStoryMoved, out.Outcome)
 	assert.Equal(t, i.tip, mustGit(t, r.clone, "rev-parse", "forge/idea"))
 
 	for _, bad := range []contracts.SyncTargetSpec{
-		{IdeaBranch: "forge/idea", ExpectedTip: i.tip, Target: "main"},
-		{OperationID: "SY-1", IdeaBranch: "forge/idea", Target: "main"},
-		{OperationID: "SY-1", IdeaBranch: "main", ExpectedTip: i.tip, Target: "main"},
-		{OperationID: "SY-1", IdeaBranch: "forge/idea", ExpectedTip: i.tip, Target: "nope"},
+		{StoryBranch: "forge/idea", ExpectedTip: i.tip, Target: "main"},
+		{OperationID: "SY-1", StoryBranch: "forge/idea", Target: "main"},
+		{OperationID: "SY-1", StoryBranch: "main", ExpectedTip: i.tip, Target: "main"},
+		{OperationID: "SY-1", StoryBranch: "forge/idea", ExpectedTip: i.tip, Target: "nope"},
 	} {
 		_, err := runSync(t, i, bad)
 		assert.Error(t, err, "%+v", bad)
@@ -122,9 +122,9 @@ func TestSyncPreconditions(t *testing.T) {
 }
 
 // An idea checked out with uncommitted changes cannot move.
-func TestSyncBlockedByAnOpenIdea(t *testing.T) {
+func TestSyncBlockedByAnOpenStory(t *testing.T) {
 	r := newRunnerRepo(t)
-	i := newReadyIdea(t, r, "main", [2]string{"sub.txt", "sub\n"})
+	i := newReadyStory(t, r, "main", [2]string{"sub.txt", "sub\n"})
 	i.moveTarget(t, [2]string{"other.txt", "other\n"})
 	mustGit(t, r.clone, "checkout", "-q", "forge/idea")
 	require.NoError(t, osWrite(r.clone+"/sub.txt", "dirty\n"))

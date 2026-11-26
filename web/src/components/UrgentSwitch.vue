@@ -2,14 +2,14 @@
 import { ref } from 'vue'
 import { api } from '../api'
 import { dateTime } from '../format'
-import type { TaskView } from '../types'
+import type { ExecutionView } from '../types'
 
 // Urgent skip of the checks of the publish_unit gate: the units published
 // from now on skip them. It does not touch the checks of the unit cycle,
 // finalize_idea or the integration, and the merge reports never show the
 // skipped checks as green.
-const props = defineProps<{ task: TaskView }>()
-const emit = defineEmits<{ changed: [task: TaskView] }>()
+const props = defineProps<{ task: ExecutionView }>()
+const emit = defineEmits<{ changed: [task: ExecutionView] }>()
 const busy = ref(false)
 const error = ref('')
 
@@ -29,7 +29,7 @@ async function toggle() {
 </script>
 
 <template>
-  <div v-if="task.lifecycle === 'idea_branch_v1'" class="row small">
+  <div v-if="task.lifecycle === 'story_branch_v1'" class="row small">
     <label class="row" style="gap: 4px">
       <input type="checkbox" :checked="!!task.urgent_skip_publish_checks" :disabled="busy" @change="toggle" />
       Urgente: omitir pruebas al publicar tasks

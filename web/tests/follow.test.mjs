@@ -31,14 +31,14 @@ test('only the current attempt of the current step is forced', () => {
   assert.equal(followedAttempt({ ...cur, attempt_id: undefined }, 'u1', 'review', 7), undefined)
 })
 
-import { taskOpenFollow, stepOpenFollow, attemptOpenFollow, freezeOpen } from '../src/follow.ts'
-import { defaultAttempt } from '../src/tasksView.ts'
+import { executionOpenFollow, stepOpenFollow, attemptOpenFollow, freezeOpen } from '../src/follow.ts'
+import { defaultAttempt } from '../src/executionsView.ts'
 
 test('without following nothing opens by itself; manual choices always win', () => {
-  assert.equal(taskOpenFollow(true, undefined, true), true)
-  assert.equal(taskOpenFollow(true, undefined, false), false)
-  assert.equal(taskOpenFollow(true, false, true), false)
-  assert.equal(taskOpenFollow(false, true, false), true)
+  assert.equal(executionOpenFollow(true, undefined, true), true)
+  assert.equal(executionOpenFollow(true, undefined, false), false)
+  assert.equal(executionOpenFollow(true, false, true), false)
+  assert.equal(executionOpenFollow(false, true, false), true)
   const cur = { stage: 'unit', task_id: 'u1', step_id: 'review', attention: 'paused' }
   assert.equal(stepOpenFollow(cur, 'u1', 'review', {}, true), true)
   assert.equal(stepOpenFollow(cur, 'u1', 'review', {}, false), false)

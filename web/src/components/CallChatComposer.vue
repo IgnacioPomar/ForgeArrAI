@@ -7,24 +7,24 @@ import {
   elaborationMessage,
   adjustPrefix,
   canRunWith,
-  canUpdatePrompt,
+  canUpdateSkill,
   isLongHistory,
-  promptSourceLabel,
+  skillSourceLabel,
   retryable,
   sendBlock,
 } from '../elaboration'
 import { dateTime } from '../format'
 import { useSession } from '../stores/session'
-import type { IdeaChatView, IdeaView } from '../types'
+import type { StoryChatView, StoryView } from '../types'
 import ElaborationDraft from './ElaborationDraft.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
 import ModelPicker from './ModelPicker.vue'
 
 // The next message of the conversation: the prompt in force, the draft of the
 // story and the box that sends the next call.
-const props = defineProps<{ idea: IdeaView; chat: IdeaChatView }>()
+const props = defineProps<{ story: StoryView; chat: StoryChatView }>()
 // Every call answers with the whole conversation.
-const emit = defineEmits<{ chat: [IdeaChatView]; changed: []; finished: [] }>()
+const emit = defineEmits<{ chat: [StoryChatView]; changed: []; finished: [] }>()
 
 const cfg = useSession().config!
 const sendKey = useIdempotencyKey()
@@ -36,7 +36,7 @@ const tool = ref(props.chat.tool)
 const model = ref(props.chat.model)
 const error = ref('')
 const acting = ref(false)
-const showPrompt = ref(false)
+const showSkill = ref(false)
 const overrideText = ref('')
 const editingOverride = ref(false)
 
@@ -48,12 +48,12 @@ const turn = computed(() => activeTurn(props.chat))
 const failed = computed(() => retryable(props.chat))
 const switching = computed(() => tool.value !== props.chat.tool || model.value !== props.chat.model)
 // A plan or review run shares the checkout; the turn itself is not one.
-const otherRun = computed(() => !!props.idea.active_run && props.idea.active_run.kind !== 'elaborate')
+const otherRun = computed(() => !!props.story.active_run && props.story.active_run.kind !== 'elaborate')
 const block = computed(() =>
   sendBlock({ chat: props.chat, text: text.value, runnable: canRunWith(cfg, tool.value, model.value), otherRunActive: otherRun.value }),
 )
 
-async function act(fn: () => Promise<IdeaChatView>) {
+async function act(fn: () => Promise<StoryChatView>) {
   error.value = ''
   acting.value = true
   try {
@@ -68,21 +68,21 @@ async function act(fn: () => Promise<IdeaChatView>) {
 
 const send = () => act(async () => {
   await draftEditor.value?.ensureDraft()
-  const v = await api.postChatMessage(props.idea.id, await sendKey.ensure(), { content_md: elaborationMessage(text.value, mode.value), tool: tool.value, model: model.value })
+  const v = await api.postChatMessage(props.story.id, await sendKey.ensure(), { content_md: elaborationMessage(text.value, mode.value), tool: tool.value, model: model.value })
   text.value = ''
   await sendKey.refresh()
   return v
 })
 const retry = () => act(async () => {
-  const v = await api.retryChatMessage(props.idea.id, failed.value!.id, await retryKey.ensure(), { tool: tool.value, model: model.value })
+  const v = await api.retryChatMessage(props.story.id, failed.value!.id, await retryKey.ensure(), { tool: tool.value, model: model.value })
   await retryKey.refresh()
   return v
 })
-const cancel = () => act(() => api.cancelChatMessage(props.idea.id, turn.value!.id))
-const updatePrompt = () => act(() => api.setChatPrompt(props.idea.id, { update_to_version: props.chat.prompt.latest_version }))
-const clearOverride = () => act(() => api.setChatPrompt(props.idea.id, { clear_override: true }))
+const cancel = () => act(() => api.cancelChatMessage(props.story.id, turn.value!.id))
+const updateSkill = () => act(() => api.setChatSkill(props.story.id, { update_to_version: props.chat.prompt.latest_version }))
+const clearOverride = () => act(() => api.setChatSkill(props.story.id, { clear_override: true }))
 const saveOverride = () => act(async () => {
-  const v = await api.setChatPrompt(props.idea.id, { override_md: overrideText.value })
+  const v = await api.setChatSkill(props.story.id, { override_md: overrideText.value })
   editingOverride.value = false
   return v
 })
@@ -108,15 +108,15 @@ function startOverride() {
       <div class="row spread">
         <div class="small">
           Prompt: <span class="mono">{{ chat.prompt.key }}@v{{ chat.prompt.version }}</span>
-          <span class="muted"> · {{ promptSourceLabel[chat.prompt.source] ?? chat.prompt.source }}</span>
+          <span class="muted"> · {{ skillSourceLabel[chat.prompt.source] ?? chat.prompt.source }}</span>
           <span v-if="chat.prompt.overridden" class="badge warn" style="margin-left: 6px">sustituto</span>
         </div>
         <div class="row">
-          <button v-if="canUpdatePrompt(chat)" class="small" :disabled="acting" @click="updatePrompt">Actualizar a v{{ chat.prompt.latest_version }}</button>
-          <button class="small link" @click="showPrompt = !showPrompt">{{ showPrompt ? 'Ocultar prompt' : 'Ver prompt' }}</button>
+          <button v-if="canUpdateSkill(chat)" class="small" :disabled="acting" @click="updateSkill">Actualizar a v{{ chat.prompt.latest_version }}</button>
+          <button class="small link" @click="showSkill = !showSkill">{{ showSkill ? 'Ocultar prompt' : 'Ver prompt' }}</button>
         </div>
       </div>
-      <template v-if="showPrompt">
+      <template v-if="showSkill">
         <template v-if="editingOverride">
           <p class="small muted">El texto sustituye al prompt fijado solo en esta historia; las demás no cambian.</p>
           <MarkdownEditor v-model="overrideText" :rows="14" />
@@ -145,7 +145,7 @@ function startOverride() {
       <div v-for="m in systemMessages" :key="m.id">{{ m.content_md }} · {{ dateTime(m.created_at) }}</div>
     </details>
 
-    <ElaborationDraft ref="draftEditor" v-if="chat.draft || !chat.read_only" :idea="idea" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @adjust="askAdjust" @finished="emit('finished')" />
+    <ElaborationDraft ref="draftEditor" v-if="chat.draft || !chat.read_only" :story="story" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @adjust="askAdjust" @finished="emit('finished')" />
 
     <div v-if="error" class="alert bad">{{ error }}</div>
 

@@ -33,7 +33,7 @@ func (w *Worker) runIntegrationAdopt(ctx context.Context, action *contracts.Runn
 	if err != nil {
 		return out, workspaceError(err)
 	}
-	a := adoption{repo: repo, taskID: action.TaskID, spec: spec, dir: integrationDir(w.cfg.Workdir, action.TaskID, spec.OperationID)}
+	a := adoption{repo: repo, executionID: action.ExecutionID, spec: spec, dir: integrationDir(w.cfg.Workdir, action.ExecutionID, spec.OperationID)}
 	out, err = a.adopt(ctx)
 	if err != nil {
 		return out, workspaceError(err)
@@ -55,12 +55,12 @@ func checkAdoptSpec(spec *contracts.IntegrationAdoptSpec, ws *contracts.Workspac
 		return unsupported("integration_adopt without its spec")
 	case ws == nil:
 		return unsupported("integration_adopt without a workspace")
-	case spec.OperationID == "" || spec.IdeaTip == "" || spec.TargetTip == "":
+	case spec.OperationID == "" || spec.StoryTip == "" || spec.TargetTip == "":
 		return unsupported("integration_adopt without operation or tips")
 	case gitname.IntegrationRef(spec.OperationID) == "" || spec.CandidateRef != gitname.IntegrationRef(spec.OperationID):
 		return unsupported("the candidate ref %q is not the one of the operation %q", spec.CandidateRef, spec.OperationID)
-	case !gitname.Valid(spec.IdeaBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
-		return unsupported("integration_adopt with an invalid idea branch %q or target %q", spec.IdeaBranch, spec.Target)
+	case !gitname.Valid(spec.StoryBranch) || !gitname.Valid(spec.Target) || spec.Target == "HEAD":
+		return unsupported("integration_adopt with an invalid story branch %q or target %q", spec.StoryBranch, spec.Target)
 	}
 	return nil
 }
@@ -68,9 +68,9 @@ func checkAdoptSpec(spec *contracts.IntegrationAdoptSpec, ws *contracts.Workspac
 // adoption is one integration_adopt action on repo; dir is where the
 // worktrees of the operation live (integrationDir).
 type adoption struct {
-	repo, taskID string
-	spec         *contracts.IntegrationAdoptSpec
-	dir          string
+	repo, executionID string
+	spec              *contracts.IntegrationAdoptSpec
+	dir               string
 }
 
 // reject is the outcome of a commit that cannot be the candidate.
@@ -85,15 +85,15 @@ func (a adoption) adopt(ctx context.Context) (contracts.IntegrationAdoptOutput, 
 	spec := a.spec
 	out := contracts.IntegrationAdoptOutput{}
 	var tips [2]string
-	for i, sha := range []string{spec.TargetTip, spec.IdeaTip} {
+	for i, sha := range []string{spec.TargetTip, spec.StoryTip} {
 		full, err := git(ctx, a.repo, "rev-parse", "--verify", "--quiet", sha+"^{commit}")
 		if err != nil {
 			return out, &deliveryError{"adopt_invalid", fmt.Sprintf("the commit %s of the integration %s is not in %s", sha, spec.OperationID, a.repo)}
 		}
 		tips[i] = full
 	}
-	targetTip, ideaTip := tips[0], tips[1]
-	out.TargetTip, out.IdeaTip = targetTip, ideaTip
+	targetTip, storyTip := tips[0], tips[1]
+	out.TargetTip, out.StoryTip = targetTip, storyTip
 
 	branch := strings.TrimPrefix(strings.TrimSpace(spec.Branch), "refs/heads/")
 	if !gitname.Valid(branch) || strings.HasPrefix(branch, "-") {
@@ -117,18 +117,18 @@ func (a adoption) adopt(ctx context.Context) (contracts.IntegrationAdoptOutput, 
 	if err != nil {
 		return out, err
 	}
-	if want := strings.Join([]string{commit, targetTip, ideaTip}, " "); parents != want {
-		return a.reject(out, fmt.Sprintf("el commit %s no es el merge de %s (%s) y la idea (%s): sus padres son %q; haz `git merge --no-ff` de la idea sobre el destino y resuelve ahí los conflictos",
-			short(commit), spec.Target, short(targetTip), short(ideaTip), strings.TrimSpace(strings.TrimPrefix(parents, commit))), ""), nil
+	if want := strings.Join([]string{commit, targetTip, storyTip}, " "); parents != want {
+		return a.reject(out, fmt.Sprintf("el commit %s no es el merge de %s (%s) y la historia (%s): sus padres son %q; haz `git merge --no-ff` de la historia sobre el destino y resuelve ahí los conflictos",
+			short(commit), spec.Target, short(targetTip), short(storyTip), strings.TrimSpace(strings.TrimPrefix(parents, commit))), ""), nil
 	}
 	tree, err := treeOf(ctx, a.repo, commit)
 	if err != nil {
 		return out, err
 	}
 	if targetTree, err := treeOf(ctx, a.repo, targetTip); err == nil && targetTree == tree {
-		return a.reject(out, fmt.Sprintf("la resolución deja el árbol de %s como estaba: descarta todo lo que añade la idea", spec.Target), ""), nil
+		return a.reject(out, fmt.Sprintf("la resolución deja el árbol de %s como estaba: descarta todo lo que añade la historia", spec.Target), ""), nil
 	}
-	if out.AutoMergeTree, err = autoMergeTree(ctx, a.repo, targetTip, ideaTip); err != nil {
+	if out.AutoMergeTree, err = autoMergeTree(ctx, a.repo, targetTip, storyTip); err != nil {
 		return out, err
 	}
 	for _, k := range spec.Conflicts {
@@ -153,7 +153,7 @@ func (a adoption) adopt(ctx context.Context) (contracts.IntegrationAdoptOutput, 
 
 	cur, _ := git(ctx, a.repo, "rev-parse", "--verify", "--quiet", spec.CandidateRef)
 	if cur != commit {
-		if err := repointCandidateRef(ctx, a.repo, a.taskID, filepath.Join(a.dir, "candidate"), spec.CandidateRef, cur, commit, targetTip, ideaTip); err != nil {
+		if err := repointCandidateRef(ctx, a.repo, a.executionID, filepath.Join(a.dir, "candidate"), spec.CandidateRef, cur, commit, targetTip, storyTip); err != nil {
 			return a.reject(out, "la rama candidata no se pudo llevar a la resolución de la persona", err.Error()), nil
 		}
 	}
@@ -208,7 +208,7 @@ func (a adoption) markers(ctx context.Context, commit string, paths []string) []
 // integrationAdoptLine is the panel line of an integration_adopt action.
 func integrationAdoptLine(spec *contracts.IntegrationAdoptSpec, out contracts.IntegrationAdoptOutput) string {
 	if out.Outcome == contracts.OutcomeAdopted {
-		return fmt.Sprintf("✔ resolución manual %s de %s adoptada como candidata de %s en %s (sin push)", short(out.Candidate), spec.Branch, spec.IdeaBranch, spec.Target)
+		return fmt.Sprintf("✔ resolución manual %s de %s adoptada como candidata de %s en %s (sin push)", short(out.Candidate), spec.Branch, spec.StoryBranch, spec.Target)
 	}
 	return fmt.Sprintf("✖ resolución manual %s de %s rechazada: %s", spec.Commit, spec.Branch, out.Reason)
 }
