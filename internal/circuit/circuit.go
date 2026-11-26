@@ -192,23 +192,24 @@ func (c *Circuit) Create(ctx context.Context, req contracts.CreateExecutionReque
 		branch = c.uniqueBranchLocked(req.Branch)
 	}
 	t := &execution{req: req, flow: flow, view: contracts.ExecutionView{
-		ID:             id,
-		StoryID:        req.StoryID,
-		Model:          req.Model,
-		RepoPath:       req.RepoPath,
-		RepoURL:        req.RepoURL,
-		Branch:         branch,
-		BaseRef:        req.BaseRef,
-		MaxCorrections: maxCorrections,
-		Tasks:          taskViews(req.Tasks),
-		Flow:           flow.progress(req.Flow),
-		Risk:           req.Risk,
-		ChecksVersion:  contracts.ChecksVersion,
-		Lifecycle:      lifecycle,
-		StoryBranchID:  req.StoryBranchID,
-		Policy:         flow.def.PolicyOf(),
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		InheritedContext: req.InheritedContext,
+		ID:               id,
+		StoryID:          req.StoryID,
+		Model:            req.Model,
+		RepoPath:         req.RepoPath,
+		RepoURL:          req.RepoURL,
+		Branch:           branch,
+		BaseRef:          req.BaseRef,
+		MaxCorrections:   maxCorrections,
+		Tasks:            taskViews(req.Tasks),
+		Flow:             flow.progress(req.Flow),
+		Risk:             req.Risk,
+		ChecksVersion:    contracts.ChecksVersion,
+		Lifecycle:        lifecycle,
+		StoryBranchID:    req.StoryBranchID,
+		Policy:           flow.def.PolicyOf(),
+		CreatedAt:        now,
+		UpdatedAt:        now,
 	}}
 	t.view.Events = append(t.view.Events, unmetSafeguards(req.Tasks, flow.def, now)...)
 	if req.UrgentSkipPublishChecks {
@@ -590,6 +591,7 @@ func (c *Circuit) enqueueAgent(ctx context.Context, t *execution, step workflowd
 			spec.Diagnostics += note
 		}
 	}
+	spec.Instructions = t.instructions(step, spec, fb)
 	extra.promptRef, extra.promptSha256 = spec.PromptRef, spec.PromptSha256
 	action := contracts.RunnerAction{Agent: spec}
 	return c.enqueue(ctx, t, step.ID, "agent", input, affinity, agentSchema, action, extra)

@@ -42,6 +42,9 @@ func (w *Worker) runCLIEnv(ctx context.Context, bin string, args, env []string, 
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	stdout.Flush()
+	if err != nil && cmd.Process == nil {
+		return &notStartedError{err}
+	}
 	msg := strings.TrimSpace(stderr.String())
 	if msg != "" {
 		for _, line := range strings.Split(tail(msg, 4096), "\n") {
@@ -54,6 +57,13 @@ func (w *Worker) runCLIEnv(ctx context.Context, bin string, args, env []string, 
 	}
 	return err
 }
+
+// notStartedError is the error of a CLI whose process was never launched: a
+// missing or forbidden binary, an invalid directory.
+type notStartedError struct{ err error }
+
+func (e *notStartedError) Error() string { return e.err.Error() }
+func (e *notStartedError) Unwrap() error { return e.err }
 
 // metricsAcc adds up the CLI invocations of one run (main, fallback,
 // repair). Usage keeps one entry per invocation.

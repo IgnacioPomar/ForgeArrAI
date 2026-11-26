@@ -67,7 +67,7 @@ func (s *Service) AcceptRedesign(ctx context.Context, executionID string, resp c
 		if prev != nil {
 			round = prev.Version
 		}
-		if err := q.InsertNote(ctx, db.InsertNoteParams{StoryID: story.ID, Round: round, Text: redesignNote(view, resp), CreatedAt: now}); err != nil {
+		if err := q.InsertNote(ctx, db.InsertNoteParams{StoryID: story.ID, Round: round, Text: redesignNote(view, resp), Origin: noteOfPlatform, CreatedAt: now}); err != nil {
 			return err
 		}
 		// A redesign is new input: it gets a round even past the limit.
@@ -220,7 +220,8 @@ func (s *Service) applyRedesign(ctx context.Context, q *db.Queries, story db.Sto
 		// The new task opens the next generation of the branch of the idea
 		// from the target; the earlier generation is superseded and keeps
 		// its branch, with the squashes it published.
-		execution, err := s.launch(ctx, q, story, model, view.UrgentSkipPublishChecks, true)
+		inherited := view.SaidWhileRunning()
+		execution, err := s.launch(ctx, q, story, model, view.UrgentSkipPublishChecks, true, &inherited)
 		if err != nil {
 			return err
 		}
@@ -236,7 +237,11 @@ func (s *Service) applyRedesign(ctx context.Context, q *db.Queries, story db.Sto
 	if err := s.checkRunnableAll(ctx, q, contracts.CapabilityImplement, models, requiredCapabilities(tasks)); err != nil {
 		return err
 	}
-	execution, err := s.executions.Replan(ctx, view.ID, plan.PlanMd, tasks)
+	said, err := storyContext(ctx, q, view.StoryID)
+	if err != nil {
+		return err
+	}
+	execution, err := s.executions.Replan(ctx, view.ID, plan.PlanMd, tasks, said)
 	if err != nil {
 		return executionErr(err)
 	}

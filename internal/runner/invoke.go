@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -65,6 +66,12 @@ type Request struct {
 	Dir, Base    string
 	Log          *os.File
 	SystemPrompt string
+	// Instructions are the standing instructions of a Task, which every
+	// invocation, the repair turn included, hands to the CLI besides the
+	// prompt: Claude in agent mode appends them to its system prompt, Codex
+	// reads them ahead of the prompt on stdin. SystemPrompt is not them: a
+	// read-only caller puts it in its own context.
+	Instructions string
 	SessionID    string
 	WantResume   bool
 	DeltaPrompt  string // only what is new: sent when resuming
@@ -89,6 +96,8 @@ type Outcome struct {
 	RepairErr  error      // the repair turn could not run; ParseErr is then the first output's
 	Repairable bool
 	Invocation contracts.Invocation
+	// Started reports that the process of at least one invocation ran.
+	Started bool
 }
 
 // Invoke applies the common invocation policy. A non-nil error is a context
@@ -108,19 +117,27 @@ func (w *Worker) Invoke(ctx context.Context, sink *eventSink, req Request) (Outc
 		}
 		ev["label"] = label
 		runnerEvent(sink, ev)
-		sink.AddPrompt(req.SystemPrompt, prompt)
+		sink.AddPrompt(cmp.Or(req.Instructions, req.SystemPrompt), prompt)
 		runCtx, cancel, env := ctx, context.CancelFunc(func() {}), []string(nil)
 		ctl, controlled := fam.(runControl)
 		if controlled {
 			runCtx, cancel = ctl.Limit(ctx)
 			env = ctl.Env()
 		}
+		stdin := prompt
+		if s, ok := fam.(interface{ stdin(string, string) string }); ok {
+			stdin = s.stdin(req.Instructions, prompt)
+		}
 		started := time.Now()
-		err := w.runCLIEnv(runCtx, fam.Bin(&w.cfg), fam.Args(&req, resume, sessionID), env, req.Dir, strings.NewReader(prompt), fam.Render(w), func(line string) {
+		err := w.runCLIEnv(runCtx, fam.Bin(&w.cfg), fam.Args(&req, resume, sessionID), env, req.Dir, strings.NewReader(stdin), fam.Render(w), func(line string) {
 			t.add(line)
 			out.All.add(line)
 			sink.Add(fam.Name(), line)
 		}, req.Log)
+		var notStarted *notStartedError
+		if !errors.As(err, &notStarted) {
+			out.Started = true
+		}
 		if controlled {
 			err = ctl.Finish(ctx, runCtx, err, time.Since(started))
 		}

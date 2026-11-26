@@ -34,7 +34,7 @@ type Executions interface {
 	Respond(ctx context.Context, id string, resp contracts.ExecutionHumanResponse) (contracts.ExecutionView, error)
 	// Replan continues a task waiting for a new plan with the approved one;
 	// Supersede closes it for the task by.
-	Replan(ctx context.Context, id, spec string, tasks []contracts.ExecutionTask) (contracts.ExecutionView, error)
+	Replan(ctx context.Context, id, spec string, tasks []contracts.ExecutionTask, said ...contracts.StoryContext) (contracts.ExecutionView, error)
 	Supersede(ctx context.Context, id, by string) (contracts.ExecutionView, error)
 	// PrepareIntegration starts the integration operation of the idea of
 	// a task that ended with the idea ready to integrate; PublishIntegration
@@ -129,7 +129,7 @@ func (s *Service) Execute(ctx context.Context, storyID string, req contracts.Exe
 				return err
 			}
 		}
-		execution, err = s.launch(ctx, q, story, model, req.UrgentSkipPublishChecks, req.AcceptBaseChange)
+		execution, err = s.launch(ctx, q, story, model, req.UrgentSkipPublishChecks, req.AcceptBaseChange, nil)
 		return err
 	})
 	return execution, err
@@ -142,7 +142,8 @@ func (s *Service) Execute(ctx context.Context, storyID string, req contracts.Exe
 // and created by the runner from the exact tip of the target branch, which is
 // never modified; urgentSkip starts it with the checks of the publish_unit
 // gate switched off. A task without code keeps the legacy lifecycle.
-func (s *Service) launch(ctx context.Context, q *db.Queries, story db.Story, model string, urgentSkip, acceptBase bool) (contracts.ExecutionView, error) {
+// inherited is what people said while the execution it replaces ran.
+func (s *Service) launch(ctx context.Context, q *db.Queries, story db.Story, model string, urgentSkip, acceptBase bool, inherited *contracts.StoryContext) (contracts.ExecutionView, error) {
 	storyID := story.ID
 	plan, err := q.GetPlanVersion(ctx, db.GetPlanVersionParams{StoryID: storyID, Version: *story.ApprovedPlanVersion})
 	if err != nil {
@@ -223,7 +224,13 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, story db.Story, mod
 			return contracts.ExecutionView{}, err
 		}
 	}
+	said, err := storyContext(ctx, q, storyID)
+	if err != nil {
+		return contracts.ExecutionView{}, err
+	}
 	execution, err := s.executions.Create(ctx, contracts.CreateExecutionRequest{
+		StoryContext:      &said,
+		InheritedContext:  inherited,
 		RepoPath:          src.RepoPath,
 		RepoURL:           src.RepoURL,
 		ContextRepos:      src.Context,

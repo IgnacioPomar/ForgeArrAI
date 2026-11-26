@@ -530,7 +530,7 @@ func TestExecutionCallIsRunningFromTheLease(t *testing.T) {
 	execution := e.executionAtReview()
 	calls := e.executionCalls(execution.ID)
 	require.Len(t, calls, 1)
-	assert.Equal(t, "", calls[0].SkillRef, "only the adversary carries a skill")
+	assert.Equal(t, "", calls[0].SkillRef, "only the adversary carries a skill until a runner confirms its instructions")
 
 	review := e.claimAgent()
 	calls = e.executionCalls(execution.ID)
@@ -597,11 +597,20 @@ func TestExecutionCorrectionCallLinksToTheCallItContinues(t *testing.T) {
 	assert.Equal(t, "implementer-fix@2", running.PromptRef)
 	assert.Equal(t, "", running.SkillRef)
 
+	var correction contracts.RunnerAction
+	require.NoError(t, json.Unmarshal(fix.Payload, &correction))
+	sent := correction.Agent.Instructions
+	require.NotNil(t, sent)
+	require.Len(t, sent.Skills, 2, "the skill of the step and the one of its correction")
+	assert.Equal(t, []string{"implementer@1", "implementer-fix@2"}, []string{sent.Skills[0].Ref, sent.Skills[1].Ref})
+
 	e.complete(fix, contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: "def456abc123", SessionID: "sess", Handoff: h,
-		Invocation: &contracts.Invocation{Family: "claude", SessionID: "sess", RequestedResume: true, Resumed: true, PromptSent: contracts.PromptSentDelta}})
+		InstructionsSha256: sent.Sha256(),
+		Invocation:         &contracts.Invocation{Family: "claude", SessionID: "sess", RequestedResume: true, Resumed: true, PromptSent: contracts.PromptSentDelta}})
 	calls = e.executionCalls(execution.ID)
 	require.Len(t, calls, 2)
 	assert.Equal(t, "succeeded", calls[1].Status)
+	assert.Equal(t, "implementer@1,implementer-fix@2", calls[1].SkillRef)
 	assert.True(t, calls[1].Resumed)
 	assert.Equal(t, "delta", calls[1].PromptSent)
 	require.NotNil(t, calls[1].PreviousCallID)

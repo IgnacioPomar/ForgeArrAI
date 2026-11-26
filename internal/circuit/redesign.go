@@ -107,6 +107,18 @@ func (t *execution) awaitPlan(decision string) {
 	t.view.BlockedReason = taskPrefix(t) + fmt.Sprintf("redesign accepted (%s): waiting for the new plan", decision)
 }
 
+// changeRedesign records on the pause of the accepted redesign a later choice
+// of the person: the agents of what follows must know it.
+func (t *execution) changeRedesign(change contracts.ExecutionHumanResponse) {
+	for i := len(t.view.PauseHistory) - 1; i >= 0; i-- {
+		if p := &t.view.PauseHistory[i]; p.Redesign != nil && p.Response != nil {
+			// A copy: the views already given share the old one.
+			p.Changes = append(slices.Clone(p.Changes), change)
+			return
+		}
+	}
+}
+
 // awaitingPlanResponse applies a response to a task waiting for its new
 // plan: continue or restart change the choice, stop ends the task.
 func (c *Circuit) awaitingPlanResponse(ctx context.Context, t *execution, resp contracts.ExecutionHumanResponse) (contracts.ExecutionView, error) {
@@ -133,6 +145,9 @@ func (c *Circuit) awaitingPlanResponse(ctx context.Context, t *execution, resp c
 		}
 		t.failTask()
 	} else {
+		if decision != t.view.RedesignMode || note != "" {
+			t.changeRedesign(contracts.ExecutionHumanResponse{Decision: decision, Note: note})
+		}
 		t.awaitPlan(decision)
 	}
 	if err := c.save(ctx, t); err != nil {
@@ -149,7 +164,7 @@ func (c *Circuit) awaitingPlanResponse(ctx context.Context, t *execution, resp c
 // starts in a new session on the commit of the last kept unit, to which the
 // worktree goes back. A plan without units continues with one unit for the
 // rest of the plan.
-func (c *Circuit) Replan(ctx context.Context, id, spec string, tasks []contracts.ExecutionTask) (contracts.ExecutionView, error) {
+func (c *Circuit) Replan(ctx context.Context, id, spec string, tasks []contracts.ExecutionTask, said ...contracts.StoryContext) (contracts.ExecutionView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	t, ok := c.executions[id]
@@ -202,6 +217,10 @@ func (c *Circuit) Replan(ctx context.Context, id, spec string, tasks []contracts
 	t.setLedger(workflowdef.Invalidate(l, workflowdef.ScopeIntegration, "", t.view.LastCommit, base, contracts.ReasonReplan, now))
 	t.view.IntegrationState, t.view.Integration = nil, nil
 	t.req.Spec = spec
+	if len(said) > 0 {
+		// Planning the redesign may have brought new notes and answers.
+		t.req.StoryContext = &said[0]
+	}
 	t.req.Tasks = append(slices.Clone(t.req.Tasks[:kept]), rest...)
 	views := taskViews(t.req.Tasks)
 	copy(views, t.view.Tasks[:kept])

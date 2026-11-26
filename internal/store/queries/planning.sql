@@ -149,8 +149,8 @@ SELECT * FROM answers WHERE story_id = @story_id ORDER BY id;
 UPDATE answers SET used_in_round = @used_in_round WHERE story_id = @story_id AND used_in_round IS NULL;
 
 -- name: InsertNote :exec
-INSERT INTO story_notes (story_id, round, position, text, request_key, created_at)
-VALUES (@story_id, @round, @position, @text, @request_key, @created_at)
+INSERT INTO story_notes (story_id, round, position, text, request_key, created_at, origin)
+VALUES (@story_id, @round, @position, @text, @request_key, @created_at, COALESCE(NULLIF(@origin::text, ''), 'user'))
 ON CONFLICT (story_id, request_key, position) WHERE request_key IS NOT NULL DO NOTHING;
 
 -- name: ListNotes :many

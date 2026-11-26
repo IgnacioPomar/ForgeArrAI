@@ -153,6 +153,14 @@ func (c *storyCleanup) worktrees(ctx context.Context) {
 		removed[dir] = true
 		c.cleaned("worktree %s", dir)
 	}
+	// The instructions files of its Tasks are the runner's own.
+	for _, dir := range storyDirs(c.workdir, c.spec.StoryID) {
+		if path := filepath.Join(dir, "instructions"); c.spec.StoryID != "" && isDir(path) {
+			if err := os.RemoveAll(path); err != nil {
+				c.warn("no se pudo quitar %s: %v", path, err)
+			}
+		}
+	}
 	if _, err := git(ctx, c.repo, "worktree", "prune"); err != nil {
 		c.warn("git worktree prune falló: %v", err)
 	}

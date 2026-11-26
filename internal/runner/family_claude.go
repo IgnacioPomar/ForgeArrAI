@@ -87,6 +87,11 @@ func (f *claudeFamily) Args(req *Request, resume bool, sessionID string) []strin
 	args = append(args, f.agent.effortArgs...)
 	args = append(args, f.agent.budgetArgs...)
 	args = append(args, f.agent.extraArgs...)
+	// The instructions of the Task: a resumed session does not keep them, so
+	// every invocation carries them.
+	if req.Instructions != "" {
+		args = append(args, "--append-system-prompt", req.Instructions)
+	}
 	// Variadic flags last, so they do not swallow other arguments.
 	return append(args, f.agent.toolArgs...)
 }

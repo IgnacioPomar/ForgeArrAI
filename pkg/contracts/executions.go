@@ -66,6 +66,12 @@ type CreateExecutionRequest struct {
 	// Subtasks (RoleTaskReporter), with the model and skill fixed when the
 	// execution is created. nil: the default of the circuit.
 	TaskReporter *AgentRole `json:"task_reporter,omitempty"`
+	// StoryContext are the notes of the user on the story and the questions
+	// answered while it was planned: part of the instructions of every Task.
+	StoryContext *StoryContext `json:"story_context,omitempty"`
+	// InheritedContext is what people said while the execution this one
+	// replaces ran (a redesign accepted with restart).
+	InheritedContext *StoryContext `json:"inherited_context,omitempty"`
 }
 
 // Lifecycles of a task. The lifecycle is fixed when the task is created and
@@ -189,6 +195,9 @@ type ExecutionPause struct {
 	// out; a retry needs an extension (ExecutionHumanResponse.Budget).
 	Budget    *BudgetPause `json:"budget,omitempty"`
 	CreatedAt time.Time    `json:"created_at"`
+	// Changes are the later choices of the person on an accepted redesign,
+	// while the execution waited for its new plan.
+	Changes []ExecutionHumanResponse `json:"changes,omitempty"`
 	// Response is what the person decided, once they did.
 	Response    *ExecutionHumanResponse `json:"response,omitempty"`
 	RespondedAt *time.Time              `json:"responded_at,omitempty"`
@@ -211,14 +220,16 @@ type ExecutionHumanResponse struct {
 }
 
 type ExecutionView struct {
-	ID            string `json:"id"`
-	StoryID       string `json:"story_id,omitempty"`
-	Model         string `json:"model,omitempty"`
-	Status        string `json:"status"`
-	BlockedReason string `json:"blocked_reason,omitempty"`
-	RepoPath      string `json:"repo_path"`
-	RepoURL       string `json:"repo_url,omitempty"`
-	Branch        string `json:"branch"`
+	// InheritedContext: see CreateExecutionRequest.
+	InheritedContext *StoryContext `json:"inherited_context,omitempty"`
+	ID               string        `json:"id"`
+	StoryID          string        `json:"story_id,omitempty"`
+	Model            string        `json:"model,omitempty"`
+	Status           string        `json:"status"`
+	BlockedReason    string        `json:"blocked_reason,omitempty"`
+	RepoPath         string        `json:"repo_path"`
+	RepoURL          string        `json:"repo_url,omitempty"`
+	Branch           string        `json:"branch"`
 	// Risk is the risk fixed when the task was created; empty is unknown.
 	Risk           string          `json:"risk,omitempty"`
 	BaseRef        string          `json:"base_ref"`

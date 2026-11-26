@@ -795,8 +795,8 @@ func (q *Queries) InsertFinding(ctx context.Context, arg InsertFindingParams) er
 }
 
 const insertNote = `-- name: InsertNote :exec
-INSERT INTO story_notes (story_id, round, position, text, request_key, created_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO story_notes (story_id, round, position, text, request_key, created_at, origin)
+VALUES ($1, $2, $3, $4, $5, $6, COALESCE(NULLIF($7::text, ''), 'user'))
 ON CONFLICT (story_id, request_key, position) WHERE request_key IS NOT NULL DO NOTHING
 `
 
@@ -807,6 +807,7 @@ type InsertNoteParams struct {
 	Text       string
 	RequestKey *string
 	CreatedAt  time.Time
+	Origin     string
 }
 
 func (q *Queries) InsertNote(ctx context.Context, arg InsertNoteParams) error {
@@ -817,6 +818,7 @@ func (q *Queries) InsertNote(ctx context.Context, arg InsertNoteParams) error {
 		arg.Text,
 		arg.RequestKey,
 		arg.CreatedAt,
+		arg.Origin,
 	)
 	return err
 }
@@ -1390,7 +1392,7 @@ func (q *Queries) ListLastRunEvents(ctx context.Context, arg ListLastRunEventsPa
 }
 
 const listNotes = `-- name: ListNotes :many
-SELECT id, story_id, round, position, text, request_key, used_in_round, created_at FROM story_notes WHERE story_id = $1 ORDER BY id
+SELECT id, story_id, round, position, text, request_key, used_in_round, created_at, origin FROM story_notes WHERE story_id = $1 ORDER BY id
 `
 
 func (q *Queries) ListNotes(ctx context.Context, storyID string) ([]StoryNote, error) {
@@ -1411,6 +1413,7 @@ func (q *Queries) ListNotes(ctx context.Context, storyID string) ([]StoryNote, e
 			&i.RequestKey,
 			&i.UsedInRound,
 			&i.CreatedAt,
+			&i.Origin,
 		); err != nil {
 			return nil, err
 		}

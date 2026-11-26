@@ -210,6 +210,7 @@ func TestExecutionCallsAreRecordedEndToEnd(t *testing.T) {
 	require.NotZero(t, tools)
 
 	total := 0.0
+	corrections := 0
 	for i, c := range calls {
 		wantRole := "executor"
 		if c.StepID == "adversary" {
@@ -229,8 +230,17 @@ func TestExecutionCallsAreRecordedEndToEnd(t *testing.T) {
 		if c.Role == "adversary" {
 			assert.Equal(t, "fake-review@1", c.SkillRef)
 		} else {
-			assert.Empty(t, c.SkillRef, c.WorkItemID)
+			// A correction applies the skill of the step and its own.
+			skills := "implementer@1"
+			if c.PromptRef == "implementer-fix@2" {
+				skills = "implementer@1,implementer-fix@2"
+				corrections++
+			}
+			assert.Equal(t, skills, c.SkillRef, c.WorkItemID)
 		}
+		var refs map[string]any
+		require.NoError(t, json.Unmarshal(c.InputRefs, &refs))
+		assert.Len(t, refs["instructions_sha256"], 64, c.WorkItemID)
 		assert.Equal(t, byItem[c.WorkItemID].ID, *c.StepAttemptID)
 		require.NotNil(t, c.CostUsd, c.WorkItemID)
 		total += *c.CostUsd
@@ -241,6 +251,7 @@ func TestExecutionCallsAreRecordedEndToEnd(t *testing.T) {
 		require.NotNil(t, c.InputTokens, "and the usage of the CLI")
 		assert.EqualValues(t, 10, *c.InputTokens)
 	}
+	assert.Positive(t, corrections, "the flow corrected at least once")
 	assert.NotZero(t, adversaries, "the adversary has its own role")
 	for _, c := range cmds {
 		assert.Equal(t, "go test -json -count=1 ./...", c.Command)

@@ -46,6 +46,25 @@ func metered(err error, s *claudeStream) error {
 	return err
 }
 
+// confirmInstructions adds to a delivery error the hash of the instructions
+// the CLI ran with, so that the server records them on the failed call. sha is
+// empty when it did not run with any.
+func confirmInstructions(err error, sha string, durationMS int64) error {
+	if sha == "" {
+		return err
+	}
+	var me *meteredError
+	if errors.As(err, &me) {
+		me.metrics.InstructionsSha256 = sha
+		return err
+	}
+	var de *deliveryError
+	if errors.As(err, &de) {
+		return &meteredError{de, &contracts.FailureMetrics{DurationMS: durationMS, InstructionsSha256: sha}}
+	}
+	return err
+}
+
 // handoff is the structured delivery the agent writes. Extra fields are kept.
 type handoff struct {
 	Summary      string   `json:"summary"`
@@ -257,6 +276,16 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 	defer logFile.Close()
 
+	instructions, instructionsSha := "", ""
+	if spec.Instructions != nil {
+		path, system, err := writeInstructions(w.cfg.Workdir, action.ExecutionID, spec.Instructions)
+		if err != nil {
+			return contracts.AgentOutput{}, &deliveryError{"workspace", err.Error()}
+		}
+		instructions, instructionsSha = system, spec.Instructions.Sha256()
+		runnerEvent(sink, map[string]any{"msg": "Instrucciones de la Task en " + path, "instructions_path": path, "instructions_sha256": instructionsSha})
+	}
+
 	verb := "implementación"
 	switch {
 	case spec.HumanReply != "":
@@ -266,7 +295,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	}
 	w.hub.Line(PanelAgent, "")
 	stream, res, err := w.invokeAgent(ctx, agentCall{
-		dir: dir, model: spec.Model, effort: spec.Effort, sessionID: spec.SessionID,
+		instructions: instructions, dir: dir, model: spec.Model, effort: spec.Effort, sessionID: spec.SessionID,
 		// A retried first attempt continues the session it already created.
 		resume: spec.Resume || action.Attempt > 1, delta: delta, full: full,
 		handoffPath: handoffPath, log: logFile, sink: sink, enforcement: spec.Enforcement, baseCommit: before,
@@ -281,7 +310,13 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 	invocation := &res.Invocation
 	// Whatever fails from here on, the CLI has run and spent: its metrics go
 	// with the failure.
-	defer func() { retErr = metered(retErr, stream) }()
+	// A failure confirms the instructions too, once the CLI ran with them.
+	applied := ""
+	if res.Started {
+		applied = instructionsSha
+	}
+	started := stream.elapsedMS
+	defer func() { retErr = confirmInstructions(metered(retErr, stream), applied, started) }()
 	sessionID := stream.sessionID
 	if sessionID == "" {
 		sessionID = cmp.Or(res.SessionID, spec.SessionID)
@@ -336,7 +371,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 			return contracts.AgentOutput{}, &deliveryError{"agent_delivery_invalid", err.Error()}
 		}
 		w.hub.Line(PanelAgent, "⏸ el agente necesita a una persona: "+needsHumanLine(ask))
-		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask, StoryBranch: tw.storyBranch, TaskBranch: tw.taskBranch, Invocation: invocation}
+		out := contracts.AgentOutput{Outcome: contracts.OutcomeNeedsHuman, Commit: after, SessionID: sessionID, Handoff: record(after), LogsRef: logPath, NeedsHuman: ask, StoryBranch: tw.storyBranch, TaskBranch: tw.taskBranch, Invocation: invocation, InstructionsSha256: instructionsSha}
 		if spec.Task != nil {
 			out.TaskBase = taskBase
 		}
@@ -394,7 +429,7 @@ func (w *Worker) runAgent(ctx context.Context, action *contracts.RunnerAction, s
 
 	w.hub.Line(PanelAgent, fmt.Sprintf("✔ entrega: commit %s — %s", short(after), h.Summary))
 	runnerEvent(sink, map[string]any{"delivery_status": "accepted", "commit": after, "msg": fmt.Sprintf("Entrega aceptada por el runner: commit %s — %s", short(after), h.Summary)})
-	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings, StoryBranch: tw.storyBranch, TaskBranch: tw.taskBranch, Invocation: invocation}
+	out := contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: after, SessionID: sessionID, Handoff: normalized, LogsRef: logPath, Findings: findings, StoryBranch: tw.storyBranch, TaskBranch: tw.taskBranch, Invocation: invocation, InstructionsSha256: instructionsSha}
 	if spec.Task != nil {
 		out.TaskBase = taskBase
 	}
@@ -421,6 +456,8 @@ type agentCall struct {
 	header      func(label, sessionID string) string
 	event       map[string]any
 	baseCommit  string
+	// instructions are appended to the system prompt of the CLI.
+	instructions string
 }
 
 // invokeAgent runs the call through Invoke. The stream it returns holds the
@@ -434,7 +471,7 @@ func (w *Worker) invokeAgent(ctx context.Context, c agentCall) (*claudeStream, O
 	}
 	res, err := w.Invoke(ctx, c.sink, Request{
 		Family: fam, Model: c.model, Dir: c.dir, Base: c.baseCommit, Log: c.log,
-		SessionID: c.sessionID, WantResume: c.resume, DeltaPrompt: c.delta, FullPrompt: c.full,
+		Instructions: c.instructions, SessionID: c.sessionID, WantResume: c.resume, DeltaPrompt: c.delta, FullPrompt: c.full,
 		Acc: &metricsAcc{start: time.Now()}, Event: c.event, Header: c.header,
 		Parse: func(Transcript) (bool, error) { return false, nil },
 	})

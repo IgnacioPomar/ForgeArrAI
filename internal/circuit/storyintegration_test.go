@@ -271,6 +271,10 @@ func TestIntegrationReviews(t *testing.T) {
 		assert.Equal(t, "adversary@1", reviewer.Agent.PromptRef)
 		assert.NotEmpty(t, reviewer.Agent.SessionID)
 		assert.NotNil(t, reviewer.Workspace.Integration)
+		said := reviewer.Agent.Instructions
+		require.NotNil(t, said, "the reviewer of the gate gets the instructions too")
+		assert.Equal(t, "adversary@1", said.SkillRefs())
+		assert.Empty(t, said.TaskID, "it reviews the whole story")
 		view := get(t, c, id)
 		assert.Equal(t, "m1", view.Attempts[len(view.Attempts)-1].TargetCommit, "the reviewer reviews the candidate")
 		in := view.StoryIntegration

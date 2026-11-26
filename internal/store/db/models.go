@@ -657,6 +657,7 @@ type StoryNote struct {
 	RequestKey  *string
 	UsedInRound *int32
 	CreatedAt   time.Time
+	Origin      string
 }
 
 type StoryVersion struct {

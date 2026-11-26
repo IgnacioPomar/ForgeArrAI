@@ -1012,6 +1012,10 @@ type AgentSpec struct {
 	// Enforcement are the limits the runner imposes on the CLI, taken from
 	// the selection snapshot of the unit. Nil: none (a legacy unit).
 	Enforcement *AgentEnforcement `json:"enforcement,omitempty"`
+	// Instructions are the standing instructions of the Task: the runner
+	// writes them to a file outside the worktree and gives them to the CLI
+	// besides the prompt. Nil: none.
+	Instructions *AgentInstructions `json:"instructions,omitempty"`
 }
 
 // AgentEnforcement are the controls of a selection snapshot that the runner
@@ -1115,6 +1119,9 @@ type AgentOutput struct {
 	NeedsHuman *NeedsHuman `json:"needs_human,omitempty"`
 	// Invocation describes how the runner reached the CLI (optional).
 	Invocation *Invocation `json:"invocation,omitempty"`
+	// InstructionsSha256 is the hash of the instructions file the runner
+	// wrote and gave to the CLI. Empty: none were applied.
+	InstructionsSha256 string `json:"instructions_sha256,omitempty"`
 }
 
 // StoryBranchCreated is the branch of an idea as the runner created it: the
@@ -1208,14 +1215,16 @@ type FailureRequest struct {
 // network error) sends no cap and spent no counted cost. DurationMS is
 // measured by the runner when the CLI reported none.
 type FailureMetrics struct {
-	CostUSD    *float64        `json:"cost_usd,omitempty"`
-	CostCapUSD float64         `json:"cost_cap_usd,omitempty"`
-	DurationMS int64           `json:"duration_ms"`
-	NumTurns   *int            `json:"num_turns,omitempty"`
-	ModelUsage json.RawMessage `json:"model_usage,omitempty"`
-	Usage      json.RawMessage `json:"usage,omitempty"`
-	Estimate   *TokenEstimate  `json:"estimate,omitempty"`
-	ModelsUsed []string        `json:"models_used,omitempty"`
+	// InstructionsSha256: see AgentOutput. Set when the CLI ran with them.
+	InstructionsSha256 string          `json:"instructions_sha256,omitempty"`
+	CostUSD            *float64        `json:"cost_usd,omitempty"`
+	CostCapUSD         float64         `json:"cost_cap_usd,omitempty"`
+	DurationMS         int64           `json:"duration_ms"`
+	NumTurns           *int            `json:"num_turns,omitempty"`
+	ModelUsage         json.RawMessage `json:"model_usage,omitempty"`
+	Usage              json.RawMessage `json:"usage,omitempty"`
+	Estimate           *TokenEstimate  `json:"estimate,omitempty"`
+	ModelsUsed         []string        `json:"models_used,omitempty"`
 	// Delegations and SubagentModels: see AgentOutput.
 	Delegations    int      `json:"delegations,omitempty"`
 	SubagentModels []string `json:"subagent_models,omitempty"`

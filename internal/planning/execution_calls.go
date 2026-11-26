@@ -174,7 +174,8 @@ type executionCallFacts struct {
 	sessionID                    string
 	wantResume                   bool
 	leaseAttempt                 int32
-	humanReply                   bool // the session goes on after a person answered
+	humanReply                   bool   // the session goes on after a person answered
+	skills                       string // the skills of the instructions the runner applied
 }
 
 func executionFacts(flow *contracts.FlowRef, ex contracts.AttemptView, a db.StepAttempt, run db.Run, action contracts.RunnerAction) executionCallFacts {
@@ -211,9 +212,13 @@ func executionFacts(flow *contracts.FlowRef, ex contracts.AttemptView, a db.Step
 	return f
 }
 
-// skillRef is the skill an adversary was sent: the prompt of its step. Other
-// roles carry none.
+// skillRef lists the skills applied to the call: those of its instructions,
+// once the runner confirmed it applied them, or, without them, the one an adversary or a reporter was sent, the prompt of its
+// step.
 func (f executionCallFacts) skillRef() string {
+	if f.skills != "" {
+		return f.skills
+	}
 	if f.role == roleAdversary || f.role == roleReporter {
 		return f.promptRef
 	}
@@ -449,6 +454,7 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.ExecutionV
 			info = executionCallInfo(out.Invocation, out.SessionID, info)
 		}
 	} else {
+		applied := ""
 		if spec := action.Agent; spec != nil {
 			refs["session_id"], refs["resume"] = spec.SessionID, spec.Resume
 			if spec.TestedCommit != "" {
@@ -474,6 +480,20 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.ExecutionV
 				refs["session_id"] = out.SessionID
 			}
 			info = executionCallInfo(out.Invocation, out.SessionID, info)
+			applied = out.InstructionsSha256
+		} else {
+			var failed contracts.FailureMetrics
+			if json.Unmarshal(fail.Metrics, &failed) == nil {
+				applied = failed.InstructionsSha256
+			}
+		}
+		// Only what the runner confirms is recorded: one that does not know
+		// the instructions, or failed before the CLI ran, applied none.
+		if applied != "" {
+			refs["instructions_sha256"] = applied
+			if spec := action.Agent; spec != nil {
+				f.skills = spec.Instructions.SkillRefs()
+			}
 		}
 	}
 	c.Status = contracts.RunSucceeded

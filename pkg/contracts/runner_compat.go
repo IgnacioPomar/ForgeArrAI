@@ -82,6 +82,12 @@ var legacyActionObjects = []string{"workspace", "agent", "tool", "integrate", "p
 // it: the keys and kinds of the old vocabulary, and the hidden reference of
 // the tip of a task under refs/forge/ideas/.
 func LegacyRunnerAction(a RunnerAction) ([]byte, error) {
+	if a.Agent != nil && a.Agent.Instructions != nil {
+		// The old runners do not know the instructions file.
+		agent := *a.Agent
+		agent.Instructions = nil
+		a.Agent = &agent
+	}
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return nil, err

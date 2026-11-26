@@ -466,6 +466,7 @@ func (c *Circuit) checkIntegration(ctx context.Context, t *execution) error {
 		spec := &contracts.AgentSpec{AgentType: agentType, Model: t.modelFor(step), Spec: t.req.Spec, SessionID: newUUID(),
 			TestCommand: t.flow.testCommand, Output: step.Output}
 		t.renderPrompt(step, spec, nil)
+		spec.Instructions = t.instructions(step, spec, nil)
 		if spec.Prompt != "" {
 			spec.Prompt += t.checksAlreadyPassedNote()
 		}
