@@ -238,6 +238,7 @@ export const api = {
     return res.text()
   },
   task: (id: string) => request<ExecutionView>('GET', `/api/v1/executions/${id}`),
+  retryTaskReport: (id: string, taskId: string) => request<ExecutionView>('POST', `/api/v1/executions/${id}/tasks/${taskId}/report/retry`),
   respondExecution: (id: string, resp: ExecutionHumanResponse) => request<ExecutionView>('POST', `/api/v1/executions/${id}/respond`, resp),
   startReview: (id: string, key: string, plan_version: number, model?: string) =>
     request<RunSummary>('POST', `/api/v1/stories/${id}/reviews`, { plan_version, model }, idem(key)),

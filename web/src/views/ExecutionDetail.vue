@@ -136,7 +136,7 @@ async function transcriptDone() {
     <UrgentSwitch :task="task" style="margin-bottom: 12px" @changed="(t) => { task = t; load() }" />
 
     <h2>Pasos</h2>
-    <ExecutionSteps :task="task" />
+    <ExecutionSteps :task="task" @changed="load" />
 
     <ExecutionChecks :task="task" />
 

@@ -390,10 +390,12 @@ type RunListItem struct {
 
 // ImplementationReportView is the report of one implementation run.
 type ImplementationReportView struct {
-	ID        string    `json:"id"`
-	StoryID   string    `json:"idea_id"`
-	RunID     string    `json:"run_id"`
-	Outcome   string    `json:"outcome"` // delivered | failed
+	ID      string `json:"id"`
+	StoryID string `json:"idea_id"`
+	RunID   string `json:"run_id"`
+	Outcome string `json:"outcome"` // delivered | failed
+	// TaskID is set on the report of a Task with Subtasks; empty on the final report of a run.
+	TaskID    string    `json:"task_id,omitempty"`
 	ContentMD string    `json:"content_md"`
 	CreatedAt time.Time `json:"created_at"`
 }

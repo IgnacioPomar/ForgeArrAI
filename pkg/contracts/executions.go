@@ -62,6 +62,10 @@ type CreateExecutionRequest struct {
 	// prompt fixed when the task is created. nil: the default of the
 	// circuit, with the built-in prompt of the runner.
 	ConflictResolver *AgentRole `json:"conflict_resolver,omitempty"`
+	// TaskReporter is the agent that writes the report of a Task split into
+	// Subtasks (RoleTaskReporter), with the model and skill fixed when the
+	// execution is created. nil: the default of the circuit.
+	TaskReporter *AgentRole `json:"task_reporter,omitempty"`
 }
 
 // Lifecycles of a task. The lifecycle is fixed when the task is created and
@@ -755,6 +759,13 @@ type ExecutionParentTask struct {
 	Merge         *TaskPublication `json:"merge,omitempty"`
 	MergeCommit   string           `json:"merge_commit,omitempty"`
 	MergeReportID string           `json:"merge_report_id,omitempty"`
+	// ReportStatus, ReportMD and ReportReason are the report of the
+	// Task, written after it is merged without blocking anything
+	// (TaskReportRunning, TaskReportDone, TaskReportFailed with a provisional
+	// ReportMD). Empty for a Task that has not been reported.
+	ReportStatus string `json:"report_status,omitempty"`
+	ReportMD     string `json:"report_md,omitempty"`
+	ReportReason string `json:"report_reason,omitempty"`
 }
 
 // ChecksVersion is the version of the evidence contract: CheckEvidence,

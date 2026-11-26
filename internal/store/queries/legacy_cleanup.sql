@@ -43,7 +43,7 @@ WHERE id = @id AND status IN ('queued', 'running');
 -- name: InsertLegacyCleanupReport :execrows
 INSERT INTO implementation_reports (id, story_id, run_id, outcome, content_md, created_at)
 VALUES (@id, @story_id, @run_id, 'failed', @content_md, @created_at)
-ON CONFLICT (run_id) DO NOTHING;
+ON CONFLICT (run_id) WHERE task_id IS NULL DO NOTHING;
 
 -- name: ListStoriesOfExecutionsInStatus :many
 SELECT * FROM stories

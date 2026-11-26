@@ -238,6 +238,7 @@ type ImplementationReport struct {
 	Outcome   string
 	ContentMd string
 	CreatedAt time.Time
+	TaskID    *string
 }
 
 type IntegrationComment struct {

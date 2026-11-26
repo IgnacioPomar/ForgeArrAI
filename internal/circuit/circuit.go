@@ -122,6 +122,8 @@ type Circuit struct {
 	integrations Integrations
 	// resolver is the conflict resolver of the tasks created without one.
 	resolver *contracts.AgentRole
+	// reporter is the Task reporter of the executions created without one.
+	reporter *contracts.AgentRole
 }
 
 func New(queue *work.Queue, clock func() time.Time) *Circuit {
@@ -307,6 +309,15 @@ func (c *Circuit) resultAccepted(ctx context.Context, workItemID string, output 
 		ex.message = "the flow of the task is not available: result recorded, no transition"
 		return nil
 	}
+	if ex.kind == contracts.KindTaskReport {
+		var out contracts.TaskReportOutput
+		if err := json.Unmarshal(output, &out); err != nil {
+			c.reportFailed(t, ex, "invalid_output", err.Error())
+			return nil
+		}
+		c.reportDone(t, ex, out)
+		return nil
+	}
 	if ex.phase == phaseSyncTarget {
 		return c.syncResult(ctx, t, ex, output)
 	}
@@ -419,6 +430,14 @@ func (c *Circuit) failureRecorded(ctx context.Context, sub work.FailureSubmissio
 		ex.output = sub.Metrics
 	}
 	t.view.UpdatedAt = now
+	if ex.kind == contracts.KindTaskReport {
+		// The report does not block anything: a failed one is retried by a person.
+		if item.Status == work.ItemFailed {
+			ex.endedAt = &now
+			c.reportFailed(t, ex, sub.ErrorKind, message)
+		}
+		return nil
+	}
 	if ex.phase == phaseSyncTarget {
 		// The sync of a correction fails; the task, which ended, is left as it is.
 		if item.Status == work.ItemFailed {
@@ -634,6 +653,9 @@ func (c *Circuit) enqueue(ctx context.Context, t *execution, step, kind, input, 
 		capability = work.Capabilities(contracts.CapabilityStoryBranches)
 	case kind == contracts.KindCreateTaskBranch, kind == contracts.KindMergeTask:
 		capability = work.Capabilities(contracts.CapabilityStoryBranches, contracts.CapabilityTaskBranches)
+	case kind == contracts.KindTaskReport:
+		// Read only and from text: any runner that plans with the model.
+		capability = work.Capabilities(contracts.CapabilityAgileV1, contracts.ModelCapability(contracts.CapabilityPlanClaude, action.TaskReport.Model))
 	case kind == contracts.KindResolveConflicts:
 		// An agent in the worktree of the candidate, with the model of the
 		// resolver.
@@ -662,6 +684,10 @@ func (c *Circuit) enqueue(ctx context.Context, t *execution, step, kind, input, 
 	action.Round = round
 	action.MaxCorrections = t.view.MaxCorrections
 	action.Workspace = c.workspace(t)
+	if kind == contracts.KindTaskReport {
+		// The reporter works from text, in no checkout.
+		action.Workspace = nil
+	}
 	if extra.operation != "" {
 		// The integration of the idea works on its own candidate: its
 		// checks run in a worktree of it.
@@ -734,6 +760,7 @@ func withTaskBranches(capability string, action contracts.RunnerAction) string {
 // item that failed silently (lease expired with no attempts left) blocks the
 // task here.
 func (c *Circuit) viewLocked(ctx context.Context, t *execution) contracts.ExecutionView {
+	c.reconcileReports(ctx, t)
 	view := t.view
 	view.Attempts = make([]contracts.AttemptView, 0, len(t.attempts))
 	for _, ex := range t.attempts {
@@ -759,7 +786,9 @@ func (c *Circuit) viewLocked(ctx context.Context, t *execution) contracts.Execut
 			ev.Status = strings.ToLower(string(item.Status))
 			ev.RunnerID = item.RunnerID
 			ev.Attempt = item.AttemptCount
-			if ex.phase == phaseSyncTarget {
+			if ex.kind == contracts.KindTaskReport {
+				// Reconciled by reconcileReports before the view is built.
+			} else if ex.phase == phaseSyncTarget {
 				if item.Status == work.ItemFailed && ex.errorKind == "" && t.awaitsSync(ex) {
 					ev.ErrorKind = "lease_expired"
 					c.syncStopped(ctx, t, ex, contracts.SyncFailed, ex.stepID+" failed: lease expired with no attempts left", "")

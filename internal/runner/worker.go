@@ -208,6 +208,10 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 			s.SessionID = action.ResolveConflicts.SessionID
 			s.State = "resolviendo los conflictos de " + action.ResolveConflicts.StoryBranch + " en " + action.ResolveConflicts.Target
 			s.AgentState = "trabajando"
+		} else if action.TaskReport != nil {
+			s.SessionID = action.TaskReport.SessionID
+			s.State = "redactando el informe de la Task " + action.TaskReport.TaskID
+			s.AgentState = "trabajando"
 		} else if action.CleanupStory != nil {
 			s.State = "limpiando la copia local de la historia " + action.CleanupStory.StoryID
 		} else {
@@ -406,6 +410,14 @@ func (w *Worker) handle(ctx context.Context, action *contracts.RunnerAction) {
 				s.State = "integración cancelada"
 			}
 		})
+	case action.Kind == contracts.KindTaskReport && action.TaskReport != nil:
+		sink := newSink()
+		var out contracts.TaskReportOutput
+		out, err = w.runTaskReport(execCtx, action, sink)
+		sink.Close()
+		out.Metrics.Estimate = sink.Estimate()
+		output = out
+		w.agentDone(err, "informe de Task")
 	case action.Kind == contracts.KindResolveConflicts && action.ResolveConflicts != nil:
 		sink := newSink()
 		var out contracts.ResolveConflictsOutput

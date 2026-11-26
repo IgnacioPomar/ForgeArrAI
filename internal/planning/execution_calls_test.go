@@ -2,6 +2,7 @@ package planning_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -422,6 +423,8 @@ func TestStepRole(t *testing.T) {
 		{"definition with unknown fields", "agent", "review", "executor", flow(`{"nope": true}`)},
 		{"a tool is not an adversary", "tool", "unit_tests", "executor", pinned},
 		{"resolver by kind, with a flow", contracts.KindResolveConflicts, "resolve_conflicts", "resolver", pinned},
+		{"reporter by kind", contracts.KindTaskReport, "task_report", "reporter", pinned},
+		{"reporter by kind, without a flow", contracts.KindTaskReport, "task_report", "reporter", nil},
 		{"resolver by kind, without one", contracts.KindResolveConflicts, "resolve_conflicts", "resolver", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -780,4 +783,206 @@ func TestResolverCallIsClosedInPlaceWithItsInvocation(t *testing.T) {
 	assert.Equal(t, "full", fell.PromptSent)
 	assert.Equal(t, "other-session", fell.AgentSessionID)
 	assert.Nil(t, fell.PreviousCallID, "a fallback continues nothing")
+}
+
+// The call of the Task reporter is a call of phase implementation and role
+// reporter that carries the skill it ran with.
+func TestTaskReportCallFacts(t *testing.T) {
+	ex := contracts.AttemptView{Kind: contracts.KindTaskReport, StepID: "task_report", Task: "api"}
+	action := contracts.RunnerAction{TaskReport: &contracts.TaskReportSpec{Model: "claude-haiku-5-5", SessionID: "s1", PromptRef: "task-reporter@1", PromptSha256: "abc"}}
+	role, phase, model, promptRef, skillRef := planning.ExecutionFacts(ex, db.StepAttempt{LeaseAttempt: 1}, action)
+	assert.Equal(t, "reporter", role)
+	assert.Equal(t, "implementation", phase)
+	assert.Equal(t, "claude-haiku-5-5", model)
+	assert.Equal(t, "task-reporter@1", promptRef)
+	assert.Equal(t, "task-reporter@1", skillRef)
+}
+
+// The report of a Task is stored apart from the final report of the run,
+// with its Task, once even if the result is stored twice, and the list of
+// reports tells them apart.
+func TestTaskReportIsStoredWithItsTask(t *testing.T) {
+	e := setupImpl(t)
+	story, execution := e.readyStory()
+	out, err := json.Marshal(contracts.TaskReportOutput{Outcome: contracts.OutcomeReported, ReportMD: " # API\n\nlisto "})
+	require.NoError(t, err)
+	require.NoError(t, e.svc.RecordTaskReport(e.ctx, execution, "api", out))
+	require.NoError(t, e.svc.RecordTaskReport(e.ctx, execution, "api", out))
+	require.NoError(t, e.svc.RecordTaskReport(e.ctx, execution, "api", []byte(`{"report_md":"  "}`)))
+
+	reports, err := e.svc.ListReports(e.ctx, story.ID)
+	require.NoError(t, err)
+	var tasks []contracts.ImplementationReportView
+	for _, r := range reports {
+		if r.TaskID != "" {
+			tasks = append(tasks, r)
+		}
+	}
+	require.Len(t, tasks, 1, "stored once, and an empty report is not stored")
+	assert.Equal(t, "api", tasks[0].TaskID)
+	assert.Equal(t, "# API\n\nlisto", tasks[0].ContentMD)
+	assert.Equal(t, contracts.ReportDelivered, tasks[0].Outcome)
+}
+
+// Only the result the circuit took as the report of a Task is one to store:
+// not a late one of a superseded execution, nor one of an earlier call.
+func TestOnlyAnAppliedTaskReportIsStored(t *testing.T) {
+	out := json.RawMessage(`{"outcome":"reported","report_md":" listo "}`)
+	first := contracts.AttemptView{WorkItemID: "R-1", Kind: contracts.KindTaskReport, Task: "api"}
+	other := contracts.AttemptView{WorkItemID: "R-2", Kind: contracts.KindTaskReport, Task: "web"}
+	view := func(status, md string, attempts ...contracts.AttemptView) contracts.ExecutionView {
+		return contracts.ExecutionView{Attempts: attempts, ParentTasks: []contracts.ExecutionParentTask{
+			{ID: "api", ReportStatus: status, ReportMD: md}, {ID: "web", ReportStatus: contracts.TaskReportRunning}}}
+	}
+
+	assert.True(t, planning.ReportApplied(view(contracts.TaskReportDone, "listo", first, other), first, out),
+		"the later report of another Task does not matter")
+	assert.False(t, planning.ReportApplied(view(contracts.TaskReportFailed, "provisional", first), first, out), "superseded")
+	retry := contracts.AttemptView{WorkItemID: "R-3", Kind: contracts.KindTaskReport, Task: "api"}
+	assert.False(t, planning.ReportApplied(view(contracts.TaskReportDone, "listo", first, retry), first, out), "an earlier call")
+	assert.False(t, planning.ReportApplied(view(contracts.TaskReportDone, "otro", first), first, out), "another text")
+}
+
+// reportRun is an execution driven to the merge of its Task "api", split into
+// two Subtasks: the report of the Task is queued.
+type reportRun struct {
+	e         *implEnv
+	story     contracts.StoryView
+	execution contracts.ExecutionView
+	caps      []string
+}
+
+// claim leases the next action as the runner would and checks its kind.
+func (r *reportRun) claim(kind string) (*work.Lease, contracts.RunnerAction) {
+	r.e.t.Helper()
+	lease, err := r.e.queue.ClaimFor(r.e.ctx, "runner-1", r.caps)
+	require.NoError(r.e.t, err)
+	require.Equal(r.e.t, kind, lease.Kind, lease.WorkItemID)
+	r.e.svc.Leased(r.e.ctx, lease)
+	var action contracts.RunnerAction
+	require.NoError(r.e.t, json.Unmarshal(lease.Payload, &action))
+	return lease, action
+}
+
+// next claims the next action, checks its kind and completes it.
+func (r *reportRun) next(kind string, output func(contracts.RunnerAction) any) {
+	r.e.t.Helper()
+	lease, action := r.claim(kind)
+	r.e.complete(lease, output(action))
+}
+
+// taskReports are the reports of Tasks stored for the story.
+func (r *reportRun) taskReports() []string {
+	r.e.t.Helper()
+	reports, err := r.e.svc.ListReports(r.e.ctx, r.story.ID)
+	require.NoError(r.e.t, err)
+	var stored []string
+	for _, rep := range reports {
+		if rep.TaskID != "" {
+			stored = append(stored, rep.TaskID+": "+rep.ContentMD)
+		}
+	}
+	return stored
+}
+
+// mergedAPITask executes a plan with the Task "api", followed by the Tasks of
+// after, and takes it up to its merge into the story.
+func mergedAPITask(t *testing.T, after ...contracts.PlanTask) *reportRun {
+	t.Helper()
+	e := setupImpl(t)
+	r := &reportRun{e: e, caps: append([]string{contracts.CapabilityTaskBranches, contracts.CapabilityAgileV1,
+		contracts.ModelCapability(contracts.CapabilityPlanClaude, "claude-haiku-5-5")}, publishCaps...)}
+	e.svc.RunnerSeen(e.ctx, "runner-1", r.caps, nil)
+	story, err := e.svc.CreateStory(e.ctx, contracts.CreateStoryRequest{Body: "Add an API.", SpaceID: e.codeNotebook("api", "main"), MaxRounds: 5})
+	require.NoError(t, err)
+	r.story = story
+	_, err = e.svc.StartRound(e.ctx, story.ID, "", contracts.StartRoundRequest{})
+	require.NoError(t, err)
+	planLease, _ := e.claim(contracts.KindPlan)
+	plan := planOutput("s1", contracts.PlanReady)
+	plan.Result.Tasks = append([]contracts.PlanTask{withSubtasks("api",
+		planning.ScoredTask("api_a", 0, 0, 0, 0, "R0"), planning.ScoredTask("api_b", 0, 0, 0, 0, "R0"))}, after...)
+	e.publish(planLease, plan)
+	require.NoError(t, e.svc.Approve(e.ctx, story.ID, 1))
+	r.execution = e.execute(story.ID)
+
+	r.next(contracts.KindCreateTaskBranch, func(a contracts.RunnerAction) any {
+		return contracts.CreateTaskBranchOutput{
+			StoryBranch: &contracts.StoryBranchCreated{Name: r.execution.Branch, Target: "main", BaseSHA: "0123456789ab"},
+			Outcome:     contracts.OutcomeCreated, Branch: a.CreateTaskBranch.Branch, BaseSHA: "0123456789ab", Tip: "0123456789ab", StoryTip: "0123456789ab"}
+	})
+	tip := "0123456789ab"
+	for i, squash := range []string{"5ba5bed5ba5b", "5ec0ndsqua5h"} {
+		commit := fmt.Sprintf("c0mm1t%06d", i)
+		r.next("agent", func(contracts.RunnerAction) any {
+			return contracts.AgentOutput{Outcome: contracts.OutcomeDelivered, Commit: commit, SessionID: "sess", TaskBase: tip,
+				Handoff:    json.RawMessage(`{"summary":"done","commit":"` + commit + `"}`),
+				TaskBranch: &contracts.TaskBranchCreated{Name: fmt.Sprintf("agent_2026101508000%d", i), BaseSHA: tip}}
+		})
+		r.next(contracts.KindPublishTask, func(contracts.RunnerAction) any {
+			return contracts.PublishTaskOutput{Outcome: contracts.OutcomePrepared, Candidate: squash, CandidateTree: "7ree", SourceTree: "7ree", StoryTip: tip}
+		})
+		r.next(contracts.KindPublishTask, func(contracts.RunnerAction) any {
+			return contracts.PublishTaskOutput{Outcome: contracts.OutcomePublished, Candidate: squash, CandidateTree: "7ree", SourceTree: "7ree", StoryTip: squash}
+		})
+		tip = squash
+	}
+	merged := contracts.MergeTaskOutput{Outcome: contracts.OutcomePrepared, Checkpoint: contracts.CheckpointCandidateCreated,
+		Candidate: "m3rge0000000", CandidateTree: "7ree", SourceTree: "7ree", StoryTip: "0123456789ab"}
+	r.next(contracts.KindMergeTask, func(contracts.RunnerAction) any { return merged })
+	r.next(contracts.KindMergeTask, func(contracts.RunnerAction) any {
+		merged.Outcome, merged.Checkpoint, merged.StoryTip = contracts.OutcomeMerged, contracts.CheckpointCompleted, merged.Candidate
+		return merged
+	})
+	return r
+}
+
+// Through the real circuit and service, told of each result in the order of
+// the server, the report of a Task split into Subtasks is stored once the
+// circuit applies it.
+func TestTheAppliedTaskReportIsStoredEndToEnd(t *testing.T) {
+	r := mergedAPITask(t)
+	r.next(contracts.KindTaskReport, func(contracts.RunnerAction) any {
+		return contracts.TaskReportOutput{Outcome: contracts.OutcomeReported, ReportMD: "# API\n\nlisto"}
+	})
+	assert.Equal(t, []string{"api: # API\n\nlisto"}, r.taskReports())
+}
+
+// A report a runner holds when its execution is superseded may still be
+// delivered: the circuit ignores it, so its call is recorded but no report of
+// the Task is stored.
+func TestALateTaskReportOfASupersededExecutionIsNotStored(t *testing.T) {
+	r := mergedAPITask(t, planTask("cli", "Add the CLI"))
+	e := r.e
+	report, _ := r.claim(contracts.KindTaskReport)
+
+	// The next Task asks for a redesign; the new plan restarts the story.
+	agent, _ := r.claim("agent")
+	e.redesign(agent)
+	_, err := e.svc.AcceptRedesign(e.ctx, r.execution.ID, contracts.ExecutionHumanResponse{Decision: contracts.DecisionRestart})
+	require.NoError(t, err)
+	planLease, _ := e.claim(contracts.KindPlan)
+	plan := planOutput("s1", contracts.PlanReady)
+	plan.Result.Tasks = []contracts.PlanTask{planTask("cli", "Add the CLI")}
+	e.publish(planLease, plan)
+	e.now = e.now.Add(time.Second)
+	require.NoError(t, e.svc.Approve(e.ctx, r.story.ID, 2))
+	old, err := e.executions.Get(e.ctx, r.execution.ID)
+	require.NoError(t, err)
+	require.Equal(t, contracts.ExecutionSuperseded, old.Status)
+
+	e.complete(report, contracts.TaskReportOutput{Outcome: contracts.OutcomeReported, ReportMD: "# API\n\ntarde"})
+
+	old, err = e.executions.Get(e.ctx, r.execution.ID)
+	require.NoError(t, err)
+	require.Len(t, old.ParentTasks, 1)
+	assert.Equal(t, contracts.TaskReportFailed, old.ParentTasks[0].ReportStatus)
+	var calls []string
+	for _, c := range e.executionCalls(r.execution.ID) {
+		if c.Role == "reporter" {
+			calls = append(calls, c.WorkItemID+" "+c.Status)
+		}
+	}
+	assert.Equal(t, []string{report.WorkItemID + " succeeded"}, calls)
+	assert.Empty(t, r.taskReports())
 }

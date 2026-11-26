@@ -310,6 +310,7 @@ func (c *Circuit) merged(ctx context.Context, t *execution, step workflowdef.Ste
 	}
 	t.view.Events = append(t.view.Events, contracts.ExecutionEvent{At: c.clock(), Kind: contracts.EventPublication, Task: pt.ID, StepID: step.ID,
 		Reason: reason, OldCommit: p.ExpectedTip, NewCommit: tip})
+	c.startReport(ctx, t, pt)
 	t.stepDone(step)
 	return c.advance(ctx, t)
 }

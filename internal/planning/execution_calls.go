@@ -21,6 +21,7 @@ const (
 	roleExecutor  = "executor"
 	roleAdversary = "adversary"
 	roleResolver  = "resolver"
+	roleReporter  = "reporter"
 )
 
 // stepRole deduces the role of an execution: the conflict resolver by its
@@ -30,6 +31,9 @@ const (
 func stepRole(flow *contracts.FlowRef, kind, stepID string) string {
 	if kind == contracts.KindResolveConflicts {
 		return roleResolver
+	}
+	if kind == contracts.KindTaskReport {
+		return roleReporter
 	}
 	if flow == nil || len(flow.Definition) == 0 {
 		return roleExecutor
@@ -77,7 +81,7 @@ func (s *Service) writeExecutionExecution(ctx context.Context, executionID, work
 		return nil
 	}
 	ex := view.Attempts[idx]
-	if ex.Kind != "agent" && ex.Kind != "tool" && ex.Kind != contracts.KindResolveConflicts {
+	if ex.Kind != "agent" && ex.Kind != "tool" && ex.Kind != contracts.KindResolveConflicts && ex.Kind != contracts.KindTaskReport {
 		return nil
 	}
 	item, err := s.queue.Get(ctx, workItemID)
@@ -111,6 +115,11 @@ func (s *Service) writeExecutionExecution(ctx context.Context, executionID, work
 		}
 		if err := recordLLMCall(ctx, q, view, flow, ex, idx, *a, run, action, output, fail, now); err != nil {
 			return err
+		}
+		if ex.Kind == contracts.KindTaskReport && fail == nil && reportApplied(view, ex, output) {
+			if err := recordTaskReport(ctx, q, view, ex, *a, output, now); err != nil {
+				return err
+			}
 		}
 		// Earlier attempts that never reported (a lease that expired) end with it.
 		return s.closeStaleCalls(ctx, q, workItemID, a.LeaseAttempt, contracts.RunFailed, errLeaseLost)
@@ -176,6 +185,13 @@ func executionFacts(flow *contracts.FlowRef, ex contracts.AttemptView, a db.Step
 	if ex.Kind == contracts.KindResolveConflicts || ex.Operation != "" {
 		f.phase = "integration"
 	}
+	if ex.Kind == contracts.KindTaskReport {
+		if spec := action.TaskReport; spec != nil {
+			f.model, f.sessionID = spec.Model, spec.SessionID
+			f.promptRef, f.promptSha = orDefault(f.promptRef, spec.PromptRef), orDefault(f.promptSha, spec.PromptSha256)
+		}
+		return f
+	}
 	if ex.Kind == contracts.KindResolveConflicts {
 		if spec := action.ResolveConflicts; spec != nil {
 			f.model, f.sessionID = spec.Model, spec.SessionID
@@ -198,7 +214,7 @@ func executionFacts(flow *contracts.FlowRef, ex contracts.AttemptView, a db.Step
 // skillRef is the skill an adversary was sent: the prompt of its step. Other
 // roles carry none.
 func (f executionCallFacts) skillRef() string {
-	if f.role == roleAdversary {
+	if f.role == roleAdversary || f.role == roleReporter {
 		return f.promptRef
 	}
 	return ""
@@ -277,7 +293,7 @@ func (s *Service) startExecutionCall(ctx context.Context, executionID string, le
 		return nil
 	}
 	ex := view.Attempts[idx]
-	if ex.Kind != "agent" && ex.Kind != contracts.KindResolveConflicts {
+	if ex.Kind != "agent" && ex.Kind != contracts.KindResolveConflicts && ex.Kind != contracts.KindTaskReport {
 		return nil
 	}
 	var action contracts.RunnerAction
@@ -344,7 +360,7 @@ func (s *Service) closeExecutionCalls(ctx context.Context, view contracts.Execut
 		return
 	}
 	for _, ex := range view.Attempts {
-		if ex.Kind != "agent" && ex.Kind != contracts.KindResolveConflicts {
+		if ex.Kind != "agent" && ex.Kind != contracts.KindResolveConflicts && ex.Kind != contracts.KindTaskReport {
 			continue
 		}
 		item, err := s.queue.Get(ctx, ex.WorkItemID)
@@ -405,7 +421,20 @@ func recordLLMCall(ctx context.Context, q *db.Queries, view contracts.ExecutionV
 	// How the call reached the provider. A runner that sends no Invocation is
 	// deduced from what it was asked: it resumed if it was told to.
 	info := callInfo{SessionID: f.sessionID, Resumed: f.wantResume, PromptSent: promptSentOf(f.wantResume)}
-	if ex.Kind == contracts.KindResolveConflicts {
+	if ex.Kind == contracts.KindTaskReport {
+		if spec := action.TaskReport; spec != nil {
+			refs["session_id"], refs["task_id"], refs["subtasks"] = spec.SessionID, spec.TaskID, len(spec.Subtasks)
+		}
+		if fail == nil {
+			var out contracts.TaskReportOutput
+			_ = json.Unmarshal(output, &out)
+			m = metricsOfRun(out.Metrics)
+			if out.Model != "" {
+				c.Model = out.Model
+			}
+			info = executionCallInfo(out.Invocation, out.SessionID, info)
+		}
+	} else if ex.Kind == contracts.KindResolveConflicts {
 		if spec := action.ResolveConflicts; spec != nil {
 			refs["session_id"], refs["strategy"], refs["resolver_attempt"] = spec.SessionID, spec.Strategy, spec.Attempt
 		}
@@ -511,4 +540,38 @@ func executionCallInfo(inv *contracts.Invocation, sessionID string, asked callIn
 		return asked
 	}
 	return infoOfInvocation(inv, sessionID, "", "")
+}
+
+// reportApplied tells whether the circuit, which is told of a result before
+// planning, took output as the report of the Task of ex: ex is the latest call
+// for that Task and the Task is reported with that text. A late result it
+// ignored (that of a superseded execution) is not a report of the Task.
+func reportApplied(view contracts.ExecutionView, ex contracts.AttemptView, output json.RawMessage) bool {
+	var out contracts.TaskReportOutput
+	if json.Unmarshal(output, &out) != nil {
+		return false
+	}
+	latest := ""
+	for _, a := range view.Attempts {
+		if a.Kind == contracts.KindTaskReport && a.Task == ex.Task {
+			latest = a.WorkItemID
+		}
+	}
+	pt := view.ParentTask(ex.Task)
+	return latest == ex.WorkItemID && pt != nil && pt.ReportStatus == contracts.TaskReportDone &&
+		pt.ReportMD == strings.TrimSpace(out.ReportMD)
+}
+
+// recordTaskReport keeps the report the reporter wrote for the Task of ex in
+// implementation_reports, linked to the Task and to the run of the execution.
+// The circuit keeps it in the Task too; only a report it applied is stored
+// (reportApplied), and one that comes empty is not kept.
+func recordTaskReport(ctx context.Context, q *db.Queries, view contracts.ExecutionView, ex contracts.AttemptView, a db.StepAttempt, output json.RawMessage, now time.Time) error {
+	var out contracts.TaskReportOutput
+	if json.Unmarshal(output, &out) != nil || strings.TrimSpace(out.ReportMD) == "" || view.StoryID == "" {
+		return nil
+	}
+	task := ex.Task
+	return q.InsertTaskReport(ctx, db.InsertTaskReportParams{ID: newID("IR"), StoryID: view.StoryID, RunID: a.RunID, TaskID: &task,
+		Outcome: contracts.ReportDelivered, ContentMd: strings.TrimSpace(out.ReportMD), CreatedAt: now})
 }

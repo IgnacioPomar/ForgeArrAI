@@ -43,3 +43,23 @@ func PickPauseCall(calls []db.LlmCall, p *contracts.ExecutionPause) int64 {
 	}
 	return 0
 }
+
+// RecordTaskReport exposes the storing of the report of a Task to the
+// external tests: as if the reporter of the execution had answered output.
+func (s *Service) RecordTaskReport(ctx context.Context, view contracts.ExecutionView, task string, output []byte) error {
+	q := db.New(s.pool)
+	run, err := q.GetRunByExecution(ctx, view.ID)
+	if err != nil {
+		return err
+	}
+	return recordTaskReport(ctx, q, view, contracts.AttemptView{Task: task, Kind: contracts.KindTaskReport}, db.StepAttempt{RunID: run.ID}, output, s.now())
+}
+
+// ReportApplied exposes reportApplied to the external tests.
+var ReportApplied = reportApplied
+
+// ExecutionFacts exposes the facts of the call of an attempt to the external tests.
+func ExecutionFacts(ex contracts.AttemptView, a db.StepAttempt, action contracts.RunnerAction) (role, phase, model, promptRef, skillRef string) {
+	f := executionFacts(nil, ex, a, db.Run{Provider: "claude"}, action)
+	return f.role, f.phase, f.model, f.promptRef, f.skillRef()
+}

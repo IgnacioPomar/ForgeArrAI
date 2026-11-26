@@ -287,6 +287,7 @@ func (c *Circuit) Supersede(ctx context.Context, id, by string) (contracts.Execu
 	t.view.UpdatedAt = c.clock()
 	t.view.Status, t.view.SupersededBy = contracts.ExecutionSuperseded, by
 	t.view.BlockedReason = "superseded by " + by + " after a redesign"
+	c.cancelReports(ctx, t)
 	if err := c.save(ctx, t); err != nil {
 		return contracts.ExecutionView{}, err
 	}

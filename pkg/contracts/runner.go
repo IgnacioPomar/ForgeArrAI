@@ -57,6 +57,8 @@ type RunnerAction struct {
 	ResolveConflicts *ResolveConflictsSpec `json:"resolve_conflicts,omitempty"`
 	// IntegrationAdopt is set on KindIntegrationAdopt actions.
 	IntegrationAdopt *IntegrationAdoptSpec `json:"integration_adopt,omitempty"`
+	// TaskReport is set on KindTaskReport actions.
+	TaskReport *TaskReportSpec `json:"task_report,omitempty"`
 
 	// StoryID is set by the planning phase; its actions carry Plan or Review.
 	StoryID string      `json:"story_id,omitempty"`
@@ -638,6 +640,9 @@ type AgentRole struct {
 	Role   string        `json:"role"`
 	Model  string        `json:"model,omitempty"`
 	Prompt *PinnedPrompt `json:"prompt,omitempty"`
+	// MaxBudgetUSD caps the cost of each invocation of the role; zero takes
+	// the default of the circuit.
+	MaxBudgetUSD float64 `json:"max_budget_usd,omitempty"`
 }
 
 // ResolveConflictsSpec asks the runner holding the branch of an idea to

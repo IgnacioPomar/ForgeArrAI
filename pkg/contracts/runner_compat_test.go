@@ -219,8 +219,8 @@ func TestLegacyRunnerActionTranslatesEveryObject(t *testing.T) {
 	var full RunnerAction
 	fill(reflect.ValueOf(&full).Elem())
 	full.Plan, full.Review, full.Elaborate = nil, nil, nil
-	// The branches of a Task have no old format: older runners never get them.
-	full.CreateTaskBranch, full.MergeTask = nil, nil
+	// The branches and the report of a Task have no old format: older runners never get them.
+	full.CreateTaskBranch, full.MergeTask, full.TaskReport = nil, nil, nil
 	full.Kind = KindPublishTask
 	full.PublishTask.PrivateRef = "refs/forge/stories/I-1/tasks/PU-1"
 

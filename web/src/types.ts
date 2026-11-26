@@ -401,6 +401,8 @@ export interface ImplementationReport {
   idea_id: string
   run_id: string
   outcome: ReportOutcome
+  // Set on the report of a Task with Subtasks; absent on the report of a run.
+  task_id?: string
   content_md: string
   created_at: string
 }
@@ -517,6 +519,20 @@ export interface StoryProgressView {
   integration?: ProgressIntegration
 }
 
+// A Task split into Subtasks and the report written for it after its merge.
+export interface ExecutionParentTask {
+  id: string
+  title: string
+  status: string
+  branch?: string
+  merge_commit?: string
+  merge_report_id?: string
+  // running | done | report_failed; report_md is provisional when it failed.
+  report_status?: string
+  report_md?: string
+  report_reason?: string
+}
+
 export interface ExecutionView {
   id: string
   story_id?: string
@@ -539,6 +555,7 @@ export interface ExecutionView {
   story_branch_id?: string
   story_base_sha?: string
   story_tip_sha?: string
+  parent_tasks?: ExecutionParentTask[]
   // Latest integration of the story into its target branch (story_branch_v1).
   story_integration?: ExecutionStoryIntegration
   // Urgent skip of the publish_unit checks, with who switched it and when.

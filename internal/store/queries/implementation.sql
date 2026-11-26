@@ -32,4 +32,10 @@ SELECT * FROM implementation_reports WHERE story_id = @story_id ORDER BY created
 SELECT * FROM implementation_reports WHERE id = @id;
 
 -- name: GetImplementationReportByRun :one
-SELECT * FROM implementation_reports WHERE run_id = @run_id;
+SELECT * FROM implementation_reports WHERE run_id = @run_id AND task_id IS NULL;
+
+-- name: InsertTaskReport :exec
+-- The report of a Task split into Subtasks, written by the Task reporter.
+INSERT INTO implementation_reports (id, story_id, run_id, task_id, outcome, content_md, created_at)
+VALUES (@id, @story_id, @run_id, @task_id, @outcome, @content_md, @created_at)
+ON CONFLICT (run_id, task_id) WHERE task_id IS NOT NULL DO NOTHING;

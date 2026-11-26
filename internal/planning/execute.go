@@ -214,9 +214,12 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, story db.Story, mod
 			return contracts.ExecutionView{}, err
 		}
 	}
-	var resolver *contracts.AgentRole
+	var resolver, reporter *contracts.AgentRole
 	if lifecycle == contracts.LifecycleStoryBranchV1 {
 		if resolver, err = s.conflictResolver(ctx); err != nil {
+			return contracts.ExecutionView{}, err
+		}
+		if reporter, err = s.taskReporter(ctx); err != nil {
 			return contracts.ExecutionView{}, err
 		}
 	}
@@ -237,6 +240,7 @@ func (s *Service) launch(ctx context.Context, q *db.Queries, story db.Story, mod
 		Lifecycle:         lifecycle,
 		StoryBranchID:     storyBranchID,
 		ConflictResolver:  resolver,
+		TaskReporter:      reporter,
 		StoryExpectedBase: expectedBase,
 
 		UrgentSkipPublishChecks: urgentSkip,
@@ -485,4 +489,26 @@ func storySummary(title, goal string) string {
 		return title
 	}
 	return title + "\n\n" + goal
+}
+
+// taskReporter fixes the reporter of the Tasks of an execution with a branch
+// per story: its role in the registry, with the model and the cost cap the
+// server sets (haiku and 0.30 USD by default) and its versioned skill, pinned
+// now so that every report runs with them. Without workflows the runner uses
+// its built-in prompt.
+func (s *Service) taskReporter(ctx context.Context) (*contracts.AgentRole, error) {
+	role := registry.TaskReporter
+	pinned := func(p *contracts.PinnedPrompt) *contracts.AgentRole {
+		r := role.Pin(s.cfg.TaskReporterModel, p)
+		r.MaxBudgetUSD = s.cfg.TaskReportBudgetUSD
+		return r
+	}
+	if s.flows == nil {
+		return pinned(nil), nil
+	}
+	p, err := s.flows.PinSkill(ctx, role.Prompt)
+	if err != nil {
+		return nil, conflictf("the skill %s of the %s cannot be pinned: %v", role.Prompt, role.Name, err)
+	}
+	return pinned(&p), nil
 }

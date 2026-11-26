@@ -50,6 +50,8 @@ func main() {
 	runnerToken := flag.String("runner-token", os.Getenv("FORGE_RUNNER_TOKEN"), "bearer token required on /runner/v1 (env FORGE_RUNNER_TOKEN)")
 	runnerHeartbeat := flag.Duration("runner-heartbeat-interval", registry.DefaultConfig().HeartbeatInterval, "how often runners report they are alive; three missed heartbeats make a runner offline")
 	resolverModel := flag.String("conflict-resolver-model", "", "model of the agent that resolves the conflicts of an integration (empty: "+registry.ConflictResolver.DefaultModel+", the default of its role)")
+	reporterModel := flag.String("task-reporter-model", "", "model of the agent that writes the report of a Task with Subtasks (empty: "+registry.TaskReporter.DefaultModel+", the default of its role)")
+	reporterBudget := flag.Float64("task-report-budget-usd", circuit.DefaultTaskReportBudgetUSD, "cost cap in USD of each call of the Task reporter")
 	summaryBudget := flag.Int("summary-budget", circuit.DefaultSummaryBudget, "characters of the summaries of the work done that an agent gets in its prompt; the oldest are compacted past it")
 	webDir := flag.String("web-dir", "web/dist", "built web UI to serve on /; ignored if missing")
 	flag.Parse()
@@ -92,6 +94,7 @@ func main() {
 		cfg.MaxBudgetUSD, cfg.PlanTimeout, cfg.ReviewTimeout = *budget, *planTimeout, *reviewTimeout
 		cfg.HeartbeatGrace = *heartbeatGrace
 		cfg.ConflictResolverModel = *resolverModel
+		cfg.TaskReporterModel, cfg.TaskReportBudgetUSD = *reporterModel, *reporterBudget
 		cfg.AuthRequired = authRequired(*apiToken, *readOnlyAPIToken)
 		plans = planning.New(pool, queue, cfg, time.Now, logger)
 		deps.Planning = plans
@@ -110,6 +113,9 @@ func main() {
 	circuit.SetSummaryBudget(*summaryBudget)
 	// Tasks created before their conflict resolver was fixed in them.
 	tasks.SetConflictResolver(*registry.ConflictResolver.Pin(*resolverModel, nil))
+	reporter := registry.TaskReporter.Pin(*reporterModel, nil)
+	reporter.MaxBudgetUSD = *reporterBudget
+	tasks.SetTaskReporter(*reporter)
 	if pool != nil {
 		if err := tasks.Restore(ctx, store.NewExecutionStore(pool)); err != nil {
 			logger.Error("restore tasks", "error", err)

@@ -77,6 +77,11 @@ type Config struct {
 	// ConflictResolverModel is the model of the conflict resolver; empty
 	// takes the default of its role in the registry.
 	ConflictResolverModel string
+	// TaskReporterModel and TaskReportBudgetUSD are the model and the cost cap
+	// of each call of the Task reporter; empty and zero take the default of
+	// its role in the registry and DefaultTaskReportBudgetUSD.
+	TaskReporterModel   string
+	TaskReportBudgetUSD float64
 	// AuthRequired is only reported to the web UI.
 	AuthRequired bool
 }
@@ -94,6 +99,7 @@ func DefaultConfig() Config {
 		ReviewTimeout:         30 * time.Minute,
 		ElaborateMaxBudgetUSD: 3,
 		ElaborateTimeout:      15 * time.Minute,
+		TaskReportBudgetUSD:   0.30,
 		ItemMaxAttempts:       2,
 		HeartbeatGrace:        5 * time.Minute,
 		DisallowedTools:       []string{"Edit", "Write", "NotebookEdit"},

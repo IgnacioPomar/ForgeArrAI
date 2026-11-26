@@ -22,7 +22,7 @@ func (q *Queries) CountImplementationRuns(ctx context.Context, storyID string) (
 }
 
 const getImplementationReport = `-- name: GetImplementationReport :one
-SELECT id, story_id, run_id, outcome, content_md, created_at FROM implementation_reports WHERE id = $1
+SELECT id, story_id, run_id, outcome, content_md, created_at, task_id FROM implementation_reports WHERE id = $1
 `
 
 func (q *Queries) GetImplementationReport(ctx context.Context, id string) (ImplementationReport, error) {
@@ -35,12 +35,13 @@ func (q *Queries) GetImplementationReport(ctx context.Context, id string) (Imple
 		&i.Outcome,
 		&i.ContentMd,
 		&i.CreatedAt,
+		&i.TaskID,
 	)
 	return i, err
 }
 
 const getImplementationReportByRun = `-- name: GetImplementationReportByRun :one
-SELECT id, story_id, run_id, outcome, content_md, created_at FROM implementation_reports WHERE run_id = $1
+SELECT id, story_id, run_id, outcome, content_md, created_at, task_id FROM implementation_reports WHERE run_id = $1 AND task_id IS NULL
 `
 
 func (q *Queries) GetImplementationReportByRun(ctx context.Context, runID string) (ImplementationReport, error) {
@@ -53,6 +54,7 @@ func (q *Queries) GetImplementationReportByRun(ctx context.Context, runID string
 		&i.Outcome,
 		&i.ContentMd,
 		&i.CreatedAt,
+		&i.TaskID,
 	)
 	return i, err
 }
@@ -179,8 +181,38 @@ func (q *Queries) InsertImplementationReport(ctx context.Context, arg InsertImpl
 	return err
 }
 
+const insertTaskReport = `-- name: InsertTaskReport :exec
+INSERT INTO implementation_reports (id, story_id, run_id, task_id, outcome, content_md, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (run_id, task_id) WHERE task_id IS NOT NULL DO NOTHING
+`
+
+type InsertTaskReportParams struct {
+	ID        string
+	StoryID   string
+	RunID     string
+	TaskID    *string
+	Outcome   string
+	ContentMd string
+	CreatedAt time.Time
+}
+
+// The report of a Task split into Subtasks, written by the Task reporter.
+func (q *Queries) InsertTaskReport(ctx context.Context, arg InsertTaskReportParams) error {
+	_, err := q.db.Exec(ctx, insertTaskReport,
+		arg.ID,
+		arg.StoryID,
+		arg.RunID,
+		arg.TaskID,
+		arg.Outcome,
+		arg.ContentMd,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const listImplementationReports = `-- name: ListImplementationReports :many
-SELECT id, story_id, run_id, outcome, content_md, created_at FROM implementation_reports WHERE story_id = $1 ORDER BY created_at DESC, id DESC
+SELECT id, story_id, run_id, outcome, content_md, created_at, task_id FROM implementation_reports WHERE story_id = $1 ORDER BY created_at DESC, id DESC
 `
 
 // Newest first.
@@ -200,6 +232,7 @@ func (q *Queries) ListImplementationReports(ctx context.Context, storyID string)
 			&i.Outcome,
 			&i.ContentMd,
 			&i.CreatedAt,
+			&i.TaskID,
 		); err != nil {
 			return nil, err
 		}

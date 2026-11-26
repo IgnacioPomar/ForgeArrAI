@@ -4,9 +4,30 @@ import { dateTime, shortSha } from '../format'
 import type { ExecutionExecution, ExecutionPause, ExecutionView } from '../types'
 import { stepGroups } from '../executionsView'
 import { STATUS_LABEL, isLegacyTask, snapshotSummary, violationEvents } from '../taskSelection'
+import { api } from '../api'
+import { ref } from 'vue'
 import BudgetBar from './BudgetBar.vue'
 
 const props = defineProps<{ task: ExecutionView }>()
+const emit = defineEmits<{ (e: 'changed'): void }>()
+
+// The report of a Task with Subtasks does not block anything: when it fails,
+// the Task keeps a provisional report and a person can ask for it again.
+const retrying = ref('')
+const retryError = ref('')
+async function retryReport(taskId: string) {
+  retrying.value = taskId
+  retryError.value = ''
+  try {
+    await api.retryTaskReport(props.task.id, taskId)
+    emit('changed')
+  } catch (e) {
+    retryError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    retrying.value = ''
+  }
+}
+const REPORT_LABEL: Record<string, string> = { running: 'redactando', done: 'listo', report_failed: 'informe fallido' }
 
 // Steps of the flow grouped by unit (final stage and unit-less steps last),
 // with the attempts each step took and the latest outcome.
@@ -30,6 +51,20 @@ function stepClass(s: ExecutionExecution): string {
 <template>
   <p v-if="task.story_id" class="small">El seguimiento de las tasks y de sus pasos está en la pestaña Tasks de la <router-link :to="`/stories/${task.story_id}`">historia</router-link>.</p>
   <p v-if="!groups.length" class="muted">Ningún paso todavía.</p>
+  <template v-if="task.parent_tasks?.some((p) => p.report_status)">
+    <h3>Informes de Task</h3>
+    <p v-if="retryError" class="small bad">{{ retryError }}</p>
+    <div v-for="p in task.parent_tasks.filter((x) => x.report_status)" :key="p.id" class="card stack" style="margin-bottom: 12px">
+      <div>
+        <strong>{{ p.title }}</strong>
+        <span class="badge" :class="p.report_status === 'report_failed' ? 'bad' : p.report_status === 'done' ? 'ok' : 'accent'">{{ REPORT_LABEL[p.report_status ?? ''] ?? p.report_status }}</span>
+        <button v-if="p.report_status === 'report_failed'" :disabled="retrying === p.id" @click="retryReport(p.id)">Reintentar</button>
+      </div>
+      <p v-if="p.report_reason" class="small muted">{{ p.report_reason }}</p>
+      <p v-if="p.report_status === 'report_failed'" class="small muted">Informe provisional: los informes de las Subtasks, unidos.</p>
+      <pre v-if="p.report_md" class="small" style="white-space: pre-wrap">{{ p.report_md }}</pre>
+    </div>
+  </template>
   <div v-for="g in groups" :key="g.key" class="card stack" style="padding: 0; margin-bottom: 12px">
     <div class="steps-head">
       <strong>{{ g.title }}</strong>

@@ -616,7 +616,7 @@ func (s *Service) GetReport(ctx context.Context, id string) (contracts.Implement
 }
 
 func reportView(r db.ImplementationReport) contracts.ImplementationReportView {
-	return contracts.ImplementationReportView{ID: r.ID, StoryID: r.StoryID, RunID: r.RunID, Outcome: r.Outcome, ContentMD: r.ContentMd, CreatedAt: r.CreatedAt}
+	return contracts.ImplementationReportView{ID: r.ID, StoryID: r.StoryID, RunID: r.RunID, Outcome: r.Outcome, ContentMD: r.ContentMd, CreatedAt: r.CreatedAt, TaskID: optString(r.TaskID)}
 }
 
 // ListRuns returns the runs of every idea, newest first, optionally of one
@@ -663,4 +663,11 @@ func orDefault(s, def string) string {
 		return def
 	}
 	return s
+}
+
+func optString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

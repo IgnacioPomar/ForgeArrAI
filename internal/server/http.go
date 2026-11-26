@@ -59,6 +59,9 @@ type ExecutionService interface {
 	// Respond applies the response of a person to a task waiting for one;
 	// it returns circuit.ErrConflict when the task is not waiting.
 	Respond(ctx context.Context, id string, resp contracts.ExecutionHumanResponse) (contracts.ExecutionView, error)
+	// RetryTaskReport queues the report of a Task again when it failed; it
+	// returns circuit.ErrConflict when the Task has none to retry.
+	RetryTaskReport(ctx context.Context, id, taskID string) (contracts.ExecutionView, error)
 }
 
 type Deps struct {
@@ -113,6 +116,7 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/executions", a.listExecutions)
 	mux.HandleFunc("GET /api/v1/executions/{id}", a.getExecution)
 	mux.HandleFunc("POST /api/v1/executions/{id}/respond", a.respondExecution)
+	mux.HandleFunc("POST /api/v1/executions/{id}/tasks/{task_id}/report/retry", a.retryTaskReport)
 	a.planningRoutes(mux)
 	a.spaceRoutes(mux)
 	a.registryRoutes(mux)
@@ -490,3 +494,25 @@ const (
 	CodeInvalidResult          = "invalid_result"
 	CodeInternal               = "internal"
 )
+
+// retryTaskReport asks for the report of a Task that failed to be written
+// again. The Task is done either way: nothing waits for the report.
+func (a *api) retryTaskReport(w http.ResponseWriter, r *http.Request) {
+	if a.deps.Executions == nil {
+		a.fail(w, http.StatusNotImplemented, "not_implemented")
+		return
+	}
+	id := r.PathValue("id")
+	view, err := a.deps.Executions.RetryTaskReport(r.Context(), id, r.PathValue("task_id"))
+	switch {
+	case errors.Is(err, circuit.ErrNotFound):
+		a.fail(w, http.StatusNotFound, CodeNotFound)
+	case errors.Is(err, circuit.ErrConflict):
+		writeErrorMessage(w, http.StatusConflict, CodeConflict, err.Error(), requestID(a.deps))
+	case err != nil:
+		a.log.Error("task report retry failed", "task_id", id, "error", err)
+		a.fail(w, http.StatusInternalServerError, CodeInternal)
+	default:
+		writeJSON(w, http.StatusAccepted, view)
+	}
+}

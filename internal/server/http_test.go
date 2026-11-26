@@ -462,3 +462,7 @@ func TestNextActionPlanPromptsFollowTheRunner(t *testing.T) {
 	assert.Contains(t, old["output_schema"].(map[string]any)["required"], "units")
 	assert.NotContains(t, body, "subtasks")
 }
+
+func (fakeExecutions) RetryTaskReport(context.Context, string, string) (contracts.ExecutionView, error) {
+	return contracts.ExecutionView{}, errors.New("not used")
+}

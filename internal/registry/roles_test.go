@@ -25,3 +25,11 @@ func TestTheConflictResolverRole(t *testing.T) {
 	assert.Equal(t, &contracts.AgentRole{Role: contracts.RoleConflictResolver, Model: "claude-sonnet-5-5", Prompt: p}, role.Pin("", p))
 	assert.Equal(t, &contracts.AgentRole{Role: contracts.RoleConflictResolver, Model: "m"}, role.Pin("m", nil))
 }
+
+func TestTaskReporterIsHaikuAndPinsItsSkill(t *testing.T) {
+	r, ok := registry.Role(contracts.RoleTaskReporter)
+	assert.True(t, ok)
+	assert.Equal(t, "task-reporter@1", r.Prompt)
+	assert.Equal(t, "claude-haiku-5-5", r.Model(""))
+	assert.Equal(t, "other", r.Pin("other", nil).Model)
+}
