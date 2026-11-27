@@ -56,7 +56,7 @@ async function loadStories() {
 }
 watch(includeDescendants, () => act(loadStories))
 
-// The sidebar fires this once a story has been dropped on a notebook.
+// The notebook tree fires this once a story has been dropped on a notebook.
 const reloadStories = () => {
   loadStories().catch(() => {})
   recent.value?.reload()
