@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import SpaceTree from './components/SpaceTree.vue'
+import SpaceSwitcher from './components/SpaceSwitcher.vue'
 import { useSession } from './stores/session'
 import type { RunnerView } from './types'
 
@@ -44,7 +44,8 @@ function login() {
         <router-link to="/selection-policy" class="small">Política</router-link>
         <router-link to="/skills" class="small">Skills</router-link>
       </div>
-      <div class="row small">
+      <div class="row small actions">
+        <SpaceSwitcher v-if="session.config && !session.needsLogin" />
         <span
           class="badge"
           :class="canPlan ? 'ok' : 'warn'"
@@ -69,23 +70,16 @@ function login() {
         <button class="primary" :disabled="!tokenInput">Entrar</button>
       </div>
     </form>
-    <div v-else-if="session.config" class="layout">
-      <aside class="sidebar card"><SpaceTree /></aside>
-      <section class="content"><router-view /></section>
-    </div>
+    <router-view v-else-if="session.config" />
   </main>
 </template>
 
 <style scoped>
 .topbar { background: var(--surface); border-bottom: 1px solid var(--border); }
-.topbar .container { padding-top: 10px; padding-bottom: 10px; }
+.topbar .container { position: relative; padding-top: 10px; padding-bottom: 10px; }
 .brand { font-weight: 700; color: var(--text); font-size: 15px; }
 .brand:hover { text-decoration: none; }
+/* Stays on the right when the topbar wraps. */
+.actions { margin-left: auto; justify-content: flex-end; }
 .login { max-width: 460px; margin: 40px auto; }
-.layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 20px; align-items: start; }
-.sidebar { padding: 10px; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
-@media (max-width: 860px) {
-  .layout { grid-template-columns: 1fr; }
-  .sidebar { position: static; max-height: 40vh; }
-}
 </style>
