@@ -1,0 +1,12 @@
+# Minimal systemd unit of the ForgeArrAI control plane.
+[Unit]
+Description=ForgeArrAI control plane
+After=network.target
+
+[Service]
+ExecStart=/opt/forgearrai/current/bin/server -web-dir /opt/forgearrai/current/web/dist
+EnvironmentFile=/opt/forgearrai/shared/env
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
