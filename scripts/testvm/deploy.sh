@@ -9,8 +9,11 @@
 #   --tarball <file>  deploy that package; implies --skip-build
 #   --bootstrap       prepare the VM (remote/bootstrap.sh) and stop: no tests,
 #                     build or installation
-#   --restore-db      restore the database (remote/restore-db.sh) before the
-#                     installation; not valid with --bootstrap
+#   --restore-db      replace the database of the VM with the dump of
+#                     TESTVM_DB_DUMP (remote/restore-db.sh) before the
+#                     installation; not valid with --bootstrap. The replacement
+#                     is not atomic and is not undone if the installation fails
+#                     (see the limits in remote/restore-db.sh)
 #   -h, --help        print this help
 #
 # Configuration: exported variables, or else scripts/testvm/.env (see
@@ -25,6 +28,10 @@
 #   TESTVM_ROOT        deployment root on the VM (/opt/forgearrai)
 #   TESTVM_APP_PORT    HTTP port of the server on the VM (28100)
 #   TESTVM_PUBLIC_URL  outside URL of the VM (http://<host>:<app port>)
+#   TESTVM_DB_DUMP     with --restore-db, required: absolute path on the VM of a
+#                      dump (pg_dump -Fc or -Ft) already there; never deleted
+#   TESTVM_DB_LOCALE   with --restore-db: locale of the new database, when the
+#                      dump does not give one
 #
 # Without TESTVM_SSH_KEY a running ssh agent with an identity is needed. The
 # agent is forwarded to the VM (ssh -A).
@@ -139,6 +146,16 @@ scripts/testvm/.env and set them there."
     || die "invalid TESTVM_PUBLIC_URL (it must start with http:// or https:// and have no spaces)"
 }
 
+# check_restore_config checks the configuration of --restore-db.
+check_restore_config() {
+  [[ -n "${TESTVM_DB_DUMP:-}" ]] || die "--restore-db needs TESTVM_DB_DUMP: the path on the VM of a dump already there"
+  # Absolute: the directory of the remote command is not a choice of the caller.
+  [[ "$TESTVM_DB_DUMP" == /* ]] || die "invalid TESTVM_DB_DUMP: it must be an absolute path on the VM"
+  # The same rule as restore-db.sh.
+  [[ -z "${TESTVM_DB_LOCALE:-}" || "$TESTVM_DB_LOCALE" =~ ^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$ ]] \
+    || die "invalid TESTVM_DB_LOCALE: it must be a locale name, such as en_US.UTF-8"
+}
+
 # check_keys checks the local side of the authentication.
 check_keys() {
   [[ -z "$TESTVM_SSH_KEY" || -z "$TESTVM_SSH_PUBKEY" ]] \
@@ -232,11 +249,12 @@ run_bootstrap() {
   echo "The VM is ready. Deploy with: scripts/testvm/deploy.sh"
 }
 
-# run_restore_db is the hook of --restore-db; remote/restore-db.sh is already
-# in remote_tmp.
+# run_restore_db runs remote/restore-db.sh, which is already in remote_tmp.
 run_restore_db() {
+  local args=(--root "$TESTVM_ROOT" --dump "$TESTVM_DB_DUMP")
+  [[ -z "${TESTVM_DB_LOCALE:-}" ]] || args+=(--locale "$TESTVM_DB_LOCALE")
   log "restoring the database"
-  remote sudo -n bash "$remote_tmp/restore-db.sh" --root "$TESTVM_ROOT" \
+  remote sudo -n bash "$remote_tmp/restore-db.sh" "${args[@]}" \
     || die "restore-db.sh failed on the VM (see above); nothing was installed"
 }
 
@@ -261,10 +279,8 @@ main() {
 
   # Preliminary checks: the local ones first, then those that need the VM.
   load_config
+  [[ -z "$restore_db" ]] || check_restore_config
   check_keys
-  local restore_script="$SCRIPTS/remote/restore-db.sh"
-  [[ -z "$restore_db" || -f "$restore_script" ]] \
-    || die "--restore-db: no implementado (not implemented: $restore_script is missing)"
   if [[ -z "$bootstrap" && -n "$skip_build" ]]; then
     select_package
   fi
@@ -290,14 +306,18 @@ main() {
   fi
 
   local files=("$package" "$SCRIPTS/remote/install.sh")
-  [[ -z "$restore_db" ]] || files+=("$restore_script")
+  [[ -z "$restore_db" ]] || files+=("$SCRIPTS/remote/restore-db.sh")
   log "deploying ${package##*/}"
   copy_to_vm "${files[@]}"
   [[ -z "$restore_db" ]] || run_restore_db
+  local restored_note=""
+  [[ -z "$restore_db" ]] || restored_note="
+The database has already been replaced with the dump, and that is not undone. If the installation
+did not get to start the service, it is still stopped."
   log "installing on the VM"
   remote sudo -n bash "$remote_tmp/install.sh" "$remote_tmp/${package##*/}" --root "$TESTVM_ROOT" \
     || die "the installation failed on the VM (see above).
-If $TESTVM_ROOT or the service is missing, prepare the VM with: scripts/testvm/deploy.sh --bootstrap"
+If $TESTVM_ROOT or the service is missing, prepare the VM with: scripts/testvm/deploy.sh --bootstrap$restored_note"
 
   cleanup
   local version

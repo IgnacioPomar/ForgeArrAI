@@ -16,7 +16,6 @@ CALLS="$TMP/calls"
 mkdir -p "$VM" "$STUBS" "$TMP/home/.ssh"
 cp "$HERE/../lib.sh" "$HERE/../deploy.sh" "$VM/"
 cp -R "$HERE/../remote" "$VM/remote"
-rm -f "$VM/remote/restore-db.sh"
 
 # make_package <path> <version>
 make_package() {
@@ -364,19 +363,39 @@ check "brackets an IPv6 host" $? "$(detail)"
 
 # --restore-db.
 deploy "${CONFIG[@]}" -- --restore-db
-[[ $status -ne 0 && -z "$calls" && "$output" == *"no implementado"* ]]
-check "--restore-db without restore-db.sh is not implemented" $? "$(detail)"
-echo 'exit 0' > "$VM/remote/restore-db.sh"
-deploy "${CONFIG[@]}" -- --restore-db
-restore="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/restore-db.sh --root /opt/forgearrai")"
+[[ $status -eq 1 && -z "$calls" && "$output" == *"needs TESTVM_DB_DUMP"* ]]
+check "--restore-db without TESTVM_DB_DUMP fails before anything" $? "$(detail)"
+deploy "${CONFIG[@]}" TESTVM_DB_DUMP=dumps/a.dump -- --restore-db
+[[ $status -eq 1 && -z "$calls" && "$output" == *"invalid TESTVM_DB_DUMP"* ]]
+check "--restore-db needs an absolute TESTVM_DB_DUMP" $? "$(detail)"
+RESTORE=("${CONFIG[@]}" TESTVM_DB_DUMP=/srv/dumps/a.dump)
+deploy "${RESTORE[@]}" TESTVM_DB_LOCALE='C; reboot' -- --restore-db
+[[ $status -eq 1 && -z "$calls" && "$output" == *"invalid TESTVM_DB_LOCALE"* ]]
+check "--restore-db rejects an unsafe TESTVM_DB_LOCALE" $? "$(detail)"
+deploy "${RESTORE[@]}" -- --restore-db
+restore="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/restore-db.sh --root /opt/forgearrai --dump /srv/dumps/a.dump")"
 install="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh")"
-[[ $status -eq 0 && -n "$restore" && -n "$install" ]] && ((restore < install)) && has "$VM/remote/restore-db.sh deployer@"
+[[ $status -eq 0 && -n "$restore" && -n "$install" ]] && ((restore < install)) \
+  && has "$VM/remote/restore-db.sh deployer@" && ! has --locale
 check "--restore-db copies and runs restore-db.sh before the installation" $? "$(detail)"
-deploy "${CONFIG[@]}" STUB_RESTORE=1 -- --restore-db
+spaced_dump="/srv/my dumps/\$(touch\${IFS}$TMP/injected-dump).dump"
+deploy "${CONFIG[@]}" TESTVM_DB_DUMP="$spaced_dump" TESTVM_DB_LOCALE=es_ES.UTF-8 -- --restore-db
+remote_line="$(sed -n 's/^ssh \(sudo -n bash .*restore-db\.sh .*\)/\1/p' "$CALLS")"
+back="$(bash -c "printf '%s\n' $remote_line")"
+[[ $status -eq 0 && ! -e "$TMP/injected-dump" ]] && grep -qxF -- "$spaced_dump" <<<"$back" \
+  && [[ "$back" == *$'--locale\nes_ES.UTF-8' ]]
+check "--restore-db passes the dump, escaped, and the locale" $? "line '$remote_line'"
+deploy "${CONFIG[@]}" TESTVM_DB_DUMP=relative
+[[ $status -eq 0 ]] && ! has restore-db
+check "without --restore-db nothing is restored, whatever TESTVM_DB_DUMP says" $? "$(detail)"
+deploy "${RESTORE[@]}" STUB_RESTORE=1 -- --restore-db
 [[ $status -eq 1 && "$output" == *"restore-db.sh failed"* && "$output" != *"Deployed version"* ]] \
   && has "ssh sudo -n bash /tmp/forgearrai-deploy.AbC123/restore-db.sh " \
   && ! has "sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh" \
   && has "ssh rm -rf -- /tmp/forgearrai-deploy.AbC123"
 check "a failing restore-db.sh stops before the installation and cleans up" $? "$(detail)"
+deploy "${RESTORE[@]}" STUB_REMOTE_SCRIPT=1 -- --restore-db
+[[ $status -eq 1 && "$output" == *"installation failed"* && "$output" == *"already been replaced"* ]]
+check "a failing installation after a restore says the database was replaced" $? "$(detail)"
 
 exit "$fail"
