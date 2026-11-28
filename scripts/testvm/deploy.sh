@@ -36,6 +36,10 @@
 # Without TESTVM_SSH_KEY a running ssh agent with an identity is needed. The
 # agent is forwarded to the VM (ssh -A).
 #
+# Needs on this machine: ssh, ssh-add, scp (rsync is optional), and go and npm
+# for the tests and the build. On the VM: Debian or Ubuntu with systemd, and
+# sudo without a password for TESTVM_USER. The guide is doc/despliegue_vm_test.md.
+#
 # It exits with 0 on success, 2 on wrong arguments and 1 on any other failure.
 set -euo pipefail
 

@@ -4,6 +4,10 @@
 #
 # Usage: [GOARCH=amd64] scripts/testvm/build-package.sh
 #
+# Variables: GOARCH (default amd64; linux is always the target).
+# Needs go and npm on this machine. When web/node_modules has no vue, it runs
+# npm ci first. Removes web/dist and dist/stage before building.
+#
 # The path of the package, relative to the repository root, is the last line of
 # stdout; everything else goes to stderr.
 set -euo pipefail

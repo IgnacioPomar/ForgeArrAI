@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Activates a ForgeArrAI package on this machine and checks that it starts.
 # Self-contained: copy it to the VM next to the package and run it as root.
+# Needs systemd (systemctl, journalctl), curl, and the unit and shared/.env
+# that bootstrap.sh creates. The package must contain bin/server, which must
+# report the version of its VERSION.txt, and web/dist.
 #
 # Usage: install.sh <tarball> --root R [--health-url U] [--timeout 180]
 #                   [--interval 5] [--stability 20]

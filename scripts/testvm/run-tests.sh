@@ -3,8 +3,12 @@
 #
 # Usage: scripts/testvm/run-tests.sh
 #
-# DATABASE_URL enables the database tests; it must not be the database of the
-# running platform (FORGEARRAI_DATABASE_URL).
+# Needs go and npm on this machine. When web/node_modules has no vue, it runs
+# npm ci first.
+#
+# Variables: DATABASE_URL enables the database tests (without it they are
+# skipped with a warning); it must not be the database of the running platform
+# (FORGEARRAI_DATABASE_URL), and the script refuses if it is.
 set -euo pipefail
 
 # shellcheck source=scripts/testvm/lib.sh
