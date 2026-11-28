@@ -1,0 +1,382 @@
+#!/usr/bin/env bash
+# Tests the arguments, the preliminary checks and the flow of
+# scripts/testvm/deploy.sh in a temporary copy, with stubs of ssh, ssh-add,
+# rsync, scp, run-tests.sh and build-package.sh. Nothing reaches any VM.
+# Usage: scripts/testvm/tests/deploy_args_test.sh
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+REPO="$TMP/repo"
+VM="$REPO/scripts/testvm"
+STUBS="$TMP/stubs"
+CALLS="$TMP/calls"
+mkdir -p "$VM" "$STUBS" "$TMP/home/.ssh"
+cp "$HERE/../lib.sh" "$HERE/../deploy.sh" "$VM/"
+cp -R "$HERE/../remote" "$VM/remote"
+rm -f "$VM/remote/restore-db.sh"
+
+# make_package <path> <version>
+make_package() {
+  local dir="$TMP/pkg/forgearrai-$2"
+  mkdir -p "$dir" "$(dirname "$1")"
+  echo "version: $2" > "$dir/VERSION.txt"
+  tar -C "$TMP/pkg" -czf "$1" "forgearrai-$2"
+}
+make_package "$TMP/built.tar.gz" 9.9.built
+
+cat > "$VM/run-tests.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "run-tests" >> "$CALLS"
+exit "${STUB_TESTS:-0}"
+STUB
+cat > "$VM/build-package.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "build GOARCH=${GOARCH:-}" >> "$CALLS"
+[[ "${STUB_BUILD:-0}" == 0 ]] || exit "$STUB_BUILD"
+mkdir -p "$STUB_REPO/dist"
+cp "$STUB_BUILT" "$STUB_REPO/dist/forgearrai-9.9.built.tar.gz"
+echo "noise before the result"
+echo "dist/forgearrai-9.9.built.tar.gz"
+STUB
+# The command of the VM is the last argument.
+cat > "$STUBS/ssh" <<'STUB'
+#!/usr/bin/env bash
+command="${!#}"
+echo "ssh $command" >> "$CALLS"
+printf '%s ' "$@" >> "$CALLS.ssh-args"
+echo >> "$CALLS.ssh-args"
+case "$command" in
+  true) exit "${STUB_CONNECT:-0}" ;;
+  "sudo -n true") exit "${STUB_SUDO:-0}" ;;
+  "uname -m") echo "${STUB_MACHINE:-x86_64}" ;;
+  "mktemp -d "*) echo "${STUB_MKTEMP:-/tmp/forgearrai-deploy.AbC123}" ;;
+  "command -v rsync") exit "${STUB_REMOTE_RSYNC:-0}" ;;
+  "sudo -n bash "*/restore-db.sh" "*) exit "${STUB_RESTORE:-0}" ;;
+  "sudo -n bash "*) exit "${STUB_REMOTE_SCRIPT:-0}" ;;
+  "rm -rf "*) exit "${STUB_RM:-0}" ;;
+  *) exit 99 ;;
+esac
+STUB
+cat > "$STUBS/ssh-add" <<'STUB'
+#!/usr/bin/env bash
+exit "${STUB_AGENT:-0}"
+STUB
+# Besides the call, each copy command records its arguments, one per line. With
+# STUB_COPY_DIR, the rsync stub runs the real rsync with the same arguments, but
+# into that local directory instead of the VM.
+REAL_RSYNC="$(command -v rsync || true)"
+for cmd in rsync scp; do
+  cat > "$STUBS/$cmd" <<'STUB'
+#!/usr/bin/env bash
+echo "${0##*/} $*" >> "$CALLS"
+printf '%s\n' "$@" > "$CALLS.${0##*/}-args"
+if [[ "${0##*/}" == rsync && -n "${STUB_COPY_DIR:-}" ]]; then
+  exec "$STUB_REAL_RSYNC" "${@:1:$#-1}" "$STUB_COPY_DIR/"
+fi
+exit "${STUB_COPY:-0}"
+STUB
+done
+chmod +x "$STUBS"/* "$VM"/*.sh
+
+fail=0
+check() { # check <name> <condition-exit-status> [detail]
+  if [[ "$2" -eq 0 ]]; then
+    echo "ok   - $1"
+  else
+    echo "FAIL - $1: ${3:-}"
+    fail=1
+  fi
+}
+
+# deploy [VAR=value...] [-- argument...]: runs deploy.sh with only the given
+# variables; sets status, output and calls.
+deploy() {
+  local vars=()
+  while [[ $# -gt 0 && "$1" != -- ]]; do
+    vars+=("$1")
+    shift
+  done
+  [[ $# -eq 0 ]] || shift
+  : > "$CALLS"
+  : > "$CALLS.ssh-args"
+  rm -f "$CALLS.rsync-args" "$CALLS.scp-args"
+  output="$(cd "$TMP" && env -i PATH="$STUBS:$PATH" HOME="$TMP/home" CALLS="$CALLS" \
+    STUB_REPO="$REPO" STUB_BUILT="$TMP/built.tar.gz" "${vars[@]}" "$VM/deploy.sh" "$@" 2>&1)"
+  status=$?
+  calls="$(cat "$CALLS")"
+}
+CONFIG=(TESTVM_HOST=vm.example.test TESTVM_USER=deployer)
+
+# has <text>: some call contains the text.
+has() { [[ "$calls" == *"$1"* ]]; }
+# line_of <text>: the number of the first call that contains the text.
+line_of() { grep -nF -- "$1" "$CALLS" | head -n 1 | cut -d: -f1; }
+detail() { printf 'status %s, calls:\n%s\noutput:\n%s' "$status" "$calls" "$output"; }
+
+# Arguments.
+deploy "${CONFIG[@]}" -- --nope
+[[ $status -eq 2 && -z "$calls" && "$output" == *"unknown argument: --nope"* && "$output" == *"Usage:"* ]]
+check "an unknown argument shows the help and exits with 2" $? "$(detail)"
+deploy "${CONFIG[@]}" -- stray
+[[ $status -eq 2 && -z "$calls" ]]
+check "a stray word is an unknown argument" $? "$(detail)"
+for flag in -h --help; do
+  deploy -- "$flag"
+  [[ $status -eq 0 && -z "$calls" && "$output" == *"Usage:"* && "$output" == *TESTVM_SSH_PUBKEY* \
+    && "$output" != *"set -euo"* && "$output" != *"/usr/bin/env"* ]]
+  check "$flag prints the header, without configuration" $? "$(detail)"
+done
+for order in "--restore-db --bootstrap" "--bootstrap --restore-db"; do
+  # shellcheck disable=SC2086
+  deploy "${CONFIG[@]}" -- $order
+  [[ $status -ne 0 && -z "$calls" && "$output" == *"cannot be used with --bootstrap"* ]]
+  check "$order is an error" $? "$(detail)"
+done
+deploy "${CONFIG[@]}" -- --tarball
+[[ $status -eq 2 && -z "$calls" ]]
+check "--tarball without a file is an error" $? "$(detail)"
+deploy "${CONFIG[@]}" -- --tarball --skip-tests
+[[ $status -eq 2 && -z "$calls" ]]
+check "--tarball does not take an option as its file" $? "$(detail)"
+
+# Configuration.
+for missing in TESTVM_HOST TESTVM_USER; do
+  vars=()
+  for var in "${CONFIG[@]}"; do
+    [[ "$var" == "$missing="* ]] || vars+=("$var")
+  done
+  deploy "${vars[@]}"
+  [[ $status -ne 0 && -z "$calls" && "$output" == *"$missing"* && "$output" == *".env.example"* ]]
+  check "fails before anything without $missing, saying what to do" $? "$(detail)"
+done
+
+printf 'TESTVM_HOST=file.example.test\nTESTVM_USER="fileuser"\nTESTVM_PORT=$(touch %s/pwned)\n' "$TMP" > "$VM/.env"
+deploy
+[[ $status -ne 0 && -z "$calls" && "$output" == *"invalid TESTVM_PORT"* && ! -e "$TMP/pwned" ]]
+check "a command in .env is neither run nor accepted" $? "$(detail)"
+deploy TESTVM_PORT=2200 TESTVM_HOST=env.example.test
+[[ $status -eq 0 && ! -e "$TMP/pwned" ]] && grep -qF -- '-p 2200 ' "$CALLS.ssh-args" \
+  && grep -qF 'fileuser@env.example.test' "$CALLS.ssh-args" && ! grep -qF 'file.example.test ' "$CALLS.ssh-args"
+check "reads .env, and exported variables win" $? "$(detail)"
+rm "$VM/.env"
+
+# shellcheck disable=SC2016
+for bad in 'TESTVM_HOST=-oProxyCommand=x' 'TESTVM_HOST=user@host' 'TESTVM_USER=-l' 'TESTVM_USER=a b' \
+  'TESTVM_PORT=0' 'TESTVM_PORT=65536' 'TESTVM_APP_PORT=a[$(echo)]' 'TESTVM_ROOT=relative' \
+  'TESTVM_ROOT=/a b' 'TESTVM_PUBLIC_URL=ftp://x'; do
+  deploy "${CONFIG[@]}" "$bad"
+  [[ $status -eq 1 && -z "$calls" && "$output" == *"invalid ${bad%%=*}"* ]]
+  check "rejects $bad" $? "$(detail)"
+done
+
+# Keys and agent.
+deploy "${CONFIG[@]}" STUB_AGENT=2
+[[ $status -ne 0 && -z "$calls" && "$output" == *ssh-add* ]]
+check "without a key, needs identities in the agent" $? "$(detail)"
+deploy "${CONFIG[@]}" TESTVM_SSH_KEY="$TMP/nokey"
+[[ $status -ne 0 && -z "$calls" && "$output" == *"TESTVM_SSH_KEY: cannot read"* ]]
+check "fails on a missing key file" $? "$(detail)"
+deploy "${CONFIG[@]}" TESTVM_SSH_PUBKEY="$TMP/nokey.pub"
+[[ $status -ne 0 && -z "$calls" && "$output" == *"TESTVM_SSH_PUBKEY: cannot read"* ]]
+check "fails on a missing public key file" $? "$(detail)"
+touch "$TMP/home/.ssh/id" "$TMP/home/.ssh/id.pub"
+deploy "${CONFIG[@]}" TESTVM_SSH_KEY="$TMP/home/.ssh/id" TESTVM_SSH_PUBKEY="$TMP/home/.ssh/id.pub"
+[[ $status -ne 0 && -z "$calls" && "$output" == *"only one"* ]]
+check "rejects both kinds of key" $? "$(detail)"
+deploy "${CONFIG[@]}" TESTVM_SSH_KEY='~/.ssh/id' STUB_AGENT=2
+[[ $status -eq 0 ]] && grep -qF -- "-i $TMP/home/.ssh/id " "$CALLS.ssh-args" \
+  && [[ "$output" == *"-i $TMP/home/.ssh/id deployer@vm.example.test"* ]]
+check "a key file needs no agent; expands ~/" $? "$(detail)"
+deploy "${CONFIG[@]}" TESTVM_SSH_PUBKEY="$TMP/home/.ssh/id.pub" STUB_AGENT=1
+[[ $status -ne 0 && -z "$calls" ]]
+check "a public key needs the agent" $? "$(detail)"
+
+# Checks on the VM.
+for failure in STUB_CONNECT=255 STUB_SUDO=1 STUB_MACHINE=mips; do
+  deploy "${CONFIG[@]}" "$failure"
+  [[ $status -ne 0 ]] && ! has run-tests && ! has build && ! has mktemp && ! has rsync
+  check "stops before the tests with $failure" $? "$(detail)"
+done
+
+# The full flow.
+rm -rf "$REPO/dist"
+deploy "${CONFIG[@]}"
+order=""
+previous=0
+for step in "ssh true" "ssh sudo -n true" "ssh uname -m" run-tests "build GOARCH=amd64" "ssh mktemp -d" \
+  "rsync -L --progress" "install.sh /tmp/forgearrai-deploy.AbC123/forgearrai-9.9.built.tar.gz --root /opt/forgearrai" \
+  "ssh rm -rf -- /tmp/forgearrai-deploy.AbC123"; do
+  number="$(line_of "$step")"
+  [[ -n "$number" ]] && ((number > previous)) || order+=" [$step]"
+  previous="${number:-$previous}"
+done
+[[ $status -eq 0 && -z "$order" ]]
+check "runs every step in order" $? "out of order:$order; $(detail)"
+has "ssh sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh "
+check "installs with sudo bash install.sh" $? "$(detail)"
+has "$REPO/dist/forgearrai-9.9.built.tar.gz $VM/remote/install.sh deployer@vm.example.test:/tmp/forgearrai-deploy.AbC123/"
+check "copies the package and install.sh" $? "$(detail)"
+[[ "$(grep -c 'ssh rm -rf' "$CALLS")" == 1 ]]
+check "removes the temporary directory once" $? "$(detail)"
+[[ "$output" == *"Deployed version: 9.9.built"* && "$output" == *"URL: http://vm.example.test:28100"* \
+  && "$output" == *"Tunnel: ssh -N -L 28100:127.0.0.1:28100 -p 22 deployer@vm.example.test"* ]]
+check "prints the version, the URL and the tunnel command" $? "$(detail)"
+
+deploy "${CONFIG[@]}" STUB_MACHINE=aarch64
+[[ $status -eq 0 ]] && has "build GOARCH=arm64"
+check "builds for the architecture of the VM" $? "$(detail)"
+
+deploy "${CONFIG[@]}" STUB_REMOTE_RSYNC=1
+[[ $status -eq 0 ]] && has "scp -P 22 " && ! grep -q '^rsync ' "$CALLS"
+check "uses scp when the VM has no rsync" $? "$(detail)"
+
+deploy "${CONFIG[@]}" -- --skip-tests
+[[ $status -eq 0 ]] && ! has run-tests && has "build GOARCH"
+check "--skip-tests builds without tests" $? "$(detail)"
+
+deploy "${CONFIG[@]}" STUB_TESTS=1
+[[ $status -ne 0 && "$(tail -n 1 "$CALLS")" == run-tests && "$(grep -c '^ssh ' "$CALLS")" == 3 ]]
+check "failing tests: no build, and only the checks reached the VM" $? "$(detail)"
+
+deploy "${CONFIG[@]}" STUB_BUILD=1
+[[ $status -ne 0 ]] && ! has mktemp && ! has rsync
+check "a failing build copies nothing" $? "$(detail)"
+
+for failure in STUB_COPY=1 STUB_REMOTE_SCRIPT=1; do
+  deploy "${CONFIG[@]}" "$failure"
+  [[ $status -eq 1 && "$output" != *"Deployed version"* ]] && has "ssh rm -rf -- /tmp/forgearrai-deploy.AbC123"
+  check "cleans up and fails with $failure" $? "$(detail)"
+done
+
+deploy "${CONFIG[@]}" STUB_RM=1
+[[ $status -eq 0 && "$output" == *"WARNING: could not remove"* && "$output" == *"Deployed version"* ]]
+check "a failing cleanup only warns" $? "$(detail)"
+
+deploy "${CONFIG[@]}" STUB_MKTEMP='/tmp/x; reboot'
+[[ $status -ne 0 ]] && ! has rsync && ! has "rm -rf" && ! has "sudo -n bash"
+check "rejects an unexpected temporary directory" $? "$(detail)"
+
+# The copy gets the same SSH options as the commands: rsync through -e, scp as
+# its own arguments.
+spaced_key="$TMP/home/key dir/id"
+mkdir -p "$(dirname "$spaced_key")"
+touch "$spaced_key" "$spaced_key.pub"
+common=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
+for kind in TESTVM_SSH_KEY TESTVM_SSH_PUBKEY; do
+  if [[ "$kind" == TESTVM_SSH_KEY ]]; then
+    key=(-i "$spaced_key")
+  else
+    key=(-i "$spaced_key.pub" -o IdentitiesOnly=yes)
+  fi
+  vars=("${CONFIG[@]}" TESTVM_PORT=2222 "$kind=${key[1]}")
+
+  deploy "${vars[@]}"
+  # The word after -e, quoted as rsync reads it.
+  got="$(grep -x -A1 -e '-e' "$CALLS.rsync-args" 2>/dev/null | sed -n 2p)"
+  want="$(printf "'%s' " ssh -p 2222 "${common[@]}" "${key[@]}" -A)"
+  [[ $status -eq 0 && "$got" == "${want% }" ]]
+  check "rsync connects with the SSH options, with $kind" $? "-e is '$got', want '${want% }'; $(detail)"
+
+  deploy "${vars[@]}" STUB_REMOTE_RSYNC=1
+  # Everything before --, which is followed by the files.
+  got="$(sed '/^--$/,$d' "$CALLS.scp-args" 2>/dev/null)"
+  want="$(printf '%s\n' -P 2222 "${common[@]}" "${key[@]}")"
+  [[ $status -eq 0 && "$got" == "$want" ]]
+  check "scp connects with the SSH options, with $kind" $? "options '$got', want '$want'; $(detail)"
+done
+
+# --skip-build and --tarball.
+rm -rf "$REPO/dist"
+deploy "${CONFIG[@]}" -- --skip-build
+[[ $status -ne 0 && -z "$calls" && "$output" == *"no package"* ]]
+check "--skip-build without a package fails before contacting the VM" $? "$(detail)"
+make_package "$REPO/dist/forgearrai-1.0.newest.tar.gz" 1.0.newest
+make_package "$REPO/dist/forgearrai-1.0.zolder.tar.gz" 1.0.zolder
+touch -d '2020-01-01' "$REPO/dist/forgearrai-1.0.zolder.tar.gz"
+deploy "${CONFIG[@]}" -- --skip-build
+[[ $status -eq 0 && "$output" == *"Deployed version: 1.0.newest"* ]] && ! has run-tests && ! has "build "
+check "--skip-build deploys the newest package, without tests or build" $? "$(detail)"
+
+make_package "$TMP/given dir/forgearrai-2.0.given.tar.gz" 2.0.given
+deploy "${CONFIG[@]}" -- --tarball "given dir/forgearrai-2.0.given.tar.gz"
+[[ $status -eq 0 && "$output" == *"Deployed version: 2.0.given"* ]] && ! has run-tests && ! has "build " \
+  && has "$TMP/given dir/forgearrai-2.0.given.tar.gz "
+check "--tarball implies --skip-build" $? "$(detail)"
+deploy "${CONFIG[@]}" -- --tarball missing.tar.gz
+[[ $status -ne 0 && -z "$calls" ]]
+check "a missing --tarball fails before contacting the VM" $? "$(detail)"
+
+# A package that is a symlink, given with --tarball or found in dist/, reaches
+# the VM as a file with the name of the link. Only the real rsync shows it.
+if [[ -n "$REAL_RSYNC" ]]; then
+  make_package "$TMP/targets/forgearrai-3.0.linked.tar.gz" 3.0.linked
+  ln -s targets/forgearrai-3.0.linked.tar.gz "$TMP/latest.tar.gz"
+  rm -rf "$REPO/dist"
+  mkdir -p "$REPO/dist"
+  ln -s "$TMP/targets/forgearrai-3.0.linked.tar.gz" "$REPO/dist/forgearrai-latest.tar.gz"
+  for source in --tarball --skip-build; do
+    if [[ "$source" == --tarball ]]; then
+      args=(--tarball latest.tar.gz)
+      copied=latest.tar.gz
+    else
+      args=(--skip-build)
+      copied=forgearrai-latest.tar.gz
+    fi
+    rm -rf "$TMP/vm-copy"
+    mkdir "$TMP/vm-copy"
+    deploy "${CONFIG[@]}" STUB_REAL_RSYNC="$REAL_RSYNC" STUB_COPY_DIR="$TMP/vm-copy" -- "${args[@]}"
+    [[ $status -eq 0 && -f "$TMP/vm-copy/$copied" && ! -L "$TMP/vm-copy/$copied" ]] \
+      && cmp -s "$TMP/targets/forgearrai-3.0.linked.tar.gz" "$TMP/vm-copy/$copied" \
+      && has "ssh sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh /tmp/forgearrai-deploy.AbC123/$copied "
+    check "rsync copies the content of a symlinked package, with $source" $? \
+      "copied: $(ls -l "$TMP/vm-copy"); $(detail)"
+  done
+else
+  echo "skip - symlinked packages (rsync not found)"
+fi
+
+# --bootstrap.
+deploy "${CONFIG[@]}" -- --bootstrap
+[[ $status -eq 0 ]] && ! has run-tests && ! has "build " && ! has install.sh \
+  && has "$VM/remote/bootstrap.sh $VM/remote/env.template $VM/remote/forgearrai.service deployer@" \
+  && has "ssh sudo -n bash /tmp/forgearrai-deploy.AbC123/bootstrap.sh --root /opt/forgearrai --public-url http://vm.example.test:28100 --template /tmp/forgearrai-deploy.AbC123/env.template --unit /tmp/forgearrai-deploy.AbC123/forgearrai.service" \
+  && has "ssh rm -rf"
+check "--bootstrap copies its three files, runs bootstrap.sh and stops" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_REMOTE_SCRIPT=1 -- --bootstrap
+[[ $status -eq 1 ]] && has "ssh rm -rf"
+check "a failing bootstrap fails and cleans up" $? "$(detail)"
+
+# What goes to the shell of the VM is escaped.
+url="http://x/\$(touch\${IFS}$TMP/injected);a&b"
+deploy "${CONFIG[@]}" TESTVM_PUBLIC_URL="$url" -- --bootstrap
+remote_line="$(sed -n 's/^ssh \(sudo -n bash .*\)/\1/p' "$CALLS")"
+back="$(bash -c "printf '%s\n' $remote_line")"
+[[ $status -eq 0 && ! -e "$TMP/injected" ]] && grep -qxF -- "$url" <<<"$back"
+check "values sent with ssh are escaped" $? "line '$remote_line'"
+
+# IPv6 hosts take brackets in the URL and in the destination of the copy.
+deploy TESTVM_HOST=2001:db8::1 TESTVM_USER=deployer
+[[ $status -eq 0 && "$output" == *"URL: http://[2001:db8::1]:28100"* ]] && has "deployer@[2001:db8::1]:/tmp/"
+check "brackets an IPv6 host" $? "$(detail)"
+
+# --restore-db.
+deploy "${CONFIG[@]}" -- --restore-db
+[[ $status -ne 0 && -z "$calls" && "$output" == *"no implementado"* ]]
+check "--restore-db without restore-db.sh is not implemented" $? "$(detail)"
+echo 'exit 0' > "$VM/remote/restore-db.sh"
+deploy "${CONFIG[@]}" -- --restore-db
+restore="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/restore-db.sh --root /opt/forgearrai")"
+install="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh")"
+[[ $status -eq 0 && -n "$restore" && -n "$install" ]] && ((restore < install)) && has "$VM/remote/restore-db.sh deployer@"
+check "--restore-db copies and runs restore-db.sh before the installation" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_RESTORE=1 -- --restore-db
+[[ $status -eq 1 && "$output" == *"restore-db.sh failed"* && "$output" != *"Deployed version"* ]] \
+  && has "ssh sudo -n bash /tmp/forgearrai-deploy.AbC123/restore-db.sh " \
+  && ! has "sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh" \
+  && has "ssh rm -rf -- /tmp/forgearrai-deploy.AbC123"
+check "a failing restore-db.sh stops before the installation and cleans up" $? "$(detail)"
+
+exit "$fail"
