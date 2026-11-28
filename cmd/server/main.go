@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"flag"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -27,6 +29,9 @@ import (
 	"dor/internal/work"
 	"dor/internal/workflows"
 )
+
+// version is set at build time with -ldflags "-X main.version=<version>".
+var version = "dev"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "legacy-history-cleanup" {
@@ -54,9 +59,14 @@ func main() {
 	reporterBudget := flag.Float64("task-report-budget-usd", circuit.DefaultTaskReportBudgetUSD, "cost cap in USD of each call of the Task reporter")
 	summaryBudget := flag.Int("summary-budget", circuit.DefaultSummaryBudget, "characters of the summaries of the work done that an agent gets in its prompt; the oldest are compacted past it")
 	webDir := flag.String("web-dir", "web/dist", "built web UI to serve on /; ignored if missing")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if printVersionIfRequested(*showVersion, os.Stdout) {
+		os.Exit(0)
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logger.Info("starting", "version", version)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -184,6 +194,15 @@ func spa(dir string) http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
+}
+
+// printVersionIfRequested writes the version to w when show is set and reports whether it did.
+func printVersionIfRequested(show bool, w io.Writer) bool {
+	if !show {
+		return false
+	}
+	fmt.Fprintln(w, version)
+	return true
 }
 
 // authRequired reports whether the web UI must ask for a token: the API is

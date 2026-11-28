@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Builds the deployment package dist/forgearrai-<version>.tar.gz. It runs no
+# tests (see run-tests.sh).
+#
+# Usage: [GOARCH=amd64] scripts/testvm/build-package.sh
+#
+# Variables: GOARCH (default amd64; linux is always the target).
+# Needs go and npm on this machine. When web/node_modules has no vue, it runs
+# npm ci first. Removes web/dist and dist/stage before building.
+#
+# The path of the package, relative to the repository root, is the last line of
+# stdout; everything else goes to stderr.
+set -euo pipefail
+
+# shellcheck source=scripts/testvm/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+ROOT="$(root)"
+cd "$ROOT"
+
+arch="${GOARCH:-amd64}"
+# Computed before the build writes anything into the tree.
+ver="$(scripts/testvm/version.sh)"
+commit=nogit
+[[ "$ver" == *+nogit ]] || commit="$(git rev-parse HEAD)"
+name="forgearrai-$ver"
+stage="dist/stage/$name"
+package="dist/$name.tar.gz"
+
+log "building $name (linux/$arch)"
+rm -rf dist/stage
+mkdir -p "$stage/bin" "$stage/web" "$stage/doc"
+
+log "go build"
+CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+  go build -trimpath -ldflags "-s -w -X main.version=$ver" -o "$stage/bin/server" ./cmd/server
+
+log "web build"
+# A previous build must not pass for the output of this one.
+rm -rf web/dist
+(
+  cd web
+  if [[ ! -d node_modules/vue ]]; then
+    npm ci
+  fi
+  npx --no-install vite build
+) >&2
+
+[[ -f "$stage/bin/server" ]] || die "the build did not produce bin/server"
+[[ -f web/dist/index.html ]] || die "the build did not produce web/dist/index.html"
+cp -R web/dist "$stage/web/dist"
+
+cp scripts/testvm/remote/env.template scripts/testvm/remote/forgearrai.service "$stage/"
+cp doc/despliegue_vm_test.md "$stage/doc/"
+
+cat > "$stage/VERSION.txt" <<VERSION
+version: $ver
+commit: $commit
+built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+VERSION
+
+log "packaging"
+# Written aside and renamed, so a failed run leaves no truncated package.
+tar -C dist/stage --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' -czf "dist/stage/$name.tar.gz" "$name"
+mv "dist/stage/$name.tar.gz" "$package"
+
+echo "$package"

@@ -1,0 +1,22 @@
+# systemd unit of the ForgeArrAI control plane. Replace @ROOT@ with the
+# deployment root before installing it.
+[Unit]
+Description=ForgeArrAI control plane
+After=network.target postgresql.service
+Wants=postgresql.service
+# A crash loop ends in the failed state instead of restarting forever.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+User=forgearrai
+EnvironmentFile=@ROOT@/shared/.env
+ExecStart=@ROOT@/current/bin/server --web-dir @ROOT@/current/web/dist
+WorkingDirectory=@ROOT@/current
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

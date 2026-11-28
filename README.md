@@ -280,6 +280,8 @@ Evaluadores disponibles:
 
 Claude Code se lanza con `--dangerously-skip-permissions`; el contenedor de desarrollo hace de sandbox. Se puede cambiar con `--claude-args`.
 
+Para desplegar el servidor en una VM de test con un comando (`scripts/testvm/deploy.sh`), ver [doc/despliegue_vm_test.md](doc/despliegue_vm_test.md).
+
 ## Identidad del runner y asignación a un proyecto
 
 Al arrancar, `runner worker` averigua quién es y lo registra en el servidor, que resuelve el cuaderno (el «proyecto») para el que trabaja.
