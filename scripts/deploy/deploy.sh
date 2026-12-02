@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
-# Deploys ForgeArrAI to the test VM with one command: preliminary checks, tests,
+# Deploys ForgeArrAI to the test or the production VM with one command: preliminary checks, tests,
 # build, copy, installation (remote/install.sh) and result.
 #
-# Usage: scripts/deploy/deploy.sh [options]
+# Usage: scripts/deploy/deploy.sh --env test|prod [options]
 #
+#   --env test|prod   required: the environment to act on. Its configuration is
+#                     scripts/deploy/<env>.env, and the VM must be marked with the
+#                     same environment (shared/environment, written by --bootstrap)
+#   --confirm <host>  needed in prod when there is no terminal to ask in: it must
+#                     be exactly DEPLOY_HOST. In a terminal, prod asks for the
+#                     host instead. test never asks
 #   --skip-tests      do not run the tests
 #   --skip-build      deploy the newest package of dist/; runs no tests either
 #   --tarball <file>  deploy that package; implies --skip-build
-#   --bootstrap       prepare the VM (remote/bootstrap.sh) and stop: no tests,
-#                     build or installation
+#   --bootstrap       prepare the VM (remote/bootstrap.sh), mark it with --env
+#                     and stop: no tests, build or installation
 #   --restore-db      replace the database of the VM with the dump of
 #                     DEPLOY_DB_DUMP (remote/restore-db.sh) before the
 #                     installation; not valid with --bootstrap. The replacement
@@ -16,8 +22,8 @@
 #                     (see the limits in remote/restore-db.sh)
 #   -h, --help        print this help
 #
-# Configuration: exported variables, or else scripts/deploy/.env (see
-# .env.example; it is parsed, never sourced).
+# Configuration: exported variables, or else scripts/deploy/<env>.env (see
+# test.env.example and prod.env.example; it is parsed, never sourced).
 #
 #   DEPLOY_HOST        required: host name, IP address or ssh alias of the VM
 #   DEPLOY_USER        required: user with sudo without a password
@@ -39,6 +45,9 @@
 # Needs on this machine: ssh, ssh-add, scp (rsync is optional), and go and npm
 # for the tests and the build. On the VM: Debian or Ubuntu with systemd, and
 # sudo without a password for DEPLOY_USER. The guide is doc/despliegue.md.
+#
+# Before any change, it prints the target: environment, user@host:port, root, URL
+# and action. It refuses to go on if the VM is marked with another environment.
 #
 # It exits with 0 on success, 2 on wrong arguments and 1 on any other failure.
 set -euo pipefail
@@ -75,6 +84,8 @@ skip_build=""
 tarball=""
 bootstrap=""
 restore_db=""
+environment=""
+confirm=""
 
 parse_args() {
   while [[ $# -gt 0 ]]; do
@@ -87,6 +98,16 @@ parse_args() {
         skip_build=1
         shift
         ;;
+      --env)
+        [[ $# -ge 2 && ( "$2" == test || "$2" == prod ) ]] || bad_args "--env needs test or prod"
+        environment="$2"
+        shift
+        ;;
+      --confirm)
+        [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || bad_args "--confirm needs the host"
+        confirm="$2"
+        shift
+        ;;
       --bootstrap) bootstrap=1 ;;
       --restore-db) restore_db=1 ;;
       -h | --help)
@@ -97,11 +118,12 @@ parse_args() {
     esac
     shift
   done
+  [[ -n "$environment" ]] || bad_args "--env test|prod is required"
   [[ -z "$bootstrap" || -z "$restore_db" ]] || bad_args "--restore-db cannot be used with --bootstrap"
 }
 
 # expand_home <path>: replaces a leading ~/, which no shell has expanded when
-# the value comes from .env.
+# the value comes from the configuration file.
 expand_home() {
   local path="$1" prefix='~/'
   if [[ "$path" == "$prefix"* ]]; then
@@ -114,14 +136,14 @@ expand_home() {
 # pattern before any other use, in particular before arithmetic, which would run
 # commands hidden in them.
 load_config() {
-  load_env_file "$SCRIPTS/.env"
+  load_env_file "$SCRIPTS/$environment.env"
 
   local missing=()
   [[ -n "${DEPLOY_HOST:-}" ]] || missing+=(DEPLOY_HOST)
   [[ -n "${DEPLOY_USER:-}" ]] || missing+=(DEPLOY_USER)
   [[ ${#missing[@]} -eq 0 ]] || die "missing configuration: ${missing[*]}
-Either export the variables, or copy scripts/deploy/.env.example to
-scripts/deploy/.env and set them there."
+Either export the variables, or copy scripts/deploy/$environment.env.example to
+scripts/deploy/$environment.env and set them there."
 
   DEPLOY_PORT="${DEPLOY_PORT:-22}"
   DEPLOY_ROOT="${DEPLOY_ROOT:-/opt/forgearrai}"
@@ -158,6 +180,54 @@ check_restore_config() {
   # The same rule as restore-db.sh.
   [[ -z "${DEPLOY_DB_LOCALE:-}" || "$DEPLOY_DB_LOCALE" =~ ^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$ ]] \
     || die "invalid DEPLOY_DB_LOCALE: it must be a locale name, such as en_US.UTF-8"
+}
+
+# describe_action prints what this run would do.
+describe_action() {
+  if [[ -n "$bootstrap" ]]; then
+    echo "prepare the VM and mark it as $environment (bootstrap)"
+    return
+  fi
+  local text="deploy"
+  if [[ -n "$tarball" ]]; then
+    text+=" the package $tarball"
+  elif [[ -n "$skip_build" ]]; then
+    text+=" the newest package of dist/"
+  elif [[ -n "$skip_tests" ]]; then
+    text+=": build and install, without tests"
+  else
+    text+=": tests, build and install"
+  fi
+  [[ -z "$restore_db" ]] || text+=", replacing the database with $DEPLOY_DB_DUMP"
+  echo "$text"
+}
+
+# print_target prints the target of this run. It runs before any command that
+# touches the VM.
+print_target() {
+  echo "Target:"
+  echo "  environment: $environment"
+  echo "  VM:          $DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PORT"
+  echo "  root:        $DEPLOY_ROOT"
+  echo "  URL:         $public_url"
+  echo "  action:      $(describe_action)"
+}
+
+# confirm_target: in prod, nothing goes on unless the host is typed in a
+# terminal, or given with --confirm. test never asks.
+confirm_target() {
+  [[ "$environment" == prod ]] || return 0
+  if [[ -n "$confirm" ]]; then
+    [[ "$confirm" == "$DEPLOY_HOST" ]] \
+      || die "--confirm $confirm is not DEPLOY_HOST ($DEPLOY_HOST); nothing was changed"
+    return 0
+  fi
+  [[ -t 0 && -t 2 ]] || die "this is PRODUCTION and there is no terminal to ask in.
+Confirm with --confirm $DEPLOY_HOST; nothing was changed."
+  local answer=""
+  printf 'This is PRODUCTION. Type the host (%s) to go on: ' "$DEPLOY_HOST" >&2
+  IFS= read -r answer || answer=""
+  [[ "$answer" == "$DEPLOY_HOST" ]] || die "not confirmed; nothing was changed"
 }
 
 # check_keys checks the local side of the authentication.
@@ -214,6 +284,33 @@ Allow it there, for example with a NOPASSWD rule added with visudo."
   esac
 }
 
+# check_marker checks that the VM is marked with the environment of --env. It
+# only reads. With --bootstrap, a VM without marker (or without root) is the
+# case it is there to fix.
+check_marker() {
+  local state
+  # sudo: shared/ is not open to the login user.
+  state="$(remote sudo -n sh -c 'if [ -f "$1/shared/environment" ]; then printf "marker:"; cat "$1/shared/environment"; elif [ -e "$1" ]; then echo no-marker; else echo no-root; fi' sh "$DEPLOY_ROOT")" \
+    || die "cannot read the environment marker of the VM"
+  state="${state%"${state##*[![:space:]]}"}"
+  case "$state" in
+    marker:"$environment") ;;
+    marker:*)
+      die "the VM is marked as '${state#marker:}' ($DEPLOY_ROOT/shared/environment), not as '$environment'.
+Check DEPLOY_HOST and DEPLOY_ROOT in scripts/deploy/$environment.env; nothing was changed."
+      ;;
+    no-marker)
+      [[ -n "$bootstrap" ]] || die "$DEPLOY_ROOT exists on the VM but has no environment marker.
+If this really is the $environment VM, mark it with: scripts/deploy/deploy.sh --bootstrap --env $environment"
+      ;;
+    no-root)
+      [[ -n "$bootstrap" ]] || die "$DEPLOY_ROOT does not exist on the VM.
+Prepare it with: scripts/deploy/deploy.sh --bootstrap --env $environment"
+      ;;
+    *) die "unexpected answer about the environment marker of the VM: $state" ;;
+  esac
+}
+
 remote_tmp=""
 
 # cleanup removes the temporary directory of the VM, once.
@@ -246,11 +343,11 @@ copy_to_vm() {
 run_bootstrap() {
   copy_to_vm "$SCRIPTS/remote/bootstrap.sh" "$SCRIPTS/remote/env.template" "$SCRIPTS/remote/forgearrai.service"
   log "preparing the VM"
-  remote sudo -n bash "$remote_tmp/bootstrap.sh" --root "$DEPLOY_ROOT" --public-url "$public_url" \
+  remote sudo -n bash "$remote_tmp/bootstrap.sh" --root "$DEPLOY_ROOT" --environment "$environment" --public-url "$public_url" \
     --template "$remote_tmp/env.template" --unit "$remote_tmp/forgearrai.service" \
     || die "bootstrap.sh failed on the VM (see above)"
   cleanup
-  echo "The VM is ready. Deploy with: scripts/deploy/deploy.sh"
+  echo "The VM is ready. Deploy with: scripts/deploy/deploy.sh --env $environment"
 }
 
 # run_restore_db runs remote/restore-db.sh, which is already in remote_tmp.
@@ -288,8 +385,11 @@ main() {
   if [[ -z "$bootstrap" && -n "$skip_build" ]]; then
     select_package
   fi
+  print_target
+  confirm_target
   build_ssh_opts
   check_vm
+  check_marker
 
   trap cleanup EXIT
   if [[ -n "$bootstrap" ]]; then
@@ -321,7 +421,7 @@ did not get to start the service, it is still stopped."
   log "installing on the VM"
   remote sudo -n bash "$remote_tmp/install.sh" "$remote_tmp/${package##*/}" --root "$DEPLOY_ROOT" \
     || die "the installation failed on the VM (see above).
-If $DEPLOY_ROOT or the service is missing, prepare the VM with: scripts/deploy/deploy.sh --bootstrap$restored_note"
+If $DEPLOY_ROOT or the service is missing, prepare the VM with: scripts/deploy/deploy.sh --bootstrap --env $environment$restored_note"
 
   cleanup
   local version

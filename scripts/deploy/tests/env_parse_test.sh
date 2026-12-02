@@ -138,16 +138,17 @@ DEPLOY_SSH_KEY="" DEPLOY_SSH_PUBKEY=/k/id.pub
 opts "-p 2222 $common -i /k/id.pub -o IdentitiesOnly=yes -A" \
   "-P 2222 $common -i /k/id.pub -o IdentitiesOnly=yes" "ssh options with DEPLOY_SSH_PUBKEY"
 
-# Every variable of deploy.sh is in .env.example, which sets no value.
-example="$HERE/../.env.example"
+# Every variable of deploy.sh is in each example file, which sets no value.
+for example in "$HERE/../test.env.example" "$HERE/../prod.env.example"; do
 missing=""
 for name in $(grep -oE 'DEPLOY_[A-Z0-9_]+' "$HERE/../deploy.sh" | sort -u); do
   grep -qE "^#?$name=" "$example" || missing+=" $name"
 done
 [[ -z "$missing" ]]
-check ".env.example has every variable of deploy.sh" $? "missing$missing"
+check "${example##*/} has every variable of deploy.sh" $? "missing$missing"
 real="$(grep -E '^DEPLOY_[A-Z0-9_]+=.' "$example")"
 [[ -z "$real" ]]
-check ".env.example sets no value" $? "got '$real'"
+check "${example##*/} sets no value" $? "got '$real'"
+done
 
 exit "$fail"

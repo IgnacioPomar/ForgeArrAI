@@ -1,9 +1,9 @@
-# Despliegue en la VM de test
+# Despliegue en la VM de test y de producción
 
-Un comando despliega el plano de control de ForgeArrAI (`cmd/server` más `web/dist`) en una VM de test persistente:
+Un comando despliega el plano de control de ForgeArrAI (`cmd/server` más `web/dist`) en una VM persistente, de test o de producción (`--env test|prod`):
 
 ```sh
-scripts/deploy/deploy.sh
+scripts/deploy/deploy.sh --env test
 ```
 
 Esta guía explica cómo preparar la VM una sola vez, cómo se autentica el despliegue, cómo usarlo, cómo acceder al servicio, cómo volver atrás y cómo restaurar la base de datos. No hace falta leer los scripts para seguirla. Los scripts viven en `scripts/deploy/`; sus cabeceras repiten lo esencial.
@@ -31,10 +31,11 @@ En la VM:
 Copia la plantilla y rellena lo obligatorio:
 
 ```sh
-cp scripts/deploy/.env.example scripts/deploy/.env   # ignorado por git
+cp scripts/deploy/test.env.example scripts/deploy/test.env   # ignorado por git
+cp scripts/deploy/prod.env.example scripts/deploy/prod.env   # solo si despliegas en producción
 ```
 
-En `scripts/deploy/.env` (o exportado en el shell, que tiene prioridad):
+En `scripts/deploy/<env>.env` (o exportado en el shell, que tiene prioridad):
 
 ```sh
 DEPLOY_HOST=<host>      # nombre, IP o alias de ~/.ssh/config
@@ -54,7 +55,7 @@ ssh <usuario>@<host> true
 ### 3. Aprovisionamiento con `--bootstrap`
 
 ```sh
-scripts/deploy/deploy.sh --bootstrap
+scripts/deploy/deploy.sh --env test --bootstrap
 ```
 
 Copia `remote/bootstrap.sh`, `remote/env.template` y `remote/forgearrai.service` a la VM y ejecuta el aprovisionamiento como root. No ejecuta tests, no construye ni instala nada. Al final imprime `The VM is ready`.
@@ -64,6 +65,7 @@ El aprovisionamiento es idempotente: crea solo lo que falta. Deja en la VM:
 - el usuario de sistema `forgearrai`;
 - el rol y la base de datos PostgreSQL `forgearrai`, con una contraseña generada;
 - `<root>/releases/` y `<root>/shared/`;
+- `<root>/shared/environment`, el marcador del entorno (`test` o `prod`; modo 644, propietario root);
 - `<root>/shared/.env`, con la URL de la base de datos, los tokens y la URL pública (modo 600, propietario `forgearrai`). Si el archivo ya existe, **no se toca**, ni siquiera para cambiar `DEPLOY_PUBLIC_URL`;
 - la unidad `forgearrai.service`, habilitada pero no arrancada. La arranca `install.sh` en el primer despliegue.
 
@@ -75,6 +77,15 @@ El aprovisionamiento no configura cortafuegos ni TLS. Hay que decidir dos cosas:
 - **Cortafuegos.** Si quieres llegar por red, abre ese puerto TCP solo a los orígenes que necesites, por ejemplo con `sudo ufw allow from <ip-permitida> to any port <puerto> proto tcp`. Si no lo abres, usa el túnel de la sección de acceso: no hace falta ningún puerto público.
 
 Si accedes por otra URL (un proxy con TLS, por ejemplo), define `DEPLOY_PUBLIC_URL` antes del `--bootstrap`. Como `shared/.env` no se sobrescribe, si ya existía hay que editar `FORGE_PUBLIC_URL` a mano y reiniciar el servicio.
+
+## Entornos: test y prod
+
+`--env test|prod` es obligatorio. Cada entorno tiene su fichero (`scripts/deploy/test.env`, `scripts/deploy/prod.env`; plantillas `*.env.example`), así que configurar uno no obliga a tocar el otro. Las variables exportadas en el shell siguen teniendo prioridad sobre el fichero, en ambos.
+
+Antes de cualquier cambio, `deploy.sh` imprime el destino: entorno, `usuario@host:puerto`, raíz, URL y acción.
+
+- **Confirmación en prod.** En un terminal pregunta y hay que escribir el host (`DEPLOY_HOST`). Sin terminal exige `--confirm <host>` con exactamente `DEPLOY_HOST`. Si falta o no coincide, termina sin tocar nada. `test` nunca pregunta.
+- **Marcador de la VM.** `--bootstrap --env X` escribe `<root>/shared/environment` (idempotente). Tras comprobar el acceso, `deploy.sh` lo lee y se niega si no coincide con `--env`. Si la raíz existe y no tiene marcador (una VM anterior a esto), pide `--bootstrap --env X`. Un `--bootstrap` tampoco cambia el marcador de una VM de otro entorno: si estuviera mal, se corrige a mano en la VM.
 
 ## Autenticación
 
@@ -93,7 +104,7 @@ Los secretos del servicio (tokens y contraseña de la base de datos) no pasan po
 ## Uso
 
 ```sh
-scripts/deploy/deploy.sh [opciones]
+scripts/deploy/deploy.sh --env test|prod [opciones]
 ```
 
 Flujo completo, sin opciones:
@@ -111,6 +122,8 @@ La versión tiene la forma `MAJOR.MINOR.YYYYMMDD[-SNAPSHOT]+<sha8>`: la fecha es
 
 | Opción | Efecto |
 |---|---|
+| `--env test\|prod` | Obligatoria. Elige el entorno y su fichero de configuración. Sin ella, sale con código 2. |
+| `--confirm <host>` | En `prod`, confirma el despliegue sin terminal; debe ser exactamente `DEPLOY_HOST`. |
 | `--skip-tests` | No ejecuta los tests. |
 | `--skip-build` | Despliega el paquete más reciente de `dist/`. Tampoco ejecuta tests. |
 | `--tarball <fichero>` | Despliega ese paquete. Implica `--skip-build`. |
@@ -121,17 +134,17 @@ La versión tiene la forma `MAJOR.MINOR.YYYYMMDD[-SNAPSHOT]+<sha8>`: la fecha es
 Ejemplos:
 
 ```sh
-scripts/deploy/deploy.sh                          # tests, build e instalación
-scripts/deploy/deploy.sh --skip-tests             # build e instalación
-scripts/deploy/deploy.sh --skip-build             # reinstala el último paquete de dist/
-scripts/deploy/deploy.sh --tarball /ruta/forgearrai-x.tar.gz
+scripts/deploy/deploy.sh --env test                          # tests, build e instalación
+scripts/deploy/deploy.sh --env test --skip-tests             # build e instalación
+scripts/deploy/deploy.sh --env test --skip-build             # reinstala el último paquete de dist/
+scripts/deploy/deploy.sh --env test --tarball /ruta/forgearrai-x.tar.gz
 ```
 
 El código de salida es `0` si todo sale bien, `2` si los argumentos son incorrectos y `1` en cualquier otro fallo.
 
 ### Variables
 
-Se leen del entorno o de `scripts/deploy/.env`.
+Se leen del entorno o de `scripts/deploy/<env>.env`.
 
 | Variable | Obligatoria | Por defecto | Significado |
 |---|---|---|---|
@@ -231,7 +244,7 @@ Sirve para cargar en la VM una base de datos que viene de otro sitio (un volcado
 3. Ejecuta:
 
 ```sh
-scripts/deploy/deploy.sh --restore-db
+scripts/deploy/deploy.sh --env test --restore-db
 ```
 
 El despliegue ejecuta primero los tests y el build (salvo `--skip-tests` o `--skip-build`), sube `remote/restore-db.sh`, lo ejecuta como root y después instala la versión, que arranca el servicio.

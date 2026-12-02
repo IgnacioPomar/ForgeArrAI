@@ -6,10 +6,14 @@
 # not set up TLS or a firewall.
 # Self-contained: copy it to the VM with its two files and run it as root.
 #
-# Usage: bootstrap.sh --root R --public-url U --template env.template
-#                     --unit forgearrai.service
+# Usage: bootstrap.sh --root R --environment test|prod --public-url U
+#                     --template env.template --unit forgearrai.service
 #
 #   --root        deployment root, with releases/ and shared/.env
+#   --environment environment of this VM, test or prod. It is written to
+#                 shared/environment (mode 644, owner root), which deploy.sh
+#                 checks before it deploys. A different value already there is
+#                 an error
 #   --public-url  http(s) URL at which the VM is reached from outside
 #   --template    template of shared/.env
 #   --unit        template of the systemd unit
@@ -37,7 +41,7 @@ die() {
 }
 
 usage() {
-  die "usage: bootstrap.sh --root R --public-url U --template env.template --unit forgearrai.service"
+  die "usage: bootstrap.sh --root R --environment test|prod --public-url U --template env.template --unit forgearrai.service"
 }
 
 # complain reports why a function is about to return an error.
@@ -195,13 +199,14 @@ The permissions of existing directories are not changed. Fix them, or use anothe
 }
 
 main() {
-  local root="" public_url="" template="" unit=""
+  local root="" environment="" public_url="" template="" unit=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --root | --public-url | --template | --unit)
+      --root | --environment | --public-url | --template | --unit)
         [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value"
         case "$1" in
           --root) root="$2" ;;
+          --environment) environment="$2" ;;
           --public-url) public_url="$2" ;;
           --template) template="$2" ;;
           --unit) unit="$2" ;;
@@ -211,13 +216,14 @@ main() {
       *) usage ;;
     esac
   done
-  [[ -n "$root" && -n "$public_url" && -n "$template" && -n "$unit" ]] || usage
+  [[ -n "$root" && -n "$environment" && -n "$public_url" && -n "$template" && -n "$unit" ]] || usage
 
   # Preflight: nothing is installed or changed until all of this holds.
   root="${root%/}"
   # The root is written in the unit, where spaces and % have a meaning.
   [[ "$root" =~ ^/[A-Za-z0-9._/+-]+$ ]] \
     || die "--root must be an absolute path other than /, with only letters, digits and . _ + - /"
+  [[ "$environment" == test || "$environment" == prod ]] || die "invalid --environment: it must be test or prod"
   valid_public_url "$public_url" \
     || die "invalid --public-url (it must start with http:// or https:// and have no spaces)"
   check_template "$template" || exit 1
@@ -233,6 +239,15 @@ main() {
   if [[ -e "$env_file" || -L "$env_file" ]]; then
     [[ -f "$env_file" ]] || die "$env_file exists and is not a file"
     has_env=1
+  fi
+
+  local marker="$root/shared/environment" current=""
+  if [[ -e "$marker" || -L "$marker" ]]; then
+    [[ -f "$marker" && ! -L "$marker" ]] || die "$marker exists and is not a regular file"
+    current="$(<"$marker")" || die "cannot read $marker"
+    [[ "$current" == "$environment" ]] \
+      || die "this VM is marked as '$current' in $marker, not '$environment'. Nothing was changed.
+If the marker is wrong, fix it by hand on the VM, and run this script again."
   fi
 
   umask 022
@@ -270,6 +285,13 @@ main() {
   install -d -m 750 -o root -g "$SERVICE_USER" "$root/releases" "$root/shared" \
     || die "cannot create the directories of $root"
   check_reachable "$root"
+
+  if [[ -z "$current" ]]; then
+    log "marking the VM as $environment ($marker)"
+    # Written whole and then renamed, so a half-written marker never exists.
+    printf '%s\n' "$environment" > "$marker.tmp" && chmod 644 "$marker.tmp" && mv -f "$marker.tmp" "$marker" \
+      || die "cannot create $marker"
+  fi
 
   # Not local: the trap runs after main returns.
   STAGING=""

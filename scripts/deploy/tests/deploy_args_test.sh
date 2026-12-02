@@ -50,6 +50,7 @@ echo >> "$CALLS.ssh-args"
 case "$command" in
   true) exit "${STUB_CONNECT:-0}" ;;
   "sudo -n true") exit "${STUB_SUDO:-0}" ;;
+  "sudo -n sh -c "*) echo "${STUB_VM_STATE-marker:test}"; exit "${STUB_MARKER_EXIT:-0}" ;;
   "uname -m") echo "${STUB_MACHINE:-x86_64}" ;;
   "mktemp -d "*) echo "${STUB_MKTEMP:-/tmp/forgearrai-deploy.AbC123}" ;;
   "command -v rsync") exit "${STUB_REMOTE_RSYNC:-0}" ;;
@@ -102,8 +103,12 @@ deploy() {
   : > "$CALLS"
   : > "$CALLS.ssh-args"
   rm -f "$CALLS.rsync-args" "$CALLS.scp-args"
+  local envargs=(--env test) arg
+  for arg in "$@"; do
+    [[ "$arg" != --env ]] || envargs=()
+  done
   output="$(cd "$TMP" && env -i PATH="$STUBS:$PATH" HOME="$TMP/home" CALLS="$CALLS" \
-    STUB_REPO="$REPO" STUB_BUILT="$TMP/built.tar.gz" "${vars[@]}" "$VM/deploy.sh" "$@" 2>&1)"
+    STUB_REPO="$REPO" STUB_BUILT="$TMP/built.tar.gz" "${vars[@]}" "$VM/deploy.sh" "${envargs[@]}" "$@" 2>&1)"
   status=$?
   calls="$(cat "$CALLS")"
 }
@@ -148,19 +153,19 @@ for missing in DEPLOY_HOST DEPLOY_USER; do
     [[ "$var" == "$missing="* ]] || vars+=("$var")
   done
   deploy "${vars[@]}"
-  [[ $status -ne 0 && -z "$calls" && "$output" == *"$missing"* && "$output" == *".env.example"* ]]
+  [[ $status -ne 0 && -z "$calls" && "$output" == *"$missing"* && "$output" == *"test.env.example"* ]]
   check "fails before anything without $missing, saying what to do" $? "$(detail)"
 done
 
-printf 'DEPLOY_HOST=file.example.test\nDEPLOY_USER="fileuser"\nDEPLOY_PORT=$(touch %s/pwned)\n' "$TMP" > "$VM/.env"
+printf 'DEPLOY_HOST=file.example.test\nDEPLOY_USER="fileuser"\nDEPLOY_PORT=$(touch %s/pwned)\n' "$TMP" > "$VM/test.env"
 deploy
 [[ $status -ne 0 && -z "$calls" && "$output" == *"invalid DEPLOY_PORT"* && ! -e "$TMP/pwned" ]]
 check "a command in .env is neither run nor accepted" $? "$(detail)"
 deploy DEPLOY_PORT=2200 DEPLOY_HOST=env.example.test
 [[ $status -eq 0 && ! -e "$TMP/pwned" ]] && grep -qF -- '-p 2200 ' "$CALLS.ssh-args" \
   && grep -qF 'fileuser@env.example.test' "$CALLS.ssh-args" && ! grep -qF 'file.example.test ' "$CALLS.ssh-args"
-check "reads .env, and exported variables win" $? "$(detail)"
-rm "$VM/.env"
+check "reads test.env, and exported variables win" $? "$(detail)"
+rm "$VM/test.env"
 
 # shellcheck disable=SC2016
 for bad in 'DEPLOY_HOST=-oProxyCommand=x' 'DEPLOY_HOST=user@host' 'DEPLOY_USER=-l' 'DEPLOY_USER=a b' \
@@ -237,7 +242,7 @@ deploy "${CONFIG[@]}" -- --skip-tests
 check "--skip-tests builds without tests" $? "$(detail)"
 
 deploy "${CONFIG[@]}" STUB_TESTS=1
-[[ $status -ne 0 && "$(tail -n 1 "$CALLS")" == run-tests && "$(grep -c '^ssh ' "$CALLS")" == 3 ]]
+[[ $status -ne 0 && "$(tail -n 1 "$CALLS")" == run-tests && "$(grep -c "^ssh " "$CALLS")" == 4 ]]
 check "failing tests: no build, and only the checks reached the VM" $? "$(detail)"
 
 deploy "${CONFIG[@]}" STUB_BUILD=1
@@ -341,7 +346,7 @@ fi
 deploy "${CONFIG[@]}" -- --bootstrap
 [[ $status -eq 0 ]] && ! has run-tests && ! has "build " && ! has install.sh \
   && has "$VM/remote/bootstrap.sh $VM/remote/env.template $VM/remote/forgearrai.service deployer@" \
-  && has "ssh sudo -n bash /tmp/forgearrai-deploy.AbC123/bootstrap.sh --root /opt/forgearrai --public-url http://vm.example.test:28100 --template /tmp/forgearrai-deploy.AbC123/env.template --unit /tmp/forgearrai-deploy.AbC123/forgearrai.service" \
+  && has "ssh sudo -n bash /tmp/forgearrai-deploy.AbC123/bootstrap.sh --root /opt/forgearrai --environment test --public-url http://vm.example.test:28100 --template /tmp/forgearrai-deploy.AbC123/env.template --unit /tmp/forgearrai-deploy.AbC123/forgearrai.service" \
   && has "ssh rm -rf"
 check "--bootstrap copies its three files, runs bootstrap.sh and stops" $? "$(detail)"
 deploy "${CONFIG[@]}" STUB_REMOTE_SCRIPT=1 -- --bootstrap
@@ -397,5 +402,110 @@ check "a failing restore-db.sh stops before the installation and cleans up" $? "
 deploy "${RESTORE[@]}" STUB_REMOTE_SCRIPT=1 -- --restore-db
 [[ $status -eq 1 && "$output" == *"installation failed"* && "$output" == *"already been replaced"* ]]
 check "a failing installation after a restore says the database was replaced" $? "$(detail)"
+
+# Environments.
+deploy "${CONFIG[@]}" -- --skip-tests
+[[ $status -eq 0 ]]
+check "the default of the helper is --env test" $? "$(detail)"
+output="$(cd "$TMP" && env -i PATH="$STUBS:$PATH" HOME="$TMP/home" CALLS="$CALLS" "${CONFIG[@]}" "$VM/deploy.sh" 2>&1)"
+status=$?
+[[ $status -eq 2 && "$output" == *"--env test|prod is required"* && "$output" == *"Usage:"* ]]
+check "without --env, exits with 2" $? "status $status: $output"
+for bad in "--env" "--env dev" "--env prod2" "--env ../x"; do
+  # shellcheck disable=SC2086
+  output="$(cd "$TMP" && env -i PATH="$STUBS:$PATH" HOME="$TMP/home" CALLS="$CALLS" "${CONFIG[@]}" "$VM/deploy.sh" $bad 2>&1)"
+  status=$?
+  [[ $status -eq 2 ]]
+  check "'$bad' exits with 2" $? "status $status: $output"
+done
+output="$(cd "$TMP" && env -i PATH="$STUBS:$PATH" HOME="$TMP/home" "$VM/deploy.sh" --help 2>&1)"
+[[ "$output" == *"--env test|prod"* && "$output" == *"--confirm"* ]]
+check "--help does not need --env" $? "$output"
+
+# Each environment reads its own file.
+printf 'DEPLOY_HOST=test.example.test\nDEPLOY_USER=tester\n' > "$VM/test.env"
+printf 'DEPLOY_HOST=prod.example.test\nDEPLOY_USER=producer\nDEPLOY_ROOT=/srv/prod\n' > "$VM/prod.env"
+deploy STUB_VM_STATE=marker:test -- --skip-tests
+[[ $status -eq 0 ]] && grep -qF 'tester@test.example.test' "$CALLS.ssh-args" && ! grep -qF 'prod.example.test' "$CALLS.ssh-args"
+check "--env test reads test.env only" $? "$(detail)"
+deploy STUB_VM_STATE=marker:prod -- --env prod --confirm prod.example.test --skip-tests
+[[ $status -eq 0 ]] && grep -qF 'producer@prod.example.test' "$CALLS.ssh-args" && ! grep -qF 'test.example.test' "$CALLS.ssh-args" \
+  && has "sh /srv/prod" && [[ "$output" == *"environment: prod"* && "$output" == *"root:        /srv/prod"* ]]
+check "--env prod reads prod.env only, without touching test.env" $? "$(detail)"
+rm "$VM/prod.env" "$VM/test.env"
+deploy -- --env prod --confirm vm.example.test
+[[ $status -eq 1 && -z "$calls" && "$output" == *"prod.env.example"* ]]
+check "prod does not read test.env (missing configuration says prod.env)" $? "$(detail)"
+
+# The target summary comes before any command on the VM.
+deploy "${CONFIG[@]}" -- --skip-tests
+[[ $status -eq 0 && "$output" == "Target:"* && "$output" == *"environment: test"* \
+  && "$output" == *"VM:          deployer@vm.example.test:22"* && "$output" == *"root:        /opt/forgearrai"* \
+  && "$output" == *"URL:         http://vm.example.test:28100"* && "$output" == *"action:      deploy: build and install, without tests"* ]]
+check "prints the target: environment, VM, root, URL and action" $? "$(detail)"
+[[ "$output" == *"Target:"*"checking the access"* ]]
+check "the target is printed before the first command on the VM" $? "$(detail)"
+
+# Confirmation in prod.
+PROD=("${CONFIG[@]}" STUB_VM_STATE=marker:prod)
+deploy "${PROD[@]}" -- --env prod
+[[ $status -eq 1 && -z "$calls" && "$output" == *"Target:"* && "$output" == *"--confirm vm.example.test"* ]]
+check "prod without a terminal and without --confirm changes nothing" $? "$(detail)"
+deploy "${PROD[@]}" -- --env prod --confirm other.example.test
+[[ $status -eq 1 && -z "$calls" && "$output" == *"is not DEPLOY_HOST"* ]]
+check "prod with a --confirm that is not the host changes nothing" $? "$(detail)"
+deploy "${PROD[@]}" -- --env prod --confirm vm.example.test --bootstrap
+[[ $status -eq 0 ]] && has "--environment prod"
+check "prod with --confirm <host> goes on" $? "$(detail)"
+deploy "${CONFIG[@]}" -- --confirm
+[[ $status -eq 2 && -z "$calls" ]]
+check "--confirm needs a value" $? "$(detail)"
+deploy "${CONFIG[@]}" -- --confirm other.example.test
+[[ $status -eq 0 ]]
+check "test never asks for confirmation" $? "$(detail)"
+if command -v script >/dev/null 2>&1; then
+  ask() { # ask <answer>: runs prod in a pseudo terminal
+    : > "$CALLS"
+    out="$(cd "$TMP" && printf '%s\n' "$1" | script -qec "env -i PATH=$STUBS:$PATH HOME=$TMP/home CALLS=$CALLS STUB_REPO=$REPO STUB_BUILT=$TMP/built.tar.gz STUB_VM_STATE=marker:prod DEPLOY_HOST=vm.example.test DEPLOY_USER=deployer $VM/deploy.sh --env prod --skip-tests" /dev/null 2>&1)"
+    calls="$(cat "$CALLS")"
+  }
+  ask "wrong.example.test"
+  [[ -z "$calls" && "$out" == *"not confirmed"* ]]
+  check "in a terminal, a wrong answer changes nothing" $? "calls '$calls'; $out"
+  ask "vm.example.test"
+  [[ -n "$calls" && "$out" == *"Deployed version"* ]]
+  check "in a terminal, typing the host goes on" $? "calls '$calls'; $out"
+else
+  echo "skip - terminal confirmation (script not found)"
+fi
+
+# The marker of the VM.
+deploy "${CONFIG[@]}" STUB_VM_STATE=marker:prod
+[[ $status -eq 1 && "$output" == *"marked as 'prod'"* ]] && ! has run-tests && ! has mktemp && ! has "bash "
+check "a VM marked prod is refused with --env test" $? "$(detail)"
+deploy "${PROD[@]}" STUB_VM_STATE=marker:test -- --env prod --confirm vm.example.test
+[[ $status -eq 1 && "$output" == *"marked as 'test'"* ]] && ! has run-tests && ! has mktemp && ! has "bash "
+check "a VM marked test is refused with --env prod" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_VM_STATE=marker:prod -- --bootstrap
+[[ $status -eq 1 ]] && ! has mktemp && ! has "bash "
+check "--bootstrap does not remark a VM of another environment" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_VM_STATE=no-marker
+[[ $status -eq 1 && "$output" == *"--bootstrap --env test"* ]] && ! has run-tests && ! has mktemp && ! has "bash "
+check "a root without marker asks for --bootstrap --env" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_VM_STATE=no-root
+[[ $status -eq 1 && "$output" == *"--bootstrap --env test"* ]] && ! has run-tests && ! has mktemp
+check "a missing root asks for --bootstrap --env" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_VM_STATE=no-marker -- --bootstrap
+[[ $status -eq 0 ]] && has "bootstrap.sh --root /opt/forgearrai --environment test"
+check "--bootstrap works on a root without marker" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_VM_STATE=no-root -- --bootstrap
+[[ $status -eq 0 ]]
+check "--bootstrap works without a root" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_VM_STATE=garbage
+[[ $status -eq 1 ]] && ! has mktemp
+check "an unexpected answer about the marker is refused" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_MARKER_EXIT=1
+[[ $status -eq 1 ]] && ! has mktemp
+check "a failing read of the marker is refused" $? "$(detail)"
 
 exit "$fail"

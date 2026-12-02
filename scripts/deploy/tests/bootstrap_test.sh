@@ -182,7 +182,7 @@ new_vm() {
 # run_bootstrap [VAR=value...] [-- arguments]: sets OUT and STATUS. The calls
 # and statements logs start empty.
 run_bootstrap() {
-  local vars=() args=(--root "$ROOT" --public-url http://vm.example:28100 --template "$TEMPLATE" --unit "$UNIT")
+  local vars=() args=(--root "$ROOT" --environment test --public-url http://vm.example:28100 --template "$TEMPLATE" --unit "$UNIT")
   while [[ $# -gt 0 && "$1" != -- ]]; do
     vars+=("$1")
     shift
@@ -244,7 +244,7 @@ check "the service is enabled but not started" $? "$(cat "$STATE/calls")"
 check "no temporary directory is left" $?
 
 before="$(sha256sum "$ROOT/shared/.env"; stat -c '%a %i %Y' "$ROOT/shared/.env")"
-run_bootstrap -- --root "$ROOT" --public-url https://other.example --template "$TEMPLATE" --unit "$UNIT"
+run_bootstrap -- --root "$ROOT" --environment test --public-url https://other.example --template "$TEMPLATE" --unit "$UNIT"
 check "the second run exits with 0" "$STATUS" "$OUT"
 [[ "$(sha256sum "$ROOT/shared/.env"; stat -c '%a %i %Y' "$ROOT/shared/.env")" == "$before" ]]
 check "the second run leaves shared/.env intact" $?
@@ -252,6 +252,35 @@ check "the second run leaves shared/.env intact" $?
 check "the second run changes no role, database or password" $? "$(cat "$STATE/statements")"
 ! called useradd && ! called groupadd && ! called chown
 check "the second run creates no user and changes no owner" $? "$(cat "$STATE/calls")"
+
+# The marker of the environment.
+[[ "$(stat -c '%a' "$ROOT/shared/environment")" == 644 && "$(cat "$ROOT/shared/environment")" == test ]]
+check "the first run writes the marker: test, mode 644" $? "$(ls -l "$ROOT/shared")"
+[[ "$(stat -c %U "$ROOT/shared/environment")" == "$(id -un)" ]] && [[ -z "$(find "$ROOT/shared" -name 'environment.tmp')" ]]
+check "the marker is owned by who runs the script and no temporary file is left" $?
+before="$(stat -c '%i %Y' "$ROOT/shared/environment")"
+run_bootstrap
+[[ "$STATUS" -eq 0 && "$(stat -c '%i %Y' "$ROOT/shared/environment")" == "$before" ]]
+check "a second run with the same environment leaves the marker as it is" $? "$OUT"
+run_bootstrap -- --root "$ROOT" --environment prod --public-url http://vm.example:28100 --template "$TEMPLATE" --unit "$UNIT"
+[[ "$STATUS" -ne 0 && "$(cat "$ROOT/shared/environment")" == test ]] && printed "marked as 'test'" && [[ ! -s "$STATE/calls" ]]
+check "another environment is refused before changing anything" $? "status $STATUS: $OUT"
+run_bootstrap -- --root "$ROOT" --environment dev --public-url http://vm.example:28100 --template "$TEMPLATE" --unit "$UNIT"
+[[ "$STATUS" -ne 0 ]] && printed "invalid --environment"
+check "an unknown environment is refused" $? "status $STATUS: $OUT"
+run_bootstrap -- --root "$ROOT" --public-url http://vm.example:28100 --template "$TEMPLATE" --unit "$UNIT"
+[[ "$STATUS" -ne 0 ]] && printed "usage:"
+check "--environment is required" $? "status $STATUS: $OUT"
+
+new_vm prodmark
+run_bootstrap -- --root "$ROOT" --environment prod --public-url http://vm.example:28100 --template "$TEMPLATE" --unit "$UNIT"
+[[ "$STATUS" -eq 0 && "$(cat "$ROOT/shared/environment")" == prod ]]
+check "a prod run writes prod" $? "status $STATUS: $OUT"
+new_vm oldvm
+mkdir -p "$ROOT/shared"
+run_bootstrap
+[[ "$STATUS" -eq 0 && "$(cat "$ROOT/shared/environment")" == test ]]
+check "an existing root without marker gets it" $? "status $STATUS: $OUT"
 
 new_vm retry
 run_bootstrap STUB_DB_FAILS=1
@@ -325,13 +354,13 @@ untouched() {
 }
 
 new_vm preflight
-run_bootstrap -- --root "$ROOT" --public-url vm.example --template "$TEMPLATE" --unit "$UNIT"
+run_bootstrap -- --root "$ROOT" --environment test --public-url vm.example --template "$TEMPLATE" --unit "$UNIT"
 untouched "a URL without http(s)://" "invalid --public-url"
-run_bootstrap -- --root "$ROOT" --public-url http://vm --template "$TMP/missing" --unit "$UNIT"
+run_bootstrap -- --root "$ROOT" --environment test --public-url http://vm --template "$TMP/missing" --unit "$UNIT"
 untouched "a template without a marker" "lacks the marker"
-run_bootstrap -- --root relative --public-url http://vm --template "$TEMPLATE" --unit "$UNIT"
+run_bootstrap -- --root relative --environment test --public-url http://vm --template "$TEMPLATE" --unit "$UNIT"
 untouched "a relative root" "--root must be an absolute path"
-run_bootstrap -- --root "$ROOT" --public-url http://vm --template "$TEMPLATE"
+run_bootstrap -- --root "$ROOT" --environment test --public-url http://vm --template "$TEMPLATE"
 untouched "a missing argument" "usage:"
 run_bootstrap STUB_UID=1000
 untouched "a non-root user" "must run as root"
