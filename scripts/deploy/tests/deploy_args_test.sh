@@ -422,6 +422,11 @@ install="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh")"
 [[ $status -eq 0 && -n "$restore" && -n "$install" ]] && ((restore < install)) \
   && has "$VM/remote/restore-db.sh deployer@" && ! has --locale
 check "--restore-db copies and runs restore-db.sh before the installation" $? "$(detail)"
+[[ $status -eq 0 ]] && has "$VM/remote/db-lib.sh $VM/remote/restore-db.sh deployer@"
+check "--restore-db copies db-lib.sh next to restore-db.sh" $? "$(detail)"
+deploy "${CONFIG[@]}"
+[[ $status -eq 0 ]] && ! has db-lib.sh && ! has restore-db.sh
+check "without --restore-db it does not copy db-lib.sh or restore-db.sh" $? "$(detail)"
 spaced_dump="/srv/my dumps/\$(touch\${IFS}$TMP/injected-dump).dump"
 deploy "${CONFIG[@]}" DEPLOY_DB_DUMP="$spaced_dump" DEPLOY_DB_LOCALE=es_ES.UTF-8 -- --restore-db
 remote_line="$(sed -n 's/^ssh \(sudo -n bash .*restore-db\.sh .*\)/\1/p' "$CALLS")"

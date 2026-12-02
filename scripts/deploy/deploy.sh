@@ -609,7 +609,7 @@ main() {
   fi
 
   local files=("$package" "$SCRIPTS/remote/install.sh")
-  [[ -z "$restore_db" ]] || files+=("$SCRIPTS/remote/restore-db.sh")
+  [[ -z "$restore_db" ]] || files+=("$SCRIPTS/remote/db-lib.sh" "$SCRIPTS/remote/restore-db.sh")
   log "deploying ${package##*/}"
   copy_to_vm "${files[@]}"
   [[ -z "$restore_db" ]] || run_restore_db

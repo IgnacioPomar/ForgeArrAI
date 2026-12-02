@@ -270,7 +270,7 @@ Sirve para cargar en la VM una base de datos que viene de otro sitio (un volcado
 scripts/deploy/deploy.sh --env test --restore-db
 ```
 
-El despliegue ejecuta primero los tests y el build (salvo `--skip-tests` o `--skip-build`), sube `remote/restore-db.sh`, lo ejecuta como root y después instala la versión, que arranca el servicio.
+El despliegue ejecuta primero los tests y el build (salvo `--skip-tests` o `--skip-build`), sube `remote/restore-db.sh` junto con `remote/db-lib.sh` (las funciones de base de datos que usa; deben estar en el mismo directorio en la VM), lo ejecuta como root y después instala la versión, que arranca el servicio.
 
 Lo que hace `restore-db.sh` en la VM:
 
