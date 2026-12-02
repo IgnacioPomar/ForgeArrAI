@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs scripts/testvm/build-package.sh and checks the package it produces.
-# Usage: [GOARCH=amd64] scripts/testvm/tests/package_test.sh
+# Runs scripts/deploy/build-package.sh and checks the package it produces.
+# Usage: [GOARCH=amd64] scripts/deploy/tests/package_test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -19,7 +19,7 @@ check() { # check <name> <condition-exit-status> <detail>
 }
 
 # A restrictive umask must not leak into the modes of the package.
-if ! out="$(umask 077 && "$ROOT/scripts/testvm/build-package.sh")"; then
+if ! out="$(umask 077 && "$ROOT/scripts/deploy/build-package.sh")"; then
   echo "FAIL - build-package.sh exits with 0"
   exit 1
 fi
@@ -31,7 +31,7 @@ name="$(basename "$package" .tar.gz)"
 ver="${name#forgearrai-}"
 listing="$(tar -tzf "$ROOT/$package")"
 
-for file in bin/server web/dist/index.html env.template forgearrai.service VERSION.txt doc/despliegue_vm_test.md; do
+for file in bin/server web/dist/index.html env.template forgearrai.service VERSION.txt doc/despliegue.md; do
   grep -qxF "$name/$file" <<<"$listing"
   check "package contains $file" $? "missing $name/$file"
 done

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prints the ForgeArrAI version as MAJOR.MINOR.YYYYMMDD[-SNAPSHOT]+<sha8>.
 #
-# Usage: scripts/testvm/version.sh
+# Usage: scripts/deploy/version.sh
 #
 # MAJOR.MINOR is read from the VERSION file at the repository root.
 # YYYYMMDD is the UTC date of the HEAD commit. -SNAPSHOT is appended when the

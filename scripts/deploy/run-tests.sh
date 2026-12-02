@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the backend and frontend test suites.
 #
-# Usage: scripts/testvm/run-tests.sh
+# Usage: scripts/deploy/run-tests.sh
 #
 # Needs go and npm on this machine. When web/node_modules has no vue, it runs
 # npm ci first.
@@ -11,7 +11,7 @@
 # (FORGEARRAI_DATABASE_URL), and the script refuses if it is.
 set -euo pipefail
 
-# shellcheck source=scripts/testvm/lib.sh
+# shellcheck source=scripts/deploy/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 ROOT="$(root)"
 

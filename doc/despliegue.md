@@ -3,10 +3,10 @@
 Un comando despliega el plano de control de ForgeArrAI (`cmd/server` más `web/dist`) en una VM de test persistente:
 
 ```sh
-scripts/testvm/deploy.sh
+scripts/deploy/deploy.sh
 ```
 
-Esta guía explica cómo preparar la VM una sola vez, cómo se autentica el despliegue, cómo usarlo, cómo acceder al servicio, cómo volver atrás y cómo restaurar la base de datos. No hace falta leer los scripts para seguirla. Los scripts viven en `scripts/testvm/`; sus cabeceras repiten lo esencial.
+Esta guía explica cómo preparar la VM una sola vez, cómo se autentica el despliegue, cómo usarlo, cómo acceder al servicio, cómo volver atrás y cómo restaurar la base de datos. No hace falta leer los scripts para seguirla. Los scripts viven en `scripts/deploy/`; sus cabeceras repiten lo esencial.
 
 Los valores de ejemplo (`<host>`, `<usuario>`, `<root>`) son marcadores: sustitúyelos por los de tu VM. Ningún host, usuario ni secreto real aparece en el repositorio.
 
@@ -31,14 +31,14 @@ En la VM:
 Copia la plantilla y rellena lo obligatorio:
 
 ```sh
-cp scripts/testvm/.env.example scripts/testvm/.env   # ignorado por git
+cp scripts/deploy/.env.example scripts/deploy/.env   # ignorado por git
 ```
 
-En `scripts/testvm/.env` (o exportado en el shell, que tiene prioridad):
+En `scripts/deploy/.env` (o exportado en el shell, que tiene prioridad):
 
 ```sh
-TESTVM_HOST=<host>      # nombre, IP o alias de ~/.ssh/config
-TESTVM_USER=<usuario>   # con sudo sin contraseña
+DEPLOY_HOST=<host>      # nombre, IP o alias de ~/.ssh/config
+DEPLOY_USER=<usuario>   # con sudo sin contraseña
 ```
 
 El resto de variables tiene valores por defecto (ver [Variables](#variables)). El archivo se lee como texto: no se ejecuta, así que no lo uses para claves privadas ni tokens.
@@ -54,7 +54,7 @@ ssh <usuario>@<host> true
 ### 3. Aprovisionamiento con `--bootstrap`
 
 ```sh
-scripts/testvm/deploy.sh --bootstrap
+scripts/deploy/deploy.sh --bootstrap
 ```
 
 Copia `remote/bootstrap.sh`, `remote/env.template` y `remote/forgearrai.service` a la VM y ejecuta el aprovisionamiento como root. No ejecuta tests, no construye ni instala nada. Al final imprime `The VM is ready`.
@@ -64,17 +64,17 @@ El aprovisionamiento es idempotente: crea solo lo que falta. Deja en la VM:
 - el usuario de sistema `forgearrai`;
 - el rol y la base de datos PostgreSQL `forgearrai`, con una contraseña generada;
 - `<root>/releases/` y `<root>/shared/`;
-- `<root>/shared/.env`, con la URL de la base de datos, los tokens y la URL pública (modo 600, propietario `forgearrai`). Si el archivo ya existe, **no se toca**, ni siquiera para cambiar `TESTVM_PUBLIC_URL`;
+- `<root>/shared/.env`, con la URL de la base de datos, los tokens y la URL pública (modo 600, propietario `forgearrai`). Si el archivo ya existe, **no se toca**, ni siquiera para cambiar `DEPLOY_PUBLIC_URL`;
 - la unidad `forgearrai.service`, habilitada pero no arrancada. La arranca `install.sh` en el primer despliegue.
 
 ### 4. Pasos manuales: puerto y cortafuegos
 
 El aprovisionamiento no configura cortafuegos ni TLS. Hay que decidir dos cosas:
 
-- **Puerto.** El servidor escucha en `:<SERVER_API_PORT>` de `<root>/shared/.env`, es decir, en **todas las interfaces**. Por defecto es `28100`. `TESTVM_APP_PORT` debe coincidir con ese valor; si no, la URL y el túnel que imprime el despliegue apuntan a otro puerto.
+- **Puerto.** El servidor escucha en `:<SERVER_API_PORT>` de `<root>/shared/.env`, es decir, en **todas las interfaces**. Por defecto es `28100`. `DEPLOY_APP_PORT` debe coincidir con ese valor; si no, la URL y el túnel que imprime el despliegue apuntan a otro puerto.
 - **Cortafuegos.** Si quieres llegar por red, abre ese puerto TCP solo a los orígenes que necesites, por ejemplo con `sudo ufw allow from <ip-permitida> to any port <puerto> proto tcp`. Si no lo abres, usa el túnel de la sección de acceso: no hace falta ningún puerto público.
 
-Si accedes por otra URL (un proxy con TLS, por ejemplo), define `TESTVM_PUBLIC_URL` antes del `--bootstrap`. Como `shared/.env` no se sobrescribe, si ya existía hay que editar `FORGE_PUBLIC_URL` a mano y reiniciar el servicio.
+Si accedes por otra URL (un proxy con TLS, por ejemplo), define `DEPLOY_PUBLIC_URL` antes del `--bootstrap`. Como `shared/.env` no se sobrescribe, si ya existía hay que editar `FORGE_PUBLIC_URL` a mano y reiniciar el servicio.
 
 ## Autenticación
 
@@ -83,24 +83,24 @@ El despliegue usa SSH con `BatchMode`: nunca pide contraseña ni passphrase. Eli
 | Forma | Variable | Qué hace |
 |---|---|---|
 | Agente reenviado (por defecto) | ninguna | Ofrece las identidades de `ssh-agent`, que se reenvía a la VM (`ssh -A`). `ssh-add -l` debe listar la clave. |
-| Solo una identidad del agente | `TESTVM_SSH_PUBKEY` | Ruta de la **clave pública**. Solo se ofrece esa identidad del agente; la clave privada no hace falta en esta máquina. |
-| Archivo de clave | `TESTVM_SSH_KEY` | Ruta de la **clave privada**; se pasa a `ssh -i`. Si tiene passphrase, debe estar cargada en el agente. |
+| Solo una identidad del agente | `DEPLOY_SSH_PUBKEY` | Ruta de la **clave pública**. Solo se ofrece esa identidad del agente; la clave privada no hace falta en esta máquina. |
+| Archivo de clave | `DEPLOY_SSH_KEY` | Ruta de la **clave privada**; se pasa a `ssh -i`. Si tiene passphrase, debe estar cargada en el agente. |
 
-Usa como máximo una de las dos variables (`TESTVM_SSH_KEY` y `TESTVM_SSH_PUBKEY` no pueden convivir). Si el agente está en un contenedor de desarrollo, comprueba que se reenvía: `ssh-add -l` tiene que listar la clave antes de desplegar.
+Usa como máximo una de las dos variables (`DEPLOY_SSH_KEY` y `DEPLOY_SSH_PUBKEY` no pueden convivir). Si el agente está en un contenedor de desarrollo, comprueba que se reenvía: `ssh-add -l` tiene que listar la clave antes de desplegar.
 
 Los secretos del servicio (tokens y contraseña de la base de datos) no pasan por esta configuración: los genera el aprovisionamiento en la VM.
 
 ## Uso
 
 ```sh
-scripts/testvm/deploy.sh [opciones]
+scripts/deploy/deploy.sh [opciones]
 ```
 
 Flujo completo, sin opciones:
 
 1. Comprueba la configuración local y el acceso a la VM (SSH, `sudo -n`, arquitectura).
-2. Ejecuta los tests (`scripts/testvm/run-tests.sh`). Si fallan, no se construye ni se despliega nada.
-3. Construye el paquete `dist/forgearrai-<versión>.tar.gz` (`scripts/testvm/build-package.sh`).
+2. Ejecuta los tests (`scripts/deploy/run-tests.sh`). Si fallan, no se construye ni se despliega nada.
+3. Construye el paquete `dist/forgearrai-<versión>.tar.gz` (`scripts/deploy/build-package.sh`).
 4. Copia el paquete y `remote/install.sh` a un directorio temporal de la VM.
 5. Instala la versión y comprueba que arranca (ver [Estructura](#estructura-en-la-vm)).
 6. Imprime la versión, la URL y el comando del túnel. El directorio temporal se borra siempre.
@@ -115,41 +115,41 @@ La versión tiene la forma `MAJOR.MINOR.YYYYMMDD[-SNAPSHOT]+<sha8>`: la fecha es
 | `--skip-build` | Despliega el paquete más reciente de `dist/`. Tampoco ejecuta tests. |
 | `--tarball <fichero>` | Despliega ese paquete. Implica `--skip-build`. |
 | `--bootstrap` | Solo prepara la VM (ver [Preparación única](#3-aprovisionamiento-con---bootstrap)). No es compatible con `--restore-db`. |
-| `--restore-db` | Sustituye la base de datos por el volcado de `TESTVM_DB_DUMP` antes de instalar. Ver [Restauración](#restauración-de-la-base-de-datos---restore-db). |
+| `--restore-db` | Sustituye la base de datos por el volcado de `DEPLOY_DB_DUMP` antes de instalar. Ver [Restauración](#restauración-de-la-base-de-datos---restore-db). |
 | `-h`, `--help` | Muestra la ayuda. |
 
 Ejemplos:
 
 ```sh
-scripts/testvm/deploy.sh                          # tests, build e instalación
-scripts/testvm/deploy.sh --skip-tests             # build e instalación
-scripts/testvm/deploy.sh --skip-build             # reinstala el último paquete de dist/
-scripts/testvm/deploy.sh --tarball /ruta/forgearrai-x.tar.gz
+scripts/deploy/deploy.sh                          # tests, build e instalación
+scripts/deploy/deploy.sh --skip-tests             # build e instalación
+scripts/deploy/deploy.sh --skip-build             # reinstala el último paquete de dist/
+scripts/deploy/deploy.sh --tarball /ruta/forgearrai-x.tar.gz
 ```
 
 El código de salida es `0` si todo sale bien, `2` si los argumentos son incorrectos y `1` en cualquier otro fallo.
 
 ### Variables
 
-Se leen del entorno o de `scripts/testvm/.env`.
+Se leen del entorno o de `scripts/deploy/.env`.
 
 | Variable | Obligatoria | Por defecto | Significado |
 |---|---|---|---|
-| `TESTVM_HOST` | sí | | Nombre, IP o alias SSH de la VM. Sin usuario, puerto ni corchetes. |
-| `TESTVM_USER` | sí | | Usuario SSH, con `sudo` sin contraseña. |
-| `TESTVM_PORT` | no | `22` | Puerto SSH. |
-| `TESTVM_SSH_KEY` | no | | Ruta de la clave privada (`~/` admitido). Excluyente con `TESTVM_SSH_PUBKEY`. |
-| `TESTVM_SSH_PUBKEY` | no | | Ruta de la clave pública de la identidad del agente a usar (`~/` admitido). |
-| `TESTVM_ROOT` | no | `/opt/forgearrai` | Raíz del despliegue en la VM. Absoluta, con letras, dígitos y `._+-/`. |
-| `TESTVM_APP_PORT` | no | `28100` | Puerto HTTP del servidor. Debe coincidir con `SERVER_API_PORT` de `shared/.env`. |
-| `TESTVM_PUBLIC_URL` | no | `http://<host>:<TESTVM_APP_PORT>` | URL externa de la VM. El aprovisionamiento la escribe en `FORGE_PUBLIC_URL` al crear `shared/.env`. |
-| `TESTVM_DB_DUMP` | sí, con `--restore-db` | | Ruta absoluta **en la VM** de un volcado ya subido (`pg_dump -Fc` o `-Ft`). El despliegue no lo sube ni lo borra. |
-| `TESTVM_DB_LOCALE` | no | | Locale de la base nueva, solo si el volcado no lo indica. Debe existir en la VM (p. ej. `en_US.UTF-8`). |
+| `DEPLOY_HOST` | sí | | Nombre, IP o alias SSH de la VM. Sin usuario, puerto ni corchetes. |
+| `DEPLOY_USER` | sí | | Usuario SSH, con `sudo` sin contraseña. |
+| `DEPLOY_PORT` | no | `22` | Puerto SSH. |
+| `DEPLOY_SSH_KEY` | no | | Ruta de la clave privada (`~/` admitido). Excluyente con `DEPLOY_SSH_PUBKEY`. |
+| `DEPLOY_SSH_PUBKEY` | no | | Ruta de la clave pública de la identidad del agente a usar (`~/` admitido). |
+| `DEPLOY_ROOT` | no | `/opt/forgearrai` | Raíz del despliegue en la VM. Absoluta, con letras, dígitos y `._+-/`. |
+| `DEPLOY_APP_PORT` | no | `28100` | Puerto HTTP del servidor. Debe coincidir con `SERVER_API_PORT` de `shared/.env`. |
+| `DEPLOY_PUBLIC_URL` | no | `http://<host>:<DEPLOY_APP_PORT>` | URL externa de la VM. El aprovisionamiento la escribe en `FORGE_PUBLIC_URL` al crear `shared/.env`. |
+| `DEPLOY_DB_DUMP` | sí, con `--restore-db` | | Ruta absoluta **en la VM** de un volcado ya subido (`pg_dump -Fc` o `-Ft`). El despliegue no lo sube ni lo borra. |
+| `DEPLOY_DB_LOCALE` | no | | Locale de la base nueva, solo si el volcado no lo indica. Debe existir en la VM (p. ej. `en_US.UTF-8`). |
 
 ## Estructura en la VM
 
 ```
-<root>/                     TESTVM_ROOT, por defecto /opt/forgearrai
+<root>/                     DEPLOY_ROOT, por defecto /opt/forgearrai
 ├── releases/
 │   └── <versión>/          bin/server, web/dist, VERSION.txt, doc/
 ├── current -> releases/<versión>
@@ -175,7 +175,7 @@ ssh -N -L <puerto>:127.0.0.1:<puerto> -p <puerto-ssh> <usuario>@<host>
 
 y abre `http://127.0.0.1:<puerto>`.
 
-**Directo.** Abre `TESTVM_PUBLIC_URL` en el navegador, siempre que el cortafuegos permita el puerto (ver [Pasos manuales](#4-pasos-manuales-puerto-y-cortafuegos)).
+**Directo.** Abre `DEPLOY_PUBLIC_URL` en el navegador, siempre que el cortafuegos permita el puerto (ver [Pasos manuales](#4-pasos-manuales-puerto-y-cortafuegos)).
 
 Comprobaciones desde la VM:
 
@@ -227,11 +227,11 @@ Limitaciones del rollback:
 Sirve para cargar en la VM una base de datos que viene de otro sitio (un volcado de producción anonimizado, por ejemplo). No se activa sola: hay que pedirla.
 
 1. Sube el volcado a la VM por tu cuenta (`pg_dump -Fc` o `-Ft`) y anota su ruta absoluta.
-2. En la configuración local, define `TESTVM_DB_DUMP=<ruta-en-la-VM>`. Ten en cuenta que, si el volcado tiene permisos para grupo u otros, el despliegue se los quita (ver [Límites](#restauración-de-la-base-de-datos---restore-db)); el fichero se conserva. Define `TESTVM_DB_LOCALE` si el volcado no indica el locale.
+2. En la configuración local, define `DEPLOY_DB_DUMP=<ruta-en-la-VM>`. Ten en cuenta que, si el volcado tiene permisos para grupo u otros, el despliegue se los quita (ver [Límites](#restauración-de-la-base-de-datos---restore-db)); el fichero se conserva. Define `DEPLOY_DB_LOCALE` si el volcado no indica el locale.
 3. Ejecuta:
 
 ```sh
-scripts/testvm/deploy.sh --restore-db
+scripts/deploy/deploy.sh --restore-db
 ```
 
 El despliegue ejecuta primero los tests y el build (salvo `--skip-tests` o `--skip-build`), sube `remote/restore-db.sh`, lo ejecuta como root y después instala la versión, que arranca el servicio.
@@ -245,14 +245,14 @@ Lo que hace `restore-db.sh` en la VM:
 
 Si falla antes de la sustitución, borra la base temporal y vuelve a arrancar el servicio con la base antigua. Si la restauración falla, el despliegue termina con error y no instala nada; el mensaje de `restore-db.sh` indica en qué estado queda la base.
 
-**Límites** (detallados en `scripts/testvm/remote/restore-db.sh`):
+**Límites** (detallados en `scripts/deploy/remote/restore-db.sh`):
 
 - La sustitución **no es atómica**: el `DROP` y el `RENAME` son sentencias separadas. Si el proceso muere entre ambas, no hay base con el nombre original: la copia comprobada es la temporal y los datos antiguos están en el respaldo.
 - **No se deshace.** Ni aunque falle la instalación posterior. Para volver atrás hay que restaurar el respaldo de `<root>/backups/` con las herramientas de PostgreSQL; el script no incluye ese paso.
 - Lo que otros clientes escriban tras el respaldo se pierde: la sustitución desconecta a todos. Solo se detiene el servicio.
 - No se copian los ajustes ni los permisos de la base (`ALTER DATABASE`, `GRANT ON DATABASE`).
 - Los respaldos no se borran nunca.
-- **Permisos del volcado.** Si el grupo o los otros tienen algún permiso sobre `TESTVM_DB_DUMP`, se les quitan (`chmod go-rwx`). El volcado no se borra ni se mueve. Si el cambio falla, el script avisa y sigue.
+- **Permisos del volcado.** Si el grupo o los otros tienen algún permiso sobre `DEPLOY_DB_DUMP`, se les quitan (`chmod go-rwx`). El volcado no se borra ni se mueve. Si el cambio falla, el script avisa y sigue.
 
 ## Limitaciones
 
@@ -267,5 +267,5 @@ Si falla antes de la sustitución, borra la base temporal y vuelve a arrancar el
 
 ## Verificación
 
-- **Verificado:** las suites de `scripts/testvm/tests/` (con stubs de `ssh`, `rsync`, `systemctl`, `curl` y los comandos de PostgreSQL) y `go test ./...`. La restauración también se prueba contra un PostgreSQL local cuando el entorno lo permite.
+- **Verificado:** las suites de `scripts/deploy/tests/` (con stubs de `ssh`, `rsync`, `systemctl`, `curl` y los comandos de PostgreSQL) y `go test ./...`. La restauración también se prueba contra un PostgreSQL local cuando el entorno lo permite.
 - **No verificado:** ningún despliegue real contra una VM. El flujo completo, el acceso por túnel, el rollback manual y la restauración de una base de datos real deben comprobarse en la primera VM de test.

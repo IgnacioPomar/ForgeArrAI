@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests the .env parser and the quoting helpers of scripts/testvm/lib.sh.
-# Usage: scripts/testvm/tests/env_parse_test.sh
+# Tests the .env parser and the quoting helpers of scripts/deploy/lib.sh.
+# Usage: scripts/deploy/tests/env_parse_test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -47,68 +47,68 @@ expect() {
 }
 
 cat > "$TMP/env" <<'ENV'
-# TESTVM_COMMENTED=no
-TESTVM_PLAIN=vm.example.test
-TESTVM_DOUBLE="two words"
-TESTVM_SINGLE='single'
-TESTVM_INNER="a "b" c"
-TESTVM_UNPAIRED="open
-TESTVM_MIXED="mixed'
-TESTVM_NESTED="'once'"
-TESTVM_EQUALS=a=b=c
-TESTVM_SPACED=   padded   
-TESTVM_EMPTY=
-TESTVM_TWICE=first
-TESTVM_TWICE=second
-export TESTVM_EXPORT=no
- TESTVM_INDENTED=no
-TESTVM_BLANK =no
-testvm_lower=no
+# DEPLOY_COMMENTED=no
+DEPLOY_PLAIN=vm.example.test
+DEPLOY_DOUBLE="two words"
+DEPLOY_SINGLE='single'
+DEPLOY_INNER="a "b" c"
+DEPLOY_UNPAIRED="open
+DEPLOY_MIXED="mixed'
+DEPLOY_NESTED="'once'"
+DEPLOY_EQUALS=a=b=c
+DEPLOY_SPACED=   padded   
+DEPLOY_EMPTY=
+DEPLOY_TWICE=first
+DEPLOY_TWICE=second
+export DEPLOY_EXPORT=no
+ DEPLOY_INDENTED=no
+DEPLOY_BLANK =no
+deploy_lower=no
 OTHER=no
 PATH=/nonexistent
 ENV
-printf 'TESTVM_CRLF="windows"\r\nTESTVM_LAST=no-newline' >> "$TMP/env"
+printf 'DEPLOY_CRLF="windows"\r\nDEPLOY_LAST=no-newline' >> "$TMP/env"
 
-expect "plain value" 'TESTVM_PLAIN=<vm.example.test>' TESTVM_PLAIN
-expect "removes outer quotes" $'TESTVM_DOUBLE=<two words>\nTESTVM_SINGLE=<single>' TESTVM_DOUBLE TESTVM_SINGLE
-expect "removes only the outer pair" $'TESTVM_INNER=<a "b" c>\nTESTVM_NESTED=<\'once\'>' TESTVM_INNER TESTVM_NESTED
-expect "keeps unpaired quotes" $'TESTVM_UNPAIRED=<"open>\nTESTVM_MIXED=<"mixed\'>' TESTVM_UNPAIRED TESTVM_MIXED
-expect "keeps = in the value and trims blanks" $'TESTVM_EQUALS=<a=b=c>\nTESTVM_SPACED=<padded>' TESTVM_EQUALS TESTVM_SPACED
-expect "empty value" 'TESTVM_EMPTY=<>' TESTVM_EMPTY
-expect "the last line of a name wins" 'TESTVM_TWICE=<second>' TESTVM_TWICE
-expect "CRLF and a last line without newline" $'TESTVM_CRLF=<windows>\nTESTVM_LAST=<no-newline>' TESTVM_CRLF TESTVM_LAST
+expect "plain value" 'DEPLOY_PLAIN=<vm.example.test>' DEPLOY_PLAIN
+expect "removes outer quotes" $'DEPLOY_DOUBLE=<two words>\nDEPLOY_SINGLE=<single>' DEPLOY_DOUBLE DEPLOY_SINGLE
+expect "removes only the outer pair" $'DEPLOY_INNER=<a "b" c>\nDEPLOY_NESTED=<\'once\'>' DEPLOY_INNER DEPLOY_NESTED
+expect "keeps unpaired quotes" $'DEPLOY_UNPAIRED=<"open>\nDEPLOY_MIXED=<"mixed\'>' DEPLOY_UNPAIRED DEPLOY_MIXED
+expect "keeps = in the value and trims blanks" $'DEPLOY_EQUALS=<a=b=c>\nDEPLOY_SPACED=<padded>' DEPLOY_EQUALS DEPLOY_SPACED
+expect "empty value" 'DEPLOY_EMPTY=<>' DEPLOY_EMPTY
+expect "the last line of a name wins" 'DEPLOY_TWICE=<second>' DEPLOY_TWICE
+expect "CRLF and a last line without newline" $'DEPLOY_CRLF=<windows>\nDEPLOY_LAST=<no-newline>' DEPLOY_CRLF DEPLOY_LAST
 expect "ignores lines that do not match" \
-  $'TESTVM_COMMENTED (unset)\nTESTVM_EXPORT (unset)\nTESTVM_INDENTED (unset)\nTESTVM_BLANK (unset)\ntestvm_lower (unset)\nOTHER (unset)' \
-  TESTVM_COMMENTED TESTVM_EXPORT TESTVM_INDENTED TESTVM_BLANK testvm_lower OTHER
+  $'DEPLOY_COMMENTED (unset)\nDEPLOY_EXPORT (unset)\nDEPLOY_INDENTED (unset)\nDEPLOY_BLANK (unset)\ndeploy_lower (unset)\nOTHER (unset)' \
+  DEPLOY_COMMENTED DEPLOY_EXPORT DEPLOY_INDENTED DEPLOY_BLANK deploy_lower OTHER
 expect "does not set other variables" "PATH=<$PATH>" PATH
 expect "exported variables win, over every line" \
-  $'TESTVM_PLAIN=<from-caller>\nTESTVM_TWICE=<caller-too>' \
-  TESTVM_PLAIN TESTVM_TWICE -- TESTVM_PLAIN=from-caller TESTVM_TWICE=caller-too
-expect "an exported empty variable wins too" 'TESTVM_PLAIN=<>' TESTVM_PLAIN -- TESTVM_PLAIN=
+  $'DEPLOY_PLAIN=<from-caller>\nDEPLOY_TWICE=<caller-too>' \
+  DEPLOY_PLAIN DEPLOY_TWICE -- DEPLOY_PLAIN=from-caller DEPLOY_TWICE=caller-too
+expect "an exported empty variable wins too" 'DEPLOY_PLAIN=<>' DEPLOY_PLAIN -- DEPLOY_PLAIN=
 
 # Nothing in the file runs or is expanded.
 cat > "$TMP/env" <<ENV
-TESTVM_SUBST=\$(touch $TMP/pwned1)
-TESTVM_TICKS="\`touch $TMP/pwned2\`"
-TESTVM_VARIABLE=\$HOME
-TESTVM_SEMI=x; touch $TMP/pwned3
-TESTVM_A[\$(touch $TMP/pwned4)]=x
+DEPLOY_SUBST=\$(touch $TMP/pwned1)
+DEPLOY_TICKS="\`touch $TMP/pwned2\`"
+DEPLOY_VARIABLE=\$HOME
+DEPLOY_SEMI=x; touch $TMP/pwned3
+DEPLOY_A[\$(touch $TMP/pwned4)]=x
 \$(touch $TMP/pwned5)
 touch $TMP/pwned6
 ENV
 expect "values are literal text" \
-  "TESTVM_SUBST=<\$(touch $TMP/pwned1)>
-TESTVM_TICKS=<\`touch $TMP/pwned2\`>
-TESTVM_VARIABLE=<\$HOME>
-TESTVM_SEMI=<x; touch $TMP/pwned3>" TESTVM_SUBST TESTVM_TICKS TESTVM_VARIABLE TESTVM_SEMI
+  "DEPLOY_SUBST=<\$(touch $TMP/pwned1)>
+DEPLOY_TICKS=<\`touch $TMP/pwned2\`>
+DEPLOY_VARIABLE=<\$HOME>
+DEPLOY_SEMI=<x; touch $TMP/pwned3>" DEPLOY_SUBST DEPLOY_TICKS DEPLOY_VARIABLE DEPLOY_SEMI
 ran="$(find "$TMP" -name 'pwned*')"
 [[ -z "$ran" ]]
 check "no line of the file is executed" $? "created $ran"
 
 rm "$TMP/env"
-expect "a missing file is not an error" 'TESTVM_PLAIN (unset)' TESTVM_PLAIN
+expect "a missing file is not an error" 'DEPLOY_PLAIN (unset)' DEPLOY_PLAIN
 
-# shellcheck source=scripts/testvm/lib.sh
+# shellcheck source=scripts/deploy/lib.sh
 source "$LIB"
 
 # The remote shell must get back the same words, without running anything.
@@ -130,23 +130,23 @@ opts() {
   [[ "${SSH_OPTS[*]}" == "$1" && "${SCP_OPTS[*]}" == "$2" ]]
   check "$3" $? "ssh '${SSH_OPTS[*]}', scp '${SCP_OPTS[*]}'"
 }
-unset TESTVM_PORT TESTVM_SSH_KEY TESTVM_SSH_PUBKEY
+unset DEPLOY_PORT DEPLOY_SSH_KEY DEPLOY_SSH_PUBKEY
 opts "-p 22 $common -A" "-P 22 $common" "ssh options without a key"
-TESTVM_PORT=2222 TESTVM_SSH_KEY=/k/id
-opts "-p 2222 $common -i /k/id -A" "-P 2222 $common -i /k/id" "ssh options with TESTVM_SSH_KEY"
-TESTVM_SSH_KEY="" TESTVM_SSH_PUBKEY=/k/id.pub
+DEPLOY_PORT=2222 DEPLOY_SSH_KEY=/k/id
+opts "-p 2222 $common -i /k/id -A" "-P 2222 $common -i /k/id" "ssh options with DEPLOY_SSH_KEY"
+DEPLOY_SSH_KEY="" DEPLOY_SSH_PUBKEY=/k/id.pub
 opts "-p 2222 $common -i /k/id.pub -o IdentitiesOnly=yes -A" \
-  "-P 2222 $common -i /k/id.pub -o IdentitiesOnly=yes" "ssh options with TESTVM_SSH_PUBKEY"
+  "-P 2222 $common -i /k/id.pub -o IdentitiesOnly=yes" "ssh options with DEPLOY_SSH_PUBKEY"
 
 # Every variable of deploy.sh is in .env.example, which sets no value.
 example="$HERE/../.env.example"
 missing=""
-for name in $(grep -oE 'TESTVM_[A-Z0-9_]+' "$HERE/../deploy.sh" | sort -u); do
+for name in $(grep -oE 'DEPLOY_[A-Z0-9_]+' "$HERE/../deploy.sh" | sort -u); do
   grep -qE "^#?$name=" "$example" || missing+=" $name"
 done
 [[ -z "$missing" ]]
 check ".env.example has every variable of deploy.sh" $? "missing$missing"
-real="$(grep -E '^TESTVM_[A-Z0-9_]+=.' "$example")"
+real="$(grep -E '^DEPLOY_[A-Z0-9_]+=.' "$example")"
 [[ -z "$real" ]]
 check ".env.example sets no value" $? "got '$real'"
 

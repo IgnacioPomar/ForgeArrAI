@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tests scripts/testvm/remote/install.sh in temporary roots, with stubs of id,
+# Tests scripts/deploy/remote/install.sh in temporary roots, with stubs of id,
 # systemctl, journalctl and curl on the PATH. It needs neither root nor systemd.
-# Usage: scripts/testvm/tests/install_test.sh
+# Usage: scripts/deploy/tests/install_test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

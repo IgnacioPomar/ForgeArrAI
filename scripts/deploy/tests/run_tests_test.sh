@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Tests scripts/testvm/run-tests.sh with stub go and npm commands.
-# Usage: scripts/testvm/tests/run_tests_test.sh
+# Tests scripts/deploy/run-tests.sh with stub go and npm commands.
+# Usage: scripts/deploy/tests/run_tests_test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-mkdir -p "$TMP/repo/scripts/testvm" "$TMP/repo/web" "$TMP/stubs"
-cp "$HERE/../lib.sh" "$HERE/../run-tests.sh" "$TMP/repo/scripts/testvm/"
+mkdir -p "$TMP/repo/scripts/deploy" "$TMP/repo/web" "$TMP/stubs"
+cp "$HERE/../lib.sh" "$HERE/../run-tests.sh" "$TMP/repo/scripts/deploy/"
 # Each stub records its call and fails when the call equals $FAIL_ON.
 for cmd in go npm; do
   cat > "$TMP/stubs/$cmd" <<'STUB'
@@ -34,7 +34,7 @@ check() { # check <name> <condition-exit-status> <detail>
 run() {
   : > "$TMP/calls"
   output="$(env -u DATABASE_URL -u FORGEARRAI_DATABASE_URL PATH="$TMP/stubs:$PATH" CALLS="$TMP/calls" "$@" \
-    "$TMP/repo/scripts/testvm/run-tests.sh" 2>&1)"
+    "$TMP/repo/scripts/deploy/run-tests.sh" 2>&1)"
   status=$?
   calls="$(cat "$TMP/calls")"
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests the arguments, the preliminary checks and the flow of
-# scripts/testvm/deploy.sh in a temporary copy, with stubs of ssh, ssh-add,
+# scripts/deploy/deploy.sh in a temporary copy, with stubs of ssh, ssh-add,
 # rsync, scp, run-tests.sh and build-package.sh. Nothing reaches any VM.
-# Usage: scripts/testvm/tests/deploy_args_test.sh
+# Usage: scripts/deploy/tests/deploy_args_test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -10,7 +10,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 REPO="$TMP/repo"
-VM="$REPO/scripts/testvm"
+VM="$REPO/scripts/deploy"
 STUBS="$TMP/stubs"
 CALLS="$TMP/calls"
 mkdir -p "$VM" "$STUBS" "$TMP/home/.ssh"
@@ -107,7 +107,7 @@ deploy() {
   status=$?
   calls="$(cat "$CALLS")"
 }
-CONFIG=(TESTVM_HOST=vm.example.test TESTVM_USER=deployer)
+CONFIG=(DEPLOY_HOST=vm.example.test DEPLOY_USER=deployer)
 
 # has <text>: some call contains the text.
 has() { [[ "$calls" == *"$1"* ]]; }
@@ -124,7 +124,7 @@ deploy "${CONFIG[@]}" -- stray
 check "a stray word is an unknown argument" $? "$(detail)"
 for flag in -h --help; do
   deploy -- "$flag"
-  [[ $status -eq 0 && -z "$calls" && "$output" == *"Usage:"* && "$output" == *TESTVM_SSH_PUBKEY* \
+  [[ $status -eq 0 && -z "$calls" && "$output" == *"Usage:"* && "$output" == *DEPLOY_SSH_PUBKEY* \
     && "$output" != *"set -euo"* && "$output" != *"/usr/bin/env"* ]]
   check "$flag prints the header, without configuration" $? "$(detail)"
 done
@@ -142,7 +142,7 @@ deploy "${CONFIG[@]}" -- --tarball --skip-tests
 check "--tarball does not take an option as its file" $? "$(detail)"
 
 # Configuration.
-for missing in TESTVM_HOST TESTVM_USER; do
+for missing in DEPLOY_HOST DEPLOY_USER; do
   vars=()
   for var in "${CONFIG[@]}"; do
     [[ "$var" == "$missing="* ]] || vars+=("$var")
@@ -152,20 +152,20 @@ for missing in TESTVM_HOST TESTVM_USER; do
   check "fails before anything without $missing, saying what to do" $? "$(detail)"
 done
 
-printf 'TESTVM_HOST=file.example.test\nTESTVM_USER="fileuser"\nTESTVM_PORT=$(touch %s/pwned)\n' "$TMP" > "$VM/.env"
+printf 'DEPLOY_HOST=file.example.test\nDEPLOY_USER="fileuser"\nDEPLOY_PORT=$(touch %s/pwned)\n' "$TMP" > "$VM/.env"
 deploy
-[[ $status -ne 0 && -z "$calls" && "$output" == *"invalid TESTVM_PORT"* && ! -e "$TMP/pwned" ]]
+[[ $status -ne 0 && -z "$calls" && "$output" == *"invalid DEPLOY_PORT"* && ! -e "$TMP/pwned" ]]
 check "a command in .env is neither run nor accepted" $? "$(detail)"
-deploy TESTVM_PORT=2200 TESTVM_HOST=env.example.test
+deploy DEPLOY_PORT=2200 DEPLOY_HOST=env.example.test
 [[ $status -eq 0 && ! -e "$TMP/pwned" ]] && grep -qF -- '-p 2200 ' "$CALLS.ssh-args" \
   && grep -qF 'fileuser@env.example.test' "$CALLS.ssh-args" && ! grep -qF 'file.example.test ' "$CALLS.ssh-args"
 check "reads .env, and exported variables win" $? "$(detail)"
 rm "$VM/.env"
 
 # shellcheck disable=SC2016
-for bad in 'TESTVM_HOST=-oProxyCommand=x' 'TESTVM_HOST=user@host' 'TESTVM_USER=-l' 'TESTVM_USER=a b' \
-  'TESTVM_PORT=0' 'TESTVM_PORT=65536' 'TESTVM_APP_PORT=a[$(echo)]' 'TESTVM_ROOT=relative' \
-  'TESTVM_ROOT=/a b' 'TESTVM_PUBLIC_URL=ftp://x'; do
+for bad in 'DEPLOY_HOST=-oProxyCommand=x' 'DEPLOY_HOST=user@host' 'DEPLOY_USER=-l' 'DEPLOY_USER=a b' \
+  'DEPLOY_PORT=0' 'DEPLOY_PORT=65536' 'DEPLOY_APP_PORT=a[$(echo)]' 'DEPLOY_ROOT=relative' \
+  'DEPLOY_ROOT=/a b' 'DEPLOY_PUBLIC_URL=ftp://x'; do
   deploy "${CONFIG[@]}" "$bad"
   [[ $status -eq 1 && -z "$calls" && "$output" == *"invalid ${bad%%=*}"* ]]
   check "rejects $bad" $? "$(detail)"
@@ -175,21 +175,21 @@ done
 deploy "${CONFIG[@]}" STUB_AGENT=2
 [[ $status -ne 0 && -z "$calls" && "$output" == *ssh-add* ]]
 check "without a key, needs identities in the agent" $? "$(detail)"
-deploy "${CONFIG[@]}" TESTVM_SSH_KEY="$TMP/nokey"
-[[ $status -ne 0 && -z "$calls" && "$output" == *"TESTVM_SSH_KEY: cannot read"* ]]
+deploy "${CONFIG[@]}" DEPLOY_SSH_KEY="$TMP/nokey"
+[[ $status -ne 0 && -z "$calls" && "$output" == *"DEPLOY_SSH_KEY: cannot read"* ]]
 check "fails on a missing key file" $? "$(detail)"
-deploy "${CONFIG[@]}" TESTVM_SSH_PUBKEY="$TMP/nokey.pub"
-[[ $status -ne 0 && -z "$calls" && "$output" == *"TESTVM_SSH_PUBKEY: cannot read"* ]]
+deploy "${CONFIG[@]}" DEPLOY_SSH_PUBKEY="$TMP/nokey.pub"
+[[ $status -ne 0 && -z "$calls" && "$output" == *"DEPLOY_SSH_PUBKEY: cannot read"* ]]
 check "fails on a missing public key file" $? "$(detail)"
 touch "$TMP/home/.ssh/id" "$TMP/home/.ssh/id.pub"
-deploy "${CONFIG[@]}" TESTVM_SSH_KEY="$TMP/home/.ssh/id" TESTVM_SSH_PUBKEY="$TMP/home/.ssh/id.pub"
+deploy "${CONFIG[@]}" DEPLOY_SSH_KEY="$TMP/home/.ssh/id" DEPLOY_SSH_PUBKEY="$TMP/home/.ssh/id.pub"
 [[ $status -ne 0 && -z "$calls" && "$output" == *"only one"* ]]
 check "rejects both kinds of key" $? "$(detail)"
-deploy "${CONFIG[@]}" TESTVM_SSH_KEY='~/.ssh/id' STUB_AGENT=2
+deploy "${CONFIG[@]}" DEPLOY_SSH_KEY='~/.ssh/id' STUB_AGENT=2
 [[ $status -eq 0 ]] && grep -qF -- "-i $TMP/home/.ssh/id " "$CALLS.ssh-args" \
   && [[ "$output" == *"-i $TMP/home/.ssh/id deployer@vm.example.test"* ]]
 check "a key file needs no agent; expands ~/" $? "$(detail)"
-deploy "${CONFIG[@]}" TESTVM_SSH_PUBKEY="$TMP/home/.ssh/id.pub" STUB_AGENT=1
+deploy "${CONFIG[@]}" DEPLOY_SSH_PUBKEY="$TMP/home/.ssh/id.pub" STUB_AGENT=1
 [[ $status -ne 0 && -z "$calls" ]]
 check "a public key needs the agent" $? "$(detail)"
 
@@ -264,13 +264,13 @@ spaced_key="$TMP/home/key dir/id"
 mkdir -p "$(dirname "$spaced_key")"
 touch "$spaced_key" "$spaced_key.pub"
 common=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
-for kind in TESTVM_SSH_KEY TESTVM_SSH_PUBKEY; do
-  if [[ "$kind" == TESTVM_SSH_KEY ]]; then
+for kind in DEPLOY_SSH_KEY DEPLOY_SSH_PUBKEY; do
+  if [[ "$kind" == DEPLOY_SSH_KEY ]]; then
     key=(-i "$spaced_key")
   else
     key=(-i "$spaced_key.pub" -o IdentitiesOnly=yes)
   fi
-  vars=("${CONFIG[@]}" TESTVM_PORT=2222 "$kind=${key[1]}")
+  vars=("${CONFIG[@]}" DEPLOY_PORT=2222 "$kind=${key[1]}")
 
   deploy "${vars[@]}"
   # The word after -e, quoted as rsync reads it.
@@ -350,28 +350,28 @@ check "a failing bootstrap fails and cleans up" $? "$(detail)"
 
 # What goes to the shell of the VM is escaped.
 url="http://x/\$(touch\${IFS}$TMP/injected);a&b"
-deploy "${CONFIG[@]}" TESTVM_PUBLIC_URL="$url" -- --bootstrap
+deploy "${CONFIG[@]}" DEPLOY_PUBLIC_URL="$url" -- --bootstrap
 remote_line="$(sed -n 's/^ssh \(sudo -n bash .*\)/\1/p' "$CALLS")"
 back="$(bash -c "printf '%s\n' $remote_line")"
 [[ $status -eq 0 && ! -e "$TMP/injected" ]] && grep -qxF -- "$url" <<<"$back"
 check "values sent with ssh are escaped" $? "line '$remote_line'"
 
 # IPv6 hosts take brackets in the URL and in the destination of the copy.
-deploy TESTVM_HOST=2001:db8::1 TESTVM_USER=deployer
+deploy DEPLOY_HOST=2001:db8::1 DEPLOY_USER=deployer
 [[ $status -eq 0 && "$output" == *"URL: http://[2001:db8::1]:28100"* ]] && has "deployer@[2001:db8::1]:/tmp/"
 check "brackets an IPv6 host" $? "$(detail)"
 
 # --restore-db.
 deploy "${CONFIG[@]}" -- --restore-db
-[[ $status -eq 1 && -z "$calls" && "$output" == *"needs TESTVM_DB_DUMP"* ]]
-check "--restore-db without TESTVM_DB_DUMP fails before anything" $? "$(detail)"
-deploy "${CONFIG[@]}" TESTVM_DB_DUMP=dumps/a.dump -- --restore-db
-[[ $status -eq 1 && -z "$calls" && "$output" == *"invalid TESTVM_DB_DUMP"* ]]
-check "--restore-db needs an absolute TESTVM_DB_DUMP" $? "$(detail)"
-RESTORE=("${CONFIG[@]}" TESTVM_DB_DUMP=/srv/dumps/a.dump)
-deploy "${RESTORE[@]}" TESTVM_DB_LOCALE='C; reboot' -- --restore-db
-[[ $status -eq 1 && -z "$calls" && "$output" == *"invalid TESTVM_DB_LOCALE"* ]]
-check "--restore-db rejects an unsafe TESTVM_DB_LOCALE" $? "$(detail)"
+[[ $status -eq 1 && -z "$calls" && "$output" == *"needs DEPLOY_DB_DUMP"* ]]
+check "--restore-db without DEPLOY_DB_DUMP fails before anything" $? "$(detail)"
+deploy "${CONFIG[@]}" DEPLOY_DB_DUMP=dumps/a.dump -- --restore-db
+[[ $status -eq 1 && -z "$calls" && "$output" == *"invalid DEPLOY_DB_DUMP"* ]]
+check "--restore-db needs an absolute DEPLOY_DB_DUMP" $? "$(detail)"
+RESTORE=("${CONFIG[@]}" DEPLOY_DB_DUMP=/srv/dumps/a.dump)
+deploy "${RESTORE[@]}" DEPLOY_DB_LOCALE='C; reboot' -- --restore-db
+[[ $status -eq 1 && -z "$calls" && "$output" == *"invalid DEPLOY_DB_LOCALE"* ]]
+check "--restore-db rejects an unsafe DEPLOY_DB_LOCALE" $? "$(detail)"
 deploy "${RESTORE[@]}" -- --restore-db
 restore="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/restore-db.sh --root /opt/forgearrai --dump /srv/dumps/a.dump")"
 install="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh")"
@@ -379,15 +379,15 @@ install="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh")"
   && has "$VM/remote/restore-db.sh deployer@" && ! has --locale
 check "--restore-db copies and runs restore-db.sh before the installation" $? "$(detail)"
 spaced_dump="/srv/my dumps/\$(touch\${IFS}$TMP/injected-dump).dump"
-deploy "${CONFIG[@]}" TESTVM_DB_DUMP="$spaced_dump" TESTVM_DB_LOCALE=es_ES.UTF-8 -- --restore-db
+deploy "${CONFIG[@]}" DEPLOY_DB_DUMP="$spaced_dump" DEPLOY_DB_LOCALE=es_ES.UTF-8 -- --restore-db
 remote_line="$(sed -n 's/^ssh \(sudo -n bash .*restore-db\.sh .*\)/\1/p' "$CALLS")"
 back="$(bash -c "printf '%s\n' $remote_line")"
 [[ $status -eq 0 && ! -e "$TMP/injected-dump" ]] && grep -qxF -- "$spaced_dump" <<<"$back" \
   && [[ "$back" == *$'--locale\nes_ES.UTF-8' ]]
 check "--restore-db passes the dump, escaped, and the locale" $? "line '$remote_line'"
-deploy "${CONFIG[@]}" TESTVM_DB_DUMP=relative
+deploy "${CONFIG[@]}" DEPLOY_DB_DUMP=relative
 [[ $status -eq 0 ]] && ! has restore-db
-check "without --restore-db nothing is restored, whatever TESTVM_DB_DUMP says" $? "$(detail)"
+check "without --restore-db nothing is restored, whatever DEPLOY_DB_DUMP says" $? "$(detail)"
 deploy "${RESTORE[@]}" STUB_RESTORE=1 -- --restore-db
 [[ $status -eq 1 && "$output" == *"restore-db.sh failed"* && "$output" != *"Deployed version"* ]] \
   && has "ssh sudo -n bash /tmp/forgearrai-deploy.AbC123/restore-db.sh " \

@@ -2,7 +2,7 @@
 # Builds the deployment package dist/forgearrai-<version>.tar.gz. It runs no
 # tests (see run-tests.sh).
 #
-# Usage: [GOARCH=amd64] scripts/testvm/build-package.sh
+# Usage: [GOARCH=amd64] scripts/deploy/build-package.sh
 #
 # Variables: GOARCH (default amd64; linux is always the target).
 # Needs go and npm on this machine. When web/node_modules has no vue, it runs
@@ -12,14 +12,14 @@
 # stdout; everything else goes to stderr.
 set -euo pipefail
 
-# shellcheck source=scripts/testvm/lib.sh
+# shellcheck source=scripts/deploy/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 ROOT="$(root)"
 cd "$ROOT"
 
 arch="${GOARCH:-amd64}"
 # Computed before the build writes anything into the tree.
-ver="$(scripts/testvm/version.sh)"
+ver="$(scripts/deploy/version.sh)"
 commit=nogit
 [[ "$ver" == *+nogit ]] || commit="$(git rev-parse HEAD)"
 name="forgearrai-$ver"
@@ -49,8 +49,8 @@ rm -rf web/dist
 [[ -f web/dist/index.html ]] || die "the build did not produce web/dist/index.html"
 cp -R web/dist "$stage/web/dist"
 
-cp scripts/testvm/remote/env.template scripts/testvm/remote/forgearrai.service "$stage/"
-cp doc/despliegue_vm_test.md "$stage/doc/"
+cp scripts/deploy/remote/env.template scripts/deploy/remote/forgearrai.service "$stage/"
+cp doc/despliegue.md "$stage/doc/"
 
 cat > "$stage/VERSION.txt" <<VERSION
 version: $ver

@@ -1,4 +1,4 @@
-# Helpers shared by the local scripts of scripts/testvm/. Source it, do not run it.
+# Helpers shared by the local scripts of scripts/deploy/. Source it, do not run it.
 # shellcheck shell=bash
 
 # log prints a message to stderr, so stdout stays free for results.
@@ -17,9 +17,9 @@ root() {
   (cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 }
 
-# load_env_file <file>: sets the TESTVM_* variables of the file. The file is
+# load_env_file <file>: sets the DEPLOY_* variables of the file. The file is
 # parsed, never sourced, so nothing in it runs or is expanded. Only lines that
-# match ^TESTVM_[A-Z0-9_]+= count; quotes around a whole value are removed. A
+# match ^DEPLOY_[A-Z0-9_]+= count; quotes around a whole value are removed. A
 # variable that is already set (exported by the caller) is kept. A missing file
 # is not an error.
 load_env_file() {
@@ -29,7 +29,7 @@ load_env_file() {
   [[ -f "$file" && -r "$file" ]] || die "cannot read $file"
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
-    [[ "$line" =~ ^(TESTVM_[A-Z0-9_]+)=(.*)$ ]] || continue
+    [[ "$line" =~ ^(DEPLOY_[A-Z0-9_]+)=(.*)$ ]] || continue
     name="${BASH_REMATCH[1]}"
     value="${BASH_REMATCH[2]}"
     value="${value#"${value%%[![:space:]]*}"}"
@@ -46,21 +46,21 @@ load_env_file() {
 }
 
 # build_ssh_opts sets the arrays SSH_OPTS (for ssh) and SCP_OPTS (for scp) from
-# TESTVM_PORT, TESTVM_SSH_KEY and TESTVM_SSH_PUBKEY. No private key is read
-# here: with TESTVM_SSH_PUBKEY it stays in the ssh agent.
+# DEPLOY_PORT, DEPLOY_SSH_KEY and DEPLOY_SSH_PUBKEY. No private key is read
+# here: with DEPLOY_SSH_PUBKEY it stays in the ssh agent.
 # shellcheck disable=SC2034 # the arrays are used by the caller
 build_ssh_opts() {
-  local port="${TESTVM_PORT:-22}"
+  local port="${DEPLOY_PORT:-22}"
   local opts=(
     -o BatchMode=yes
     -o ConnectTimeout=10
     -o StrictHostKeyChecking=accept-new
   )
-  if [[ -n "${TESTVM_SSH_KEY:-}" ]]; then
-    opts+=(-i "$TESTVM_SSH_KEY")
-  elif [[ -n "${TESTVM_SSH_PUBKEY:-}" ]]; then
+  if [[ -n "${DEPLOY_SSH_KEY:-}" ]]; then
+    opts+=(-i "$DEPLOY_SSH_KEY")
+  elif [[ -n "${DEPLOY_SSH_PUBKEY:-}" ]]; then
     # The public key selects which identity of the agent is offered.
-    opts+=(-i "$TESTVM_SSH_PUBKEY" -o IdentitiesOnly=yes)
+    opts+=(-i "$DEPLOY_SSH_PUBKEY" -o IdentitiesOnly=yes)
   fi
   SSH_OPTS=(-p "$port" "${opts[@]}" -A)
   SCP_OPTS=(-P "$port" "${opts[@]}")

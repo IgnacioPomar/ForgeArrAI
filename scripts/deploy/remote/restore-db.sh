@@ -275,7 +275,7 @@ create_temporary_database() {
   ctype="$DUMP_CTYPE"
   if ! valid_locale "$collate" || ! valid_locale "$ctype"; then
     [[ -n "$locale" ]] || die "the dump does not give a usable libc locale; pass one with --locale
-(with deploy.sh, set TESTVM_DB_LOCALE), for example en_US.UTF-8. locale -a lists those of the VM."
+(with deploy.sh, set DEPLOY_DB_LOCALE), for example en_US.UTF-8. locale -a lists those of the VM."
     collate="$locale"
     ctype="$locale"
   fi
@@ -430,7 +430,7 @@ a pg_dump that is not newer than the pg_restore of this machine)"
   log "the database $DB_NAME has been replaced with the dump $dump, which is kept
 The old database is in $BACKUP
 Nothing undoes this restore, not even a failed installation. To go back, restore that backup
-(deploy.sh --restore-db with TESTVM_DB_DUMP=$BACKUP).
+(deploy.sh --restore-db with DEPLOY_DB_DUMP=$BACKUP).
 $SERVICE is left stopped: install.sh starts it (or: sudo systemctl start $SERVICE)."
 }
 

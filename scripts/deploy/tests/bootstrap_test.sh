@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Tests scripts/testvm/remote/bootstrap.sh: the rendering of its templates, with
+# Tests scripts/deploy/remote/bootstrap.sh: the rendering of its templates, with
 # the functions sourced, and whole runs in temporary roots with stubs of the
 # system commands on the PATH. It needs neither root, systemd nor PostgreSQL.
-# Usage: scripts/testvm/tests/bootstrap_test.sh
+# Usage: scripts/deploy/tests/bootstrap_test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -12,7 +12,7 @@ UNIT="$HERE/../remote/forgearrai.service"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# shellcheck source=scripts/testvm/remote/bootstrap.sh
+# shellcheck source=scripts/deploy/remote/bootstrap.sh
 source "$SCRIPT"
 
 fail=0

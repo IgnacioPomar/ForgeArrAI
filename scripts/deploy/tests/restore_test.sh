@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests scripts/testvm/remote/restore-db.sh: its validation of identifiers and
+# Tests scripts/deploy/remote/restore-db.sh: its validation of identifiers and
 # arguments, with the functions sourced, and whole runs in temporary roots with
 # stubs of the system and PostgreSQL commands on the PATH. It needs neither
 # root, systemd nor PostgreSQL.
@@ -8,7 +8,7 @@
 # throwaway databases, which it creates and drops. That part is skipped if the
 # server is not local, it is the one of FORGEARRAI_DATABASE_URL, the user cannot
 # create databases or pg_dump cannot dump from it.
-# Usage: scripts/testvm/tests/restore_test.sh
+# Usage: scripts/deploy/tests/restore_test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -16,7 +16,7 @@ SCRIPT="$HERE/../remote/restore-db.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# shellcheck source=scripts/testvm/remote/restore-db.sh
+# shellcheck source=scripts/deploy/remote/restore-db.sh
 source "$SCRIPT"
 
 fail=0
