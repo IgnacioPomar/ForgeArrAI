@@ -19,7 +19,7 @@ En la máquina desde la que despliegas:
 
 En la VM:
 
-- Debian o Ubuntu (el aprovisionamiento usa `apt-get`), con systemd.
+- Debian o Ubuntu (el aprovisionamiento usa `apt-get`), con systemd y `flock` (paquete `util-linux`, presente por defecto).
 - Arquitectura `x86_64` o `aarch64`.
 - Un usuario con acceso SSH por clave y `sudo` sin contraseña (`NOPASSWD`). `deploy.sh` comprueba ambas cosas antes de nada.
 - El aprovisionamiento instala el paquete `postgresql` de la distribución, que debe ser la 14 o posterior.
@@ -127,6 +127,18 @@ Con `--env prod`:
 - Los tests se ejecutan siempre con `run-tests.sh --require-db`: falla si falta `DATABASE_URL`, si es igual a `FORGEARRAI_DATABASE_URL`, si su host es `DEPLOY_HOST` o si `go test -v ./...` imprime «DATABASE_URL not set» (tests de base de datos omitidos).
 - Si algún test falla, no se construye ni se despliega.
 
+### Bloqueo contra despliegues simultáneos
+
+Dos despliegues a la vez sobre la misma VM se pisarían, vengan de la misma máquina o de otra. Por eso `deploy.sh` toma un bloqueo en la VM justo después de comprobar el acceso y antes de cualquier otra cosa (comprobación del marcador, `--bootstrap`, tests, copia, `--restore-db`, `--rollback` e instalación):
+
+- Abre una sesión SSH que ejecuta `sudo flock -n /run/lock/forgearrai-deploy.lock` y la mantiene abierta hasta el final. En esa sesión escribe quién tiene el bloqueo en `/run/lock/forgearrai-deploy.info` (usuario, máquina, pid, entorno, acción y hora UTC).
+- Si el bloqueo ya está tomado, termina enseguida con código 1, sin copiar ni modificar nada, y muestra ese contenido.
+- Se libera solo cuando el despliegue termina, falla, se interrumpe (Ctrl-C, `SIGTERM`), se mata con `kill -9` o se corta la conexión: la sesión se cierra y `flock` suelta el bloqueo. Con un corte de red sin cierre, la VM lo libera cuando `sshd` detecta que la conexión ha muerto (el cliente envía un keep-alive cada 15 s; la espera depende de `ClientAliveInterval` y de los tiempos de TCP de la VM).
+- El bloqueo cubre los **tests y la construcción** locales, que pueden tardar: mientras tanto, otro despliegue sobre la misma VM falla. `DEPLOY_LOCK_TIMEOUT` (30 s por defecto) es lo que espera la confirmación de la VM, no el bloqueo ajeno: un bloqueo ocupado falla al momento.
+- `/run/lock` es temporal: no sobrevive a un reinicio de la VM, y entonces tampoco hay bloqueo que liberar. `flock` viene en `util-linux`; `--bootstrap` comprueba que está.
+- `.info` no se borra al liberar: solo se lee cuando el bloqueo está ocupado, y quien lo toma lo reescribe.
+- No hay bloqueo entre VMs distintas: cada VM tiene el suyo.
+
 ### Opciones
 
 | Opción | Efecto |
@@ -168,6 +180,7 @@ Se leen del entorno o de `scripts/deploy/<env>.env`.
 | `DEPLOY_PUBLIC_URL` | no | `http://<host>:<DEPLOY_APP_PORT>` | URL externa de la VM. El aprovisionamiento la escribe en `FORGE_PUBLIC_URL` al crear `shared/.env`. |
 | `DEPLOY_DB_DUMP` | sí, con `--restore-db` | | Ruta absoluta **en la VM** de un volcado ya subido (`pg_dump -Fc` o `-Ft`). El despliegue no lo sube ni lo borra. |
 | `DEPLOY_DB_LOCALE` | no | | Locale de la base nueva, solo si el volcado no lo indica. Debe existir en la VM (p. ej. `en_US.UTF-8`). |
+| `DEPLOY_LOCK_TIMEOUT` | no | `30` | Segundos que se espera la confirmación del bloqueo de la VM (ver [Bloqueo](#bloqueo-contra-despliegues-simultáneos)). |
 
 ## Estructura en la VM
 
@@ -285,7 +298,7 @@ Si falla antes de la sustitución, borra la base temporal y vuelve a arrancar el
 - Sin rollback automático y sin migraciones hacia atrás (ver [Rollback manual](#rollback-manual)).
 - Los tokens se generan una sola vez, en el aprovisionamiento. Rotarlos es manual.
 - Solo Debian y Ubuntu, con `x86_64` o `aarch64`.
-- El despliegue no tiene bloqueo: dos despliegues simultáneos a la misma VM pueden pisarse. Haz uno cada vez.
+- El bloqueo (ver [arriba](#bloqueo-contra-despliegues-simultáneos)) es por VM y solo protege a quien usa `deploy.sh`: quien despliega a mano no lo respeta.
 - Si `DATABASE_URL` está definido en el entorno local, los tests de base de datos lo usan. `run-tests.sh` se niega a correr si coincide con `FORGEARRAI_DATABASE_URL`; si no está definido, esos tests se omiten con un aviso.
 
 ## Verificación

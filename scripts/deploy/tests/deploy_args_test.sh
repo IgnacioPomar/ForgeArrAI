@@ -50,6 +50,14 @@ echo >> "$CALLS.ssh-args"
 case "$command" in
   true) exit "${STUB_CONNECT:-0}" ;;
   "sudo -n true") exit "${STUB_SUDO:-0}" ;;
+  "sudo -n flock "*)
+    # The lock session: it stays until its stdin ends, as on the VM.
+    [[ "${STUB_LOCK:-0}" == 0 ]] || exit "$STUB_LOCK"
+    echo LOCKED
+    cat >/dev/null
+    exit 0
+    ;;
+  "sudo -n cat "*) echo "${STUB_LOCK_INFO-someone@elsewhere pid 1 env=test action=deploy since now}" ;;
   "sudo -n sh -c "*) echo "${STUB_VM_STATE-marker:test}"; exit "${STUB_MARKER_EXIT:-0}" ;;
   "uname -m") echo "${STUB_MACHINE:-x86_64}" ;;
   "mktemp -d "*) echo "${STUB_MKTEMP:-/tmp/forgearrai-deploy.AbC123}" ;;
@@ -129,6 +137,27 @@ has() { [[ "$calls" == *"$1"* ]]; }
 # line_of <text>: the number of the first call that contains the text.
 line_of() { grep -nF -- "$1" "$CALLS" | head -n 1 | cut -d: -f1; }
 detail() { printf 'status %s, calls:\n%s\noutput:\n%s' "$status" "$calls" "$output"; }
+
+# The lock of the VM.
+for mode in "" --bootstrap --restore-db "--rollback $TMP/built.tar.gz"; do
+  # shellcheck disable=SC2086 # the mode is one or two words
+  deploy "${CONFIG[@]}" STUB_LOCK=75 DEPLOY_DB_DUMP=/srv/x.dump -- $mode
+  [[ $status -eq 1 && "$output" == *"another deployment is running"* && "$output" == *"someone@elsewhere pid 1"* \
+    && "$calls" == *"ssh sudo -n cat /run/lock/forgearrai-deploy.info"* ]] \
+    && ! has run-tests && ! has "build GOARCH" && ! has "ssh mktemp" && ! has rsync && ! has scp \
+    && ! has "ssh sudo -n bash" && ! has "ssh sudo -n sh -c"
+  check "a lock held by another run stops '${mode:-deploy}' before it changes anything, and names the holder" $? "$(detail)"
+done
+deploy "${CONFIG[@]}" STUB_LOCK=75 STUB_LOCK_INFO= -- --skip-tests
+[[ $status -eq 1 && "$output" == *"another deployment is running"* && "$output" == *"unknown"* ]]
+check "a lock without information still stops the run" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_LOCK=127
+[[ $status -eq 1 && "$output" == *"cannot take the deployment lock"* && "$output" == *"flock"* ]] \
+  && ! has run-tests && ! has "ssh mktemp"
+check "a failure of flock other than a busy lock is reported as such" $? "$(detail)"
+deploy "${CONFIG[@]}" DEPLOY_LOCK_TIMEOUT=0
+[[ $status -eq 1 && "$output" == *"invalid DEPLOY_LOCK_TIMEOUT"* ]]
+check "an invalid DEPLOY_LOCK_TIMEOUT is rejected" $? "$(detail)"
 
 # Arguments.
 deploy "${CONFIG[@]}" -- --nope
@@ -220,7 +249,7 @@ rm -rf "$REPO/dist"
 deploy "${CONFIG[@]}"
 order=""
 previous=0
-for step in "ssh true" "ssh sudo -n true" "ssh uname -m" run-tests "build GOARCH=amd64" "ssh mktemp -d" \
+for step in "ssh true" "ssh sudo -n true" "ssh uname -m" "ssh sudo -n flock -n -E 75 /run/lock/forgearrai-deploy.lock" "ssh sudo -n sh -c" run-tests "build GOARCH=amd64" "ssh mktemp -d" \
   "rsync -L --progress" "install.sh /tmp/forgearrai-deploy.AbC123/forgearrai-9.9.built.tar.gz --root /opt/forgearrai" \
   "ssh rm -rf -- /tmp/forgearrai-deploy.AbC123"; do
   number="$(line_of "$step")"
@@ -252,7 +281,7 @@ deploy "${CONFIG[@]}" -- --skip-tests
 check "--skip-tests builds without tests" $? "$(detail)"
 
 deploy "${CONFIG[@]}" STUB_TESTS=1
-[[ $status -ne 0 && "$(tail -n 1 "$CALLS")" == run-tests && "$(grep -c "^ssh " "$CALLS")" == 4 ]]
+[[ $status -ne 0 && "$(tail -n 1 "$CALLS")" == run-tests && "$(grep -c "^ssh " "$CALLS")" == 5 ]]
 check "failing tests: no build, and only the checks reached the VM" $? "$(detail)"
 
 deploy "${CONFIG[@]}" STUB_BUILD=1

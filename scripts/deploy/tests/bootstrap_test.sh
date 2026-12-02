@@ -379,6 +379,9 @@ untouched "a machine without apt-get" "apt-get not found"
 cp "$STUBS/apt-get" "$BARE/"
 RUN_PATH="$BARE" run_bootstrap
 untouched "a machine without systemctl" "systemctl not found"
+cp "$STUBS/systemctl" "$BARE/"
+RUN_PATH="$BARE" run_bootstrap
+untouched "a machine without flock" "flock not found"
 
 new_vm old-postgres
 run_bootstrap STUB_PG_VERSION=130011

@@ -233,6 +233,8 @@ main() {
   command -v apt-get >/dev/null 2>&1 \
     || die "apt-get not found: only Debian, Ubuntu and their derivatives are supported"
   command -v systemctl >/dev/null 2>&1 || die "systemctl not found: the VM must use systemd"
+  # deploy.sh takes its lock against simultaneous deployments with flock.
+  command -v flock >/dev/null 2>&1 || die "flock not found: install util-linux, which deploy.sh needs for its lock"
   [[ -d "${FORGE_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ]] \
     || die "systemd is not running on this machine"
   local env_file="$root/shared/.env" has_env=""

@@ -48,6 +48,7 @@
 #                      dump (pg_dump -Fc or -Ft) already there; never deleted
 #   DEPLOY_DB_LOCALE   with --restore-db: locale of the new database, when the
 #                      dump does not give one
+#   DEPLOY_LOCK_TIMEOUT seconds to wait for the VM to confirm the lock (30)
 #
 # Without DEPLOY_SSH_KEY a running ssh agent with an identity is needed. The
 # agent is forwarded to the VM (ssh -A).
@@ -66,6 +67,14 @@
 #
 # Before any change, it prints the target: environment, user@host:port, root, URL
 # and action. It refuses to go on if the VM is marked with another environment.
+#
+# Lock: right after checking the access, and before anything is changed (marker
+# check, bootstrap, tests, copy, restoration, installation: --rollback too), it
+# takes a lock on the VM. It keeps an ssh session open that runs
+# sudo flock -n /run/lock/forgearrai-deploy.lock, and writes who holds it to
+# /run/lock/forgearrai-deploy.info. If another run holds it, it prints that and
+# exits with 1 at once. The lock is freed when this script ends, fails, is
+# interrupted or killed, or loses the connection. The VM needs flock (util-linux).
 #
 # It exits with 0 on success, 2 on wrong arguments and 1 on any other failure.
 set -euo pipefail
@@ -388,12 +397,117 @@ Prepare it with: scripts/deploy/deploy.sh --bootstrap --env $environment"
 
 remote_tmp=""
 
+# The lock is kept by an ssh session that stays open for the whole run: on the
+# VM, flock holds the lock for as long as its command (a cat that reads the
+# stdin of the session) lives. When this script ends, fails, is killed or loses
+# the connection, that stdin reaches EOF and the lock is released by itself.
+LOCK_FILE=/run/lock/forgearrai-deploy.lock
+LOCK_INFO=/run/lock/forgearrai-deploy.info
+LOCK_BUSY=75
+lock_pid=""
+lock_in=""
+lock_out=""
+
+# lock_holder prints who takes the lock, on one line with only safe characters
+# (the VM shell parses it).
+lock_holder() {
+  local who host action="deploy"
+  who="${USER:-$(id -un 2>/dev/null || echo unknown)}"
+  host="$(hostname 2>/dev/null || echo unknown)"
+  who="${who//[^A-Za-z0-9._-]/_}"
+  host="${host//[^A-Za-z0-9._-]/_}"
+  if [[ -n "$bootstrap" ]]; then
+    action=bootstrap
+  elif [[ -n "$rollback" ]]; then
+    action=rollback
+  elif [[ -n "$restore_db" ]]; then
+    action=deploy+restore-db
+  fi
+  printf '%s@%s pid %s env=%s action=%s since %s\n' "$who" "$host" "$$" "$environment" "$action" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+
+# acquire_lock takes the lock of the VM, or exits with status 1 if somebody
+# else has it. It runs before anything is copied or changed.
+acquire_lock() {
+  local timeout="${DEPLOY_LOCK_TIMEOUT:-30}"
+  [[ "$timeout" =~ ^[1-9][0-9]{0,3}$ ]] || die "invalid DEPLOY_LOCK_TIMEOUT: it must be a number of seconds"
+  log "taking the deployment lock of the VM"
+  # shellcheck disable=SC2016 # it is for the shell of the VM
+  local script='printf "%s\n" "$1" > '"$LOCK_INFO"'; echo LOCKED; exec cat >/dev/null'
+  local command
+  command="$(remote_q sudo -n flock -n -E "$LOCK_BUSY" "$LOCK_FILE" sh -c "$script" sh "$(lock_holder)")"
+  # The keep-alive makes ssh notice a dead connection, and so ends the session.
+  coproc LOCK { exec ssh "${SSH_OPTS[@]}" -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -- "$DEPLOY_USER@$DEPLOY_HOST" "$command"; }
+  lock_pid="$LOCK_PID"
+  lock_out="${LOCK[0]}"
+  lock_in="${LOCK[1]}"
+
+  local line="" rc=0
+  while true; do
+    IFS= read -r -t "$timeout" -u "$lock_out" line || {
+      rc=$?
+      break
+    }
+    [[ "$line" != LOCKED ]] || break
+  done
+  [[ "$rc" -ne 0 ]] || return 0
+
+  local status=0
+  if [[ "$rc" -gt 128 ]]; then
+    # The session is alive but said nothing: the VM is not answering.
+    release_lock
+    die "the VM did not confirm the lock in $timeout seconds; nothing was changed"
+  fi
+  # EOF: the session ended, and its status tells why.
+  wait "$lock_pid" || status=$?
+  lock_pid=""
+  release_lock
+  if [[ "$status" -eq "$LOCK_BUSY" ]]; then
+    local holder
+    holder="$(remote sudo -n cat "$LOCK_INFO" 2>/dev/null | head -n 1)" || holder=""
+    die "another deployment is running on $DEPLOY_HOST; nothing was changed.
+Held by: ${holder:-unknown (no information in $LOCK_INFO)}
+The lock is released when that deployment ends, fails or is interrupted. Wait, and try again."
+  fi
+  die "cannot take the deployment lock on the VM (status $status; see above); nothing was changed.
+It needs flock (package util-linux) and sudo without a password."
+}
+
+# release_lock closes the stdin of the lock session, which frees the lock on
+# the VM, and waits for the session to end. It is safe to call more than once.
+release_lock() {
+  [[ -n "$lock_in" ]] || return 0
+  local pid="$lock_pid" i
+  exec {lock_in}>&-
+  lock_in=""
+  lock_pid=""
+  if [[ -n "$pid" ]]; then
+    for ((i = 0; i < 100; i++)); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+    fi
+    wait "$pid" 2>/dev/null || true
+  fi
+  exec {lock_out}<&-
+  lock_out=""
+}
+
 # cleanup removes the temporary directory of the VM, once.
 cleanup() {
   [[ -n "$remote_tmp" ]] || return 0
   local dir="$remote_tmp"
   remote_tmp=""
   remote rm -rf -- "$dir" || log "WARNING: could not remove $dir on the VM"
+}
+
+# on_exit runs when the script ends, for any reason: it removes the temporary
+# directory of the VM and only then frees the lock.
+on_exit() {
+  cleanup
+  release_lock
 }
 
 # copy_to_vm <file>...: creates remote_tmp and copies the files into it.
@@ -466,9 +580,15 @@ main() {
   check_git_state
   build_ssh_opts
   check_vm
+  # Before the marker check, the bootstrap, the copy, the restoration and the
+  # installation: all of them, and --rollback, run with the lock held.
+  trap on_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  acquire_lock
   check_marker
 
-  trap cleanup EXIT
   if [[ -n "$bootstrap" ]]; then
     run_bootstrap
     return
