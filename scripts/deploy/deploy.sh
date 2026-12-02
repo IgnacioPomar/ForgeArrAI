@@ -10,9 +10,19 @@
 #   --confirm <host>  needed in prod when there is no terminal to ask in: it must
 #                     be exactly DEPLOY_HOST. In a terminal, prod asks for the
 #                     host instead. test never asks
-#   --skip-tests      do not run the tests
+#   --skip-tests      do not run the tests (not valid in prod)
 #   --skip-build      deploy the newest package of dist/; runs no tests either
-#   --tarball <file>  deploy that package; implies --skip-build
+#                     (not valid in prod)
+#   --tarball <file>  deploy that package; implies --skip-build (not valid in
+#                     prod: there, only --rollback takes a package already built)
+#   --rollback <file> install a package already built, to go back to an older
+#                     version, in either environment. It prints the version and
+#                     the commit of the package before the confirmation, and
+#                     runs no tests and no git checks. The database and its
+#                     migrations are NOT touched: an older version may not work
+#                     with a database that is already migrated. Not valid with
+#                     --skip-tests, --skip-build, --tarball, --restore-db or
+#                     --bootstrap
 #   --bootstrap       prepare the VM (remote/bootstrap.sh), mark it with --env
 #                     and stop: no tests, build or installation
 #   --restore-db      replace the database of the VM with the dump of
@@ -45,6 +55,14 @@
 # Needs on this machine: ssh, ssh-add, scp (rsync is optional), and go and npm
 # for the tests and the build. On the VM: Debian or Ubuntu with systemd, and
 # sudo without a password for DEPLOY_USER. The guide is doc/despliegue.md.
+#
+# In prod, a build is only made from the branch main with a clean working tree
+# (nothing uncommitted, nothing untracked) and a version without -SNAPSHOT, and
+# only after all the tests have passed, including the database ones
+# (run-tests.sh --require-db: DATABASE_URL is needed, and it must not be the
+# database of the platform or the one of DEPLOY_HOST). prod refuses
+# --restore-db, --skip-tests, --skip-build and --tarball (without --rollback)
+# with status 2, before connecting.
 #
 # Before any change, it prints the target: environment, user@host:port, root, URL
 # and action. It refuses to go on if the VM is marked with another environment.
@@ -86,16 +104,21 @@ bootstrap=""
 restore_db=""
 environment=""
 confirm=""
+rollback=""
+package_info=""
+skip_build_flag=""
+tarball_flag=""
 
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --skip-tests) skip_tests=1 ;;
-      --skip-build) skip_build=1 ;;
+      --skip-build) skip_build=1 skip_build_flag=1 ;;
       --tarball)
         [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || bad_args "--tarball needs a file"
         tarball="$2"
         skip_build=1
+        tarball_flag=1
         shift
         ;;
       --env)
@@ -106,6 +129,13 @@ parse_args() {
       --confirm)
         [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || bad_args "--confirm needs the host"
         confirm="$2"
+        shift
+        ;;
+      --rollback)
+        [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || bad_args "--rollback needs a package file"
+        rollback=1
+        tarball="$2"
+        skip_build=1
         shift
         ;;
       --bootstrap) bootstrap=1 ;;
@@ -120,6 +150,16 @@ parse_args() {
   done
   [[ -n "$environment" ]] || bad_args "--env test|prod is required"
   [[ -z "$bootstrap" || -z "$restore_db" ]] || bad_args "--restore-db cannot be used with --bootstrap"
+  if [[ -n "$rollback" ]]; then
+    [[ -z "$skip_tests" && -z "$skip_build_flag" && -z "$tarball_flag" && -z "$restore_db" && -z "$bootstrap" ]] \
+      || bad_args "--rollback cannot be used with --skip-tests, --skip-build, --tarball, --restore-db or --bootstrap"
+  fi
+  if [[ "$environment" == prod ]]; then
+    [[ -z "$restore_db" ]] || bad_args "--restore-db is not allowed in prod"
+    [[ -z "$skip_tests" ]] || bad_args "--skip-tests is not allowed in prod"
+    [[ -z "$skip_build_flag" ]] || bad_args "--skip-build is not allowed in prod"
+    [[ -z "$tarball_flag" ]] || bad_args "--tarball is not allowed in prod; use --rollback <package> for a package already built"
+  fi
 }
 
 # expand_home <path>: replaces a leading ~/, which no shell has expanded when
@@ -189,7 +229,9 @@ describe_action() {
     return
   fi
   local text="deploy"
-  if [[ -n "$tarball" ]]; then
+  if [[ -n "$rollback" ]]; then
+    text="roll back to the package $tarball (no tests, no git checks; database untouched)"
+  elif [[ -n "$tarball" ]]; then
     text+=" the package $tarball"
   elif [[ -n "$skip_build" ]]; then
     text+=" the newest package of dist/"
@@ -211,6 +253,7 @@ print_target() {
   echo "  root:        $DEPLOY_ROOT"
   echo "  URL:         $public_url"
   echo "  action:      $(describe_action)"
+  [[ -z "$package_info" ]] || echo "$package_info"
 }
 
 # confirm_target: in prod, nothing goes on unless the host is typed in a
@@ -228,6 +271,38 @@ Confirm with --confirm $DEPLOY_HOST; nothing was changed."
   printf 'This is PRODUCTION. Type the host (%s) to go on: ' "$DEPLOY_HOST" >&2
   IFS= read -r answer || answer=""
   [[ "$answer" == "$DEPLOY_HOST" ]] || die "not confirmed; nothing was changed"
+}
+
+# check_git_state: in prod, a build only comes from main, with a clean tree and
+# a version that is not a SNAPSHOT. It runs before anything is built.
+check_git_state() {
+  [[ "$environment" == prod && -z "$bootstrap" && -z "$skip_build" ]] || return 0
+  local branch status version
+  branch="$(git -C "$ROOT" symbolic-ref --short HEAD 2>/dev/null)" \
+    || die "prod: cannot tell the git branch (detached HEAD?); nothing was built or deployed"
+  [[ "$branch" == main ]] || die "prod is only deployed from main, and this is '$branch'; nothing was built or deployed"
+  status="$(git -C "$ROOT" status --porcelain)" || die "prod: git status failed; nothing was built or deployed"
+  [[ -z "$status" ]] || die "prod needs a clean working tree (nothing uncommitted or untracked); nothing was built or deployed.
+$status"
+  version="$("$SCRIPTS/version.sh")" || die "prod: cannot compute the version"
+  [[ "$version" != *-SNAPSHOT* ]] || die "prod: the version $version is a SNAPSHOT; nothing was built or deployed"
+}
+
+# read_package_info: with --rollback, reads the version and the commit of the
+# package (select_package has checked that it is readable).
+read_package_info() {
+  [[ -n "$rollback" ]] || return 0
+  local text version commit
+  text="$(tar -xzOf "$package" --wildcards '*/VERSION.txt' 2>/dev/null)" \
+    || die "--rollback: $package has no VERSION.txt; it is not a package of this platform"
+  version="$(sed -n 's/^version: //p' <<<"$text" | head -n 1)"
+  commit="$(sed -n 's/^commit: //p' <<<"$text" | head -n 1)"
+  [[ -n "$version" ]] || die "--rollback: the VERSION.txt of $package has no version"
+  package_info="  package:     ${package##*/}
+  version:     $version
+  commit:      ${commit:-unknown}
+  WARNING:     the database and its migrations are NOT touched; an older version
+               may not work with a database that is already migrated"
 }
 
 # check_keys checks the local side of the authentication.
@@ -385,8 +460,10 @@ main() {
   if [[ -z "$bootstrap" && -n "$skip_build" ]]; then
     select_package
   fi
+  read_package_info
   print_target
   confirm_target
+  check_git_state
   build_ssh_opts
   check_vm
   check_marker
@@ -400,7 +477,9 @@ main() {
   if [[ -z "$skip_build" ]]; then
     if [[ -z "$skip_tests" ]]; then
       log "running the tests"
-      "$SCRIPTS/run-tests.sh" || die "the tests failed; nothing was built or deployed"
+      local test_args=()
+      [[ "$environment" != prod ]] || test_args=(--require-db)
+      DEPLOY_HOST="$DEPLOY_HOST" "$SCRIPTS/run-tests.sh" ${test_args[@]+"${test_args[@]}"} || die "the tests failed; nothing was built or deployed"
     fi
     local output
     output="$(GOARCH="$arch" "$SCRIPTS/build-package.sh")" || die "the build failed; nothing was deployed"

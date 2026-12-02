@@ -14,14 +14,14 @@ VM="$REPO/scripts/deploy"
 STUBS="$TMP/stubs"
 CALLS="$TMP/calls"
 mkdir -p "$VM" "$STUBS" "$TMP/home/.ssh"
-cp "$HERE/../lib.sh" "$HERE/../deploy.sh" "$VM/"
+cp "$HERE/../lib.sh" "$HERE/../deploy.sh" "$HERE/../version.sh" "$VM/"
 cp -R "$HERE/../remote" "$VM/remote"
 
 # make_package <path> <version>
 make_package() {
   local dir="$TMP/pkg/forgearrai-$2"
   mkdir -p "$dir" "$(dirname "$1")"
-  echo "version: $2" > "$dir/VERSION.txt"
+  printf "version: %s\ncommit: c0ffee%s\n" "$2" "$2" > "$dir/VERSION.txt"
   tar -C "$TMP/pkg" -czf "$1" "forgearrai-$2"
 }
 make_package "$TMP/built.tar.gz" 9.9.built
@@ -80,6 +80,16 @@ exit "${STUB_COPY:-0}"
 STUB
 done
 chmod +x "$STUBS"/* "$VM"/*.sh
+
+# The stub repository is a real one, on main with a clean tree: prod checks it.
+git -C "$REPO" init -q -b main
+printf '1.0\n' > "$REPO/VERSION"
+printf 'dist/\nscripts/deploy/*.env\n' > "$REPO/.gitignore"
+git_commit() {
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=t -c user.email=t@example.test -c core.hooksPath=/dev/null commit -q --no-verify --allow-empty -m "$1"
+}
+git_commit first
 
 fail=0
 check() { # check <name> <condition-exit-status> [detail]
@@ -428,7 +438,7 @@ printf 'DEPLOY_HOST=prod.example.test\nDEPLOY_USER=producer\nDEPLOY_ROOT=/srv/pr
 deploy STUB_VM_STATE=marker:test -- --skip-tests
 [[ $status -eq 0 ]] && grep -qF 'tester@test.example.test' "$CALLS.ssh-args" && ! grep -qF 'prod.example.test' "$CALLS.ssh-args"
 check "--env test reads test.env only" $? "$(detail)"
-deploy STUB_VM_STATE=marker:prod -- --env prod --confirm prod.example.test --skip-tests
+deploy STUB_VM_STATE=marker:prod -- --env prod --confirm prod.example.test --rollback "$TMP/built.tar.gz"
 [[ $status -eq 0 ]] && grep -qF 'producer@prod.example.test' "$CALLS.ssh-args" && ! grep -qF 'test.example.test' "$CALLS.ssh-args" \
   && has "sh /srv/prod" && [[ "$output" == *"environment: prod"* && "$output" == *"root:        /srv/prod"* ]]
 check "--env prod reads prod.env only, without touching test.env" $? "$(detail)"
@@ -466,7 +476,7 @@ check "test never asks for confirmation" $? "$(detail)"
 if command -v script >/dev/null 2>&1; then
   ask() { # ask <answer>: runs prod in a pseudo terminal
     : > "$CALLS"
-    out="$(cd "$TMP" && printf '%s\n' "$1" | script -qec "env -i PATH=$STUBS:$PATH HOME=$TMP/home CALLS=$CALLS STUB_REPO=$REPO STUB_BUILT=$TMP/built.tar.gz STUB_VM_STATE=marker:prod DEPLOY_HOST=vm.example.test DEPLOY_USER=deployer $VM/deploy.sh --env prod --skip-tests" /dev/null 2>&1)"
+    out="$(cd "$TMP" && printf '%s\n' "$1" | script -qec "env -i PATH=$STUBS:$PATH HOME=$TMP/home CALLS=$CALLS STUB_REPO=$REPO STUB_BUILT=$TMP/built.tar.gz STUB_VM_STATE=marker:prod DEPLOY_HOST=vm.example.test DEPLOY_USER=deployer $VM/deploy.sh --env prod --rollback $TMP/built.tar.gz" /dev/null 2>&1)"
     calls="$(cat "$CALLS")"
   }
   ask "wrong.example.test"
@@ -507,5 +517,113 @@ check "an unexpected answer about the marker is refused" $? "$(detail)"
 deploy "${CONFIG[@]}" STUB_MARKER_EXIT=1
 [[ $status -eq 1 ]] && ! has mktemp
 check "a failing read of the marker is refused" $? "$(detail)"
+
+# Production: the arguments that are refused, before connecting.
+rm -rf "$REPO/dist"
+for flags in "--restore-db" "--skip-tests" "--skip-build" "--tarball $TMP/built.tar.gz"; do
+  # shellcheck disable=SC2086
+  deploy "${PROD[@]}" DEPLOY_DB_DUMP=/tmp/x.dump -- --env prod --confirm vm.example.test $flags
+  [[ $status -eq 2 && -z "$calls" && "$output" == *"not allowed in prod"* && "$output" != *"Target:"* ]]
+  check "prod with $flags exits with 2 without connecting" $? "$(detail)"
+done
+deploy "${PROD[@]}" -- --env prod --confirm vm.example.test --tarball "$TMP/built.tar.gz" --skip-tests --skip-build
+[[ $status -eq 2 && -z "$calls" ]]
+check "prod with several shortcuts exits with 2" $? "$(detail)"
+deploy "${CONFIG[@]}" -- --skip-tests --tarball "$TMP/built.tar.gz"
+[[ $status -eq 0 ]] && ! has run-tests && ! has "build "
+check "test keeps --skip-tests and --tarball" $? "$(detail)"
+
+# Production: git state.
+PRODRUN=(--env prod --confirm vm.example.test)
+deploy "${PROD[@]}" -- "${PRODRUN[@]}"
+[[ $status -eq 0 && "$output" == *"Deployed version: 9.9.built"* ]] \
+  && [[ "$(grep -c . "$CALLS")" -gt 0 ]] && has "run-tests" && has "build GOARCH=amd64"
+check "prod from main with a clean tree tests, builds and deploys" $? "$(detail)"
+deploy "${PROD[@]}" -- "${PRODRUN[@]}"
+[[ "$(line_of run-tests)" -lt "$(line_of 'build GOARCH')" ]]
+check "prod runs the tests before the build" $? "$(detail)"
+
+git -C "$REPO" checkout -q -b feature
+deploy "${PROD[@]}" -- "${PRODRUN[@]}"
+[[ $status -eq 1 && "$output" == *"only deployed from main"* && "$output" == *"'feature'"* ]] \
+  && ! has run-tests && ! has "build " && ! has mktemp
+check "prod from another branch builds and deploys nothing" $? "$(detail)"
+deploy "${PROD[@]}" -- "${PRODRUN[@]}" --bootstrap
+[[ $status -eq 0 ]]
+check "--bootstrap in prod does not need main" $? "$(detail)"
+git -C "$REPO" checkout -q --detach
+deploy "${PROD[@]}" -- "${PRODRUN[@]}"
+[[ $status -eq 1 && "$output" == *"cannot tell the git branch"* ]] && ! has run-tests && ! has mktemp
+check "prod with a detached HEAD builds and deploys nothing" $? "$(detail)"
+git -C "$REPO" checkout -q main
+
+echo changed >> "$REPO/VERSION.tmp"
+deploy "${PROD[@]}" -- "${PRODRUN[@]}"
+[[ $status -eq 1 && "$output" == *"clean working tree"* && "$output" == *"VERSION.tmp"* ]] && ! has run-tests && ! has "build " && ! has mktemp
+check "prod with an untracked file builds and deploys nothing" $? "$(detail)"
+rm "$REPO/VERSION.tmp"
+echo 1.1 > "$REPO/VERSION"
+deploy "${PROD[@]}" -- "${PRODRUN[@]}"
+[[ $status -eq 1 && "$output" == *"clean working tree"* ]] && ! has run-tests && ! has "build " && ! has mktemp
+check "prod with uncommitted changes builds and deploys nothing" $? "$(detail)"
+deploy "${CONFIG[@]}"
+[[ $status -eq 0 ]] && has run-tests
+check "test does not check the branch or the tree" $? "$(detail)"
+git -C "$REPO" checkout -q -- VERSION
+
+# Production: the tests, with the database.
+cat > "$VM/run-tests.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "run-tests args=[$*] DEPLOY_HOST=${DEPLOY_HOST:-}" >> "$CALLS"
+exit "${STUB_TESTS:-0}"
+STUB
+git_commit "run-tests stub that records its arguments"
+deploy "${PROD[@]}" -- "${PRODRUN[@]}"
+[[ $status -eq 0 ]] && has "run-tests args=[--require-db] DEPLOY_HOST=vm.example.test"
+check "prod always runs the tests with --require-db and DEPLOY_HOST" $? "$(detail)"
+deploy "${CONFIG[@]}"
+[[ $status -eq 0 ]] && has "run-tests args=[] "
+check "test runs the tests without --require-db" $? "$(detail)"
+deploy "${PROD[@]}" STUB_TESTS=1 -- "${PRODRUN[@]}"
+[[ $status -eq 1 && "$output" == *"tests failed"* ]] && ! has "build " && ! has mktemp && ! has "bash "
+check "prod with a failing test builds and deploys nothing" $? "$(detail)"
+
+# Rollback.
+deploy "${PROD[@]}" -- "${PRODRUN[@]}" --rollback "$TMP/built.tar.gz"
+[[ $status -eq 0 && "$output" == *"version:     9.9.built"* && "$output" == *"commit:      c0ffee9.9.built"* \
+  && "$output" == *"NOT touched"* && "$output" == *"Deployed version: 9.9.built"* ]] \
+  && ! has run-tests && ! has "build " && has "install.sh /tmp/forgearrai-deploy.AbC123/built.tar.gz"
+check "--rollback shows version, commit and the database warning, and installs without tests" $? "$(detail)"
+[[ "$output" == *"version:     9.9.built"*"Deployed version"* ]]
+check "--rollback shows the package before the installation" $? "$(detail)"
+git -C "$REPO" checkout -q -b old
+echo dirty > "$REPO/untracked"
+deploy "${PROD[@]}" -- "${PRODRUN[@]}" --rollback "$TMP/built.tar.gz"
+[[ $status -eq 0 ]]
+check "--rollback ignores the branch and the state of the tree" $? "$(detail)"
+rm "$REPO/untracked"
+git -C "$REPO" checkout -q main
+deploy "${PROD[@]}" -- --env prod --rollback "$TMP/built.tar.gz"
+[[ $status -eq 1 && -z "$calls" && "$output" == *"Target:"* && "$output" == *"version:     9.9.built"* ]]
+check "--rollback in prod shows the package and still asks for confirmation" $? "$(detail)"
+deploy "${CONFIG[@]}" -- --rollback "$TMP/built.tar.gz"
+[[ $status -eq 0 && "$output" == *"commit:      c0ffee9.9.built"* ]] && ! has run-tests && ! has "build "
+check "--rollback works in test" $? "$(detail)"
+printf 'not a package' > "$TMP/bad.tar.gz"
+deploy "${CONFIG[@]}" -- --rollback "$TMP/bad.tar.gz"
+[[ $status -eq 1 && -z "$calls" && "$output" == *"VERSION.txt"* ]]
+check "--rollback with a file that is not a package fails before connecting" $? "$(detail)"
+deploy "${CONFIG[@]}" -- --rollback "$TMP/missing.tar.gz"
+[[ $status -ne 0 && -z "$calls" ]]
+check "--rollback with a missing file fails before connecting" $? "$(detail)"
+deploy "${CONFIG[@]}" -- --rollback
+[[ $status -eq 2 && -z "$calls" ]]
+check "--rollback needs a file" $? "$(detail)"
+for flags in --skip-tests --skip-build "--tarball $TMP/built.tar.gz" --restore-db --bootstrap; do
+  # shellcheck disable=SC2086
+  deploy "${CONFIG[@]}" DEPLOY_DB_DUMP=/tmp/x.dump -- --rollback "$TMP/built.tar.gz" $flags
+  [[ $status -eq 2 && -z "$calls" && "$output" == *"--rollback cannot be used"* ]]
+  check "--rollback with $flags exits with 2" $? "$(detail)"
+done
 
 exit "$fail"

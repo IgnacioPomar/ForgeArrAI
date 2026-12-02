@@ -118,15 +118,25 @@ Flujo completo, sin opciones:
 
 La versión tiene la forma `MAJOR.MINOR.YYYYMMDD[-SNAPSHOT]+<sha8>`: la fecha es la del commit de HEAD y `-SNAPSHOT` aparece si el árbol tiene cambios sin confirmar.
 
+### Protecciones de producción
+
+Con `--env prod`:
+
+- `--restore-db`, `--skip-tests`, `--skip-build` y `--tarball` (sin `--rollback`) terminan con código 2 antes de conectar.
+- Antes de los tests, la rama debe ser `main`, `git status --porcelain` debe estar vacío y la versión no puede llevar `-SNAPSHOT`.
+- Los tests se ejecutan siempre con `run-tests.sh --require-db`: falla si falta `DATABASE_URL`, si es igual a `FORGEARRAI_DATABASE_URL`, si su host es `DEPLOY_HOST` o si `go test -v ./...` imprime «DATABASE_URL not set» (tests de base de datos omitidos).
+- Si algún test falla, no se construye ni se despliega.
+
 ### Opciones
 
 | Opción | Efecto |
 |---|---|
 | `--env test\|prod` | Obligatoria. Elige el entorno y su fichero de configuración. Sin ella, sale con código 2. |
 | `--confirm <host>` | En `prod`, confirma el despliegue sin terminal; debe ser exactamente `DEPLOY_HOST`. |
-| `--skip-tests` | No ejecuta los tests. |
-| `--skip-build` | Despliega el paquete más reciente de `dist/`. Tampoco ejecuta tests. |
-| `--tarball <fichero>` | Despliega ese paquete. Implica `--skip-build`. |
+| `--skip-tests` | No ejecuta los tests. No válida en `prod`. |
+| `--skip-build` | Despliega el paquete más reciente de `dist/`. Tampoco ejecuta tests. No válida en `prod`. |
+| `--tarball <fichero>` | Despliega ese paquete. Implica `--skip-build`. En `prod` no vale: allí un paquete ya construido solo entra con `--rollback`. |
+| `--rollback <fichero>` | Instala un paquete ya construido para volver a una versión anterior (`test` y `prod`). Muestra `version` y `commit` de su `VERSION.txt` antes de confirmar. No ejecuta tests ni comprueba rama o árbol, y **no toca la base de datos ni las migraciones**: una versión antigua puede no funcionar con una base ya migrada. No es compatible con `--skip-tests`, `--skip-build`, `--tarball`, `--restore-db` ni `--bootstrap`. |
 | `--bootstrap` | Solo prepara la VM (ver [Preparación única](#3-aprovisionamiento-con---bootstrap)). No es compatible con `--restore-db`. |
 | `--restore-db` | Sustituye la base de datos por el volcado de `DEPLOY_DB_DUMP` antes de instalar. Ver [Restauración](#restauración-de-la-base-de-datos---restore-db). |
 | `-h`, `--help` | Muestra la ayuda. |
