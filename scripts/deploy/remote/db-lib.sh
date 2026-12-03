@@ -8,11 +8,12 @@
 # DB_PORT, DB_SCHEMA, BACKUP, DEFAULT_SCHEMA) are declared by the script that
 # loads this file, before loading it. That script must also define log and die
 # (they print to standard error and exit with status 1, as in restore-db.sh).
-# complain is defined here.
+# complain is defined here; it starts its messages with SCRIPT_NAME, which the
+# loading script declares too.
 
 # complain reports why a function is about to return an error.
 complain() {
-  echo "restore-db.sh: $*" >&2 || true
+  echo "${SCRIPT_NAME:-db-lib.sh}: $*" >&2 || true
 }
 
 # valid_identifier <name>: a name that can go in SQL between quotes.

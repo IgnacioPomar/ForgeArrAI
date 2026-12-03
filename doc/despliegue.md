@@ -151,6 +151,7 @@ Dos despliegues a la vez sobre la misma VM se pisarían, vengan de la misma máq
 | `--rollback <fichero>` | Instala un paquete ya construido para volver a una versión anterior (`test` y `prod`). Muestra `version` y `commit` de su `VERSION.txt` antes de confirmar. No ejecuta tests ni comprueba rama o árbol, y **no toca la base de datos ni las migraciones**: una versión antigua puede no funcionar con una base ya migrada. No es compatible con `--skip-tests`, `--skip-build`, `--tarball`, `--restore-db` ni `--bootstrap`. |
 | `--bootstrap` | Solo prepara la VM (ver [Preparación única](#3-aprovisionamiento-con---bootstrap)). No es compatible con `--restore-db`. |
 | `--restore-db` | Sustituye la base de datos por el volcado de `DEPLOY_DB_DUMP` antes de instalar. Ver [Restauración](#restauración-de-la-base-de-datos---restore-db). |
+| `--backup-db` | Copia la base de datos en la VM (`<root>/backups/predeploy-<UTC>-<anterior>-to-<nueva>.dump`, carpeta 700, fichero 600) con el servicio parado y antes de cambiar `current`; `pg_restore --list` debe poder leerla. Si la copia falla no se instala nada y el servicio se arranca de nuevo. Sin el flag no se copia nada y el despliegue avisa. No es compatible con `--bootstrap` ni con `--restore-db` (este ya guarda una copia de la base que sustituye). El paquete incluye `scripts/restore-db.sh`, `backup-db.sh` y `db-lib.sh`. |
 | `-h`, `--help` | Muestra la ayuda. |
 
 Ejemplos:
@@ -239,7 +240,7 @@ Para rotar un token, edita `shared/.env` en la VM y reinicia el servicio (`sudo 
 
 ## Rollback manual
 
-`install.sh` **no** hace rollback automático. Si la instalación falla, el propio script imprime el comando para volver a la versión anterior, siempre que exista. Si el fallo ocurre después de cambiar `current`, la versión anterior sigue en `releases/`.
+`install.sh` **no** hace rollback automático. Desde que para el servicio, si se pierde la sesión SSH sigue hasta el final; si falla o recibe una señal antes de haber pedido el arranque, vuelve a arrancar el servicio con lo que apunte `current`. Si la instalación falla, el propio script imprime el comando para volver a la versión anterior, siempre que exista. Si el fallo ocurre después de cambiar `current`, la versión anterior sigue en `releases/`.
 
 Para volver atrás a mano:
 
@@ -289,6 +290,30 @@ Si falla antes de la sustitución, borra la base temporal y vuelve a arrancar el
 - No se copian los ajustes ni los permisos de la base (`ALTER DATABASE`, `GRANT ON DATABASE`).
 - Los respaldos no se borran nunca.
 - **Permisos del volcado.** Si el grupo o los otros tienen algún permiso sobre `DEPLOY_DB_DUMP`, se les quitan (`chmod go-rwx`). El volcado no se borra ni se mueve. Si el cambio falla, el script avisa y sigue.
+
+## Vuelta atrás
+
+Cuando un despliegue con `--backup-db` sale mal, la vuelta atrás tiene dos partes: el código (ver [Rollback manual](#rollback-manual)) y los datos. Esta sección es la de los datos.
+
+La copia previa está en `<root>/backups/predeploy-<UTC>-<anterior>-to-<nueva>.dump` (la ruta aparece en la salida del despliegue, también si la instalación falla). Se hizo con el servicio parado y antes de las migraciones de la versión nueva, así que contiene el estado previo. Sin `--backup-db` no existe esa copia.
+
+1. Vuelve a la versión anterior del código con los comandos de [Rollback manual](#rollback-manual), pero **sin arrancar aún el servicio** (omite el `restart` final).
+2. Para el servicio: `sudo systemctl stop forgearrai`.
+3. Restaura la copia con las herramientas que lleva el paquete (`restore-db.sh` necesita `db-lib.sh` en el mismo directorio):
+
+```sh
+sudo bash <root>/current/scripts/restore-db.sh --root <root> --dump <root>/backups/predeploy-<...>.dump
+```
+
+   `restore-db.sh` comprueba el volcado en una base temporal, hace antes una copia de la base actual (la migrada) en `<root>/backups/` y la sustituye. Deja el servicio parado.
+4. Arranca el servicio y comprueba que responde:
+
+```sh
+sudo systemctl reset-failed forgearrai && sudo systemctl start forgearrai
+curl -s http://127.0.0.1:<puerto>/healthz           # debe responder ok
+```
+
+Lo escrito en la base después de la copia se pierde. Si `current` ya no tiene `scripts/` (una versión anterior al paquete con estas herramientas), usa los de la versión que falló: `<root>/releases/<versión-nueva>/scripts/`.
 
 ## Limitaciones
 

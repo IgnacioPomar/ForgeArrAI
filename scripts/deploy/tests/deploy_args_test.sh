@@ -63,7 +63,10 @@ case "$command" in
   "mktemp -d "*) echo "${STUB_MKTEMP:-/tmp/forgearrai-deploy.AbC123}" ;;
   "command -v rsync") exit "${STUB_REMOTE_RSYNC:-0}" ;;
   "sudo -n bash "*/restore-db.sh" "*) exit "${STUB_RESTORE:-0}" ;;
-  "sudo -n bash "*) exit "${STUB_REMOTE_SCRIPT:-0}" ;;
+  "sudo -n bash "*)
+    [[ -z "${STUB_INSTALL_OUT:-}" ]] || printf "%s\n" "$STUB_INSTALL_OUT" >&2
+    exit "${STUB_REMOTE_SCRIPT:-0}"
+    ;;
   "rm -rf "*) exit "${STUB_RM:-0}" ;;
   *) exit 99 ;;
 esac
@@ -446,6 +449,40 @@ check "a failing restore-db.sh stops before the installation and cleans up" $? "
 deploy "${RESTORE[@]}" STUB_REMOTE_SCRIPT=1 -- --restore-db
 [[ $status -eq 1 && "$output" == *"installation failed"* && "$output" == *"already been replaced"* ]]
 check "a failing installation after a restore says the database was replaced" $? "$(detail)"
+
+# --backup-db.
+BK=/opt/forgearrai/backups/predeploy-20260102T030405Z-none-to-9.9.built.dump
+deploy "${CONFIG[@]}" STUB_INSTALL_OUT="Database backup: $BK" -- --backup-db
+install="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh")"
+[[ $status -eq 0 && -n "$install" ]] && has "--root /opt/forgearrai --backup" \
+  && has "$VM/remote/db-lib.sh $VM/remote/backup-db.sh deployer@" && ! has restore-db.sh \
+  && [[ "$output" != *"no database backup will be made"* && "$output" == *"Database backup: $BK"* ]]
+check "--backup-db copies backup-db.sh and db-lib.sh, passes --backup and shows the path" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_INSTALL_OUT="Database backup: $BK" STUB_REMOTE_SCRIPT=1 -- --backup-db
+[[ $status -eq 1 && "$output" == *"installation failed"* && "$output" == *"kept on the VM): $BK"* \
+  && "$output" == *"Vuelta atrás"* ]]
+check "a failed installation after a backup still shows the path of the copy" $? "$(detail)"
+deploy "${CONFIG[@]}" STUB_INSTALL_OUT="Database backup: /etc/passwd" -- --backup-db
+[[ $status -eq 0 && "$(grep -c "^Database backup:" <<<"$output")" == 1 ]]
+check "a path outside the backups directory is not believed" $? "$(detail)"
+# install.sh strips the trailing slash of the root; the path is still shown.
+deploy "${CONFIG[@]}" DEPLOY_ROOT=/opt/forgearrai/ STUB_INSTALL_OUT="Database backup: $BK" -- --backup-db
+[[ $status -eq 0 && "$(grep -cxF "Database backup: $BK" <<<"$output")" == 2 ]]
+check "a DEPLOY_ROOT ending in / still shows the path in the result" $? "$(detail)"
+deploy "${CONFIG[@]}" DEPLOY_ROOT=/opt/forgearrai/ STUB_INSTALL_OUT="Database backup: $BK" STUB_REMOTE_SCRIPT=1 -- --backup-db
+[[ $status -eq 1 && "$output" == *"kept on the VM): $BK"* ]]
+check "a DEPLOY_ROOT ending in / still shows the path when the installation fails" $? "$(detail)"
+deploy "${CONFIG[@]}"
+install="$(line_of "sudo -n bash /tmp/forgearrai-deploy.AbC123/install.sh")"
+[[ $status -eq 0 && "$output" == *"WARNING: no database backup will be made (use --backup-db)"* ]] \
+  && ! has --backup && ! has backup-db.sh && ! has db-lib.sh && [[ "$output" != *"Database backup:"* ]]
+check "without --backup-db it warns, copies no backup script and passes no --backup" $? "$(detail)"
+deploy "${CONFIG[@]}" -- --bootstrap --backup-db
+[[ $status -eq 2 && -z "$calls" && "$output" == *"--backup-db cannot be used with --bootstrap"* ]]
+check "--backup-db cannot be used with --bootstrap" $? "$(detail)"
+deploy "${RESTORE[@]}" -- --restore-db --backup-db
+[[ $status -eq 2 && -z "$calls" && "$output" == *"--backup-db cannot be used with --restore-db"* ]]
+check "--backup-db cannot be used with --restore-db" $? "$(detail)"
 
 # Environments.
 deploy "${CONFIG[@]}" -- --skip-tests

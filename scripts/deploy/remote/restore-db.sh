@@ -42,6 +42,7 @@
 
 # Variables used by the database functions of db-lib.sh. They are declared here,
 # before db-lib.sh is loaded, so that loading it only defines functions.
+SCRIPT_NAME=restore-db.sh
 DEFAULT_SCHEMA=forgearrai
 DB_NAME=""
 DB_USER=""
