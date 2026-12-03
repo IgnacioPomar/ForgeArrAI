@@ -28,7 +28,7 @@ package="dist/$name.tar.gz"
 
 log "building $name (linux/$arch)"
 rm -rf dist/stage
-mkdir -p "$stage/bin" "$stage/web" "$stage/doc"
+mkdir -p "$stage/bin" "$stage/web" "$stage/doc" "$stage/scripts"
 
 log "go build"
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
@@ -51,6 +51,8 @@ cp -R web/dist "$stage/web/dist"
 
 cp scripts/deploy/remote/env.template scripts/deploy/remote/forgearrai.service "$stage/"
 cp doc/despliegue.md "$stage/doc/"
+# The tools of the manual way back, and the backup that install.sh --backup runs.
+cp scripts/deploy/remote/restore-db.sh scripts/deploy/remote/backup-db.sh scripts/deploy/remote/db-lib.sh "$stage/scripts/"
 
 cat > "$stage/VERSION.txt" <<VERSION
 version: $ver

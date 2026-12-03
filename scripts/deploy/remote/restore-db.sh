@@ -2,7 +2,7 @@
 # Replaces the database of ForgeArrAI with a dump that is already on this
 # machine. The dump is first restored into a temporary database and checked
 # there, and the current database is backed up; only then is it replaced.
-# Self-contained: copy it to the VM and run it as root.
+# It needs db-lib.sh next to it: copy both to the VM and run it as root.
 #
 # Usage: restore-db.sh --root R --dump D [--locale L]
 #
@@ -40,10 +40,38 @@
 #
 # Sourcing the file only defines its functions.
 
-SERVICE=forgearrai
+# Variables used by the database functions of db-lib.sh. They are declared here,
+# before db-lib.sh is loaded, so that loading it only defines functions.
+SCRIPT_NAME=restore-db.sh
 DEFAULT_SCHEMA=forgearrai
+DB_NAME=""
+DB_USER=""
+DB_PORT=""
+DB_SCHEMA=""
+BACKUP=""
+
+# The database functions (DATABASE_URL, PostgreSQL clients, backup) are in
+# db-lib.sh, next to this script. With bash -s there is no file path, and the
+# current directory must not be searched (it runs as root), so that case stops.
+if [[ -z "${BASH_SOURCE[0]:-}" ]]; then
+  echo "restore-db.sh: read from stdin; run this file from its path, with db-lib.sh next to it" >&2
+  exit 1
+fi
+SCRIPT_DIR="$(dirname "${BASH_SOURCE[0]}")"
+if [[ ! -f "$SCRIPT_DIR/db-lib.sh" ]]; then
+  echo "restore-db.sh: db-lib.sh must be next to restore-db.sh (it is not in $SCRIPT_DIR); copy both files and run this file" >&2
+  exit 1
+fi
+# shellcheck source=scripts/deploy/remote/db-lib.sh
+source "$SCRIPT_DIR/db-lib.sh"
+
+SERVICE=forgearrai
 # The table where goose records the applied migrations.
 GOOSE_TABLE=goose_db_version
+# Set by read_dump_settings.
+DUMP_ENCODING=""
+DUMP_COLLATE=""
+DUMP_CTYPE=""
 
 # A closed output (a lost SSH session) must not stop the script halfway.
 log() {
@@ -59,17 +87,6 @@ usage() {
   die "usage: restore-db.sh --root R --dump D [--locale L]"
 }
 
-# complain reports why a function is about to return an error.
-complain() {
-  echo "restore-db.sh: $*" >&2 || true
-}
-
-# valid_identifier <name>: a name that can go in SQL between quotes.
-valid_identifier() {
-  local LC_ALL=C
-  [[ "$1" =~ ^[a-z_][a-z0-9_]{0,62}$ ]]
-}
-
 valid_locale() {
   local LC_ALL=C
   [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$ ]]
@@ -78,91 +95,6 @@ valid_locale() {
 valid_encoding() {
   local LC_ALL=C
   [[ "$1" =~ ^[A-Z][A-Z0-9_]{0,31}$ ]]
-}
-
-# env_value <file> <name>: prints the value of the last setting of name, without
-# the quotes around it, or nothing. The file is parsed, never sourced.
-env_value() {
-  local file="$1" name="$2" line value=""
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line%$'\r'}"
-    if [[ "$line" =~ ^[[:space:]]*"$name"=(.*)$ ]]; then
-      value="${BASH_REMATCH[1]}"
-    fi
-  done < "$file"
-  value="${value#"${value%%[![:space:]]*}"}"
-  value="${value%"${value##*[![:space:]]}"}"
-  if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  fi
-  printf '%s\n' "$value"
-}
-
-# parse_database_url <url>: sets DB_NAME, DB_USER and DB_PORT (empty without a
-# port in the URL). No message shows any part of the URL, which has a password.
-parse_database_url() {
-  local url="$1" rest query="" authority path="" hostport host param
-  DB_NAME="" DB_USER="" DB_PORT=""
-  [[ "$url" =~ ^postgres(ql)?://(.*)$ ]] \
-    || { complain "DATABASE_URL must be a postgres:// or postgresql:// URL"; return 1; }
-  rest="${BASH_REMATCH[2]}"
-  if [[ "$rest" == *\?* ]]; then
-    query="${rest#*\?}"
-    rest="${rest%%\?*}"
-  fi
-  authority="${rest%%/*}"
-  [[ "$rest" != */* ]] || path="${rest#*/}"
-  [[ "$authority" == *@* ]] || { complain "DATABASE_URL has no user"; return 1; }
-  DB_USER="${authority%@*}"
-  DB_USER="${DB_USER%%:*}"
-  hostport="${authority##*@}"
-  DB_NAME="$path"
-  local bracketed='^\[([^]]*)\](:([0-9]+))?$' plain='^([^]:[]*)(:([0-9]+))?$'
-  if [[ "$hostport" =~ $bracketed || "$hostport" =~ $plain ]]; then
-    host="${BASH_REMATCH[1]}"
-    DB_PORT="${BASH_REMATCH[3]}"
-  else
-    complain "cannot read the host and port of DATABASE_URL"
-    return 1
-  fi
-  # The SQL runs on this machine: any other server would be the wrong target.
-  case "$host" in
-    "" | localhost | 127.0.0.1 | ::1) ;;
-    *) complain "DATABASE_URL must point to the PostgreSQL of this machine (localhost, 127.0.0.1 or ::1)"; return 1 ;;
-  esac
-  # These parameters would make the server use another target than the one above.
-  local params=()
-  IFS='&' read -r -a params <<<"$query"
-  for param in "${params[@]}"; do
-    case "${param%%=*}" in
-      host | hostaddr | port | dbname | database | user | service | *%*)
-        complain "DATABASE_URL must not set the target in its query parameters"
-        return 1
-        ;;
-    esac
-  done
-  valid_identifier "$DB_USER" \
-    || { complain "unsafe user name in DATABASE_URL (it must match ^[a-z_][a-z0-9_]{0,62}\$)"; return 1; }
-  valid_identifier "$DB_NAME" \
-    || { complain "unsafe database name in DATABASE_URL (it must match ^[a-z_][a-z0-9_]{0,62}\$)"; return 1; }
-  case "$DB_NAME" in
-    postgres | template0 | template1)
-      complain "DATABASE_URL names a system database, which is never replaced"
-      return 1
-      ;;
-  esac
-}
-
-# load_database_config <env file>: sets DB_NAME, DB_USER, DB_PORT and DB_SCHEMA.
-load_database_config() {
-  local url
-  url="$(env_value "$1" DATABASE_URL)"
-  [[ -n "$url" ]] || { complain "$1 has no DATABASE_URL"; return 1; }
-  parse_database_url "$url" || return 1
-  DB_SCHEMA="$(env_value "$1" FORGEARRAI_DB_SCHEMA)"
-  DB_SCHEMA="${DB_SCHEMA:-$DEFAULT_SCHEMA}"
-  valid_identifier "$DB_SCHEMA" \
-    || { complain "unsafe schema name in FORGEARRAI_DB_SCHEMA (it must match ^[a-z_][a-z0-9_]{0,62}\$)"; return 1; }
 }
 
 # read_dump_settings <sql>: from the SQL of pg_restore --create --schema-only,
@@ -196,22 +128,6 @@ read_dump_settings() {
   [[ ! "$create" =~ $re ]] || DUMP_COLLATE="${BASH_REMATCH[1]}"
   re=" LC_CTYPE = $q([^$q]*)$q"
   [[ ! "$create" =~ $re ]] || DUMP_CTYPE="${BASH_REMATCH[1]}"
-}
-
-# as_postgres <command> <argument>...: runs a PostgreSQL client as the
-# superuser, on the port of DATABASE_URL. It runs from /, which that user can
-# always enter.
-as_postgres() {
-  local command="$1"
-  shift
-  local port=()
-  [[ -z "$DB_PORT" ]] || port=(-p "$DB_PORT")
-  (cd / && runuser -u postgres -- "$command" "${port[@]}" "$@")
-}
-
-# sql <database> <statement>: runs it and prints the rows.
-sql() {
-  as_postgres psql -X -q -t -A -v ON_ERROR_STOP=1 -d "$1" <<<"$2"
 }
 
 # State of the run, read by on_exit.
@@ -309,27 +225,6 @@ check_restored() {
   log "the restored database has the schema $DB_SCHEMA and $found applied migrations"
 }
 
-# backup_database <directory> <timestamp>: sets BACKUP.
-backup_database() {
-  local dir="$1" file
-  file="$dir/$DB_NAME-$2.dump"
-  install -d -m 700 -o root -g root "$dir" || die "cannot prepare the directory $dir"
-  [[ ! -e "$file" && ! -e "$file.partial" ]] || die "the backup $file already exists"
-  log "backing up the database $DB_NAME into $file"
-  PARTIAL="$file.partial"
-  # The shell, as root, writes the file: postgres cannot enter the directory.
-  (
-    umask 077
-    set -o noclobber
-    as_postgres pg_dump -Fc -d "$DB_NAME" > "$PARTIAL"
-  ) || die "the backup failed"
-  chmod 600 "$PARTIAL" || die "cannot protect the backup"
-  [[ -s "$PARTIAL" ]] && pg_restore --list < "$PARTIAL" >/dev/null || die "the backup is not a readable dump"
-  mv -T "$PARTIAL" "$file" || die "cannot save the backup as $file"
-  PARTIAL=""
-  BACKUP="$file"
-}
-
 # replace_database drops the current database and renames the temporary one. A
 # failure that leaves the old one in place keeps PHASE=stopped, so on_exit goes
 # back; otherwise nothing is removed.
@@ -424,7 +319,7 @@ a pg_dump that is not newer than the pg_restore of this machine)"
   as_postgres pg_restore --no-owner --role="$DB_USER" --exit-on-error -d "$TMP_DB" < "$dump" \
     || die "pg_restore failed"
   check_restored
-  backup_database "$backups" "$stamp"
+  backup_database "$backups" "$DB_NAME-$stamp.dump"
   replace_database
 
   log "the database $DB_NAME has been replaced with the dump $dump, which is kept
@@ -433,16 +328,6 @@ Nothing undoes this restore, not even a failed installation. To go back, restore
 (deploy.sh --restore-db with DEPLOY_DB_DUMP=$BACKUP).
 $SERVICE is left stopped: install.sh starts it (or: sudo systemctl start $SERVICE)."
 }
-
-# Shared by the functions above.
-DB_NAME=""
-DB_USER=""
-DB_PORT=""
-DB_SCHEMA=""
-DUMP_ENCODING=""
-DUMP_COLLATE=""
-DUMP_CTYPE=""
-BACKUP=""
 
 # Run main unless the file is being sourced. BASH_SOURCE is empty with bash -s.
 if [[ "${BASH_SOURCE[0]:-$0}" == "$0" ]]; then

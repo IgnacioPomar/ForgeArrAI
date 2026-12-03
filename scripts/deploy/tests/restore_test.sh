@@ -539,6 +539,118 @@ else
   check "a closed output kills a command that does not ignore SIGPIPE" 1 "status $status"
 fi
 
+# --- db-lib.sh ---
+
+LIB="$HERE/../remote/db-lib.sh"
+mkdir "$TMP/lib-cwd"
+out="$(cd "$TMP/lib-cwd" && bash -c 'set -euo pipefail; source "$1"' _ "$LIB" 2>&1)"
+[[ $? -eq 0 && -z "$out" && -z "$(ls -A "$TMP/lib-cwd")" ]]
+check "sourcing db-lib.sh with set -euo pipefail prints nothing and writes nothing" $? "$out"
+trace="$(cd "$TMP/lib-cwd" && bash -x -c 'source "$1"' _ "$LIB" 2>&1 | grep -E '^\++ ' | grep -vE '^\++ source ' || true)"
+[[ -z "$trace" ]]
+check "sourcing db-lib.sh only defines functions (no command, no assignment)" $? "$trace"
+
+# restore-db.sh needs db-lib.sh next to it, also when it is read from stdin.
+mkdir "$TMP/alone"
+cp "$SCRIPT" "$TMP/alone/restore-db.sh"
+out="$(cd "$TMP/alone" && bash restore-db.sh --root /nonexistent --dump /nonexistent 2>&1)"
+status=$?
+[[ $status -eq 1 && "$out" == *"db-lib.sh must be next to restore-db.sh"* ]]
+check "restore-db.sh says that db-lib.sh is missing" $? "status $status: $out"
+out="$(cd "$TMP/alone" && bash -s < "$TMP/alone/restore-db.sh" 2>&1)"
+status=$?
+[[ $status -eq 1 && "$out" == *"read from stdin"* ]]
+check "restore-db.sh read from stdin says that it must run from its path" $? "status $status: $out"
+
+# A db-lib.sh in the working directory must never be loaded, from stdin or with
+# a relative path to a copy of the script.
+mkdir "$TMP/planted"
+cp "$SCRIPT" "$TMP/planted/restore-db.sh"
+printf 'touch "%s/sourced"\n' "$TMP/planted" > "$TMP/planted/db-lib.sh"
+out="$(cd "$TMP/planted" && bash -s < restore-db.sh 2>&1)"
+status=$?
+[[ $status -eq 1 && ! -e "$TMP/planted/sourced" ]]
+check "restore-db.sh read from stdin does not source a db-lib.sh in the working directory" $? "status $status: $out"
+mkdir "$TMP/planted/cwd"
+cp "$TMP/planted/db-lib.sh" "$TMP/planted/cwd/db-lib.sh"
+out="$(cd "$TMP/planted/cwd" && bash -s < ../restore-db.sh 2>&1)"
+status=$?
+[[ $status -eq 1 && ! -e "$TMP/planted/cwd/sourced" && ! -e "$TMP/planted/sourced" ]]
+check "restore-db.sh from stdin in a directory with db-lib.sh does not source it" $? "status $status: $out"
+
+# --- backup_database, called directly ---
+
+BK="$TMP/direct"
+mkdir -p "$BK/bin"
+cat > "$BK/bin/install" <<STUB
+#!/usr/bin/env bash
+args=()
+while [[ \$# -gt 0 ]]; do
+  case "\$1" in
+    -o | -g) shift 2 ;;
+    *) args+=("\$1"); shift ;;
+  esac
+done
+exec "$(command -v install)" "\${args[@]}"
+STUB
+cat > "$BK/bin/pg_dump" <<'STUB'
+#!/usr/bin/env bash
+case "${DUMP_MODE:-ok}" in
+  fail) echo "pg_dump: stub failure" >&2; exit 1 ;;
+  empty) exit 0 ;;
+esac
+printf 'backup data'
+STUB
+cat > "$BK/bin/pg_restore" <<'STUB'
+#!/usr/bin/env bash
+cat > /dev/null
+STUB
+chmod +x "$BK/bin"/*
+
+# backup <dir> <name>: runs backup_database in a subshell with the settings of
+# a database. The EXIT trap prints BACKUP, PARTIAL and the exit status, also when
+# die ends the subshell. Returns the status of the subshell.
+backup() {
+  (
+    PATH="$BK/bin:$PATH"
+    DB_NAME=appdb DB_USER=app DB_PORT="" DB_SCHEMA=forgearrai DEFAULT_SCHEMA=forgearrai
+    log() { :; }
+    die() { echo "die: $*" >&2; exit 1; }
+    as_postgres() { "$@"; }
+    trap 'st=$?; echo "BACKUP=$BACKUP"; echo "PARTIAL=$PARTIAL"; echo "STATUS=$st"' EXIT
+    backup_database "$1" "$2"
+  )
+}
+
+rm -rf "$BK/ok"
+out="$(backup "$BK/ok/backups" appdb-20260101000000.dump 2>&1)"
+file="$BK/ok/backups/appdb-20260101000000.dump"
+[[ "$out" == *"BACKUP=$file"* ]] && grep -qx "PARTIAL=" <<<"$out" && grep -qx "STATUS=0" <<<"$out"
+check "backup_database sets BACKUP to <dir>/<name> and clears PARTIAL" $? "$out"
+[[ "$(stat -c %a "$BK/ok/backups")" == 700 ]]
+check "backup_database makes the directory 700" $? "$(ls -ld "$BK/ok/backups")"
+[[ "$(stat -c %a "$file")" == 600 && "$(cat "$file")" == "backup data" && ! -e "$file.partial" ]]
+check "backup_database writes the file 600 and removes the .partial" $? "$(ls -la "$BK/ok/backups")"
+
+# A failing pg_dump: dies, no BACKUP is set, and the .partial is left for the caller.
+rm -rf "$BK/fail"
+out="$(DUMP_MODE=fail backup "$BK/fail" appdb-1.dump 2>&1)"
+grep -qx "BACKUP=" <<<"$out" && grep -qx "PARTIAL=$BK/fail/appdb-1.dump.partial" <<<"$out" \
+  && grep -qx "STATUS=1" <<<"$out" && [[ "$out" == *"die: the backup failed"* && ! -e "$BK/fail/appdb-1.dump" && -e "$BK/fail/appdb-1.dump.partial" ]]
+check "backup_database with a failing pg_dump dies, sets no BACKUP and leaves the .partial" $? "$out"
+
+# An empty dump: the [[ -s ]] check dies, no BACKUP is set, and the .partial is left.
+rm -rf "$BK/empty"
+out="$(DUMP_MODE=empty backup "$BK/empty" appdb-2.dump 2>&1)"
+grep -qx "BACKUP=" <<<"$out" && grep -qx "PARTIAL=$BK/empty/appdb-2.dump.partial" <<<"$out" \
+  && grep -qx "STATUS=1" <<<"$out" && [[ "$out" == *"die: the backup is not a readable dump"* && ! -e "$BK/empty/appdb-2.dump" && -e "$BK/empty/appdb-2.dump.partial" ]]
+check "backup_database with an empty dump dies, sets no BACKUP and leaves the .partial" $? "$out"
+
+printf 'older' > "$BK/existing.dump"
+out="$(backup "$BK" existing.dump 2>&1)"
+[[ "$out" == *"already exists"* && "$(cat "$BK/existing.dump")" == older && ! -e "$BK/existing.dump.partial" ]]
+check "backup_database dies if the target exists and leaves it untouched" $? "$out"
+
 # --- A real PostgreSQL, if there is a local one ---
 
 # real_test restores real dumps into throwaway databases. psql, pg_dump and

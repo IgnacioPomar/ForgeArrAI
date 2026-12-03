@@ -39,7 +39,10 @@ count() { # count <name>: how many times it has been asked, this one included
 }
 case "$1" in
   cat) [[ -z "${STUB_NO_UNIT:-}" ]] ;;
-  stop) echo inactive > "$STUB_STATE/active" ;;
+  stop)
+    echo inactive > "$STUB_STATE/active"
+    [[ -z "${STUB_STOP_FAIL:-}" ]]
+    ;;
   start | restart) echo "${STUB_START_STATE:-active}" > "$STUB_STATE/active" ;;
   reset-failed) ;;
   show)
@@ -82,6 +85,8 @@ STUB
 cat > "$STUBS/mv" <<STUB
 #!/usr/bin/env bash
 [[ -z "\${STUB_STATE:-}" ]] || echo "mv \$*" >> "\$STUB_STATE/calls"
+# STUB_MV_FAIL: a pattern of the source of the move that fails.
+[[ -z "\${STUB_MV_FAIL:-}" || "\$2" != \$STUB_MV_FAIL ]] || exit 1
 exec "$REAL_MV" "\$@"
 STUB
 cat > "$STUBS/sudo" <<'STUB'
@@ -141,7 +146,7 @@ run_install() {
   local start=$SECONDS
   # A restrictive umask must not leak into the installed release.
   OUT="$(umask 077 && env PATH="$STUBS:$PATH" STUB_ROOT="$ROOT" STUB_STATE="$STATE" "${vars[@]}" \
-    "$SCRIPT" "$PACKAGE" --root "$ROOT" "${extra[@]}" 2>&1)"
+    "${INSTALL:-$SCRIPT}" "$PACKAGE" --root "$ROOT" "${extra[@]}" 2>&1)"
   STATUS=$?
   ELAPSED=$((SECONDS - start))
 }
@@ -274,6 +279,184 @@ run_install STUB_DOWN_AFTER=2
 [[ "$STATUS" -eq 1 ]] && printed "is not active (state 'activating')"
 check "leaving the active state during stability fails" $? "status $STATUS: $OUT"
 
+# --backup: install.sh runs backup-db.sh (here a stub, next to a copy of
+# install.sh) with the service stopped and before current changes.
+BDIR="$TMP/with-backup"
+mkdir -p "$BDIR"
+cp "$SCRIPT" "$BDIR/install.sh"
+: > "$BDIR/db-lib.sh"
+cat > "$BDIR/backup-db.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "backup-db $* [current=$(readlink "$STUB_ROOT/current")] [releases=$(ls "$STUB_ROOT/releases" | paste -sd,)]" >> "$STUB_STATE/calls"
+[[ -z "${STUB_BACKUP_FAIL:-}" ]] || { echo "backup-db.sh: pg_dump failed" >&2; exit 1; }
+label="${4:-}"
+mkdir -p -m 700 "$STUB_ROOT/backups"
+file="$STUB_ROOT/backups/predeploy-20260101T000000Z-$label.dump"
+(umask 077 && echo dump > "$file")
+echo "$file"
+STUB
+chmod +x "$BDIR/backup-db.sh" "$BDIR/install.sh"
+INSTALL="$BDIR/install.sh"
+STD=(--timeout 2 --interval 1 --stability 1)
+
+new_root backup
+make_package "$V1"
+run_install -- "${STD[@]}" --backup
+check "first install with --backup exits with 0" "$STATUS" "$OUT"
+order="$(grep -oE '^(systemctl (stop|reset-failed|start)|backup-db|mv -T [^ ]+current\.tmp)' "$STATE/calls" | sed "s#$ROOT/##" | paste -sd,)"
+[[ "$order" == "systemctl stop,backup-db,mv -T current.tmp,systemctl reset-failed,systemctl start" ]]
+check "the backup is made after stop and before current changes" $? "got '$order'"
+called "backup-db --root $ROOT --label none-to-$V1 [current=] [releases=]"
+check "the first backup is labelled none-to-<new> and nothing is installed yet" $? "$(cat "$STATE/calls")"
+file="$ROOT/backups/predeploy-20260101T000000Z-none-to-$V1.dump"
+[[ -f "$file" ]] && printed "Database backup: $file"
+check "the path of the backup is printed" $? "$OUT"
+no_leftovers
+check "a backup leaves no staging directory" $?
+
+make_package "$V2"
+run_install -- "${STD[@]}" --backup
+check "upgrade with --backup exits with 0" "$STATUS" "$OUT"
+called "backup-db --root $ROOT --label $V1-to-$V2 [current=releases/$V1] [releases=$V1]"
+check "the backup is labelled <previous>-to-<new> and made on the old release" $? "$(cat "$STATE/calls")"
+[[ "$(readlink "$ROOT/current")" == "releases/$V2" ]]
+check "upgrade with --backup switches current" $?
+
+# Without --backup nothing is copied, even if backup-db.sh is there.
+make_package "$V1"
+run_install -- "${STD[@]}"
+[[ "$STATUS" -eq 0 ]] && ! called backup-db && ! printed "Database backup"
+check "without --backup there is no copy" $? "$OUT"
+
+# A failed copy: nothing is installed and the service is started again.
+make_package "$V2" "$V2" copy-fail
+rm -rf "$ROOT/releases/$V2"
+run_install STUB_BACKUP_FAIL=1 -- "${STD[@]}" --backup
+[[ "$STATUS" -eq 1 && "$(readlink "$ROOT/current")" == "releases/$V1" && ! -e "$ROOT/releases/$V2" ]] \
+  && printed "nothing was installed" && printed "no se ha instalado nada" && ! called "mv -T" && no_leftovers
+check "a failed backup installs nothing and leaves current alone" $? "status $STATUS: $OUT"
+order="$(grep -oE '^systemctl (stop|reset-failed|start)' "$STATE/calls" | paste -sd,)"
+[[ "$order" == "systemctl stop,systemctl reset-failed,systemctl start" ]] \
+  && called "systemctl start forgearrai [current=releases/$V1]" && ! printed WARNING
+check "a failed backup starts the service again on the old release" $? "got '$order': $OUT"
+
+run_install STUB_BACKUP_FAIL=1 STUB_START_STATE=failed -- "${STD[@]}" --backup
+[[ "$STATUS" -eq 1 ]] && printed "WARNING: forgearrai is not active (state 'failed')" && printed "nothing was installed"
+check "a failed backup and a service that does not start warns and exits with 1" $? "status $STATUS: $OUT"
+
+# A failed installation after the copy keeps the copy and shows its path.
+make_package "$V2"
+run_install STUB_CODE=503 -- "${STD[@]}" --backup
+file="$ROOT/backups/predeploy-20260101T000000Z-$V1-to-$V2.dump"
+[[ "$STATUS" -eq 1 && -f "$file" ]] && printed "Database backup (made before the installation, kept): $file" \
+  && printed "Vuelta atrás"
+check "a failed installation keeps the backup and names it" $? "status $STATUS: $OUT"
+
+# A lost output or a signal during the copy never leaves the service stopped.
+cat > "$BDIR/backup-db.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "backup-db $*" >> "$STUB_STATE/calls"
+if [[ -n "${STUB_SIGNAL:-}" ]]; then
+  kill -s "$STUB_SIGNAL" "$PPID"
+fi
+if [[ -n "${STUB_WAIT:-}" ]]; then
+  for ((i = 0; i < 100; i++)); do
+    [[ ! -e "$STUB_STATE/closed" ]] || break
+    sleep 0.1
+  done
+fi
+[[ -z "${STUB_BACKUP_FAIL:-}" ]] || exit 1
+echo "$STUB_ROOT/backups/predeploy-x.dump"
+STUB
+
+# run_cut [VAR=value...]: runs install.sh --backup and closes the reader of its
+# output while the copy is being made; sets STATUS.
+run_cut() {
+  rm -f "$STATE/calls" "$STATE/pids" "$STATE/states" "$STATE/closed" "$STATE/fifo"
+  touch "$STATE/calls"
+  mkfifo "$STATE/fifo"
+  env PATH="$STUBS:$PATH" STUB_ROOT="$ROOT" STUB_STATE="$STATE" STUB_WAIT=1 "$@" \
+    "$BDIR/install.sh" "$PACKAGE" --root "$ROOT" "${STD[@]}" --backup > "$STATE/fifo" 2>&1 &
+  local pid=$! line fd
+  exec {fd}< "$STATE/fifo"
+  while IFS= read -r -u "$fd" line; do
+    [[ "$line" != *"backing up the database"* ]] || break
+  done
+  exec {fd}<&-
+  touch "$STATE/closed"
+  wait "$pid"
+  STATUS=$?
+}
+
+new_root cut
+make_package "$V1"
+run_install -- "${STD[@]}"
+make_package "$V2"
+run_cut STUB_BACKUP_FAIL=1
+[[ "$STATUS" -eq 1 && "$(readlink "$ROOT/current")" == "releases/$V1" ]] \
+  && called "systemctl start forgearrai [current=releases/$V1]" && no_leftovers
+check "a lost output and a failed copy still start the service again" $? "status $STATUS: $(cat "$STATE/calls")"
+run_cut
+[[ "$STATUS" -eq 0 && "$(readlink "$ROOT/current")" == "releases/$V2" ]] \
+  && called "systemctl start forgearrai [current=releases/$V2]" && no_leftovers
+check "a lost output after a good copy finishes the installation" $? "status $STATUS: $(cat "$STATE/calls")"
+
+make_package "$V1"
+for signal in TERM:143 HUP:129; do
+  run_install STUB_SIGNAL="${signal%:*}" -- "${STD[@]}" --backup
+  [[ "$STATUS" -eq "${signal#*:}" && "$(readlink "$ROOT/current")" == "releases/$V2" ]] \
+    && called "systemctl start forgearrai [current=releases/$V2]" && ! called "mv -T" && no_leftovers
+  check "SIG${signal%:*} during the copy starts the service again" $? "status $STATUS: $OUT $(cat "$STATE/calls")"
+done
+# Failures between the stop and the start: the service is started again on what
+# current points to, and a reinstall keeps the installed release.
+new_root midway
+make_package "$V1" "$V1" installed
+run_install -- "${STD[@]}"
+make_package "$V1" "$V1" replacement
+
+# restarted <name> <expected message>
+restarted() {
+  [[ "$STATUS" -eq 1 && "$(readlink "$ROOT/current")" == "releases/$V1" \
+    && -f "$ROOT/current/installed" && ! -e "$ROOT/current/replacement" ]] \
+    && printed "$2" && printed "Database backup (made before the installation, kept): $ROOT/backups/predeploy-x.dump" \
+    && called "systemctl reset-failed forgearrai" && called "systemctl start forgearrai [current=releases/$V1]" \
+    && no_leftovers
+  check "$1 starts the service again with the old release" $? "status $STATUS: $OUT $(cat "$STATE/calls")"
+}
+
+run_install STUB_MV_FAIL='*/unpack/*' -- "${STD[@]}" --backup
+restarted "a reinstall that cannot move the package" "cannot move the package"
+called "/replaced $ROOT/releases/$V1"
+check "the release set aside is put back" $? "$(cat "$STATE/calls")"
+run_install STUB_MV_FAIL="$ROOT/releases/$V1" -- "${STD[@]}" --backup
+restarted "a reinstall that cannot remove the old release" "cannot remove the old"
+# Here the new files are already in place when current cannot be updated.
+run_install STUB_MV_FAIL='*/current.tmp' -- "${STD[@]}" --backup
+[[ "$STATUS" -eq 1 && "$(readlink "$ROOT/current")" == "releases/$V1" ]] && printed "cannot update $ROOT/current" \
+  && called "systemctl start forgearrai [current=releases/$V1]" && no_leftovers
+check "a failed switch of current removes current.tmp and starts the service" $? "status $STATUS: $OUT $(cat "$STATE/calls")"
+
+make_package "$V1" "$V1" installed
+run_install -- "${STD[@]}"
+make_package "$V2"
+run_install STUB_STOP_FAIL=1 -- "${STD[@]}" --backup
+[[ "$STATUS" -eq 1 && "$(readlink "$ROOT/current")" == "releases/$V1" && ! -e "$ROOT/releases/$V2" ]] \
+  && printed "cannot stop the service" && ! called backup-db \
+  && called "systemctl start forgearrai [current=releases/$V1]" && no_leftovers
+check "a failed stop starts the service again and installs nothing" $? "status $STATUS: $OUT $(cat "$STATE/calls")"
+
+unset INSTALL
+
+# --backup needs the two scripts next to install.sh, and checks it before stopping.
+mkdir -p "$TMP/alone"
+cp "$SCRIPT" "$TMP/alone/install.sh"
+INSTALL="$TMP/alone/install.sh"
+run_install -- "${STD[@]}" --backup
+[[ "$STATUS" -ne 0 ]] && printed "--backup needs backup-db.sh and db-lib.sh" && ! called "systemctl stop"
+check "--backup without backup-db.sh fails before stopping the service" $? "status $STATUS: $OUT"
+unset INSTALL
+
 # Preflight and package validation: nothing is stopped or changed.
 # untouched <name> <expected message>
 untouched() {
@@ -322,6 +505,10 @@ untouched "a binary of another version" "VERSION.txt says '$V2'"
 PACKAGE="$good"
 run_install -- --interval 0
 untouched "a zero interval" "--interval must be a positive number"
+
+# The messages of install.sh and deploy.sh send the operator to this section.
+grep -qx '## Vuelta atrás' "$HERE/../../../doc/despliegue.md"
+check "the guide has the section 'Vuelta atrás' that the messages point to" $?
 
 # The files installed next to the releases.
 unit="$HERE/../remote/forgearrai.service"

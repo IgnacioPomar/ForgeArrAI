@@ -30,6 +30,13 @@
 #                     installation; not valid with --bootstrap. The replacement
 #                     is not atomic and is not undone if the installation fails
 #                     (see the limits in remote/restore-db.sh)
+#   --backup-db       copy the database on the VM into <root>/backups/ (file
+#                     predeploy-<UTC>-<old>-to-<new>.dump, remote/backup-db.sh)
+#                     with the service stopped and before the new version is
+#                     activated; if the copy fails nothing is installed. Without
+#                     it a warning says that no copy is made. Not valid with
+#                     --bootstrap or --restore-db (the latter makes its own
+#                     backup of the database it replaces)
 #   -h, --help        print this help
 #
 # Configuration: exported variables, or else scripts/deploy/<env>.env (see
@@ -111,6 +118,7 @@ skip_build=""
 tarball=""
 bootstrap=""
 restore_db=""
+backup_db=""
 environment=""
 confirm=""
 rollback=""
@@ -149,6 +157,7 @@ parse_args() {
         ;;
       --bootstrap) bootstrap=1 ;;
       --restore-db) restore_db=1 ;;
+      --backup-db) backup_db=1 ;;
       -h | --help)
         usage
         exit 0
@@ -159,6 +168,8 @@ parse_args() {
   done
   [[ -n "$environment" ]] || bad_args "--env test|prod is required"
   [[ -z "$bootstrap" || -z "$restore_db" ]] || bad_args "--restore-db cannot be used with --bootstrap"
+  [[ -z "$bootstrap" || -z "$backup_db" ]] || bad_args "--backup-db cannot be used with --bootstrap"
+  [[ -z "$restore_db" || -z "$backup_db" ]] || bad_args "--backup-db cannot be used with --restore-db (restore-db.sh already backs up the database it replaces)"
   if [[ -n "$rollback" ]]; then
     [[ -z "$skip_tests" && -z "$skip_build_flag" && -z "$tarball_flag" && -z "$restore_db" && -z "$bootstrap" ]] \
       || bad_args "--rollback cannot be used with --skip-tests, --skip-build, --tarball, --restore-db or --bootstrap"
@@ -250,6 +261,7 @@ describe_action() {
     text+=": tests, build and install"
   fi
   [[ -z "$restore_db" ]] || text+=", replacing the database with $DEPLOY_DB_DUMP"
+  [[ -z "$backup_db" ]] || text+=", with a database backup"
   echo "$text"
 }
 
@@ -548,6 +560,26 @@ run_restore_db() {
     || die "restore-db.sh failed on the VM (see above); nothing was installed"
 }
 
+# run_install runs remote/install.sh, which is already in remote_tmp. With
+# --backup-db it passes --backup and keeps the path of the copy that install.sh
+# reports, even when the installation fails.
+run_install() {
+  local cmd=(sudo -n bash "$remote_tmp/install.sh" "$remote_tmp/${package##*/}" --root "$DEPLOY_ROOT")
+  if [[ -z "$backup_db" ]]; then
+    remote "${cmd[@]}"
+    return
+  fi
+  local out status=0 line
+  out="$(mktemp)" || die "cannot create a temporary file"
+  remote "${cmd[@]}" --backup 2>&1 | tee "$out" >&2 || status=1
+  # Only a path inside the backups directory of the root is believed.
+  while IFS= read -r line; do
+    [[ "$line" == "${DEPLOY_ROOT%/}/backups/predeploy-"* ]] && backup_path="$line"
+  done < <(sed -n 's/^Database backup: //p' "$out")
+  rm -f "$out"
+  return "$status"
+}
+
 # print_result <version>
 print_result() {
   local tunnel=(ssh -N -L "$DEPLOY_APP_PORT:127.0.0.1:$DEPLOY_APP_PORT" -p "$DEPLOY_PORT")
@@ -558,6 +590,7 @@ print_result() {
   fi
   tunnel+=("$DEPLOY_USER@$DEPLOY_HOST")
   echo "Deployed version: $1"
+  [[ -z "$backup_path" ]] || echo "Database backup: $backup_path"
   echo "URL: $public_url"
   # Quoted to be pasted in a local shell.
   echo "Tunnel: $(remote_q "${tunnel[@]}")"
@@ -609,7 +642,9 @@ main() {
   fi
 
   local files=("$package" "$SCRIPTS/remote/install.sh")
+  [[ -z "$restore_db" && -z "$backup_db" ]] || files+=("$SCRIPTS/remote/db-lib.sh")
   [[ -z "$restore_db" ]] || files+=("$SCRIPTS/remote/restore-db.sh")
+  [[ -z "$backup_db" ]] || files+=("$SCRIPTS/remote/backup-db.sh")
   log "deploying ${package##*/}"
   copy_to_vm "${files[@]}"
   [[ -z "$restore_db" ]] || run_restore_db
@@ -617,10 +652,16 @@ main() {
   [[ -z "$restore_db" ]] || restored_note="
 The database has already been replaced with the dump, and that is not undone. If the installation
 did not get to start the service, it is still stopped."
+  [[ -n "$backup_db" ]] || log "WARNING: no database backup will be made (use --backup-db)"
   log "installing on the VM"
-  remote sudo -n bash "$remote_tmp/install.sh" "$remote_tmp/${package##*/}" --root "$DEPLOY_ROOT" \
-    || die "the installation failed on the VM (see above).
-If $DEPLOY_ROOT or the service is missing, prepare the VM with: scripts/deploy/deploy.sh --bootstrap --env $environment$restored_note"
+  local backup_note=""
+  run_install || {
+    [[ -z "$backup_path" ]] || backup_note="
+Database backup made before the installation (kept on the VM): $backup_path
+To restore it, see the section 'Vuelta atrás' of doc/despliegue.md."
+    die "the installation failed on the VM (see above).
+If $DEPLOY_ROOT or the service is missing, prepare the VM with: scripts/deploy/deploy.sh --bootstrap --env $environment$restored_note$backup_note"
+  }
 
   cleanup
   local version
@@ -631,6 +672,7 @@ If $DEPLOY_ROOT or the service is missing, prepare the VM with: scripts/deploy/d
 
 # Shared by the functions above.
 package=""
+backup_path=""
 arch=""
 host_part=""
 public_url=""

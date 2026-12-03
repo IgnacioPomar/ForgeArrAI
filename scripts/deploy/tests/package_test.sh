@@ -31,7 +31,8 @@ name="$(basename "$package" .tar.gz)"
 ver="${name#forgearrai-}"
 listing="$(tar -tzf "$ROOT/$package")"
 
-for file in bin/server web/dist/index.html env.template forgearrai.service VERSION.txt doc/despliegue.md; do
+for file in bin/server web/dist/index.html env.template forgearrai.service VERSION.txt doc/despliegue.md \
+  scripts/restore-db.sh scripts/backup-db.sh scripts/db-lib.sh; do
   grep -qxF "$name/$file" <<<"$listing"
   check "package contains $file" $? "missing $name/$file"
 done
@@ -40,9 +41,9 @@ outside="$(awk -v prefix="$name/" 'index($0, prefix) != 1' <<<"$listing")"
 [[ -z "$outside" ]]
 check "everything is under $name/" $? "got '$outside'"
 
-# Directories and bin/server are 755, every other file 644.
+# Directories, bin/server and the scripts are 755, every other file 644.
 wrong="$(tar -tvzf "$ROOT/$package" | awk -v server="$name/bin/server" '
-  { want = ($NF ~ /\/$/) ? "drwxr-xr-x" : ($NF == server) ? "-rwxr-xr-x" : "-rw-r--r--" }
+  { want = ($NF ~ /\/$/) ? "drwxr-xr-x" : ($NF == server || $NF ~ /\/scripts\/[a-z-]+\.sh$/) ? "-rwxr-xr-x" : "-rw-r--r--" }
   $1 != want')"
 [[ -z "$wrong" ]]
 check "modes do not depend on the umask of the build" $? "got '$wrong'"
