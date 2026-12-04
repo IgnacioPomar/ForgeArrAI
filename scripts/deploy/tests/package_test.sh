@@ -31,7 +31,7 @@ name="$(basename "$package" .tar.gz)"
 ver="${name#forgearrai-}"
 listing="$(tar -tzf "$ROOT/$package")"
 
-for file in bin/server web/dist/index.html env.template forgearrai.service VERSION.txt doc/despliegue.md \
+for file in bin/server bin/runner-linux-amd64 bin/runner-linux-amd64.sha256 web/dist/index.html env.template forgearrai.service VERSION.txt doc/despliegue.md \
   scripts/restore-db.sh scripts/backup-db.sh scripts/db-lib.sh; do
   grep -qxF "$name/$file" <<<"$listing"
   check "package contains $file" $? "missing $name/$file"
@@ -41,9 +41,9 @@ outside="$(awk -v prefix="$name/" 'index($0, prefix) != 1' <<<"$listing")"
 [[ -z "$outside" ]]
 check "everything is under $name/" $? "got '$outside'"
 
-# Directories, bin/server and the scripts are 755, every other file 644.
-wrong="$(tar -tvzf "$ROOT/$package" | awk -v server="$name/bin/server" '
-  { want = ($NF ~ /\/$/) ? "drwxr-xr-x" : ($NF == server || $NF ~ /\/scripts\/[a-z-]+\.sh$/) ? "-rwxr-xr-x" : "-rw-r--r--" }
+# Directories, the binaries and the scripts are 755, every other file 644.
+wrong="$(tar -tvzf "$ROOT/$package" | awk -v server="$name/bin/server" -v runner="$name/bin/runner-linux-amd64" '
+  { want = ($NF ~ /\/$/) ? "drwxr-xr-x" : ($NF == server || $NF == runner ||$NF ~ /\/scripts\/[a-z-]+\.sh$/) ? "-rwxr-xr-x" : "-rw-r--r--" }
   $1 != want')"
 [[ -z "$wrong" ]]
 check "modes do not depend on the umask of the build" $? "got '$wrong'"
@@ -84,6 +84,28 @@ if [[ "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" == "linux/$arch" ]]; then
   check "bin/server -version reports the package version" $? "got '$reported', want '$ver'"
 else
   echo "skip - bin/server -version (the host cannot run linux/$arch)"
+fi
+
+# The runner is linux/amd64 whatever the architecture of the server.
+runner="$TMP/$name/bin/runner-linux-amd64"
+[[ -x "$runner" && "$(head -c 4 "$runner" | tail -c 3)" == "ELF" ]]
+check "bin/runner-linux-amd64 is an executable ELF" $? "not an executable ELF"
+info="$(go version -m "$runner")"
+for setting in CGO_ENABLED=0 GOOS=linux GOARCH=amd64; do
+  grep -qE "[[:space:]]$setting\$" <<<"$info"
+  check "bin/runner-linux-amd64 is built with $setting" $? "not in go version -m"
+done
+grep -qE '[[:space:]]path[[:space:]]+dor/cmd/runner$' <<<"$info"
+check "bin/runner-linux-amd64 is cmd/runner" $? "got '$info'"
+(cd "$TMP/$name/bin" && sha256sum --status --strict -c runner-linux-amd64.sha256)
+check "bin/runner-linux-amd64.sha256 matches the runner" $? "$(cat "$TMP/$name/bin/runner-linux-amd64.sha256")"
+if [[ "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" == linux/amd64 ]]; then
+  packaged="$(sed -n 's/^version: //p' "$TMP/$name/VERSION.txt")"
+  reported="$("$runner" version)"
+  [[ "$reported" == "$packaged" ]]
+  check "runner version is the version of VERSION.txt" $? "got '$reported', want '$packaged'"
+else
+  echo "skip - runner version (the host cannot run linux/amd64)"
 fi
 
 git -C "$ROOT" check-ignore -q dist/x

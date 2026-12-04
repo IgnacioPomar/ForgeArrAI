@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Activates a ForgeArrAI package on this machine and checks that it starts.
 # Self-contained: copy it to the VM next to the package and run it as root.
-# Needs systemd (systemctl, journalctl), curl, and the unit and shared/.env
-# that bootstrap.sh creates. The package must contain bin/server, which must
-# report the version of its VERSION.txt, and web/dist.
+# Needs systemd (systemctl, journalctl), curl, sha256sum, and the unit and
+# shared/.env that bootstrap.sh creates. The package must contain web/dist,
+# bin/server, which must report the version of its VERSION.txt, and
+# bin/runner-linux-amd64 (the runner the server offers), which must match
+# bin/runner-linux-amd64.sha256 and, on an x86_64 machine, report that version
+# too.
 #
 # Usage: install.sh <tarball> --root R [--backup] [--health-url U]
 #                   [--timeout 180] [--interval 5] [--stability 20]
@@ -107,6 +110,7 @@ port_from_env() {
 [[ -d "$releases" ]] || die "missing directory $releases"
 [[ -f "$env_file" ]] || die "missing $env_file"
 command -v curl >/dev/null 2>&1 || die "curl is not installed"
+command -v sha256sum >/dev/null 2>&1 || die "sha256sum is not installed"
 script_dir="$(dirname "${BASH_SOURCE[0]}")"
 if [[ -n "$backup" ]]; then
   [[ -f "$script_dir/backup-db.sh" && -f "$script_dir/db-lib.sh" ]] \
@@ -141,11 +145,28 @@ version="$(sed -n 's/^version: //p' "$package/VERSION.txt")"
 [[ -f "$package/web/dist/index.html" ]] || die "invalid package: missing web/dist/index.html"
 [[ -f "$package/bin/server" && -x "$package/bin/server" ]] \
   || die "invalid package: missing executable bin/server"
+runner="$package/bin/runner-linux-amd64"
+[[ -f "$runner" && -x "$runner" ]] \
+  || die "invalid package: missing executable bin/runner-linux-amd64"
+[[ -f "$runner.sha256" ]] || die "invalid package: missing bin/runner-linux-amd64.sha256"
+# Only the hash is read: the file name that follows it is not trusted.
+expected=""
+read -r expected _ < "$runner.sha256" || true
+actual="$(sha256sum < "$runner")" || die "cannot compute the sha256 of bin/runner-linux-amd64"
+[[ "$expected" == "${actual%% *}" ]] \
+  || die "invalid package: bin/runner-linux-amd64 does not match its sha256"
 # The service user must be able to read the release, whatever the umask.
 chmod -R u=rwX,go=rX "$package"
 reported="$("$package/bin/server" --version)" || die "invalid package: bin/server --version failed"
 [[ "$reported" == "$version" ]] \
   || die "invalid package: bin/server is version '$reported', VERSION.txt says '$version'"
+# The runner is amd64 even for an arm64 server, which cannot run it.
+machine="$(uname -m)" || die "uname -m failed"
+if [[ "$machine" == x86_64 ]]; then
+  reported="$("$runner" version)" || die "invalid package: bin/runner-linux-amd64 version failed"
+  [[ "$reported" == "$version" ]] \
+    || die "invalid package: bin/runner-linux-amd64 is version '$reported', VERSION.txt says '$version'"
+fi
 
 release="$releases/$version"
 previous=""

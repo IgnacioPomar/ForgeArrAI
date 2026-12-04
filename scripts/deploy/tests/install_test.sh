@@ -66,6 +66,10 @@ case "$1" in
   *) exit 1 ;;
 esac
 STUB
+cat > "$STUBS/uname" <<'STUB'
+#!/usr/bin/env bash
+echo "${STUB_UNAME:-x86_64}"
+STUB
 cat > "$STUBS/journalctl" <<'STUB'
 #!/usr/bin/env bash
 echo "journalctl $*" >> "$STUB_STATE/calls"
@@ -114,7 +118,9 @@ EVIL=\$(touch $STATE/sourced)
 ENV
 }
 
-# make_package <version> [version the binary reports] [marker]: sets PACKAGE.
+# make_package <version> [version the server reports] [marker]: sets PACKAGE.
+# RUNNER_VERSION: the version the runner reports, if not <version>.
+# PACKAGE_EDIT: a command run inside the package before it is packed.
 make_package() {
   local ver="$1" reported="${2:-$1}" dir
   dir="$(mktemp -d "$TMP/pkg.XXXXXX")"
@@ -122,6 +128,10 @@ make_package() {
   mkdir -p "$top/bin" "$top/web/dist"
   printf '#!/bin/sh\n[ "$1" = --version ] && echo "%s"\n' "$reported" > "$top/bin/server"
   chmod +x "$top/bin/server"
+  printf '#!/bin/sh\n[ "$1" = version ] && echo "%s"\n' "${RUNNER_VERSION:-$ver}" > "$top/bin/runner-linux-amd64"
+  chmod +x "$top/bin/runner-linux-amd64"
+  (cd "$top/bin" && sha256sum runner-linux-amd64 > runner-linux-amd64.sha256)
+  [[ -z "${PACKAGE_EDIT:-}" ]] || (cd "$top" && eval "$PACKAGE_EDIT")
   echo '<html></html>' > "$top/web/dist/index.html"
   printf 'version: %s\ncommit: nogit\n' "$ver" > "$top/VERSION.txt"
   [[ -z "${3:-}" ]] || touch "$top/$3"
@@ -505,6 +515,41 @@ untouched "a binary of another version" "VERSION.txt says '$V2'"
 PACKAGE="$good"
 run_install -- --interval 0
 untouched "a zero interval" "--interval must be a positive number"
+
+# The runner of the package.
+PACKAGE_EDIT='rm bin/runner-linux-amd64' make_package "$V2"
+run_install
+untouched "a package without the runner" "missing executable bin/runner-linux-amd64"
+
+PACKAGE_EDIT='chmod -x bin/runner-linux-amd64' make_package "$V2"
+run_install
+untouched "a runner that is not executable" "missing executable bin/runner-linux-amd64"
+
+PACKAGE_EDIT='rm bin/runner-linux-amd64.sha256' make_package "$V2"
+run_install
+untouched "a runner without its sha256" "missing bin/runner-linux-amd64.sha256"
+
+PACKAGE_EDIT='echo "# changed" >> bin/runner-linux-amd64' make_package "$V2"
+run_install
+untouched "a runner that does not match its sha256" "does not match its sha256"
+
+PACKAGE_EDIT=': > bin/runner-linux-amd64.sha256' make_package "$V2"
+run_install
+untouched "an empty sha256 file" "does not match its sha256"
+
+RUNNER_VERSION="$V1" make_package "$V2"
+run_install
+untouched "a runner of another version" "bin/runner-linux-amd64 is version '$V1', VERSION.txt says '$V2'"
+
+# An arm64 machine cannot run the runner: only its checksum is checked.
+PACKAGE_EDIT='echo "# changed" >> bin/runner-linux-amd64' make_package "$V2"
+run_install STUB_UNAME=aarch64
+untouched "a wrong sha256 on aarch64" "does not match its sha256"
+
+RUNNER_VERSION="$V1" make_package "$V2"
+run_install STUB_UNAME=aarch64 -- --timeout 2 --interval 1 --stability 0
+[[ "$STATUS" -eq 0 && "$(readlink "$ROOT/current")" == "releases/$V2" && -x "$ROOT/current/bin/runner-linux-amd64" ]]
+check "on aarch64 the version of the runner is not asked" $? "status $STATUS: $OUT"
 
 # The messages of install.sh and deploy.sh send the operator to this section.
 grep -qx '## Vuelta atrás' "$HERE/../../../doc/despliegue.md"

@@ -4,7 +4,9 @@
 #
 # Usage: [GOARCH=amd64] scripts/deploy/build-package.sh
 #
-# Variables: GOARCH (default amd64; linux is always the target).
+# Variables: GOARCH (default amd64; linux is always the target). It applies to
+# the server: the runner in the package (bin/runner-linux-amd64, with its
+# .sha256) is always linux/amd64.
 # Needs go and npm on this machine. When web/node_modules has no vue, it runs
 # npm ci first. Removes web/dist and dist/stage before building.
 #
@@ -34,6 +36,12 @@ log "go build"
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
   go build -trimpath -ldflags "-s -w -X main.version=$ver" -o "$stage/bin/server" ./cmd/server
 
+# The server offers this binary to the runners, which are amd64 whatever the VM is.
+log "go build runner (linux/amd64)"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+  go build -trimpath -ldflags "-s -w -X main.version=$ver" -o "$stage/bin/runner-linux-amd64" ./cmd/runner
+(cd "$stage/bin" && sha256sum runner-linux-amd64 > runner-linux-amd64.sha256)
+
 log "web build"
 # A previous build must not pass for the output of this one.
 rm -rf web/dist
@@ -46,6 +54,7 @@ rm -rf web/dist
 ) >&2
 
 [[ -f "$stage/bin/server" ]] || die "the build did not produce bin/server"
+[[ -f "$stage/bin/runner-linux-amd64" ]] || die "the build did not produce bin/runner-linux-amd64"
 [[ -f web/dist/index.html ]] || die "the build did not produce web/dist/index.html"
 cp -R web/dist "$stage/web/dist"
 

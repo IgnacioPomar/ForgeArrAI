@@ -1,6 +1,6 @@
 # Despliegue en la VM de test y de producción
 
-Un comando despliega el plano de control de ForgeArrAI (`cmd/server` más `web/dist`) en una VM persistente, de test o de producción (`--env test|prod`):
+Un comando despliega el plano de control de ForgeArrAI (`cmd/server` más `web/dist`, junto con el binario del runner que el servidor ofrece) en una VM persistente, de test o de producción (`--env test|prod`):
 
 ```sh
 scripts/deploy/deploy.sh --env test
@@ -111,7 +111,7 @@ Flujo completo, sin opciones:
 
 1. Comprueba la configuración local y el acceso a la VM (SSH, `sudo -n`, arquitectura).
 2. Ejecuta los tests (`scripts/deploy/run-tests.sh`). Si fallan, no se construye ni se despliega nada.
-3. Construye el paquete `dist/forgearrai-<versión>.tar.gz` (`scripts/deploy/build-package.sh`).
+3. Construye el paquete `dist/forgearrai-<versión>.tar.gz` (`scripts/deploy/build-package.sh`), con el servidor, la web y el [runner](#runner-del-paquete).
 4. Copia el paquete y `remote/install.sh` a un directorio temporal de la VM.
 5. Instala la versión y comprueba que arranca (ver [Estructura](#estructura-en-la-vm)).
 6. Imprime la versión, la URL y el comando del túnel. El directorio temporal se borra siempre.
@@ -148,7 +148,7 @@ Dos despliegues a la vez sobre la misma VM se pisarían, vengan de la misma máq
 | `--skip-tests` | No ejecuta los tests. No válida en `prod`. |
 | `--skip-build` | Despliega el paquete más reciente de `dist/`. Tampoco ejecuta tests. No válida en `prod`. |
 | `--tarball <fichero>` | Despliega ese paquete. Implica `--skip-build`. En `prod` no vale: allí un paquete ya construido solo entra con `--rollback`. |
-| `--rollback <fichero>` | Instala un paquete ya construido para volver a una versión anterior (`test` y `prod`). Muestra `version` y `commit` de su `VERSION.txt` antes de confirmar. No ejecuta tests ni comprueba rama o árbol, y **no toca la base de datos ni las migraciones**: una versión antigua puede no funcionar con una base ya migrada. No es compatible con `--skip-tests`, `--skip-build`, `--tarball`, `--restore-db` ni `--bootstrap`. |
+| `--rollback <fichero>` | Instala un paquete ya construido para volver a una versión anterior (`test` y `prod`). Muestra `version` y `commit` de su `VERSION.txt` antes de confirmar. No ejecuta tests ni comprueba rama o árbol, y **no toca la base de datos ni las migraciones**: una versión antigua puede no funcionar con una base ya migrada. No es compatible con `--skip-tests`, `--skip-build`, `--tarball`, `--restore-db` ni `--bootstrap`. El paquete debe llevar el [runner](#runner-del-paquete). |
 | `--bootstrap` | Solo prepara la VM (ver [Preparación única](#3-aprovisionamiento-con---bootstrap)). No es compatible con `--restore-db`. |
 | `--restore-db` | Sustituye la base de datos por el volcado de `DEPLOY_DB_DUMP` antes de instalar. Ver [Restauración](#restauración-de-la-base-de-datos---restore-db). |
 | `--backup-db` | Copia la base de datos en la VM (`<root>/backups/predeploy-<UTC>-<anterior>-to-<nueva>.dump`, carpeta 700, fichero 600) con el servicio parado y antes de cambiar `current`; `pg_restore --list` debe poder leerla. Si la copia falla no se instala nada y el servicio se arranca de nuevo. Sin el flag no se copia nada y el despliegue avisa. No es compatible con `--bootstrap` ni con `--restore-db` (este ya guarda una copia de la base que sustituye). El paquete incluye `scripts/restore-db.sh`, `backup-db.sh` y `db-lib.sh`. |
@@ -188,7 +188,7 @@ Se leen del entorno o de `scripts/deploy/<env>.env`.
 ```
 <root>/                     DEPLOY_ROOT, por defecto /opt/forgearrai
 ├── releases/
-│   └── <versión>/          bin/server, web/dist, VERSION.txt, doc/
+│   └── <versión>/          bin/server, bin/runner-linux-amd64 (y .sha256), web/dist, VERSION.txt, doc/, scripts/
 ├── current -> releases/<versión>
 ├── shared/
 │   └── .env                configuración y secretos, modo 600, propietario forgearrai
@@ -253,6 +253,12 @@ El servidor decide en `POST /runner/v1/next-action` según las cabeceras `X-Forg
 | con versión | misma versión | recibe trabajo |
 
 Solo se restringe `next-action`: el registro, `heartbeat`, `result`, `failure` y `events` funcionan con cualquier versión, así que un runner puede terminar el trabajo que ya tiene. El runner rechazado por incompatible lo avisa en su log y sigue preguntando a su ritmo normal.
+
+### Runner del paquete
+
+Cada paquete lleva `bin/runner-linux-amd64`, compilado con la misma versión que el servidor, y su suma en `bin/runner-linux-amd64.sha256`. Es siempre `linux/amd64`, también si la VM (y por tanto el servidor) es `aarch64`; no hay otras plataformas. El servidor lo busca por defecto junto a su ejecutable (`<root>/current/bin`) y lo ofrece a los runners; el despliegue no instala ni arranca ningún runner en la VM.
+
+Antes de parar el servicio, `install.sh` rechaza el paquete si falta el runner o su `.sha256`, si no es ejecutable o si la suma no coincide. En una VM `x86_64` comprueba además que `runner version` coincide con la versión de `VERSION.txt`. Por eso `--rollback` no admite un paquete construido sin runner: para volver a una versión así que siga en `releases/`, usa el [rollback manual](#rollback-manual).
 
 Para compilar un runner con la versión del código que se despliega:
 
@@ -339,7 +345,7 @@ Lo escrito en la base después de la copia se pierde. Si `current` ya no tiene `
 
 ## Limitaciones
 
-- Solo despliega el **servidor**. El runner (`cmd/runner`) no se instala en la VM.
+- El runner (`cmd/runner`) no se instala ni se ejecuta en la VM: el paquete solo lo lleva para que el servidor lo ofrezca, y solo para `linux/amd64`.
 - Una VM, un servicio y PostgreSQL en la misma máquina. No hay alta disponibilidad ni réplicas.
 - El servidor escucha en todas las interfaces. Sin cortafuegos, el puerto queda abierto en la red; no hay TLS.
 - Sin rollback automático y sin migraciones hacia atrás (ver [Rollback manual](#rollback-manual)).
