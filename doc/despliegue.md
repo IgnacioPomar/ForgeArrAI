@@ -238,6 +238,28 @@ sudo grep '^FORGE_API_TOKEN=' <root>/shared/.env
 
 Para rotar un token, edita `shared/.env` en la VM y reinicia el servicio (`sudo systemctl restart forgearrai`). El despliegue no lo rota.
 
+## Versiones de runner y servidor
+
+> **Aviso:** un servidor desplegado lleva versión y **deja de dar trabajo a los runners que no la envían**: los anteriores a las cabeceras de versión y los compilados sin versión (`go run`, `go build` sin `-ldflags`, que son `dev`). Actualiza o recompila esos runners al desplegar.
+
+El servidor decide en `POST /runner/v1/next-action` según las cabeceras `X-Forge-Runner-Version` y `X-Forge-Runner-Update`:
+
+| Servidor | Runner | Respuesta |
+|---|---|---|
+| `dev` | cualquiera | recibe trabajo |
+| con versión | sin cabecera, `dev` u otra versión mayor | 409 `runner_version_incompatible` |
+| con versión | misma mayor, actualización `off` | recibe trabajo |
+| con versión | misma mayor, actualización `auto`, versión distinta | 409 `runner_update_required` |
+| con versión | misma versión | recibe trabajo |
+
+Solo se restringe `next-action`: el registro, `heartbeat`, `result`, `failure` y `events` funcionan con cualquier versión, así que un runner puede terminar el trabajo que ya tiene. El runner rechazado por incompatible lo avisa en su log y sigue preguntando a su ritmo normal.
+
+Para compilar un runner con la versión del código que se despliega:
+
+```sh
+go build -ldflags "-X main.version=$(scripts/deploy/version.sh)" -o bin/runner ./cmd/runner
+```
+
 ## Rollback manual
 
 `install.sh` **no** hace rollback automático. Desde que para el servicio, si se pierde la sesión SSH sigue hasta el final; si falla o recibe una señal antes de haber pedido el arranque, vuelve a arrancar el servicio con lo que apunte `current`. Si la instalación falla, el propio script imprime el comando para volver a la versión anterior, siempre que exista. Si el fallo ocurre después de cambiar `current`, la versión anterior sigue en `releases/`.

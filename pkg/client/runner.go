@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -76,6 +77,23 @@ func (e *APIError) Error() string {
 // Permanent reports whether retrying the same request cannot succeed.
 func (e *APIError) Permanent() bool {
 	return e.Status >= 400 && e.Status < 500
+}
+
+// IsUpdateRequired reports whether err is the refusal to give work to a runner
+// that must first update to the server version.
+func IsUpdateRequired(err error) bool {
+	return isRefusal(err, contracts.CodeRunnerUpdateRequired)
+}
+
+// IsVersionIncompatible reports whether err is the refusal to give work to a
+// runner whose version cannot work with the server.
+func IsVersionIncompatible(err error) bool {
+	return isRefusal(err, contracts.CodeRunnerVersionIncompatible)
+}
+
+func isRefusal(err error, code string) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict && apiErr.Code == code
 }
 
 // setRunnerHeaders announces the runner version and its update mode.

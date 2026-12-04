@@ -16,3 +16,14 @@ const (
 	RunnerUpdateAuto = "auto"
 	RunnerUpdateOff  = "off"
 )
+
+// Error codes of the 409 answered by next-action when the server does not give
+// work to the runner because of its version.
+const (
+	// CodeRunnerVersionIncompatible means the runner has no version or another
+	// major than the server.
+	CodeRunnerVersionIncompatible = "runner_version_incompatible"
+	// CodeRunnerUpdateRequired means a runner that updates itself must update to
+	// the server version first.
+	CodeRunnerUpdateRequired = "runner_update_required"
+)

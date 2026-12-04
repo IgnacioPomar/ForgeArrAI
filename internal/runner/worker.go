@@ -130,6 +130,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 	w.hub.UpdateStatus(func(s *Status) { *s = Status{State: "esperando trabajo"} })
 	backoff := w.cfg.PollInterval
+	incompatible := false // the last request was refused because of the version
 	for ctx.Err() == nil {
 		if w.cfg.Ready != nil && !w.cfg.Ready() {
 			w.hub.UpdateStatus(func(s *Status) { s.State = "sin proyecto asignado" })
@@ -141,6 +142,20 @@ func (w *Worker) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				break
 			}
+			if client.IsVersionIncompatible(err) {
+				// Only replacing the runner or the server changes the answer:
+				// keep polling at the normal pace and warn once, not on every
+				// poll.
+				if !incompatible {
+					w.log.Warn("the server gives no work to this runner: incompatible version; install a runner with the same major version as the server", "error", err)
+				}
+				incompatible = true
+				w.hub.UpdateStatus(func(s *Status) { s.State = "versión incompatible con el servidor" })
+				backoff = w.cfg.PollInterval
+				sleep(ctx, w.cfg.PollInterval)
+				continue
+			}
+			incompatible = false
 			w.log.Warn("next-action failed", "error", err, "retry_in", backoff)
 			w.hub.UpdateStatus(func(s *Status) { s.State = "servidor no disponible" })
 			sleep(ctx, backoff)
@@ -148,6 +163,10 @@ func (w *Worker) Run(ctx context.Context) error {
 			continue
 		}
 		backoff = w.cfg.PollInterval
+		if incompatible {
+			incompatible = false
+			w.hub.UpdateStatus(func(s *Status) { s.State = "esperando trabajo" })
+		}
 		if action == nil {
 			sleep(ctx, w.cfg.PollInterval)
 			continue

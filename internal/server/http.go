@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"dor/internal/circuit"
+	"dor/internal/version"
 	"dor/internal/work"
 	"dor/pkg/contracts"
 )
@@ -206,6 +207,11 @@ func (a *api) nextAction(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, http.StatusBadRequest, CodeInvalidRequest)
 		return
 	}
+	// Before RunnerSeen: a runner that gets no work must not count as one
+	// offering its capabilities.
+	if !a.admitRunner(w, r) {
+		return
+	}
 	if a.deps.Planning != nil {
 		a.deps.Planning.RunnerSeen(r.Context(), req.RunnerID, req.Capabilities, req.Agents)
 	}
@@ -264,6 +270,29 @@ func (a *api) nextAction(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(append(body, '\n'))
+}
+
+// admitRunner applies version.Admit to the headers of a request for work. When
+// the runner may not take work it answers 409 and returns false. Only
+// next-action is restricted: a runner can always finish the work it holds.
+func (a *api) admitRunner(w http.ResponseWriter, r *http.Request) bool {
+	autoUpdate := r.Header.Get(contracts.HeaderRunnerUpdate) == contracts.RunnerUpdateAuto
+	err := version.Admit(a.deps.ServerVersion, r.Header.Get(contracts.HeaderRunnerVersion), autoUpdate)
+	var code, message string
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, version.ErrUpdateRequired):
+		code, message = CodeRunnerUpdateRequired, "the runner must update to server version "+a.deps.ServerVersion
+	case errors.Is(err, version.ErrIncompatible):
+		code, message = CodeRunnerVersionIncompatible, "the runner needs the same major version as server "+a.deps.ServerVersion
+	default:
+		a.log.Error("runner version check failed", "error", err)
+		a.fail(w, http.StatusInternalServerError, CodeInternal)
+		return false
+	}
+	writeErrorMessage(w, http.StatusConflict, code, message, requestID(a.deps))
+	return false
 }
 
 func (a *api) heartbeat(w http.ResponseWriter, r *http.Request) {
@@ -500,6 +529,9 @@ const (
 	CodeInputMismatch          = "input_mismatch"
 	CodeInvalidResult          = "invalid_result"
 	CodeInternal               = "internal"
+	// Answered by next-action only.
+	CodeRunnerVersionIncompatible = contracts.CodeRunnerVersionIncompatible
+	CodeRunnerUpdateRequired      = contracts.CodeRunnerUpdateRequired
 )
 
 // retryTaskReport asks for the report of a Task that failed to be written
