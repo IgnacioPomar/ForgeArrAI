@@ -18,6 +18,9 @@ type Runner struct {
 	baseURL *url.URL
 	http    *http.Client
 	token   string
+	// version and autoUpdate travel in headers on every request.
+	version    string
+	autoUpdate bool
 	// Capabilities are announced on every next-action call.
 	Capabilities []string
 	// Agents describe the detected CLIs; announced with the capabilities.
@@ -30,6 +33,14 @@ func (c *Runner) WithToken(token string) *Runner {
 	return c
 }
 
+// WithVersion sets the runner version and whether the runner updates itself
+// (contracts.HeaderRunnerVersion and contracts.HeaderRunnerUpdate).
+func (c *Runner) WithVersion(version string, autoUpdate bool) *Runner {
+	c.version = version
+	c.autoUpdate = autoUpdate
+	return c
+}
+
 func NewRunner(rawURL string, httpClient *http.Client) (*Runner, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -38,7 +49,7 @@ func NewRunner(rawURL string, httpClient *http.Client) (*Runner, error) {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
-	return &Runner{baseURL: u, http: httpClient}, nil
+	return &Runner{baseURL: u, http: httpClient, version: "dev"}, nil
 }
 
 // APIError is a non-2xx response. Code comes from contracts.ErrorResponse.
@@ -65,6 +76,20 @@ func (e *APIError) Permanent() bool {
 	return e.Status >= 400 && e.Status < 500
 }
 
+// setRunnerHeaders announces the runner version and its update mode.
+func (c *Runner) setRunnerHeaders(req *http.Request) {
+	update := contracts.RunnerUpdateOff
+	if c.autoUpdate {
+		update = contracts.RunnerUpdateAuto
+	}
+	version := c.version
+	if version == "" {
+		version = "dev"
+	}
+	req.Header.Set(contracts.HeaderRunnerVersion, version)
+	req.Header.Set(contracts.HeaderRunnerUpdate, update)
+}
+
 func (c *Runner) post(ctx context.Context, op, path string, in any, headers map[string]string) (*http.Response, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -80,6 +105,7 @@ func (c *Runner) post(ctx context.Context, op, path string, in any, headers map[
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
+	c.setRunnerHeaders(req)
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}

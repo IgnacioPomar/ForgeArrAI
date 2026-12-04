@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,6 +24,7 @@ import (
 )
 
 const usage = `usage:
+  runner version | --version                  print the runner version
   runner worker --server URL [--id QUEUE_ID] [--instance UUID] [--role NAME] [--require-project=false] [--workdir DIR] [--claude-bin PATH] [--codex-bin PATH] [--token TOKEN]
                 [--progress events|heartbeat|quiet] [--progress-interval 30s] [--tool-output-limit BYTES]
   runner watch [--workdir DIR | --socket PATH]
@@ -36,17 +38,29 @@ const usage = `usage:
 // version is set at build time (-ldflags "-X main.version=…").
 var version = "dev"
 
-func main() {
-	args := os.Args[1:]
-	cmd := "worker"
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		cmd, args = args[0], args[1:]
+// commandFor picks the subcommand from the arguments (without the program name)
+// and returns the arguments left for it. "--version" is the version command; a
+// first argument that starts with "-" (or no argument) means the default worker.
+func commandFor(args []string) (cmd string, rest []string) {
+	switch {
+	case len(args) > 0 && args[0] == "--version":
+		return "version", args[1:]
+	case len(args) > 0 && !strings.HasPrefix(args[0], "-"):
+		return args[0], args[1:]
+	default:
+		return "worker", args
 	}
+}
+
+func main() {
+	cmd, args := commandFor(os.Args[1:])
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	var err error
 	switch cmd {
+	case "version":
+		err = printVersion(os.Stdout)
 	case "worker":
 		err = runWorker(ctx, args)
 	case "watch":
@@ -67,6 +81,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "runner:", err)
 		os.Exit(1)
 	}
+}
+
+// printVersion writes the version the binary was built with, one line.
+func printVersion(out io.Writer) error {
+	_, err := fmt.Fprintln(out, version)
+	return err
 }
 
 func defaultWorkdir() string {
@@ -132,6 +152,8 @@ func runWorker(ctx context.Context, args []string) error {
 		return err
 	}
 	api.WithToken(*token)
+	// Automatic update is not implemented yet: the runner announces "off".
+	api.WithVersion(version, false)
 	presence := runner.NewPresence(api, id, logger)
 	presence.ServerURL = *serverURL
 	presence.RequireProject = *requireProject

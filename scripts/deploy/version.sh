@@ -3,7 +3,10 @@
 #
 # Usage: scripts/deploy/version.sh
 #
-# MAJOR.MINOR is read from the VERSION file at the repository root.
+# MAJOR.MINOR is read from the VERSION file at the repository root. Lines that
+# start with # are comments; the other content must be MAJOR.MINOR. An
+# incompatible change between the runner and the server requires raising MAJOR
+# (internal/version applies that rule).
 # YYYYMMDD is the UTC date of the HEAD commit. -SNAPSHOT is appended when the
 # working tree has uncommitted or untracked changes. Without git the output is
 # MAJOR.MINOR.<today UTC>-SNAPSHOT+nogit.
@@ -18,7 +21,8 @@ die() {
 }
 
 [[ -f "$ROOT/VERSION" ]] || die "missing $ROOT/VERSION"
-base="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+# grep fails when VERSION holds only comments; that leaves base empty and the check below reports it.
+base="$({ grep -v '^[[:space:]]*#' "$ROOT/VERSION" || true; } | tr -d '[:space:]')"
 [[ "$base" =~ ^[0-9]+\.[0-9]+$ ]] || die "VERSION must be MAJOR.MINOR, got '$base'"
 
 # A repository counts only when ROOT itself is its top level and HEAD exists,

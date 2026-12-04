@@ -1,1 +1,3 @@
+# Cambio incompatible entre runner y servidor: subir MAJOR (ver internal/version).
+# Solo MAJOR.MINOR en la línea siguiente; scripts/deploy/version.sh ignora los comentarios.
 0.1

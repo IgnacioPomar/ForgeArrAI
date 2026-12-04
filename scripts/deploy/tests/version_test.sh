@@ -82,6 +82,23 @@ git -C "$empty" init -q
 out="$("$empty/scripts/deploy/version.sh")"
 [[ "$out" == "0.1.$today-SNAPSHOT+nogit" ]]; check "repo without commits is treated as no git" $? "got '$out'"
 
+# VERSION with comment lines: they are ignored.
+commented="$TMP/commented"
+make_repo "$commented"
+printf '# comentario\n0.1\n' > "$commented/VERSION"
+out="$("$commented/scripts/deploy/version.sh")"
+[[ "$out" == 0.1.20260304-SNAPSHOT+* ]]; check "comment lines in VERSION are ignored" $? "got '$out'"
+
+# VERSION with only comments is rejected.
+onlycomments="$TMP/onlycomments"
+make_repo "$onlycomments"
+printf '# solo comentario\n' > "$onlycomments/VERSION"
+if "$onlycomments/scripts/deploy/version.sh" >/dev/null 2>&1; then
+  check "VERSION without MAJOR.MINOR is rejected" 1 "script succeeded"
+else
+  check "VERSION without MAJOR.MINOR is rejected" 0 ""
+fi
+
 # Invalid VERSION.
 bad="$TMP/bad"
 make_repo "$bad"
