@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -21,5 +23,15 @@ func TestPrintVersionIfRequested(t *testing.T) {
 	}
 	if got, want := out.String(), "1.2.3\n"; got != want {
 		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
+func TestExecutableDir(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := executableDir(), filepath.Dir(exe); got != want {
+		t.Fatalf("executableDir() = %q, want %q", got, want)
 	}
 }

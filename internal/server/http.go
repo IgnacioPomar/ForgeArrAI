@@ -84,6 +84,12 @@ type Deps struct {
 	RunnerToken      string
 	APIToken         string
 	ReadOnlyAPIToken string
+	// ServerVersion is the version the server was built with, reported to
+	// runners; empty means "dev".
+	ServerVersion string
+	// RunnerDir holds the runner binary offered for download
+	// (runner-linux-amd64); empty: none.
+	RunnerDir string
 	// Web serves the user interface on every path outside the APIs.
 	Web http.Handler
 	// NewRequestID returns the id echoed in X-Request-ID and error bodies.
@@ -112,6 +118,7 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("POST /runner/v1/result", a.result)
 	mux.HandleFunc("POST /runner/v1/failure", a.failure)
 	mux.HandleFunc("POST /runner/v1/events", a.events)
+	a.runnerBinaryRoutes(mux)
 	mux.HandleFunc("POST /api/v1/executions", a.createExecution)
 	mux.HandleFunc("GET /api/v1/executions", a.listExecutions)
 	mux.HandleFunc("GET /api/v1/executions/{id}", a.getExecution)

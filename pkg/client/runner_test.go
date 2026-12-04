@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -29,10 +30,14 @@ func TestRequestsCarryRunnerHeaders(t *testing.T) {
 		"heartbeat":   func(c *Runner, ctx context.Context) { _, _ = c.Heartbeat(ctx, contracts.HeartbeatRequest{}) },
 		"result":      func(c *Runner, ctx context.Context) { _, _ = c.Result(ctx, contracts.ResultRequest{}) },
 		"failure":     func(c *Runner, ctx context.Context) { _ = c.Failure(ctx, contracts.FailureRequest{}) },
-		"events":      func(c *Runner, ctx context.Context) { _ = c.Events(ctx, contracts.EventsRequest{}) },
-		"register":    func(c *Runner, ctx context.Context) { _, _ = c.Register(ctx, contracts.RegisterRunnerRequest{}) },
-		"presence":    func(c *Runner, ctx context.Context) { _, _ = c.Presence(ctx, "r1", contracts.RunnerPresenceRequest{}) },
-		"deregister":  func(c *Runner, ctx context.Context) { _ = c.Deregister(ctx, "r1") },
+		"version":     func(c *Runner, ctx context.Context) { _, _ = c.Version(ctx) },
+		"download": func(c *Runner, ctx context.Context) {
+			_, _ = c.DownloadRunner(ctx, "/runner/v1/runner-binary/linux/amd64", io.Discard)
+		},
+		"events":     func(c *Runner, ctx context.Context) { _ = c.Events(ctx, contracts.EventsRequest{}) },
+		"register":   func(c *Runner, ctx context.Context) { _, _ = c.Register(ctx, contracts.RegisterRunnerRequest{}) },
+		"presence":   func(c *Runner, ctx context.Context) { _, _ = c.Presence(ctx, "r1", contracts.RunnerPresenceRequest{}) },
+		"deregister": func(c *Runner, ctx context.Context) { _ = c.Deregister(ctx, "r1") },
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
