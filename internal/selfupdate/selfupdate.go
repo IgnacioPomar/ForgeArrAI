@@ -76,11 +76,22 @@ func DetectHome(executable string) (home string, ok bool) {
 		return "", false
 	}
 	home = filepath.Dir(releases)
-	st, err := os.Lstat(filepath.Join(home, currentLink))
-	if err != nil || st.Mode()&fs.ModeSymlink == 0 {
+	if !IsHome(home) {
 		return "", false
 	}
 	return home, true
+}
+
+// IsHome reports whether home has the layout: <home>/current exists as a link.
+func IsHome(home string) bool {
+	st, err := os.Lstat(filepath.Join(home, currentLink))
+	return err == nil && st.Mode()&fs.ModeSymlink != 0
+}
+
+// CurrentBinary is the path of the runner in the release <home>/current points
+// at.
+func CurrentBinary(home string) string {
+	return filepath.Join(home, currentLink, binaryName)
 }
 
 // Ensure leaves <home>/current pointing at a complete and verified release of

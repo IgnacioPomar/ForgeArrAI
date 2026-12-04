@@ -57,7 +57,7 @@ func Admit(server, runner string, autoUpdate bool) error {
 	if !ok {
 		// A version that has the shape but no usable major (one that does not
 		// fit in an int) is a versioned server nothing can match, not a dev one.
-		if versioned.MatchString(server) {
+		if Versioned(server) {
 			return ErrIncompatible
 		}
 		return nil
@@ -71,3 +71,7 @@ func Admit(server, runner string, autoUpdate bool) error {
 	}
 	return nil
 }
+
+// Versioned reports whether s has the form of a version, even one whose major
+// is unusable. It is false for "dev" and any other unversioned build.
+func Versioned(s string) bool { return versioned.MatchString(s) }

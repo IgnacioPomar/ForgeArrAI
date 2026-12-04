@@ -266,6 +266,33 @@ Para compilar un runner con la versión del código que se despliega:
 go build -ldflags "-X main.version=$(scripts/deploy/version.sh)" -o bin/runner ./cmd/runner
 ```
 
+### Autoactualización del runner
+
+Un runner con versión e instalado con esta estructura se mantiene solo en la versión del servidor:
+
+```
+<home>/
+├── releases/<versión>/runner
+└── current -> releases/<versión>
+```
+
+Para prepararla a mano con el runner recién compilado, y arrancarlo desde la copia de trabajo:
+
+```sh
+v=$(bin/runner version)
+mkdir -p "$home/releases/$v" && cp bin/runner "$home/releases/$v/runner"
+ln -s "releases/$v" "$home/current"
+"$home/current/runner" worker --server "$CLIENT_API_URL"
+```
+
+- Pregunta la versión del servidor al arrancar, entre acciones cada 60 s y en cuanto `next-action` lo rechaza por la versión. Si es distinta (más nueva o más antigua) deja de pedir trabajo; la acción en curso termina y publica su resultado antes.
+- Descarga el binario del servidor (o reutiliza una release ya instalada), lo verifica, cambia `current` y se relanza como el mismo proceso, con los mismos argumentos, directorio y entorno, y la misma instancia (fija `FORGEARRAI_INSTANCE_ID` para el proceso nuevo). El runner retira la variable de su entorno al tomar la instancia: sus agentes y herramientas no la heredan.
+- Si la actualización falla, `current` no cambia, el error sale en el log y en el visor (`runner watch`) y se reintenta a los 30 s, doblando la espera hasta 10 min, sin pedir trabajo.
+- `--self-update=false` (`FORGEARRAI_RUNNER_SELF_UPDATE=false`) lo desactiva: el runner nunca se reemplaza ni se relanza; solo registra en el log que el servidor tiene otra versión. También queda desactivado, con un aviso, en un runner `dev` o sin la estructura anterior. `--install-dir` (`FORGEARRAI_RUNNER_HOME`) indica `<home>` cuando no es el del ejecutable.
+- Frente a un servidor `dev` no se actualiza.
+- Si `next-action` pide actualizar y la versión del servidor no lo confirma (no responde, o responde la del runner o una sin forma de versión), el runner lo avisa una vez en el log, lo muestra en el visor y vuelve a preguntar con una espera creciente, hasta 15 s.
+- No hay recuperación automática si la versión nueva no arranca: apunta `current` a la release anterior y arranca el runner con `--self-update=false`.
+
 ## Rollback manual
 
 `install.sh` **no** hace rollback automático. Desde que para el servicio, si se pierde la sesión SSH sigue hasta el final; si falla o recibe una señal antes de haber pedido el arranque, vuelve a arrancar el servicio con lo que apunte `current`. Si la instalación falla, el propio script imprime el comando para volver a la versión anterior, siempre que exista. Si el fallo ocurre después de cambiar `current`, la versión anterior sigue en `releases/`.
