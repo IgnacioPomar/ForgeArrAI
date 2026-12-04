@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests scripts/testvm/version.sh against temporary repositories.
-# Usage: scripts/testvm/tests/version_test.sh
+# Tests scripts/deploy/version.sh against temporary repositories.
+# Usage: scripts/deploy/tests/version_test.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -21,8 +21,8 @@ check() { # check <name> <condition-exit-status> <detail>
 # Builds a repo at $1 with the script and VERSION 0.1; commits when $2 is "commit".
 make_repo() {
   local dir="$1"
-  mkdir -p "$dir/scripts/testvm"
-  cp "$SCRIPT" "$dir/scripts/testvm/version.sh"
+  mkdir -p "$dir/scripts/deploy"
+  cp "$SCRIPT" "$dir/scripts/deploy/version.sh"
   printf '0.1\n' > "$dir/VERSION"
   git -C "$dir" init -q
   git -C "$dir" add -A
@@ -35,7 +35,7 @@ VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]{8}(-SNAPSHOT)?\+[0-9a-f]{8}$'
 # Clean tree.
 clean="$TMP/clean"
 make_repo "$clean"
-out="$("$clean/scripts/testvm/version.sh")"
+out="$("$clean/scripts/deploy/version.sh")"
 sha8="$(git -C "$clean" rev-parse HEAD | cut -c1-8)"
 [[ "$out" =~ $VERSION_RE && "$out" != *SNAPSHOT* ]]; check "clean tree matches format without SNAPSHOT" $? "got '$out'"
 [[ "$out" == "0.1.20260304+$sha8" ]]; check "clean tree uses HEAD commit date and sha8" $? "got '$out', want 0.1.20260304+$sha8"
@@ -44,22 +44,22 @@ sha8="$(git -C "$clean" rev-parse HEAD | cut -c1-8)"
 dirty="$TMP/dirty"
 make_repo "$dirty"
 echo change > "$dirty/untracked.txt"
-out="$("$dirty/scripts/testvm/version.sh")"
+out="$("$dirty/scripts/deploy/version.sh")"
 [[ "$out" == "0.1.20260304-SNAPSHOT+$sha8" ]]; check "dirty tree adds -SNAPSHOT before +" $? "got '$out'"
 
 # Dirty tree (modified tracked file).
 modified="$TMP/modified"
 make_repo "$modified"
-echo '# change' >> "$modified/scripts/testvm/version.sh"
-out="$("$modified/scripts/testvm/version.sh")"
+echo '# change' >> "$modified/scripts/deploy/version.sh"
+out="$("$modified/scripts/deploy/version.sh")"
 [[ "$out" == *-SNAPSHOT+* ]]; check "modified tracked file adds -SNAPSHOT" $? "got '$out'"
 
 # No git.
 nogit="$TMP/nogit"
-mkdir -p "$nogit/scripts/testvm"
-cp "$SCRIPT" "$nogit/scripts/testvm/version.sh"
+mkdir -p "$nogit/scripts/deploy"
+cp "$SCRIPT" "$nogit/scripts/deploy/version.sh"
 printf '0.1\n' > "$nogit/VERSION"
-out="$("$nogit/scripts/testvm/version.sh")"
+out="$("$nogit/scripts/deploy/version.sh")"
 today="$(date -u +%Y%m%d)"
 [[ "$out" == "0.1.$today-SNAPSHOT+nogit" ]]; check "without git is a snapshot with today's date" $? "got '$out'"
 
@@ -67,26 +67,43 @@ today="$(date -u +%Y%m%d)"
 outer="$TMP/outer"
 make_repo "$outer"
 inner="$outer/nested"
-mkdir -p "$inner/scripts/testvm"
-cp "$SCRIPT" "$inner/scripts/testvm/version.sh"
+mkdir -p "$inner/scripts/deploy"
+cp "$SCRIPT" "$inner/scripts/deploy/version.sh"
 printf '0.1\n' > "$inner/VERSION"
-out="$("$inner/scripts/testvm/version.sh")"
+out="$("$inner/scripts/deploy/version.sh")"
 [[ "$out" == "0.1.$today-SNAPSHOT+nogit" ]]; check "nested checkout inside a repo is treated as no git" $? "got '$out'"
 
 # Repository initialised without any commit: HEAD does not resolve.
 empty="$TMP/empty"
-mkdir -p "$empty/scripts/testvm"
-cp "$SCRIPT" "$empty/scripts/testvm/version.sh"
+mkdir -p "$empty/scripts/deploy"
+cp "$SCRIPT" "$empty/scripts/deploy/version.sh"
 printf '0.1\n' > "$empty/VERSION"
 git -C "$empty" init -q
-out="$("$empty/scripts/testvm/version.sh")"
+out="$("$empty/scripts/deploy/version.sh")"
 [[ "$out" == "0.1.$today-SNAPSHOT+nogit" ]]; check "repo without commits is treated as no git" $? "got '$out'"
+
+# VERSION with comment lines: they are ignored.
+commented="$TMP/commented"
+make_repo "$commented"
+printf '# comentario\n0.1\n' > "$commented/VERSION"
+out="$("$commented/scripts/deploy/version.sh")"
+[[ "$out" == 0.1.20260304-SNAPSHOT+* ]]; check "comment lines in VERSION are ignored" $? "got '$out'"
+
+# VERSION with only comments is rejected.
+onlycomments="$TMP/onlycomments"
+make_repo "$onlycomments"
+printf '# solo comentario\n' > "$onlycomments/VERSION"
+if "$onlycomments/scripts/deploy/version.sh" >/dev/null 2>&1; then
+  check "VERSION without MAJOR.MINOR is rejected" 1 "script succeeded"
+else
+  check "VERSION without MAJOR.MINOR is rejected" 0 ""
+fi
 
 # Invalid VERSION.
 bad="$TMP/bad"
 make_repo "$bad"
 printf '1.2.3\n' > "$bad/VERSION"
-if "$bad/scripts/testvm/version.sh" >/dev/null 2>&1; then
+if "$bad/scripts/deploy/version.sh" >/dev/null 2>&1; then
   check "invalid VERSION is rejected" 1 "script succeeded"
 else
   check "invalid VERSION is rejected" 0 ""

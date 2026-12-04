@@ -41,6 +41,10 @@ type Config struct {
 	// worker does not ask for actions (e.g. a runner not assigned to a
 	// project yet).
 	Ready func() bool
+	// Updater, when set, keeps the runner on the version of the server: while
+	// an update is pending the worker asks for no work, and Run ends with
+	// ErrRestartForUpdate once the new version is installed.
+	Updater *Updater
 	// Progress is how much the console tells while an action runs: events
 	// (default), heartbeat or quiet. ProgressInterval is the silence after
 	// which a heartbeat is logged (default 30s).
@@ -119,7 +123,8 @@ func (w *Worker) Capabilities() []string { return w.cfg.Capabilities }
 func (w *Worker) Hub() *Hub { return w.hub }
 
 // Run pulls and executes actions one at a time until ctx ends. Server errors
-// are retried with backoff: the worker outlives server restarts.
+// are retried with backoff: the worker outlives server restarts. With an
+// Updater it also returns, with ErrRestartForUpdate, after updating.
 func (w *Worker) Run(ctx context.Context) error {
 	if w.cfg.SocketPath != "" {
 		go func() {
@@ -130,7 +135,33 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 	w.hub.UpdateStatus(func(s *Status) { *s = Status{State: "esperando trabajo"} })
 	backoff := w.cfg.PollInterval
+	incompatible := false // the last request was refused because of the version
+	u := w.cfg.Updater
+	updating := false    // an update was pending in the last turn
+	unconfirmed := false // the last refusal asked for an update the version check did not confirm
+	if u != nil {
+		u.check(ctx)
+	}
 	for ctx.Err() == nil {
+		// Updating comes before Ready: an unassigned runner updates too.
+		if u != nil {
+			if u.due() {
+				u.check(ctx)
+			}
+			if u.Pending() {
+				updating, unconfirmed = true, false
+				backoff = w.cfg.PollInterval
+				if w.update(ctx) && ctx.Err() == nil {
+					return ErrRestartForUpdate
+				}
+				sleep(ctx, w.cfg.PollInterval)
+				continue
+			}
+			if updating {
+				updating = false
+				w.hub.UpdateStatus(func(s *Status) { s.State = "esperando trabajo" })
+			}
+		}
 		if w.cfg.Ready != nil && !w.cfg.Ready() {
 			w.hub.UpdateStatus(func(s *Status) { s.State = "sin proyecto asignado" })
 			sleep(ctx, w.cfg.PollInterval)
@@ -141,6 +172,43 @@ func (w *Worker) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				break
 			}
+			// The server changed since the last check: ask it now. A new major
+			// version is refused as incompatible, so the first of those
+			// refusals asks too.
+			if u != nil && (client.IsUpdateRequired(err) || client.IsVersionIncompatible(err) && !incompatible) {
+				u.check(ctx)
+				if u.Pending() {
+					incompatible = false
+					continue
+				}
+			}
+			if u != nil && client.IsUpdateRequired(err) {
+				// The version check failed or disagrees, so there is nothing to
+				// install yet. Each new refusal checks again, ever less often,
+				// and the streak is warned about once.
+				if !unconfirmed {
+					w.log.Warn("the server asks for an update that its version does not confirm: no work until it is confirmed or the server accepts this runner", "error", err)
+				}
+				unconfirmed, incompatible = true, false
+				w.hub.UpdateStatus(func(s *Status) { s.State = "actualización requerida: no se puede confirmar la versión del servidor" })
+				sleep(ctx, backoff)
+				backoff = min(backoff*2, 15*time.Second)
+				continue
+			}
+			if client.IsVersionIncompatible(err) {
+				// Only replacing the runner or the server changes the answer:
+				// keep polling at the normal pace and warn once, not on every
+				// poll.
+				if !incompatible {
+					w.log.Warn("the server gives no work to this runner: incompatible version; install a runner with the same major version as the server", "error", err)
+				}
+				incompatible, unconfirmed = true, false
+				w.hub.UpdateStatus(func(s *Status) { s.State = "versión incompatible con el servidor" })
+				backoff = w.cfg.PollInterval
+				sleep(ctx, w.cfg.PollInterval)
+				continue
+			}
+			incompatible, unconfirmed = false, false
 			w.log.Warn("next-action failed", "error", err, "retry_in", backoff)
 			w.hub.UpdateStatus(func(s *Status) { s.State = "servidor no disponible" })
 			sleep(ctx, backoff)
@@ -148,6 +216,10 @@ func (w *Worker) Run(ctx context.Context) error {
 			continue
 		}
 		backoff = w.cfg.PollInterval
+		if incompatible || unconfirmed {
+			incompatible, unconfirmed = false, false
+			w.hub.UpdateStatus(func(s *Status) { s.State = "esperando trabajo" })
+		}
 		if action == nil {
 			sleep(ctx, w.cfg.PollInterval)
 			continue

@@ -4,7 +4,10 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +21,9 @@ type Runner struct {
 	baseURL *url.URL
 	http    *http.Client
 	token   string
+	// version and autoUpdate travel in headers on every request.
+	version    string
+	autoUpdate bool
 	// Capabilities are announced on every next-action call.
 	Capabilities []string
 	// Agents describe the detected CLIs; announced with the capabilities.
@@ -30,6 +36,14 @@ func (c *Runner) WithToken(token string) *Runner {
 	return c
 }
 
+// WithVersion sets the runner version and whether the runner updates itself
+// (contracts.HeaderRunnerVersion and contracts.HeaderRunnerUpdate).
+func (c *Runner) WithVersion(version string, autoUpdate bool) *Runner {
+	c.version = version
+	c.autoUpdate = autoUpdate
+	return c
+}
+
 func NewRunner(rawURL string, httpClient *http.Client) (*Runner, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -38,7 +52,7 @@ func NewRunner(rawURL string, httpClient *http.Client) (*Runner, error) {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
-	return &Runner{baseURL: u, http: httpClient}, nil
+	return &Runner{baseURL: u, http: httpClient, version: "dev"}, nil
 }
 
 // APIError is a non-2xx response. Code comes from contracts.ErrorResponse.
@@ -65,6 +79,37 @@ func (e *APIError) Permanent() bool {
 	return e.Status >= 400 && e.Status < 500
 }
 
+// IsUpdateRequired reports whether err is the refusal to give work to a runner
+// that must first update to the server version.
+func IsUpdateRequired(err error) bool {
+	return isRefusal(err, contracts.CodeRunnerUpdateRequired)
+}
+
+// IsVersionIncompatible reports whether err is the refusal to give work to a
+// runner whose version cannot work with the server.
+func IsVersionIncompatible(err error) bool {
+	return isRefusal(err, contracts.CodeRunnerVersionIncompatible)
+}
+
+func isRefusal(err error, code string) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict && apiErr.Code == code
+}
+
+// setRunnerHeaders announces the runner version and its update mode.
+func (c *Runner) setRunnerHeaders(req *http.Request) {
+	update := contracts.RunnerUpdateOff
+	if c.autoUpdate {
+		update = contracts.RunnerUpdateAuto
+	}
+	version := c.version
+	if version == "" {
+		version = "dev"
+	}
+	req.Header.Set(contracts.HeaderRunnerVersion, version)
+	req.Header.Set(contracts.HeaderRunnerUpdate, update)
+}
+
 func (c *Runner) post(ctx context.Context, op, path string, in any, headers map[string]string) (*http.Response, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -77,12 +122,29 @@ func (c *Runner) post(ctx context.Context, op, path string, in any, headers map[
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	return c.send(op, req)
+}
+
+func (c *Runner) get(ctx context.Context, op, path string) (*http.Response, error) {
+	u := *c.baseURL
+	u.Path = strings.TrimRight(u.Path, "/") + path
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.send(op, req)
+}
+
+// send adds the headers common to every request and turns a non-2xx response
+// into an *APIError.
+func (c *Runner) send(op string, req *http.Request) (*http.Response, error) {
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	c.setRunnerHeaders(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
@@ -119,6 +181,54 @@ func (c *Runner) NextAction(ctx context.Context, runnerID string) (*contracts.Ru
 		return nil, fmt.Errorf("next-action: incomplete action")
 	}
 	return &action, nil
+}
+
+// Version asks the server for its version and the runner binaries it offers.
+func (c *Runner) Version(ctx context.Context) (contracts.ServerVersionResponse, error) {
+	var out contracts.ServerVersionResponse
+	resp, err := c.get(ctx, "version", "/runner/v1/version")
+	if err != nil {
+		return out, err
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return out, fmt.Errorf("decode version: %w", err)
+	}
+	if out.Version == "" {
+		return out, fmt.Errorf("version: incomplete response")
+	}
+	return out, nil
+}
+
+// DownloadRunner writes to w the runner binary at path (RunnerBinary.Path) and
+// returns its SHA-256 in lowercase hex. It fails when the bytes received do not
+// match the checksum announced by the server. On any error w may have received
+// data, which the caller must discard.
+func (c *Runner) DownloadRunner(ctx context.Context, path string, w io.Writer) (string, error) {
+	if !strings.HasPrefix(path, "/") {
+		return "", fmt.Errorf("download-runner: invalid path %q", path)
+	}
+	resp, err := c.get(ctx, "download-runner", path)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download-runner: unexpected HTTP %d", resp.StatusCode)
+	}
+	want := resp.Header.Get(contracts.HeaderChecksumSHA256)
+	if want == "" {
+		return "", fmt.Errorf("download-runner: response without %s", contracts.HeaderChecksumSHA256)
+	}
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(w, h), resp.Body); err != nil {
+		return "", fmt.Errorf("download-runner: %w", err)
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if !strings.EqualFold(got, want) {
+		return "", fmt.Errorf("download-runner: checksum mismatch: got %s, server announced %s", got, want)
+	}
+	return got, nil
 }
 
 // Heartbeat renews the lease of one attempt.

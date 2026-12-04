@@ -59,6 +59,7 @@ func main() {
 	reporterBudget := flag.Float64("task-report-budget-usd", circuit.DefaultTaskReportBudgetUSD, "cost cap in USD of each call of the Task reporter")
 	summaryBudget := flag.Int("summary-budget", circuit.DefaultSummaryBudget, "characters of the summaries of the work done that an agent gets in its prompt; the oldest are compacted past it")
 	webDir := flag.String("web-dir", "web/dist", "built web UI to serve on /; ignored if missing")
+	runnerDir := flag.String("runner-dir", envOr("FORGEARRAI_RUNNER_DIR", executableDir()), "directory holding the runner binary offered to runners, runner-linux-amd64 (env FORGEARRAI_RUNNER_DIR; default: the directory of the server executable)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if printVersionIfRequested(*showVersion, os.Stdout) {
@@ -70,7 +71,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	deps := server.Deps{Logger: logger, NewRequestID: newRequestID, APIToken: *apiToken, ReadOnlyAPIToken: *readOnlyAPIToken, RunnerToken: *runnerToken}
+	deps := server.Deps{Logger: logger, NewRequestID: newRequestID, APIToken: *apiToken, ReadOnlyAPIToken: *readOnlyAPIToken, RunnerToken: *runnerToken, ServerVersion: version, RunnerDir: *runnerDir}
 	var (
 		queue   *work.Queue
 		pool    *pgxpool.Pool
@@ -203,6 +204,16 @@ func printVersionIfRequested(show bool, w io.Writer) bool {
 	}
 	fmt.Fprintln(w, version)
 	return true
+}
+
+// executableDir is the directory of the running executable, empty when it
+// cannot be known.
+func executableDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Dir(exe)
 }
 
 // authRequired reports whether the web UI must ask for a token: the API is

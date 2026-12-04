@@ -5,3 +5,4 @@ core.*
 web/node_modules/
 bin/
 dist/
+scripts/deploy/*.env

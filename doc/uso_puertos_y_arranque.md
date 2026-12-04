@@ -68,7 +68,7 @@ cd web && npm run build
 
 Demo completa (servidor + web + runner): `scripts/demo-plan.sh` → `http://localhost:$SERVER_API_PORT`.
 
-Despliegue del servidor en una VM de test (systemd, PostgreSQL local, `TESTVM_APP_PORT` en lugar de `SERVER_API_PORT`): ver [despliegue_vm_test.md](despliegue_vm_test.md).
+Despliegue del servidor en una VM de test (systemd, PostgreSQL local, `DEPLOY_APP_PORT` en lugar de `SERVER_API_PORT`): ver [despliegue.md](despliegue.md).
 
 Las variables se cargan al crear el contenedor; en un terminal ya abierto tras editar `.env` hay que reconstruir el contenedor.
 

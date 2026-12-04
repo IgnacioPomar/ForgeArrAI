@@ -30,6 +30,9 @@ type Presence struct {
 	RequireProject bool
 	// Activity reports what the worker is doing; nil means always idle.
 	Activity func() (busy bool, execution string)
+	// UpdatePending reports that the runner must update before it takes more
+	// work; nil means never.
+	UpdatePending func() bool
 
 	mu         sync.Mutex
 	registered bool
@@ -46,6 +49,9 @@ func NewPresence(api *client.Runner, id *identity.Identity, log *slog.Logger) *P
 
 // Ready reports whether the worker may claim work.
 func (p *Presence) Ready() bool {
+	if p.UpdatePending != nil && p.UpdatePending() {
+		return false
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {

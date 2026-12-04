@@ -2,29 +2,38 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"dor/internal/identity"
 	"dor/internal/runner"
+	"dor/internal/selfupdate"
+	buildversion "dor/internal/version"
 	"dor/internal/watch"
 	"dor/pkg/client"
 	"dor/pkg/contracts"
 )
 
 const usage = `usage:
+  runner version | --version                  print the runner version
   runner worker --server URL [--id QUEUE_ID] [--instance UUID] [--role NAME] [--require-project=false] [--workdir DIR] [--claude-bin PATH] [--codex-bin PATH] [--token TOKEN]
                 [--progress events|heartbeat|quiet] [--progress-interval 30s] [--tool-output-limit BYTES]
+                [--self-update=false] [--install-dir DIR]
   runner watch [--workdir DIR | --socket PATH]
   runner whoami [--dir DIR] [--json]          identity of this devcontainer, working copy and its runners
   runner instances [--dir DIR] [--json]       instances of the working copy and their locks
@@ -36,17 +45,29 @@ const usage = `usage:
 // version is set at build time (-ldflags "-X main.version=…").
 var version = "dev"
 
-func main() {
-	args := os.Args[1:]
-	cmd := "worker"
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		cmd, args = args[0], args[1:]
+// commandFor picks the subcommand from the arguments (without the program name)
+// and returns the arguments left for it. "--version" is the version command; a
+// first argument that starts with "-" (or no argument) means the default worker.
+func commandFor(args []string) (cmd string, rest []string) {
+	switch {
+	case len(args) > 0 && args[0] == "--version":
+		return "version", args[1:]
+	case len(args) > 0 && !strings.HasPrefix(args[0], "-"):
+		return args[0], args[1:]
+	default:
+		return "worker", args
 	}
+}
+
+func main() {
+	cmd, args := commandFor(os.Args[1:])
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	var err error
 	switch cmd {
+	case "version":
+		err = printVersion(os.Stdout)
 	case "worker":
 		err = runWorker(ctx, args)
 	case "watch":
@@ -67,6 +88,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "runner:", err)
 		os.Exit(1)
 	}
+}
+
+// printVersion writes the version the binary was built with, one line.
+func printVersion(out io.Writer) error {
+	_, err := fmt.Fprintln(out, version)
+	return err
 }
 
 func defaultWorkdir() string {
@@ -96,6 +123,12 @@ func runWorker(ctx context.Context, args []string) error {
 	progress := fs.String("progress", runner.ProgressEvents, "console progress of each action: events (summarized events and heartbeat), heartbeat (only the heartbeat) or quiet (only start and end)")
 	progressInterval := fs.Duration("progress-interval", runner.DefaultProgressInterval, "silence after which the console logs a \"still running\" heartbeat")
 	toolOutputLimit := fs.Int("tool-output-limit", 2<<20, "bytes of test output published to the transcript per step (the local logs keep all of it)")
+	selfUpdateDefault, err := envBool(envSelfUpdate, true)
+	if err != nil {
+		return err
+	}
+	selfUpdate := fs.Bool("self-update", selfUpdateDefault, "keep the runner on the version of the server: download it and relaunch (env FORGEARRAI_RUNNER_SELF_UPDATE)")
+	installDir := fs.String("install-dir", os.Getenv(envInstallDir), "home with the releases/ and current layout that self-update works on (env FORGEARRAI_RUNNER_HOME; default: the home of this executable)")
 	_ = fs.Parse(args)
 	if !runner.ValidProgressMode(*progress) {
 		return fmt.Errorf("invalid --progress %q: use events, heartbeat or quiet", *progress)
@@ -112,6 +145,12 @@ func runWorker(ctx context.Context, args []string) error {
 		return fmt.Errorf("runner identity: %w", err)
 	}
 	defer id.Close()
+	// The variable names the instance of this process only: agents and tools
+	// inherit the environment and must not ask for an instance that is locked.
+	// relaunch sets it again for the new runner.
+	if err := os.Unsetenv(identity.EnvInstanceID); err != nil {
+		return err
+	}
 	if *runnerID == "" {
 		*runnerID = id.Instance.InstanceID
 	}
@@ -132,6 +171,26 @@ func runWorker(ctx context.Context, args []string) error {
 		return err
 	}
 	api.WithToken(*token)
+	home := "" // install home self-update works on; empty: disabled
+	if *selfUpdate {
+		executable, err := os.Executable()
+		if err != nil {
+			logger.Warn("cannot locate the runner executable", "error", err)
+		}
+		home = selfUpdateHome(logger, version, *installDir, executable)
+	}
+	api.WithVersion(version, home != "")
+	var updater *runner.Updater
+	if home != "" {
+		// Its own client: downloading a binary takes longer than an API call.
+		downloads, err := client.NewRunner(*serverURL, &http.Client{Timeout: downloadTimeout})
+		if err != nil {
+			return err
+		}
+		downloads.WithToken(*token).WithVersion(version, true)
+		updater = runner.NewUpdater(downloads, home, version, logger)
+		logger.Info("self-update enabled", "version", version, "install_dir", home)
+	}
 	presence := runner.NewPresence(api, id, logger)
 	presence.ServerURL = *serverURL
 	presence.RequireProject = *requireProject
@@ -150,19 +209,107 @@ func runWorker(ctx context.Context, args []string) error {
 		ProgressInterval: *progressInterval,
 		ToolOutputLimit:  *toolOutputLimit,
 		RepoRoot:         id.Git.Root,
+		Updater:          updater,
 	}, api, logger)
 	presence.Activity = w.Activity
+	if updater != nil {
+		presence.UpdatePending = updater.Pending
+	}
 	if err := presence.Register(ctx); err != nil {
 		logger.Warn("runner registration failed; retrying in the background", "error", err)
 	}
-	go presence.Run(ctx)
-	defer func() {
+	pctx, stopPresence := context.WithCancel(ctx)
+	presenceDone := make(chan struct{})
+	go func() {
+		defer close(presenceDone)
+		presence.Run(pctx)
+	}()
+	// leave stops the heartbeats before deregistering, so that none of them
+	// registers the runner again.
+	leave := sync.OnceFunc(func() {
+		stopPresence()
+		<-presenceDone
 		dctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		presence.Deregister(dctx)
-	}()
+	})
+	defer leave()
+	if updater == nil {
+		go runner.LogVersionDifference(pctx, api, version, runner.DefaultVersionCheckInterval, logger)
+	}
 	logger.Info("worker started", "queue_id", *runnerID, "runner_id", id.RunnerID, "server", *serverURL, "workdir", abs, "viewer_socket", runner.DefaultSocketPath(abs), "capabilities", w.Capabilities())
-	return w.Run(ctx)
+	if err := w.Run(ctx); !errors.Is(err, runner.ErrRestartForUpdate) {
+		return err
+	}
+	leave()
+	if ctx.Err() != nil {
+		return nil // asked to stop meanwhile
+	}
+	instance := id.Instance.InstanceID
+	// The relaunched runner takes the lock of the same instance.
+	if err := id.Close(); err != nil {
+		logger.Warn("cannot release the instance", "error", err)
+	}
+	return relaunch(home, os.Args, os.Environ(), instance)
+}
+
+const (
+	envSelfUpdate = "FORGEARRAI_RUNNER_SELF_UPDATE"
+	envInstallDir = "FORGEARRAI_RUNNER_HOME"
+
+	downloadTimeout = 15 * time.Minute
+)
+
+// selfUpdateHome returns the home self-update works on: installDir, or else the
+// one executable is installed in. It returns "", with a warning, when the runner
+// cannot update itself: a build without version, or no layout.
+func selfUpdateHome(log *slog.Logger, own, installDir, executable string) string {
+	if !buildversion.Versioned(own) {
+		log.Warn("self-update disabled: this runner was built without a version", "version", own)
+		return ""
+	}
+	if installDir == "" {
+		home, ok := selfupdate.DetectHome(executable)
+		if !ok {
+			log.Warn("self-update disabled: the runner is not installed as <home>/releases/<version>/runner with a <home>/current link", "executable", executable)
+		}
+		return home
+	}
+	home := absPath(installDir)
+	if !selfupdate.IsHome(home) {
+		log.Warn("self-update disabled: the install directory has no current link", "install_dir", home)
+		return ""
+	}
+	return home
+}
+
+// execFunc replaces the process; a variable so tests can observe the relaunch.
+var execFunc = syscall.Exec
+
+// relaunch replaces this process with the current runner of home, keeping the
+// arguments, the working directory and the environment, in which it sets the
+// instance to run as. It only returns on error.
+func relaunch(home string, args, env []string, instanceID string) error {
+	prefix := identity.EnvInstanceID + "="
+	env = slices.DeleteFunc(slices.Clone(env), func(v string) bool { return strings.HasPrefix(v, prefix) })
+	path := selfupdate.CurrentBinary(home)
+	if err := execFunc(path, args, append(env, prefix+instanceID)); err != nil {
+		return fmt.Errorf("relaunch %s: %w", path, err)
+	}
+	return nil
+}
+
+// envBool reads a boolean variable; unset or empty gives fallback.
+func envBool(name string, fallback bool) (bool, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return fallback, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s %q: use true or false", name, v)
+	}
+	return b, nil
 }
 
 func runWatch(ctx context.Context, args []string) error {
