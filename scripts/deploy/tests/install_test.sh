@@ -578,4 +578,42 @@ done
 ! grep -E '^#' "$template" | grep -qE '@[A-Z_]+@'
 check "env.template has no markers in comments" $?
 
+# The messages of the scripts quote section names of the guide: each one must be
+# a heading of doc/despliegue.md, or the message points nowhere after a rename.
+guide="$HERE/../../../doc/despliegue.md"
+grep -qxF '## Vuelta atrás' "$guide"
+check "guide has the heading '## Vuelta atrás'" $?
+for quoting in "$SCRIPT" "$HERE/../deploy.sh"; do
+  names="$(grep -oE "section '[^']+' of doc/despliegue\.md" "$quoting" | sed -E "s/^section '([^']+)'.*/\1/")"
+  [[ -n "$names" ]] || { check "$(basename "$quoting") quotes a guide section" 1; continue; }
+  while IFS= read -r name; do
+    grep -qxF "## $name" "$guide"
+    check "$(basename "$quoting") quotes an existing guide section: $name" $?
+  done <<< "$names"
+done
+
+# The restore instructions must not go through <root>/current: after the manual
+# rollback current points to the previous release, which may not have the tools.
+restore_lines="$(grep -F 'restore-db.sh' "$guide" || true)"
+! grep -qF 'current/scripts' <<< "$restore_lines"
+check "guide's restore-db.sh instructions never use current/scripts" $?
+grep -qF 'releases/<versión-nueva>/scripts/restore-db.sh' <<< "$restore_lines"
+check "guide's restore-db.sh instructions use the explicit release path" $?
+
+# The commands that install.sh prints for a manual rollback must be the ones the
+# guide gives, and the flags the scripts and messages name must exist in both.
+for cmd in "sudo ln -sfn releases/<versión-previa> <root>/current.tmp" \
+  "sudo mv -T <root>/current.tmp <root>/current" \
+  "sudo systemctl reset-failed forgearrai" \
+  "sudo systemctl restart forgearrai"; do
+  grep -qF -- "$cmd" "$guide"
+  check "guide has the rollback command: $cmd" $?
+done
+grep -qF 'sudo ln -sfn %q %q && sudo mv -T %q %q && sudo systemctl reset-failed %s && sudo systemctl restart %s' "$SCRIPT"
+check "install.sh prints the rollback command shape the guide documents" $?
+for flag in --env --bootstrap --restore-db --backup-db --rollback --confirm --skip-tests --skip-build --tarball; do
+  grep -qF -- "$flag" "$HERE/../deploy.sh" && grep -qF -- "$flag" "$guide"
+  check "deploy.sh and the guide both have $flag" $?
+done
+
 exit "$fail"

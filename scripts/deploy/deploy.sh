@@ -450,9 +450,11 @@ acquire_lock() {
   command="$(remote_q sudo -n flock -n -E "$LOCK_BUSY" "$LOCK_FILE" sh -c "$script" sh "$(lock_holder)")"
   # The keep-alive makes ssh notice a dead connection, and so ends the session.
   coproc LOCK { exec ssh "${SSH_OPTS[@]}" -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -- "$DEPLOY_USER@$DEPLOY_HOST" "$command"; }
-  lock_pid="$LOCK_PID"
-  lock_out="${LOCK[0]}"
-  lock_in="${LOCK[1]}"
+  # bash unsets LOCK_PID and LOCK when the session has already ended (for
+  # instance, a VM that closes it at once), so read them with defaults.
+  lock_pid="${LOCK_PID:-}"
+  lock_out="${LOCK[0]:-}"
+  lock_in="${LOCK[1]:-}"
 
   local line="" rc=0
   while true; do
@@ -471,7 +473,9 @@ acquire_lock() {
     die "the VM did not confirm the lock in $timeout seconds; nothing was changed"
   fi
   # EOF: the session ended, and its status tells why.
-  wait "$lock_pid" || status=$?
+  if [[ -n "$lock_pid" ]]; then
+    wait "$lock_pid" || status=$?
+  fi
   lock_pid=""
   release_lock
   if [[ "$status" -eq "$LOCK_BUSY" ]]; then
