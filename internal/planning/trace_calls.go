@@ -224,13 +224,7 @@ func (s *Service) annotateElaboration(ctx context.Context, q *db.Queries, story 
 			draftOf[*d.MessageID] = d.ID
 		}
 	}
-	waiting := -1 // the last message, when it is a finished answer that waits for the user
-	if n := len(msgs); n > 0 && story.Status == contracts.StoryDraft {
-		if m := msgs[n-1]; m.Role == contracts.ChatRoleAssistant && m.Status == contracts.ChatDone {
-			waiting = n - 1
-		}
-	}
-	for i, m := range msgs {
+	for _, m := range msgs {
 		if m.RunID == nil || m.Role != contracts.ChatRoleAssistant {
 			continue
 		}
@@ -243,10 +237,8 @@ func (s *Service) annotateElaboration(ctx context.Context, q *db.Queries, story 
 		if d, ok := draftOf[m.ID]; ok {
 			e.result = &contracts.TraceResult{Kind: "draft", ID: d}
 		}
-		switch {
-		case i == waiting:
-			a.setPending(c.ID, contracts.PendingChat, 1)
-		case m.Status == contracts.ChatDone:
+		// A finished turn is history: nothing waits for the user there.
+		if m.Status == contracts.ChatDone {
 			e.readOnly = true
 		}
 	}

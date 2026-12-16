@@ -106,7 +106,6 @@ test('row texts: status, pending, result and phase', () => {
   assert.equal(statusTone(call(1, { status: 'failed' })), 'bad')
   assert.equal(statusTone(call(1, { status: 'running' })), 'accent')
   assert.equal(pendingText({ kind: 'questions', count: 2 }), '2 preguntas sin responder')
-  assert.equal(pendingText({ kind: 'chat', count: 1 }), 'espera tu mensaje')
   assert.equal(resultText({ kind: 'plan', version: 3 }), 'Plan v3')
   assert.equal(resultText({ kind: 'review', version: 2 }), 'Revisión del plan v2')
   assert.equal(resultText(undefined), '')

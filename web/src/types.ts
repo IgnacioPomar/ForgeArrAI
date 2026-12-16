@@ -1520,7 +1520,7 @@ export interface TraceLinks {
 
 export type TraceCallKind = 'call' | 'operation'
 
-export type TracePendingKind = 'questions' | 'findings' | 'chat' | 'task_pause' | 'integration'
+export type TracePendingKind = 'questions' | 'findings' | 'task_pause' | 'integration'
 
 export interface TraceSource {
   kind: 'idea' | 'plan' | string

@@ -189,8 +189,8 @@ func TestPickPauseCall(t *testing.T) {
 	assert.Zero(t, planning.PickPauseCall(nil, &contracts.ExecutionPause{}))
 }
 
-// A finished elaboration turn waits for the user; the next turn supersedes it.
-func TestTracePendingChatTurn(t *testing.T) {
+// A finished elaboration turn is read-only history: it never waits for the user.
+func TestTraceFinishedChatTurnIsReadOnly(t *testing.T) {
 	e := setupElab(t)
 	story := e.story(5)
 	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
@@ -201,19 +201,19 @@ func TestTracePendingChatTurn(t *testing.T) {
 	v, err := e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
 	c := traceCallOf(t, v, first.ID)
-	require.NotNil(t, c.Pending)
-	assert.Equal(t, contracts.PendingChat, c.Pending.Kind)
+	assert.Nil(t, c.Pending)
 	require.NotNil(t, c.Result)
 	assert.Equal(t, "message", c.Result.Kind)
-	assert.False(t, c.ReadOnly)
+	assert.True(t, c.ReadOnly)
+	assert.Zero(t, v.PendingSummary.Count)
 
 	e.turn(story.ID, "Again", "s-1", "Ok.", nil)
 	v, err = e.svc.StoryTrace(e.ctx, story.ID, contracts.TraceFilter{})
 	require.NoError(t, err)
-	assert.Equal(t, 1, v.PendingSummary.Count)
+	assert.Zero(t, v.PendingSummary.Count)
 	c = traceCallOf(t, v, first.ID)
 	assert.Nil(t, c.Pending)
-	assert.True(t, c.ReadOnly, "the first turn was superseded")
+	assert.True(t, c.ReadOnly)
 }
 
 // An integration with a call: it is open while it runs, pending on its latest

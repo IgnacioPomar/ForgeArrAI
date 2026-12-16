@@ -109,41 +109,6 @@ export async function chatOrNull<T>(read: () => Promise<T>): Promise<T | null> {
 // what the action returned: it must not overwrite it.
 export const chatAfterRead = <T>(current: T, loaded: T, genAtStart: number, genNow: number): T => (genAtStart === genNow ? loaded : current)
 
-export interface DraftState {
-  // The text of the story as it stands now.
-  story: string
-  // The edited text differs from the story: applying would add a version.
-  changesStory: boolean
-  // The edited text differs from the latest stored draft: it must be saved first.
-  unsaved: boolean
-}
-
-// Compares the text in the editor with the current story and the latest draft.
-// Line endings and surrounding blanks do not count, as on the server.
-export function draftState(story: string, latest: string | undefined, edited: string): DraftState {
-  const norm = (t: string) => t.replace(/\r\n/g, '\n').trim()
-  return { story, changesStory: norm(edited) !== norm(story), unsaved: latest === undefined || norm(edited) !== norm(latest) }
-}
-
-// Why the draft cannot be applied or saved now; '' when it can.
-export function draftBlock(chat: StoryChatView, edited: string, state: DraftState): string {
-  if (chat.read_only) return 'La historia está cerrada: no se puede cambiar.'
-  if (chat.busy) return 'Hay un turno en curso: espera a que termine.'
-  if (!edited.trim()) return 'La redacción está vacía.'
-  if (!state.changesStory) return 'La redacción es igual a la versión actual de la historia.'
-  return ''
-}
-
-// The message that asks the assistant to adjust the draft.
-export const adjustPrefix = 'Ajusta la redacción: '
-
-// What to do when a new draft arrives: load it into the editor, or ask when
-// the editor holds edits that the draft it was loaded from does not have.
-export function incomingDraftAction(loaded: string | undefined, edited: string, next: string): 'load' | 'ask' {
-  const norm = (t: string) => t.replace(/\r\n/g, '\n').trim()
-  return norm(edited) === norm(loaded ?? '') || norm(edited) === norm(next) ? 'load' : 'ask'
-}
-
 // The fixed instruction that precedes the user's text in each request.
 export const improveInstruction =
   'Desarrolla o mejora el borrador actual de la historia siguiendo estas indicaciones. Devuelve el cuerpo completo actualizado en draft_md y explica los cambios en reply_md.'
@@ -278,3 +243,14 @@ export async function launchElaboration(
   }
   return deps.postChatMessage(input.idempotencyKey, { content_md: firstElaborationMessage, tool: input.tool, model: input.model })
 }
+
+// What a turn's draft says in the call list: the version it was saved as, or
+// 'unapplied' (old drafts, never saved) so its text can still be read.
+export type DraftNote = { kind: 'saved'; version: number } | { kind: 'unapplied' }
+export function draftNote(drafts: Pick<ChatDraftView, 'message_id' | 'applied_version'>[] | undefined, messageId: string): DraftNote {
+  const v = drafts?.find((d) => d.message_id === messageId)?.applied_version
+  return v ? { kind: 'saved', version: v } : { kind: 'unapplied' }
+}
+
+// The loop screen of a story, where the elaboration is done.
+export const elaborationPath = (storyId: string): string => `/stories/${storyId}/elaborate`

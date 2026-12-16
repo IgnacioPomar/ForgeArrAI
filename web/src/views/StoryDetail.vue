@@ -108,7 +108,7 @@ watch(story, (v) => {
   reviewModel.value = v.review_model ?? ''
 })
 
-const phaseInput = computed(() => ({ status: story.value?.status ?? 'DRAFT', plans: story.value?.plans.length ?? 0, hasIntegration: !!task.value?.story_integration, hasChat: !!chat.value }))
+const phaseInput = computed(() => ({ status: story.value?.status ?? 'DRAFT', plans: story.value?.plans.length ?? 0, hasIntegration: !!task.value?.story_integration }))
 // The choice is scoped to the story too: the component is reused across ids.
 const phase = computed(() => `${props.id}:${phaseKey(phaseInput.value)}`)
 const tab = computed(() => effectiveTab(phase.value, defaultTab(phaseInput.value), choice.value))
@@ -395,9 +395,7 @@ const saveSettings = () => act(async () => {
       :focus="callFocus"
       :preset="callPreset"
       :task="task"
-      @chat="setChat"
       @changed="load"
-      @finished="selectTab('story')"
       @open-execution="openExecution"
     />
     <PlanTab v-else-if="tab === 'plan'" :story="story" :trace="trace" @changed="load" @go-calls="goPlanCalls" />

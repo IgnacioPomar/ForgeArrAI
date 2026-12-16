@@ -349,7 +349,6 @@ export function statusTone(c: TraceCall): string {
 const PENDING_TEXT: Record<string, string> = {
   questions: 'preguntas sin responder',
   findings: 'hallazgos sin triar',
-  chat: 'espera tu mensaje',
   task_pause: 'ejecución en pausa',
   integration: 'integración espera una decisión',
 }

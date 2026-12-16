@@ -4,12 +4,12 @@ import { api } from '../api'
 import {
   askFlags, callKey, callTitle, integrationRowOpen, chatTurn, findingsEditable, pendingText, phaseIcon, skillText, readOnlyBadge, resultText, sourceText, statusText, statusTone, turnSeqOf,
 } from '../callList'
+import { elaborationPath } from '../elaboration'
 import { dateTime } from '../format'
 import {
   costText, durationText, phaseLabel, skillBlobSha, refEntries, roleLabel, tokensText, transcriptTarget,
 } from '../trace'
 import type { StoryChatView, StoryView, SkillBlobView, ExecutionView, TraceCall } from '../types'
-import CallChatComposer from './CallChatComposer.vue'
 import CallChatTurn from './CallChatTurn.vue'
 import CallFindings from './CallFindings.vue'
 import CallIntegrationActions from './CallIntegrationActions.vue'
@@ -23,7 +23,7 @@ import Transcript from './Transcript.vue'
 // lets a pause be answered from its call. The row that hosts the integration
 // of the story (its latest call or operation) carries its actions.
 const props = defineProps<{ call: TraceCall; story?: StoryView; chat: StoryChatView | null; busy: boolean; focusNonce?: number; task?: ExecutionView | null; hostsIntegration?: boolean; integrationOpen?: boolean }>()
-const emit = defineEmits<{ changed: []; chat: [StoryChatView]; finished: []; 'task-changed': [task: ExecutionView]; focused: [nonce: number] }>()
+const emit = defineEmits<{ changed: []; 'task-changed': [task: ExecutionView]; focused: [nonce: number] }>()
 
 const c = computed(() => props.call)
 const manual = ref<boolean | null>(null)
@@ -52,7 +52,6 @@ const reviews = computed(() => {
   // Triage can change until the finding goes in a round; only older versions are fixed.
   return mine.map((r) => ({ review: r, editable: findingsEditable(r, latestPlan.value) }))
 })
-const hosts = computed(() => c.value.pending?.kind === 'chat' && !!props.chat)
 const live = computed(() => c.value.status === 'running' || showTranscript.value)
 const target = computed(() => transcriptTarget(c.value))
 const refs = computed(() => refEntries(c.value.input_refs))
@@ -125,8 +124,10 @@ async function toggleSkill() {
 
       <ExecutionPausePanel v-if="c.pending?.kind === 'task_pause' && task" :task="task" @changed="emit('task-changed', $event)" />
 
-      <CallChatTurn v-if="turn.length" :messages="turn" />
-      <CallChatComposer v-if="story && hosts" :story="story" :chat="chat!" @chat="emit('chat', $event)" @changed="emit('changed')" @finished="emit('finished')" />
+      <template v-if="story && turn.length">
+        <CallChatTurn :messages="turn" :drafts="chat?.drafts ?? []" />
+        <div class="small"><router-link :to="elaborationPath(story.id)">Abrir la elaboración</router-link></div>
+      </template>
 
       <CallQuestions v-if="story && askRound != null" :story="story" :busy="busy" :round="askRound" :editable="ask.editable" :current="ask.current" @changed="emit('changed')" />
       <div v-for="r in story ? reviews : []" :key="r.review.run_id + (r.review.id ?? '')" class="stack">

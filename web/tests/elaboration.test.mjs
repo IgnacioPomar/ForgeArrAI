@@ -80,35 +80,6 @@ test('a read older than an action does not overwrite its conversation', () => {
   assert.equal(el.chatAfterRead('old', null, 4, 4), null)
 })
 
-test('draft state ignores line endings and surrounding blanks', () => {
-  const s = el.draftState('a\nb', 'a\nb\nc', 'a\r\nb\n')
-  assert.equal(s.changesStory, false)
-  assert.equal(s.unsaved, true)
-  assert.equal(el.draftState('a', undefined, 'a').unsaved, true)
-  assert.equal(el.draftState('a', 'b', 'b ').unsaved, false)
-  assert.equal(el.draftState('a', 'b', 'b').changesStory, true)
-})
-
-test('draft block explains why it cannot be applied', () => {
-  const changed = el.draftState('a', 'b', 'b')
-  assert.equal(el.draftBlock(chat(), 'b', changed), '')
-  assert.match(el.draftBlock(chat([], { read_only: true }), 'b', changed), /cerrada/)
-  assert.match(el.draftBlock(chat([], { busy: true }), 'b', changed), /turno/)
-  assert.match(el.draftBlock(chat(), ' ', changed), /vacía/)
-  assert.match(el.draftBlock(chat(), 'a', el.draftState('a', 'b', 'a')), /igual/)
-})
-
-test('a new draft loads unless the editor has edits of its own', () => {
-  assert.equal(el.incomingDraftAction(undefined, '', 'first'), 'load') // first draft, empty editor
-  assert.equal(el.incomingDraftAction(undefined, '  \n', 'first'), 'load')
-  assert.equal(el.incomingDraftAction(undefined, 'typed', 'first'), 'ask')
-  assert.equal(el.incomingDraftAction('old', 'old', 'new'), 'load') // untouched
-  assert.equal(el.incomingDraftAction('old', 'old edited', 'new'), 'ask')
-  assert.equal(el.incomingDraftAction('old', 'old\r\n', 'new'), 'load') // only blanks or CRLF
-  assert.equal(el.incomingDraftAction('a\nb', 'a\r\nb ', 'new'), 'load')
-  assert.equal(el.incomingDraftAction('old', 'new', 'new'), 'load') // our own save came back
-})
-
 test('improving a saved draft only needs additional instructions', () => {
   const message = el.elaborationMessage('  Añade criterios de aceptación.  ', 'improve')
   assert.match(message, /borrador actual/)
@@ -284,4 +255,16 @@ test('requestText with the instruction alone', () => {
   assert.equal(el.requestText(el.improveInstruction), '')
   assert.equal(el.requestText(el.replyInstruction), '')
   assert.equal(el.requestText(el.improveInstruction + '\n\n'), '')
+})
+
+test('draftNote: saved version, draft without version, no draft row', () => {
+  const drafts = [{ message_id: 'a', applied_version: 3 }, { message_id: 'b' }]
+  assert.deepEqual(el.draftNote(drafts, 'a'), { kind: 'saved', version: 3 })
+  assert.deepEqual(el.draftNote(drafts, 'b'), { kind: 'unapplied' })
+  assert.deepEqual(el.draftNote(drafts, 'zz'), { kind: 'unapplied' })
+  assert.deepEqual(el.draftNote(undefined, 'a'), { kind: 'unapplied' })
+})
+
+test('elaborationPath leads to the loop of the story', () => {
+  assert.equal(el.elaborationPath('S-1'), '/stories/S-1/elaborate')
 })

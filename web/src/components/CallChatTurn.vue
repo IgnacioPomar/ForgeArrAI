@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { messageStatusLabel, referenceText, toolLabel, verificationLabel } from '../elaboration'
+import { draftNote, messageStatusLabel, referenceText, toolLabel, verificationLabel } from '../elaboration'
 import { dateTime, modelLabel } from '../format'
-import type { ChatMessageView } from '../types'
+import type { ChatDraftView, ChatMessageView } from '../types'
 import Markdown from './Markdown.vue'
 
 // The messages of one turn of the elaboration: what the user asked and what
 // the assistant answered, as the call of the turn received and produced them.
-defineProps<{ messages: ChatMessageView[] }>()
+const props = defineProps<{ messages: ChatMessageView[]; drafts?: ChatDraftView[] }>()
+
+// Version a message's proposal was saved as; old drafts have none.
+const noteOf = (id: string) => draftNote(props.drafts, id)
 </script>
 
 <template>
@@ -35,7 +38,10 @@ defineProps<{ messages: ChatMessageView[] }>()
             <div v-if="m.output.classification.suggestions.length"><strong>Sugerencias</strong><ul><li v-for="(c, i) in m.output.classification.suggestions" :key="i">{{ c }}</li></ul></div>
             <div v-if="m.output.classification.open_questions.length"><strong>Preguntas abiertas</strong><ul><li v-for="(c, i) in m.output.classification.open_questions" :key="i">{{ c }}</li></ul></div>
           </div>
-          <div v-if="m.output.draft_md" class="small muted">Incluye una propuesta de redacción de la historia.</div>
+          <template v-if="m.output.draft_md">
+            <div v-if="noteOf(m.id).kind === 'saved'" class="small muted">Guardada como v{{ (noteOf(m.id) as { version: number }).version }}</div>
+            <details v-else class="small"><summary class="muted">Propuesta de redacción sin aplicar</summary><Markdown :source="m.output.draft_md" /></details>
+          </template>
         </template>
         <div v-else-if="m.status === 'pending' || m.status === 'running'" class="row small"><span class="pulse" /> {{ m.status === 'pending' ? 'Esperando a un runner…' : 'El asistente está leyendo el código y respondiendo…' }}</div>
         <div v-if="m.error" class="alert bad small">{{ m.error }}</div>
