@@ -186,11 +186,6 @@ export const api = {
   retryChatMessage: (id: string, messageId: string, key: string, req: RetryChatMessageRequest = {}) =>
     request<StoryChatView>('POST', `/api/v1/stories/${id}/chat/messages/${messageId}/retry`, req, idem(key)),
   cancelChatMessage: (id: string, messageId: string) => request<StoryChatView>('POST', `/api/v1/stories/${id}/chat/messages/${messageId}/cancel`),
-  // Stores the text the user edited as the current draft.
-  saveChatDraft: (id: string, content_md: string) => request<StoryChatView>('POST', `/api/v1/stories/${id}/chat/drafts`, { content_md }),
-  // Applies a draft as the next version of the story; plans nothing.
-  applyChatDraft: (id: string, draftId: string, expected_version?: number) =>
-    request<StoryView>('POST', `/api/v1/stories/${id}/chat/drafts/${draftId}/apply`, expected_version ? { expected_version } : {}),
   setChatSkill: (id: string, req: SetChatSkillRequest) => request<StoryChatView>('PUT', `/api/v1/stories/${id}/chat/prompt`, req),
   answer: (id: string, key: string, round: number, answers: AnswerInput[], startNextRound: boolean, notes: string[] = []) =>
     request<StoryView>('POST', `/api/v1/stories/${id}/answers`, { round, answers, notes, start_next_round: startNextRound }, idem(key)),

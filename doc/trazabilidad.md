@@ -101,8 +101,8 @@ Filtros de los dos endpoints de traza: `?task_id=`, `?phase=`, `?role=` y `?pend
   - `prompt_sent`, `prompt_ref` y `skill_ref`; `source`, con su enlace y `sent`;
   - `round_input`: respuestas y notas de la ronda, por id;
   - `result`: versión del plan o de la historia, revisión, borrador o informe;
-  - `pending`: `{kind, count}`, con `kind` = `questions`, `findings`, `chat`, `task_pause` o `integration`;
-  - `read_only`: la llamada está respondida o superada, así que sus respuestas y notas están fijas;
+  - `pending`: `{kind, count}`, con `kind` = `questions`, `findings`, `task_pause` o `integration`. Un turno de elaboración nunca es pendiente: un turno terminado (`done`) no espera a nadie;
+  - `read_only`: la llamada está respondida o superada, así que sus respuestas y notas están fijas. Un turno de elaboración terminado también es de solo lectura;
   - `links`:
     - `transcript`: la transcripción del intento, si la llamada tiene intento y ejecución; si no, `/api/v1/runs/{run}/transcript`;
     - `prompt`: `/api/v1/skill-blobs/{sha}`, solo si la plantilla está en la biblioteca;
@@ -151,8 +151,8 @@ curl -sH "Authorization: Bearer $FORGE_API_READ_TOKEN" \
 
 La traza se ve en una sola lista de llamadas, `CallList.vue` (filas en `CallRow.vue`), que se usa en dos sitios:
 
-- **Llamadas** (pestaña de la historia). Lista cronológica de elaboración, preguntas y notas, plan, revisión e integración. Filtros por fase, rol, ejecución y pendientes. Las llamadas de ejecución aparecen como un bloque por ejecución que enlaza a Tasks, así que no se duplican.
-- **Tasks**. Cada ejecución despliega su lista (`TaskCallList.vue`), filtrada por `task_id` y agrupada por ronda: llamadas (implementador, tests, adversario) y comandos. La fila del paso en curso va abierta.
+- **Llamadas** (pestaña de la historia). Lista cronológica de elaboración, preguntas y notas, plan, revisión e integración. Filtros por fase, rol, ejecución y pendientes. Las llamadas de ejecución aparecen como un bloque por ejecución que enlaza a Tasks, así que no se duplican. Un turno de elaboración aparece como fila de solo lectura con sus mensajes (`CallChatTurn`) y un enlace «Abrir la elaboración»: la pestaña no aloja el turno. Escribir, enviar, reintentar y cancelar se hacen en la pantalla de elaboración (`/stories/:id/elaborate`).
+- **Tasks**. Cada ejecución despliega su lista (`ExecutionCallList.vue`), filtrada por `task_id` y agrupada por ronda: llamadas (implementador, tests, adversario) y comandos. La fila del paso en curso va abierta.
 
 Una fila cerrada muestra icono de fase y rol, modelo, fecha, estado, coste, tokens (con «≈» si son estimados), duración y la marca de pendiente. Una fila abierta muestra el título («Nueva llamada a X» o «Retomamos llamada a agente X»), el prompt `clave@versión` o «no reenviado», la skill (adversario), el origen, las preguntas de la ronda, el resultado, las decisiones pendientes y la transcripción (en vivo si la llamada está en curso).
 
@@ -160,14 +160,13 @@ Las acciones se hacen dentro de la llamada, con subcomponentes que llaman a los 
 
 - `CallQuestions`: responder con opciones o texto libre, y añadir una nota.
 - `CallFindings`: triar hallazgos y abrir una nueva ronda.
-- `CallChatComposer`: el turno de elaboración.
-- `TaskPausePanel`: la pausa de una ejecución.
+- `ExecutionPausePanel`: la pausa de una ejecución.
 - `CallIntegrationActions`: todas las acciones de integración (preparar, responder, override, publicar, cancelar, corrección y comentarios). El informe de integración solo muestra el informe.
 
-Las llamadas respondidas o superadas son de solo lectura. Las llamadas anteriores a la trazabilidad se muestran como «sin desglose (anterior a la trazabilidad)».
+Las llamadas respondidas o superadas, y los turnos de elaboración terminados, son de solo lectura. Las llamadas anteriores a la trazabilidad se muestran como «sin desglose (anterior a la trazabilidad)».
 
 - **Plan**: no cambia su contenido. El desglose de cada versión es un enlace a Llamadas filtrada.
-- Se retiran las pestañas Elaboración, Preguntas y Revisiones de la historia. `StoryTab` incluye `calls`, y `defaultTab` (`ideaPhase.ts`) lo elige solo en borrador sin planes y con conversación de elaboración; el resto de estados abre sus pestañas de siempre (plan, ejecuciones, informes).
+- Se retiran las pestañas Elaboración, Preguntas y Revisiones de la historia. `StoryTab` incluye `calls`, pero `defaultTab` (`web/src/storyPhase.ts`) nunca abre «Llamadas» por defecto: en borrador sin planes abre «Historia» y, con planes, «Plan»; el resto de estados abre sus pestañas de siempre (tasks, informes). Una elección manual de pestaña dura mientras la fase no cambie (`phaseKey`).
 - **Cabecera de la historia.** Un aviso rojo «N llamada(s) esperan respuesta» (`pending_summary.count`) lleva a la llamada más antigua: si es de una ejecución, abre esa ejecución en Tasks; si no, abre la fila en Llamadas. Sustituye al antiguo «Ver preguntas».
 - **Totales por fase** en la cabecera.
 - La pestaña «Ejecuciones» de la historia se ha retirado: los runs siguen en las rutas globales `RunList` y `RunDetail`.

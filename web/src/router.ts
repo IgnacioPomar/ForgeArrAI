@@ -1,8 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import WorkflowList from './views/WorkflowList.vue'
 import StoryList from './views/StoryList.vue'
-import StoryNew from './views/StoryNew.vue'
+import StoryWrite from './views/StoryWrite.vue'
 import StoryDetail from './views/StoryDetail.vue'
+import StoryElaborate from './views/StoryElaborate.vue'
 import SkillList from './views/SkillList.vue'
 import RunDetail from './views/RunDetail.vue'
 import RunList from './views/RunList.vue'
@@ -17,8 +18,10 @@ export const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', component: StoryList },
-    { path: '/stories/new', component: StoryNew },
+    { path: '/stories/new', component: StoryWrite },
+    { path: '/stories/:id/edit', component: StoryWrite, props: true },
     { path: '/stories/:id', component: StoryDetail, props: true },
+    { path: '/stories/:id/elaborate', component: StoryElaborate, props: true },
     { path: '/runs', component: RunList },
     { path: '/runs/:id', component: RunDetail, props: true },
     { path: '/spaces', component: SpaceList },

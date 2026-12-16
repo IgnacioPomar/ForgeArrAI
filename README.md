@@ -151,22 +151,22 @@ Cada llamada a un LLM y cada comando de herramienta queda en `llm_calls` y `comm
 
 ## Elaboración de historias con IA
 
-Una conversación de elaboración por historia. Cada mensaje lanza un turno de solo lectura (kind `elaborate`) que no planifica ni cambia el estado de la historia; solo «Aplicar como nueva versión» añade una versión. Con el bearer `--api-token`:
+Una conversación de elaboración por historia. Cada mensaje lanza un turno de solo lectura (kind `elaborate`) que no planifica ni cambia el estado de la historia. Cada propuesta de la IA (`draft_md`) se **guarda sola como versión nueva** de la historia, si está abierta; no hace falta aplicarla. Con el bearer `--api-token`:
 
 | Método y ruta | Para qué |
 |---|---|
 | `GET /api/v1/stories/{id}/chat` | Conversación, mensajes, borradores y prompt efectivo. |
-| `POST /api/v1/stories/{id}/chat` | Crea la conversación (`tool`, `model`, `prompt_override`). |
+| `POST /api/v1/stories/{id}/chat` | Crea la conversación (`tool`, `model`, `prompt_override`, `skill_key`). `skill_key` elige la skill elaboradora de esta historia en lugar de la del cuaderno. |
 | `POST …/chat/messages` | Envía un mensaje y lanza el turno (`content_md`, `tool`, `model`; acepta `Idempotency-Key`). |
 | `POST …/chat/messages/{mid}/retry` | Reintenta un turno fallido o cancelado, solo si es el último de la conversación (acepta `Idempotency-Key`). |
 | `POST …/chat/messages/{mid}/cancel` | Cancela el turno y su run. |
-| `POST …/chat/drafts` | Guarda el borrador editado (`content_md`). |
-| `POST …/chat/drafts/{did}/apply` | Aplica el borrador como nueva versión (`expected_version` opcional). |
-| `PUT …/chat/prompt` | Cambia el prompt: uno de `update_to_version`, `override_md` o `clear_override`. |
+| `POST …/chat/drafts` | Guarda un borrador editado (`content_md`). La web no usa esta ruta. |
+| `POST …/chat/drafts/{did}/apply` | Aplica un borrador como nueva versión (`expected_version` opcional). La web no usa esta ruta. |
+| `PUT …/chat/prompt` | Cambia el prompt: exactamente uno de `update_to_version`, `override_md`, `clear_override` o `skill_key`. `skill_key` pasa a otra skill elaboradora (su última versión publicada) y quita el prompt propio de la historia. |
 | `GET /api/v1/spaces/{id}/elaboration-prompt` | Prompt de elaboración del cuaderno y su origen. |
 | `PUT /api/v1/spaces/{id}/elaboration-prompt` | Fija la clave del prompt del cuaderno (`key`, `null` para heredar). |
 
-Un turno en curso o un run de plan o revisión activo impide lanzar el otro (`conflict`). Diseño, decisiones y verificación manual: [doc/handoffs/fase_elaboracion_historia.md](doc/handoffs/fase_elaboracion_historia.md).
+Un turno de elaboración en curso hace responder `conflict` a `POST /versions` y a lanzar rondas o revisiones. Un run de plan o revisión activo impide lanzar un turno (`conflict`). Diseño, decisiones y verificación manual: [doc/handoffs/fase_elaboracion_historia.md](doc/handoffs/fase_elaboracion_historia.md).
 
 ## Puntuación de Tasks y selección de modelos
 

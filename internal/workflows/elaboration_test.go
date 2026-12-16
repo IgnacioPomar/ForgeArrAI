@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"dor/internal/workflows"
+	"dor/pkg/contracts"
 )
 
 // A notebook that does not exist is not found, whether its id is not a UUID
@@ -24,4 +25,24 @@ func TestSpaceElaborationPromptOfAnUnknownNotebook(t *testing.T) {
 	}
 	_, err := e.svc.ResolveSpaceElaborationSkill(ctx, "abc")
 	require.Error(t, err)
+}
+
+func TestElaboratorSkillVersionValidatesKeyRoleAndPublication(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := context.Background()
+	_, err := e.svc.CreateSkill(ctx, contracts.CreatePromptRequest{Key: "draft-only", Name: "x", Role: "elaborator", Content: "x"})
+	require.NoError(t, err)
+	_, err = e.svc.CreateSkill(ctx, contracts.CreatePromptRequest{Key: "planner-one", Name: "x", Role: "planner", Content: "x"})
+	require.NoError(t, err)
+	_, err = e.svc.PublishSkill(ctx, "planner-one")
+	require.NoError(t, err)
+
+	for _, k := range []string{"nope", "draft-only", "planner-one"} {
+		_, err := workflows.ElaboratorSkillVersion(ctx, e.q, k)
+		assert.ErrorIs(t, err, workflows.ErrInvalid, k)
+	}
+	v, err := workflows.ElaboratorSkillVersion(ctx, e.q, "idea-elaboration")
+	require.NoError(t, err)
+	assert.Equal(t, "idea-elaboration", v.Key)
+	assert.Equal(t, "published", v.Status)
 }

@@ -438,6 +438,11 @@ func (s *Service) AddVersion(ctx context.Context, id string, req contracts.NewSt
 		if err := checkOpen(story); err != nil {
 			return err
 		}
+		if turn, err := q.HasActiveChatTurn(ctx, id); err != nil {
+			return err
+		} else if turn {
+			return conflictf("a turn of the elaboration conversation is still running: wait for it or cancel it")
+		}
 		_, err = s.addVersion(ctx, q, story, body)
 		return err
 	})
@@ -455,7 +460,7 @@ func (s *Service) addVersion(ctx context.Context, q *db.Queries, story db.Story,
 	if err != nil {
 		return 0, err
 	}
-	if current.BodyMd == body {
+	if strings.TrimSpace(current.BodyMd) == strings.TrimSpace(body) {
 		return story.CurrentVersion, nil // nothing changed
 	}
 	now := s.now()

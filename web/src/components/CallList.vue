@@ -6,7 +6,6 @@ import {
 import { dateTime } from '../format'
 import { UNTRACKED_TEXT, costText, phaseLabel, roleLabel } from '../trace'
 import type { StoryChatView, StoryTraceView, StoryView, ExecutionView } from '../types'
-import CallChatComposer from './CallChatComposer.vue'
 import CallFindings from './CallFindings.vue'
 import CallIntegrationActions from './CallIntegrationActions.vue'
 import CallQuestions from './CallQuestions.vue'
@@ -29,8 +28,6 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   changed: []
-  chat: [StoryChatView]
-  finished: []
   'open-execution': [target: { executionId: string; taskId?: string }]
 }>()
 
@@ -64,12 +61,6 @@ const looseReviews = computed(() =>
     ? props.story.reviews.filter((r) => r.findings.some((f) => f.triage === 'pending') && !calls.value.some((c) => c.run_id === r.run_id))
     : [],
 )
-
-// The conversation has a call row when it waits for the user; otherwise (no
-// call yet, a failed turn, a finished story) its box stays at the end.
-const chatHosted = computed(() => shown.value.some((e) => e.kind === 'call' && e.call.pending?.kind === 'chat'))
-const showChat = ref(false)
-watch(() => props.chat?.id ?? props.story.id, () => { showChat.value = props.story.status === 'DRAFT' }, { immediate: true })
 
 // The actions of the integration live in the row of its operation. Without a
 // row (no operation yet, or the trace has not got it) they come in a box of their own.
@@ -137,8 +128,6 @@ watch(boxFocus, async (n) => {
           :integration-open="integrationOpen"
           @focused="handledFocus = $event"
           @changed="emit('changed')"
-          @chat="emit('chat', $event)"
-          @finished="emit('finished')"
         />
         <li v-else class="call task-block">
           <div class="row head">
@@ -157,11 +146,6 @@ watch(boxFocus, async (n) => {
     <div v-if="task && integrationBox" ref="boxEl" class="card stack">
       <strong>Integración en {{ task.base_ref || 'el destino' }}</strong>
       <CallIntegrationActions :story="story" :task="task" @changed="emit('changed')" />
-    </div>
-
-    <div v-if="chat && !chatHosted" class="card stack">
-      <button class="link" @click="showChat = !showChat">{{ showChat ? '▾' : '▸' }} Conversación de elaboración</button>
-      <CallChatComposer v-if="showChat" :story="story" :chat="chat" @chat="emit('chat', $event)" @changed="emit('changed')" @finished="emit('finished')" />
     </div>
   </div>
 </template>

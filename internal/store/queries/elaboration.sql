@@ -17,7 +17,7 @@ UPDATE story_chats SET tool = @tool, model = @model, session_id = @session_id, u
 UPDATE story_chats SET session_id = @session_id, updated_at = @updated_at WHERE id = @id;
 
 -- name: SetStoryChatSkill :exec
-UPDATE story_chats SET skill_version = @skill_version, skill_sha256 = @skill_sha256, updated_at = @updated_at WHERE id = @id;
+UPDATE story_chats SET skill_key = @skill_key, skill_version = @skill_version, skill_sha256 = @skill_sha256, updated_at = @updated_at WHERE id = @id;
 
 -- name: SetStoryChatOverride :exec
 UPDATE story_chats SET override_sha256 = sqlc.narg(override_sha256), updated_at = @updated_at WHERE id = @id;

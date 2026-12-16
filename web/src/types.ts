@@ -127,12 +127,14 @@ export interface RetryChatMessageRequest {
 }
 
 export interface SetChatSkillRequest {
+  skill_key?: string
   update_to_version?: number
   override_md?: string
   clear_override?: boolean
 }
 
 export interface StartChatRequest {
+  skill_key?: string
   tool?: string
   model?: string
   prompt_override?: string
@@ -1518,7 +1520,7 @@ export interface TraceLinks {
 
 export type TraceCallKind = 'call' | 'operation'
 
-export type TracePendingKind = 'questions' | 'findings' | 'chat' | 'task_pause' | 'integration'
+export type TracePendingKind = 'questions' | 'findings' | 'task_pause' | 'integration'
 
 export interface TraceSource {
   kind: 'idea' | 'plan' | string

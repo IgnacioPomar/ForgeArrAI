@@ -22,8 +22,8 @@ import (
 
 // Elaboration of a story by conversation: one conversation per story, kept
 // apart from the text of the story. Each turn is a read-only run of kind
-// elaborate that plans nothing and leaves the status of the story alone; only
-// applying a draft adds a version of the story (AddVersion).
+// elaborate that plans nothing and leaves the status of the story alone. A turn
+// that proposes a text (draft_md) adds it as a new version of the story by itself.
 
 var (
 	//go:embed prompts/elaboration_output.schema.json
@@ -228,8 +228,14 @@ func (s *Service) StartChat(ctx context.Context, storyID string, req contracts.S
 		if err := s.checkElaborateModel(tool, model); err != nil {
 			return err
 		}
-		ref, err := workflows.ResolveElaborationSkill(ctx, q, story.SpaceID)
-		if err != nil {
+		var ref contracts.ElaborationPromptRef
+		if req.SkillKey != "" {
+			v, err := workflows.ElaboratorSkillVersion(ctx, q, req.SkillKey)
+			if err != nil {
+				return fromFlows(err)
+			}
+			ref = contracts.ElaborationPromptRef{Key: v.Key, Version: int(v.Version), Sha256: v.Sha256}
+		} else if ref, err = workflows.ResolveElaborationSkill(ctx, q, story.SpaceID); err != nil {
 			return fromFlows(err)
 		}
 		chat := db.InsertStoryChatParams{
@@ -517,8 +523,11 @@ func (s *Service) SetChatPrompt(ctx context.Context, storyID string, req contrac
 	if req.ClearOverride {
 		set++
 	}
+	if req.SkillKey != "" {
+		set++
+	}
 	if set != 1 {
-		return contracts.StoryChatView{}, invalidf("exactly one of update_to_version, override_md and clear_override is required")
+		return contracts.StoryChatView{}, invalidf("exactly one of skill_key, update_to_version, override_md and clear_override is required")
 	}
 	var view contracts.StoryChatView
 	err := s.tx(ctx, func(q *db.Queries) error {
@@ -539,6 +548,25 @@ func (s *Service) SetChatPrompt(ctx context.Context, storyID string, req contrac
 		now := s.now()
 		var note string
 		switch {
+		case req.SkillKey != "":
+			v, err := workflows.ElaboratorSkillVersion(ctx, q, req.SkillKey)
+			if err != nil {
+				return fromFlows(err)
+			}
+			if v.Key == chat.SkillKey && v.Version == chat.SkillVersion && chat.OverrideSha256 == nil {
+				view, err = s.chatViewOf(ctx, q, story)
+				return err
+			}
+			if err := q.SetStoryChatSkill(ctx, db.SetStoryChatSkillParams{ID: chat.ID, SkillKey: v.Key, SkillVersion: v.Version, SkillSha256: v.Sha256, UpdatedAt: now}); err != nil {
+				return err
+			}
+			if err := q.SetStoryChatOverride(ctx, db.SetStoryChatOverrideParams{ID: chat.ID, UpdatedAt: now}); err != nil {
+				return err
+			}
+			note = fmt.Sprintf("The conversation moved from %s@%d to %s@%d.", chat.SkillKey, chat.SkillVersion, v.Key, v.Version)
+			if chat.OverrideSha256 != nil {
+				note += " The own prompt of the story was removed."
+			}
 		case req.UpdateToVersion != 0:
 			v, err := q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: chat.SkillKey, Version: int32(req.UpdateToVersion)})
 			if store.IsNoRows(err) {
@@ -553,7 +581,7 @@ func (s *Service) SetChatPrompt(ctx context.Context, storyID string, req contrac
 			if v.Version == chat.SkillVersion {
 				return conflictf("the conversation already uses %s@%d", chat.SkillKey, v.Version)
 			}
-			if err := q.SetStoryChatSkill(ctx, db.SetStoryChatSkillParams{ID: chat.ID, SkillVersion: v.Version, SkillSha256: v.Sha256, UpdatedAt: now}); err != nil {
+			if err := q.SetStoryChatSkill(ctx, db.SetStoryChatSkillParams{ID: chat.ID, SkillKey: chat.SkillKey, SkillVersion: v.Version, SkillSha256: v.Sha256, UpdatedAt: now}); err != nil {
 				return err
 			}
 			note = fmt.Sprintf("The conversation moved from %s@%d to %s@%d.", chat.SkillKey, chat.SkillVersion, chat.SkillKey, v.Version)
@@ -663,6 +691,9 @@ func splitHistory(msgs []db.StoryChatMessage) (history, fresh []chatLine, lastDo
 			continue
 		}
 		line := chatLine{Role: m.Role, Content: m.ContentMd}
+		if m.Role == contracts.ChatRoleAssistant {
+			line.Content += openQuestionsOf(m.OutputJson)
+		}
 		if m.Role == contracts.ChatRoleSystem {
 			line.Role = "platform note"
 		}
@@ -676,6 +707,31 @@ func splitHistory(msgs []db.StoryChatMessage) (history, fresh []chatLine, lastDo
 		lastDone = &msgs[last]
 	}
 	return history, fresh, lastDone
+}
+
+// openQuestionsOf lists the open questions of a stored answer as a numbered
+// list to append to its text, or "" when there are none.
+func openQuestionsOf(raw json.RawMessage) string {
+	var out struct {
+		Classification struct {
+			OpenQuestions []string `json:"open_questions"`
+		} `json:"classification"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &out) != nil {
+		return ""
+	}
+	var b strings.Builder
+	n := 0
+	for _, q := range out.Classification.OpenQuestions {
+		if q = strings.TrimSpace(q); q != "" {
+			n++
+			fmt.Fprintf(&b, "\n%d. %s", n, q)
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return "\n\nOpen questions:" + b.String()
 }
 
 func render(t *template.Template, data any) (string, error) {
@@ -720,7 +776,13 @@ func (s *Service) enqueueTurn(ctx context.Context, q *db.Queries, story db.Story
 	latest, err := q.GetLatestChatDraft(ctx, chat.ID)
 	switch {
 	case err == nil:
-		tc.Draft, tc.DraftSource, draftID = latest.ContentMd, latest.Source, latest.ID
+		// A draft is shown only while it is a pending proposal: not turned
+		// into a version, not older than the current version and different
+		// from it.
+		if latest.AppliedVersion == nil && !latest.CreatedAt.Before(ver.CreatedAt) &&
+			strings.TrimSpace(latest.ContentMd) != strings.TrimSpace(ver.BodyMd) {
+			tc.Draft, tc.DraftSource, draftID = latest.ContentMd, latest.Source, latest.ID
+		}
 	case !store.IsNoRows(err):
 		return db.Run{}, err
 	}
@@ -737,8 +799,19 @@ func (s *Service) enqueueTurn(ctx context.Context, q *db.Queries, story db.Story
 			DraftID string `json:"draft_id"`
 		}
 		_ = json.Unmarshal(prev.Input, &prevInput)
-		tc.StoryChanged = prev.StoryVersion != story.CurrentVersion
-		tc.DraftChanged = latest.ID != "" && latest.ID != prevInput.DraftID && (latest.MessageID == nil || *latest.MessageID != lastDone.ID)
+		// The session saw the version its last answer created, if any.
+		seen := prev.StoryVersion
+		drafts, err := q.ListChatDrafts(ctx, chat.ID)
+		if err != nil {
+			return db.Run{}, err
+		}
+		for _, d := range drafts {
+			if d.MessageID != nil && *d.MessageID == lastDone.ID && d.AppliedVersion != nil {
+				seen = *d.AppliedVersion
+			}
+		}
+		tc.StoryChanged = seen != story.CurrentVersion
+		tc.DraftChanged = tc.Draft != "" && latest.ID != prevInput.DraftID && (latest.MessageID == nil || *latest.MessageID != lastDone.ID)
 	}
 	stateless, err := render(contextTemplate, tc)
 	if err != nil {
@@ -795,9 +868,10 @@ func (s *Service) enqueueTurn(ctx context.Context, q *db.Queries, story db.Story
 }
 
 // applyElaborate records the result of a turn: the answer, the draft it
-// proposes (a new row, never a change of the story) and the provider session
-// to resume. Without a repository nothing could be checked, whatever the
-// model claims. The status of the story does not change.
+// proposes (a new row; when the story is open and the text differs it also
+// becomes the next version) and the provider session to resume. Without a
+// repository nothing could be checked, whatever the model claims. The status
+// of the story does not change.
 func (s *Service) applyElaborate(ctx context.Context, q *db.Queries, story db.Story, r db.Run, raw json.RawMessage) error {
 	var out contracts.ElaborateOutput
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -840,8 +914,22 @@ func (s *Service) applyElaborate(ctx context.Context, q *db.Queries, story db.St
 		return err
 	}
 	if res.DraftMD != nil {
-		if err := q.InsertChatDraft(ctx, db.InsertChatDraftParams{ID: newUUID(), ChatID: msg.ChatID, MessageID: &msg.ID, ContentMd: strings.TrimSpace(*res.DraftMD), Source: contracts.DraftSourceAI, CreatedAt: s.draftTime(ctx, q, msg.ChatID)}); err != nil {
+		text := strings.TrimSpace(*res.DraftMD)
+		draftID := newUUID()
+		if err := q.InsertChatDraft(ctx, db.InsertChatDraftParams{ID: draftID, ChatID: msg.ChatID, MessageID: &msg.ID, ContentMd: text, Source: contracts.DraftSourceAI, CreatedAt: s.draftTime(ctx, q, msg.ChatID)}); err != nil {
 			return err
+		}
+		if checkOpen(story) == nil && text != "" {
+			version, err := s.addVersion(ctx, q, story, text)
+			if err != nil {
+				return err
+			}
+			if version > story.CurrentVersion {
+				story.CurrentVersion = version
+				if err := q.MarkChatDraftApplied(ctx, db.MarkChatDraftAppliedParams{ID: draftID, AppliedVersion: &version}); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if out.SessionID != "" && r.Provider == contracts.ChatToolClaude {

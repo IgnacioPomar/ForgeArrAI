@@ -269,6 +269,9 @@ type StartChatRequest struct {
 	Tool           string `json:"tool,omitempty"`
 	Model          string `json:"model,omitempty"`
 	PromptOverride string `json:"prompt_override,omitempty"`
+	// SkillKey picks an elaborator skill for this story instead of the
+	// notebook's; empty keeps the notebook's.
+	SkillKey string `json:"skill_key,omitempty"`
 }
 
 // PostChatMessageRequest sends a message and starts a turn. A Tool or Model
@@ -307,4 +310,7 @@ type SetChatPromptRequest struct {
 	UpdateToVersion int     `json:"update_to_version,omitempty"`
 	OverrideMD      *string `json:"override_md,omitempty"`
 	ClearOverride   bool    `json:"clear_override,omitempty"`
+	// SkillKey switches the conversation to another elaborator skill at its
+	// latest published version and removes the own prompt of the story.
+	SkillKey string `json:"skill_key,omitempty"`
 }

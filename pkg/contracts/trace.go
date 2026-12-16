@@ -60,7 +60,6 @@ const (
 const (
 	PendingQuestions      = "questions"   // open questions of the last round of the plan
 	PendingFindings       = "findings"    // findings of a review not yet triaged
-	PendingChat           = "chat"        // an elaboration turn is done and waits for the user
 	PendingExecutionPause = "task_pause"  // an agent escalated questions or a decision
 	PendingIntegration    = "integration" // an integration waits for a person
 )
