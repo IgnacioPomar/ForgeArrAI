@@ -6,6 +6,7 @@ import StoryTable from '../components/StoryTable.vue'
 import RecentArchived from '../components/RecentArchived.vue'
 import SpaceBreadcrumb from '../components/SpaceBreadcrumb.vue'
 import { storyStatusFilter, storyStatusLabel } from '../format'
+import { newStoryLink } from '../storyWrite'
 import { useSpaces } from '../stores/spaces'
 import type { StorySummary, SpaceView } from '../types'
 
@@ -88,13 +89,13 @@ watch([showCancelled, status, includeDescendants, () => spaces.activeId], load)
       <option value="">Todos los estados</option>
       <option v-for="s in storyStatusFilter" :key="s" :value="s">{{ storyStatusLabel[s] ?? s }}</option>
     </select>
-    <router-link to="/stories/new" class="button primary">Nueva historia</router-link>
+    <router-link :to="newStoryLink(spaces.activeId)" class="button primary">Nueva historia</router-link>
   </div>
   <div v-if="error" class="alert bad">{{ error }}</div>
   <p v-if="!stories" class="muted">Cargando…</p>
   <div v-else-if="globalEmpty" class="card empty">
     <p>Todavía no hay historias en este cuaderno. Escribe una en Markdown y lánzala al planificador en modo plan.</p>
-    <router-link to="/stories/new" class="button primary">Escribir la primera historia</router-link>
+    <router-link :to="newStoryLink(spaces.activeId)" class="button primary">Escribir la primera historia</router-link>
   </div>
   <p v-else-if="statusEmpty" class="muted">No hay historias con el estado «{{ storyStatusLabel[status] ?? status }}» sin archivar.</p>
   <section v-else class="block">

@@ -18,6 +18,7 @@ import { INTEGRATION_FOCUS, oldestPending, pauseHeaderVisible, pendingKey, pendi
 import { defaultTab, effectiveTab, phaseKey, type StoryTab, type TabChoice } from '../storyPhase'
 import { chatAfterRead, pollInterval } from '../elaboration'
 import { cleanupLabel, lifecycleLabel, money, modelLabel, shortSha, since } from '../format'
+import { canEditStory } from '../storyWrite'
 import { useSession } from '../stores/session'
 import { phaseTotalsText } from '../trace'
 import type { StoryChatView, StoryTraceView, StoryView, RoundMode, SpaceRef, ExecutionView } from '../types'
@@ -198,12 +199,9 @@ const resume = () => {
 const execute = () => {
   if (confirm(`¿Ejecutar ahora el plan v${story.value!.approved_plan_version} con ${modelLabel(execModel.value)}? Un runner lo descargará y lanzará el agente implementador en una rama nueva.`)) act(() => api.execute(props.id, execModel.value, execUrgent.value, undefined, execAcceptBase.value))
 }
-// A draft without conversation can open one; the tab then becomes the default.
-const canElaborate = computed(() => story.value?.status === 'DRAFT' && !chat.value)
-const startChat = () => act(async () => {
-  setChat(await api.startChat(props.id))
-  selectTab('calls')
-})
+// The text cannot be edited while an elaboration turn runs.
+const elaborating = computed(() => active.value?.kind === 'elaborate' || !!chat.value?.busy)
+const canEdit = computed(() => canEditStory({ status: story.value?.status ?? '', readOnly: chat.value?.read_only, activeElaboration: elaborating.value }))
 const toggleArchived = () => act(() => (story.value!.archived ? api.unarchiveStory(props.id) : api.archiveStory(props.id)))
 const review = () => act(async () => {
   await api.startReview(props.id, await reviewKey.ensure(), latest.value!.version, reviewModel.value)
@@ -296,6 +294,7 @@ const saveSettings = () => act(async () => {
           <template v-if="active.cancel_requested"> · cancelación solicitada…</template>
         </div>
       </div>
+      <router-link v-if="active.kind === 'elaborate'" :to="`/stories/${props.id}/elaborate`" class="button">Abrir la elaboración</router-link>
       <router-link :to="`/runs/${active.id}`" class="button">Ver transcript</router-link>
       <button class="danger" :disabled="acting || active.cancel_requested" @click="cancel">Cancelar</button>
     </div>
@@ -303,8 +302,9 @@ const saveSettings = () => act(async () => {
     <div v-if="!approved && !cancelled" class="card actions" style="margin-top: 12px">
       <div class="row">
         <div class="row action">
+          <button :disabled="!canEdit || acting" :title="elaborating ? 'Hay un turno de elaboración en curso' : ''" @click="router.push(`/stories/${props.id}/edit`)">Editar</button>
           <button class="primary" :disabled="!canRound || acting" @click="startRound">
-            {{ latest ? `Ejecutar ronda ${nextRound}` : 'Planificar (ronda 1)' }}
+            {{ latest ? `Ejecutar ronda ${nextRound}` : 'Planificar' }}
           </button>
           <select v-model="roundModel" :disabled="!canRound" title="Modelo para esta ronda">
             <option v-for="m in cfg.plan_models" :key="m" :value="m" :disabled="!cfg.plan_models_available.includes(m)">{{ m }}{{ cfg.plan_models_available.includes(m) ? '' : ' (sin runner)' }}</option>
@@ -314,7 +314,7 @@ const saveSettings = () => act(async () => {
             <option value="stateless">stateless</option>
           </select>
         </div>
-        <div class="row action">
+        <div v-if="latest" class="row action">
           <button :disabled="!canReview || acting" @click="review">Revisión adversaria (Codex) de v{{ latest?.version ?? '—' }}</button>
           <select v-model="reviewModel" :disabled="!canReview" title="Modelo del revisor">
             <option v-for="m in cfg.review_models" :key="m" :value="m" :disabled="!cfg.review_models_available.includes(m)">{{ modelLabel(m) }}{{ cfg.review_models_available.includes(m) ? '' : ' (sin runner)' }}</option>
@@ -402,11 +402,7 @@ const saveSettings = () => act(async () => {
     />
     <PlanTab v-else-if="tab === 'plan'" :story="story" :trace="trace" @changed="load" @go-calls="goPlanCalls" />
     <template v-else-if="tab === 'story'">
-      <div v-if="canElaborate" class="row" style="margin-bottom: 12px">
-        <button :disabled="acting" @click="startChat">Desarrollar con IA</button>
-        <span class="small muted">Conversa con la IA para aclarar la historia y contrastarla con el código, sin planificar.</span>
-      </div>
-      <StoryTextTab :story="story" @changed="load" />
+      <StoryTextTab :story="story" :chat="chat" />
     </template>
     <ExecutionsTab v-else-if="tab === 'tasks'" :story="story" :trace="trace" :task="task" @hosts-pause="executionsHostPause = $event" @task-changed="(t) => { task = t; load() }" :focus="executionFocus" @go-plan="selectTab('plan')" />
     <template v-else-if="tab === 'impl_report'">
