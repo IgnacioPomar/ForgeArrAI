@@ -1,6 +1,6 @@
 // Pure logic of the elaboration tab: what can be sent, with which tool and
 // model, and how a turn and its checks are shown.
-import type { ChatMessageView, PostChatMessageRequest, SetChatSkillRequest, StartChatRequest, StoryChatView, PlanningConfig, VerificationStatus } from './types'
+import type { ChatDraftView, StoryVersion, ChatMessageView, PostChatMessageRequest, SetChatSkillRequest, StartChatRequest, StoryChatView, PlanningConfig, VerificationStatus } from './types'
 
 export const toolLabel: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
 
@@ -144,12 +144,60 @@ export function incomingDraftAction(loaded: string | undefined, edited: string, 
   return norm(edited) === norm(loaded ?? '') || norm(edited) === norm(next) ? 'load' : 'ask'
 }
 
+// The fixed instruction that precedes the user's text in each request.
+export const improveInstruction =
+  'Desarrolla o mejora el borrador actual de la historia siguiendo estas indicaciones. Devuelve el cuerpo completo actualizado en draft_md y explica los cambios en reply_md.'
+export const replyInstruction = 'Responde sobre el borrador actual de la historia sin modificarlo. Devuelve la respuesta en reply_md y draft_md como null.'
+
 // Keep the requested action in the conversation for retries and model changes.
 export function elaborationMessage(text: string, mode: 'reply' | 'improve'): string {
-  const instruction = mode === 'improve'
-    ? 'Desarrolla o mejora el borrador actual de la historia siguiendo estas indicaciones. Devuelve el cuerpo completo actualizado en draft_md y explica los cambios en reply_md.'
-    : 'Responde sobre el borrador actual de la historia sin modificarlo. Devuelve la respuesta en reply_md y draft_md como null.'
-  return instruction + '\n\n' + text.trim()
+  return (mode === 'improve' ? improveInstruction : replyInstruction) + '\n\n' + text.trim()
+}
+
+// The request as the user wrote it: without the fixed instruction.
+export function requestText(content: string): string {
+  for (const i of [improveInstruction, replyInstruction]) {
+    if (content.startsWith(i + '\n\n')) return content.slice(i.length + 2).trim()
+    if (content === i) return ''
+  }
+  return content === firstElaborationMessage ? '' : content
+}
+
+export interface Turn {
+  request?: ChatMessageView
+  reply: ChatMessageView
+  draft?: ChatDraftView
+  // Version the proposal was saved as, with the texts to compare.
+  version?: number
+  before: string
+  after: string
+  questions: string[]
+}
+
+// Groups the messages into turns: each assistant message with the request
+// before it, its draft and the saved versions around the one it created.
+export function buildTurns(chat: Pick<StoryChatView, 'messages' | 'drafts'>, versions: StoryVersion[]): Turn[] {
+  const body = (n: number) => versions.find((v) => v.version === n)?.body_md ?? ''
+  const turns: Turn[] = []
+  let request: ChatMessageView | undefined
+  for (const m of [...chat.messages].sort((x, y) => x.seq - y.seq)) {
+    if (m.role === 'user') request = m
+    else if (m.role === 'assistant') {
+      const draft = chat.drafts.find((d) => d.message_id === m.id)
+      const version = draft?.applied_version || undefined
+      turns.push({
+        request,
+        reply: m,
+        draft,
+        version,
+        before: version ? body(version - 1) : '',
+        after: version ? body(version) : '',
+        questions: m.output?.classification?.open_questions ?? [],
+      })
+      request = undefined
+    }
+  }
+  return turns
 }
 
 // One select for tool and model together, e.g. «Claude · claude-sonnet-5-5».

@@ -223,3 +223,65 @@ test('a skill changed before a retry is sent again', async () => {
   assert.deepEqual(d.calls.map((x) => x[0]), ['start', 'post', 'skill', 'post'])
   assert.deepEqual(d.calls[2][1], { skill_key: 'other' })
 })
+
+test('requestText drops the fixed instruction', () => {
+  assert.equal(el.requestText(el.elaborationMessage('  añade casos  ', 'improve')), 'añade casos')
+  assert.equal(el.requestText(el.elaborationMessage('qué dudas', 'reply')), 'qué dudas')
+  assert.equal(el.requestText(el.firstElaborationMessage), '')
+  assert.equal(el.requestText('texto libre'), 'texto libre')
+})
+
+test('buildTurns pairs requests, drafts and saved versions', () => {
+  const versions = [
+    { version: 1, body_md: 'a' },
+    { version: 2, body_md: 'b' },
+  ]
+  const c = {
+    messages: [
+      { id: 'u1', seq: 1, role: 'user', content_md: 'x' },
+      { id: 'a1', seq: 2, role: 'assistant', content_md: '', output: { classification: { open_questions: ['¿q?'] } } },
+      { id: 'u2', seq: 3, role: 'user', content_md: 'y' },
+      { id: 'a2', seq: 4, role: 'assistant', content_md: '' },
+    ],
+    drafts: [{ id: 'd1', message_id: 'a1', applied_version: 2 }],
+  }
+  const t = el.buildTurns(c, versions)
+  assert.equal(t.length, 2)
+  assert.equal(t[0].request.id, 'u1')
+  assert.equal(t[0].version, 2)
+  assert.equal(t[0].before, 'a')
+  assert.equal(t[0].after, 'b')
+  assert.deepEqual(t[0].questions, ['¿q?'])
+  assert.equal(t[1].version, undefined)
+  assert.deepEqual(t[1].questions, [])
+})
+
+test('buildTurns edge cases', () => {
+  const am = (id, seq, extra = {}) => ({ id, seq, role: 'assistant', content_md: '', status: 'done', ...extra })
+  const um = (id, seq) => ({ id, seq, role: 'user', content_md: 'x' })
+  // Version 1 has no previous text.
+  let t = el.buildTurns({ messages: [am('a', 1)], drafts: [{ id: 'd', message_id: 'a', applied_version: 1 }] }, [{ version: 1, body_md: 'one' }])
+  assert.equal(t[0].before, '')
+  assert.equal(t[0].after, 'one')
+  // The cited version is not loaded yet.
+  t = el.buildTurns({ messages: [am('a', 1)], drafts: [{ id: 'd', message_id: 'a', applied_version: 3 }] }, [{ version: 1, body_md: 'one' }])
+  assert.equal(t[0].version, 3)
+  assert.equal(t[0].after, '')
+  // Messages out of order, and a turn without a request (initial).
+  t = el.buildTurns({ messages: [am('a2', 4), um('u2', 3), am('a1', 2), um('u1', 1)], drafts: [] }, [])
+  assert.deepEqual(t.map((x) => [x.request?.id, x.reply.id]), [['u1', 'a1'], ['u2', 'a2']])
+  t = el.buildTurns({ messages: [am('a', 1)], drafts: [] }, [])
+  assert.equal(t[0].request, undefined)
+  // applied_version 0 or absent: no version.
+  t = el.buildTurns({ messages: [am('a', 1), am('b', 2)], drafts: [{ id: 'd', message_id: 'a', applied_version: 0 }, { id: 'e', message_id: 'b' }] }, [])
+  assert.deepEqual(t.map((x) => x.version), [undefined, undefined])
+  // Failed and cancelled replies are still turns.
+  t = el.buildTurns({ messages: [um('u', 1), am('a', 2, { status: 'failed' }), am('b', 3, { status: 'cancelled' })], drafts: [] }, [])
+  assert.deepEqual(t.map((x) => x.reply.status), ['failed', 'cancelled'])
+})
+
+test('requestText with the instruction alone', () => {
+  assert.equal(el.requestText(el.improveInstruction), '')
+  assert.equal(el.requestText(el.replyInstruction), '')
+  assert.equal(el.requestText(el.improveInstruction + '\n\n'), '')
+})
