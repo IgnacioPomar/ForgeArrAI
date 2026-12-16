@@ -80,6 +80,27 @@ func (s *Service) ResolveSpaceElaborationSkill(ctx context.Context, spaceID stri
 	return out, err
 }
 
+// ElaboratorSkillVersion checks that key names a skill of role elaborator with
+// a published version and returns that latest published version. Its errors
+// are ErrInvalid.
+func ElaboratorSkillVersion(ctx context.Context, q *db.Queries, key string) (db.SkillVersion, error) {
+	t, err := notFound(q.GetSkill(ctx, key))
+	if err == ErrNotFound {
+		return db.SkillVersion{}, invalidf("unknown prompt %q", key)
+	}
+	if err != nil {
+		return db.SkillVersion{}, err
+	}
+	if t.Role != elaboratorRole {
+		return db.SkillVersion{}, invalidf("prompt %q has role %q, not %q", t.Key, t.Role, elaboratorRole)
+	}
+	v, err := q.LatestPublishedSkillVersion(ctx, t.Key)
+	if store.IsNoRows(err) {
+		return db.SkillVersion{}, invalidf("prompt %q has no published version", t.Key)
+	}
+	return v, err
+}
+
 // SetSpaceElaborationSkill chooses the elaboration prompt template of a
 // notebook, inherited by its children; nil clears it. The template must have
 // the elaborator role and a published version.
@@ -92,19 +113,7 @@ func (s *Service) SetSpaceElaborationSkill(ctx context.Context, spaceID string, 
 			return err
 		}
 		if key != nil {
-			t, err := notFound(q.GetSkill(ctx, *key))
-			if err == ErrNotFound {
-				return invalidf("unknown prompt %q", *key)
-			}
-			if err != nil {
-				return err
-			}
-			if t.Role != elaboratorRole {
-				return invalidf("prompt %q has role %q, not %q", t.Key, t.Role, elaboratorRole)
-			}
-			if _, err := q.LatestPublishedSkillVersion(ctx, t.Key); store.IsNoRows(err) {
-				return invalidf("prompt %q has no published version", t.Key)
-			} else if err != nil {
+			if _, err := ElaboratorSkillVersion(ctx, q, *key); err != nil {
 				return err
 			}
 		}

@@ -228,8 +228,14 @@ func (s *Service) StartChat(ctx context.Context, storyID string, req contracts.S
 		if err := s.checkElaborateModel(tool, model); err != nil {
 			return err
 		}
-		ref, err := workflows.ResolveElaborationSkill(ctx, q, story.SpaceID)
-		if err != nil {
+		var ref contracts.ElaborationPromptRef
+		if req.SkillKey != "" {
+			v, err := workflows.ElaboratorSkillVersion(ctx, q, req.SkillKey)
+			if err != nil {
+				return fromFlows(err)
+			}
+			ref = contracts.ElaborationPromptRef{Key: v.Key, Version: int(v.Version), Sha256: v.Sha256}
+		} else if ref, err = workflows.ResolveElaborationSkill(ctx, q, story.SpaceID); err != nil {
 			return fromFlows(err)
 		}
 		chat := db.InsertStoryChatParams{
@@ -517,8 +523,11 @@ func (s *Service) SetChatPrompt(ctx context.Context, storyID string, req contrac
 	if req.ClearOverride {
 		set++
 	}
+	if req.SkillKey != "" {
+		set++
+	}
 	if set != 1 {
-		return contracts.StoryChatView{}, invalidf("exactly one of update_to_version, override_md and clear_override is required")
+		return contracts.StoryChatView{}, invalidf("exactly one of skill_key, update_to_version, override_md and clear_override is required")
 	}
 	var view contracts.StoryChatView
 	err := s.tx(ctx, func(q *db.Queries) error {
@@ -539,6 +548,25 @@ func (s *Service) SetChatPrompt(ctx context.Context, storyID string, req contrac
 		now := s.now()
 		var note string
 		switch {
+		case req.SkillKey != "":
+			v, err := workflows.ElaboratorSkillVersion(ctx, q, req.SkillKey)
+			if err != nil {
+				return fromFlows(err)
+			}
+			if v.Key == chat.SkillKey && v.Version == chat.SkillVersion && chat.OverrideSha256 == nil {
+				view, err = s.chatViewOf(ctx, q, story)
+				return err
+			}
+			if err := q.SetStoryChatSkill(ctx, db.SetStoryChatSkillParams{ID: chat.ID, SkillKey: v.Key, SkillVersion: v.Version, SkillSha256: v.Sha256, UpdatedAt: now}); err != nil {
+				return err
+			}
+			if err := q.SetStoryChatOverride(ctx, db.SetStoryChatOverrideParams{ID: chat.ID, UpdatedAt: now}); err != nil {
+				return err
+			}
+			note = fmt.Sprintf("The conversation moved from %s@%d to %s@%d.", chat.SkillKey, chat.SkillVersion, v.Key, v.Version)
+			if chat.OverrideSha256 != nil {
+				note += " The own prompt of the story was removed."
+			}
 		case req.UpdateToVersion != 0:
 			v, err := q.GetSkillVersion(ctx, db.GetSkillVersionParams{Key: chat.SkillKey, Version: int32(req.UpdateToVersion)})
 			if store.IsNoRows(err) {
@@ -553,7 +581,7 @@ func (s *Service) SetChatPrompt(ctx context.Context, storyID string, req contrac
 			if v.Version == chat.SkillVersion {
 				return conflictf("the conversation already uses %s@%d", chat.SkillKey, v.Version)
 			}
-			if err := q.SetStoryChatSkill(ctx, db.SetStoryChatSkillParams{ID: chat.ID, SkillVersion: v.Version, SkillSha256: v.Sha256, UpdatedAt: now}); err != nil {
+			if err := q.SetStoryChatSkill(ctx, db.SetStoryChatSkillParams{ID: chat.ID, SkillKey: chat.SkillKey, SkillVersion: v.Version, SkillSha256: v.Sha256, UpdatedAt: now}); err != nil {
 				return err
 			}
 			note = fmt.Sprintf("The conversation moved from %s@%d to %s@%d.", chat.SkillKey, chat.SkillVersion, chat.SkillKey, v.Version)

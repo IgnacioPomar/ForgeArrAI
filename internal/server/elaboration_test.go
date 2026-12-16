@@ -224,3 +224,28 @@ func TestElaborationChatAPIErrorsAndReplay(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.True(t, decodeAs[contracts.StoryChatView](t, rec.Body.Bytes()).ReadOnly)
 }
+
+func TestChatSkillKeyAPI(t *testing.T) {
+	h := elaborationHandler(t)
+	rec := do(t, h, http.MethodPost, "/api/v1/stories", `{"title":"CLI","body_md":"Add a Sub function."}`, nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	story := decodeAs[contracts.StoryView](t, rec.Body.Bytes())
+	base := "/api/v1/stories/" + story.ID + "/chat"
+
+	rec = do(t, h, http.MethodPost, "/api/v1/skills", `{"key":"draft-only","name":"x","role":"elaborator","content":"x"}`, nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	assertError(t, do(t, h, http.MethodPost, base, `{"skill_key":"nope"}`, nil), http.StatusBadRequest, server.CodeInvalidRequest)
+	assertError(t, do(t, h, http.MethodPost, base, `{"skill_key":"draft-only"}`, nil), http.StatusBadRequest, server.CodeInvalidRequest)
+
+	rec = do(t, h, http.MethodPost, base, `{"skill_key":"idea-elaboration"}`, nil)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	chat := decodeAs[contracts.StoryChatView](t, rec.Body.Bytes())
+	assert.Equal(t, "idea-elaboration", chat.Prompt.Key)
+
+	// Another role or unpublished: 400. Combined with another option: 400.
+	assertError(t, do(t, h, http.MethodPut, base+"/prompt", `{"skill_key":"draft-only"}`, nil), http.StatusBadRequest, server.CodeInvalidRequest)
+	assertError(t, do(t, h, http.MethodPut, base+"/prompt", `{"skill_key":"idea-elaboration","clear_override":true}`, nil), http.StatusBadRequest, server.CodeInvalidRequest)
+	rec = do(t, h, http.MethodPut, base+"/prompt", `{"skill_key":"idea-elaboration"}`, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "idea-elaboration", decodeAs[contracts.StoryChatView](t, rec.Body.Bytes()).Prompt.Key)
+}

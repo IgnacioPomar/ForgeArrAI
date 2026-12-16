@@ -517,10 +517,11 @@ func (q *Queries) SetStoryChatSession(ctx context.Context, arg SetStoryChatSessi
 }
 
 const setStoryChatSkill = `-- name: SetStoryChatSkill :exec
-UPDATE story_chats SET skill_version = $1, skill_sha256 = $2, updated_at = $3 WHERE id = $4
+UPDATE story_chats SET skill_key = $1, skill_version = $2, skill_sha256 = $3, updated_at = $4 WHERE id = $5
 `
 
 type SetStoryChatSkillParams struct {
+	SkillKey     string
 	SkillVersion int32
 	SkillSha256  string
 	UpdatedAt    time.Time
@@ -529,6 +530,7 @@ type SetStoryChatSkillParams struct {
 
 func (q *Queries) SetStoryChatSkill(ctx context.Context, arg SetStoryChatSkillParams) error {
 	_, err := q.db.Exec(ctx, setStoryChatSkill,
+		arg.SkillKey,
 		arg.SkillVersion,
 		arg.SkillSha256,
 		arg.UpdatedAt,

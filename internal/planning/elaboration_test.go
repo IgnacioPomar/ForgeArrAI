@@ -748,3 +748,85 @@ func (e *env) tick() {
 	time.Sleep(3 * time.Millisecond)
 	e.now = time.Now()
 }
+
+func TestChatSkillIsChosenPerStoryAndSurvivesNotebookChanges(t *testing.T) {
+	e := setupElab(t)
+	fl := workflows.New(e.pool, nil, func() time.Time { return e.now }, nil)
+	nb, err := space.New(e.pool, time.Now, nil).Create(e.ctx, contracts.CreateSpaceRequest{ParentID: ptrTo(space.PersonalID), Type: "service", Name: "api"})
+	require.NoError(t, err)
+	e.publishElaborationPrompt("notebook-style", "Notebook style")
+	e.publishElaborationPrompt("story-style", "Story style v1")
+	require.NoError(t, fl.SetSpaceElaborationSkill(e.ctx, nb.ID, ptrStr("notebook-style")))
+
+	// Invalid keys: unknown, another role, unpublished.
+	story, err := e.svc.CreateStory(e.ctx, contracts.CreateStoryRequest{Title: "T", Body: "Body", SpaceID: nb.ID})
+	require.NoError(t, err)
+	_, err = fl.CreateSkill(e.ctx, contracts.CreatePromptRequest{Key: "other-role", Name: "x", Role: "planner", Content: "x"})
+	require.NoError(t, err)
+	_, err = fl.PublishSkill(e.ctx, "other-role")
+	require.NoError(t, err)
+	_, err = fl.CreateSkill(e.ctx, contracts.CreatePromptRequest{Key: "unpublished", Name: "x", Role: "elaborator", Content: "x"})
+	require.NoError(t, err)
+	for _, k := range []string{"nope", "other-role", "unpublished"} {
+		_, err = e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{SkillKey: k})
+		assert.ErrorIs(t, err, planning.ErrInvalid, k)
+	}
+
+	// Without skill_key the notebook's applies; with it, the chosen one.
+	chat, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{SkillKey: "story-style"})
+	require.NoError(t, err)
+	assert.Equal(t, "story-style", chat.Prompt.Key)
+	assert.Equal(t, 1, chat.Prompt.Version)
+	plain, err := e.svc.CreateStory(e.ctx, contracts.CreateStoryRequest{Title: "T2", Body: "Body", SpaceID: nb.ID})
+	require.NoError(t, err)
+	pchat, err := e.svc.StartChat(e.ctx, plain.ID, contracts.StartChatRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, "notebook-style", pchat.Prompt.Key)
+
+	// The notebook changing its skill leaves the story's alone.
+	require.NoError(t, fl.SetSpaceElaborationSkill(e.ctx, nb.ID, nil))
+	chat, err = e.svc.GetChat(e.ctx, story.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "story-style", chat.Prompt.Key)
+
+	// Changing the skill: latest published version, session dropped, system message.
+	e.publishElaborationPrompt("story-style", "Story style v2")
+	e.publishElaborationPrompt("notebook-style", "Notebook style v2")
+	spec, _ := e.turn(story.ID, "hi", "s-1", "ok", nil)
+	assert.Equal(t, "Story style v1", spec.SystemPrompt)
+	chat, err = e.svc.SetChatPrompt(e.ctx, story.ID, contracts.SetChatPromptRequest{SkillKey: "notebook-style"})
+	require.NoError(t, err)
+	assert.Equal(t, "notebook-style", chat.Prompt.Key)
+	assert.Equal(t, 2, chat.Prompt.Version)
+	last := chat.Messages[len(chat.Messages)-1]
+	assert.Equal(t, contracts.ChatRoleSystem, last.Role)
+	assert.Contains(t, last.ContentMD, "story-style@1 to notebook-style@2")
+	spec, _ = e.turn(story.ID, "again", "s-2", "ok", nil)
+	assert.False(t, spec.Resume, "the session was dropped")
+	assert.Equal(t, "Notebook style v2", spec.SystemPrompt)
+
+	// Repeating it changes nothing: same messages, same session.
+	before, err := e.svc.GetChat(e.ctx, story.ID)
+	require.NoError(t, err)
+	after, err := e.svc.SetChatPrompt(e.ctx, story.ID, contracts.SetChatPromptRequest{SkillKey: "notebook-style"})
+	require.NoError(t, err)
+	assert.Len(t, after.Messages, len(before.Messages))
+	spec, _ = e.turn(story.ID, "third", "s-2", "ok", nil)
+	assert.True(t, spec.Resume, "the session was kept")
+
+	// Choosing a skill retires the own prompt of the story.
+	_, err = e.svc.SetChatPrompt(e.ctx, story.ID, contracts.SetChatPromptRequest{OverrideMD: ptrStr("Own")})
+	require.NoError(t, err)
+	chat, err = e.svc.SetChatPrompt(e.ctx, story.ID, contracts.SetChatPromptRequest{SkillKey: "notebook-style"})
+	require.NoError(t, err)
+	assert.False(t, chat.Prompt.Overridden)
+	assert.Equal(t, "Notebook style v2", chat.Prompt.Content)
+
+	// Exclusive with the other options; invalid keys are refused.
+	_, err = e.svc.SetChatPrompt(e.ctx, story.ID, contracts.SetChatPromptRequest{SkillKey: "story-style", UpdateToVersion: 1})
+	assert.ErrorIs(t, err, planning.ErrInvalid)
+	_, err = e.svc.SetChatPrompt(e.ctx, story.ID, contracts.SetChatPromptRequest{SkillKey: "unpublished"})
+	assert.ErrorIs(t, err, planning.ErrInvalid)
+	_, err = e.svc.SetChatPrompt(e.ctx, story.ID, contracts.SetChatPromptRequest{SkillKey: "other-role"})
+	assert.ErrorIs(t, err, planning.ErrInvalid)
+}
