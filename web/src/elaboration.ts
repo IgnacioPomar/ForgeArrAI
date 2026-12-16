@@ -1,6 +1,6 @@
 // Pure logic of the elaboration tab: what can be sent, with which tool and
 // model, and how a turn and its checks are shown.
-import type { ChatMessageView, StoryChatView, PlanningConfig, VerificationStatus } from './types'
+import type { ChatMessageView, PostChatMessageRequest, SetChatSkillRequest, StartChatRequest, StoryChatView, PlanningConfig, VerificationStatus } from './types'
 
 export const toolLabel: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
 
@@ -150,4 +150,83 @@ export function elaborationMessage(text: string, mode: 'reply' | 'improve'): str
     ? 'Desarrolla o mejora el borrador actual de la historia siguiendo estas indicaciones. Devuelve el cuerpo completo actualizado en draft_md y explica los cambios en reply_md.'
     : 'Responde sobre el borrador actual de la historia sin modificarlo. Devuelve la respuesta en reply_md y draft_md como null.'
   return instruction + '\n\n' + text.trim()
+}
+
+// One select for tool and model together, e.g. «Claude · claude-sonnet-5-5».
+export interface ToolModelOption {
+  value: string
+  tool: string
+  model: string
+  label: string
+  available: boolean
+}
+
+const sep = '|'
+
+export const toolModelValue = (tool: string, model: string): string => `${tool}${sep}${model}`
+
+export function toolModelOptions(cfg: ElaborationConfig): ToolModelOption[] {
+  return Object.keys(cfg.elaborate_models ?? {}).flatMap((tool) =>
+    modelOptions(cfg, tool).map((o) => ({
+      value: toolModelValue(tool, o.model),
+      tool,
+      model: o.model,
+      label: `${toolLabel[tool] ?? tool} · ${o.model || 'predeterminado del CLI'}${o.available ? '' : ' (sin runner)'}`,
+      available: o.available,
+    })),
+  )
+}
+
+// The value to select: the conversation's own tool and model if a runner can
+// run them, then the default of Claude, then the first available one. '' when
+// none is available.
+export function defaultToolModel(cfg: ElaborationConfig, chat?: Pick<StoryChatView, 'tool' | 'model'> | null): string {
+  const opts = toolModelOptions(cfg).filter((o) => o.available)
+  if (chat) {
+    const own = opts.find((o) => o.tool === chat.tool && o.model === chat.model)
+    if (own) return own.value
+  }
+  const wanted = cfg.default_elaborate_models?.claude
+  const claude = opts.find((o) => o.tool === 'claude' && o.model === wanted) ?? opts.find((o) => o.tool === 'claude' && wanted === undefined)
+  return (claude ?? opts[0])?.value ?? ''
+}
+
+// The fixed first message of an elaboration: no text is asked of the user.
+export const firstElaborationMessage =
+  'Desarrolla la historia a partir de su texto actual. Devuelve el texto completo de la historia desarrollada en draft_md y explica los cambios en reply_md.'
+
+// The skill the select starts on: the one the conversation remembers, else the
+// notebook's own.
+export const defaultSkillKey = (chat: Pick<StoryChatView, 'prompt'> | null | undefined, spaceKey: string): string => chat?.prompt.key || spaceKey
+
+export interface LaunchDeps {
+  startChat: (req: StartChatRequest) => Promise<StoryChatView>
+  setChatSkill: (req: SetChatSkillRequest) => Promise<StoryChatView>
+  postChatMessage: (key: string, req: PostChatMessageRequest) => Promise<StoryChatView>
+}
+
+export interface LaunchState {
+  // The conversation, once it exists: a retry never opens another one.
+  chat: StoryChatView | null
+  // The skill already applied to the conversation.
+  skillKey?: string
+}
+
+// Starts the first turn. Without a conversation it opens one with the skill,
+// tool and model; with one it only sets the skill. A failed send can be
+// repeated with the same state and key: the conversation is not opened twice.
+export async function launchElaboration(
+  deps: LaunchDeps,
+  state: LaunchState,
+  input: { skillKey: string; tool: string; model: string; idempotencyKey: string },
+): Promise<StoryChatView> {
+  if (!state.chat) {
+    state.chat = await deps.startChat({ skill_key: input.skillKey, tool: input.tool, model: input.model })
+    state.skillKey = input.skillKey
+  }
+  else if (state.skillKey !== input.skillKey) {
+    state.chat = await deps.setChatSkill({ skill_key: input.skillKey })
+    state.skillKey = input.skillKey
+  }
+  return deps.postChatMessage(input.idempotencyKey, { content_md: firstElaborationMessage, tool: input.tool, model: input.model })
 }

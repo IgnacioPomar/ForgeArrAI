@@ -86,3 +86,17 @@ export const errorToShow = (outcomes: SaveOutcome[], shownId: string): string =>
 // or a notebook switch during the reload, leaves the state as it is.
 export const errorFor = (state: SkillState, id: string, error: string): SkillState =>
   error && state.id === id ? { ...state, error } : state
+
+// Why the chosen skill cannot be used to elaborate; '' when it can. Only a
+// published option that is not disabled may be launched.
+export function skillLaunchBlock(options: SkillOption[], key: string): string {
+  if (!options.some((o) => !o.disabled)) return 'No hay ninguna skill de elaboración publicada.'
+  const o = options.find((x) => x.key === key)
+  if (!o) return 'Elige una skill.'
+  return o.disabled ? 'La skill elegida no está publicada: elige otra.' : ''
+}
+
+// The key the select starts on: the wanted one if it can be launched, else the
+// first published one.
+export const launchableKey = (options: SkillOption[], wanted: string): string =>
+  options.find((o) => o.key === wanted && !o.disabled)?.key ?? options.find((o) => !o.disabled)?.key ?? wanted

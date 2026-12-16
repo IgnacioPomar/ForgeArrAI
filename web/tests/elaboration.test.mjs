@@ -122,3 +122,104 @@ test('asking a question explicitly preserves the working draft', () => {
   assert.match(message, /draft_md como null/)
   assert.ok(message.endsWith('\n\n¿Qué falta por aclarar?'))
 })
+
+const cfg2 = {
+  elaborate_models: { claude: ['', 'sonnet'], codex: ['gpt-x'] },
+  elaborate_models_available: { claude: ['sonnet'], codex: ['gpt-x'] },
+  default_elaborate_models: { claude: 'sonnet', codex: 'gpt-x' },
+}
+
+test('combined model list joins tool and model and flags missing runners', () => {
+  const o = el.toolModelOptions(cfg2)
+  assert.deepEqual(o.map((x) => x.value), ['claude|', 'claude|sonnet', 'codex|gpt-x'])
+  assert.equal(o[1].label, 'Claude · sonnet')
+  assert.equal(o[0].available, false)
+  assert.match(o[0].label, /sin runner/)
+})
+
+test('default combined model: conversation, then Claude default, then first available', () => {
+  assert.equal(el.defaultToolModel(cfg2, { tool: 'codex', model: 'gpt-x' }), 'codex|gpt-x')
+  assert.equal(el.defaultToolModel(cfg2, { tool: 'codex', model: 'gone' }), 'claude|sonnet')
+  assert.equal(el.defaultToolModel(cfg2, null), 'claude|sonnet')
+  const noClaude = { ...cfg2, elaborate_models_available: { claude: [], codex: ['gpt-x'] } }
+  assert.equal(el.defaultToolModel(noClaude, null), 'codex|gpt-x')
+  assert.equal(el.defaultToolModel({ ...cfg2, elaborate_models_available: {} }, null), '')
+})
+
+test('default skill is the remembered one, else the notebook one', () => {
+  assert.equal(el.defaultSkillKey({ prompt: { key: 'a' } }, 'b'), 'a')
+  assert.equal(el.defaultSkillKey(null, 'b'), 'b')
+})
+
+test('first message asks for the full text in draft_md', () => {
+  assert.match(el.firstElaborationMessage, /draft_md/)
+})
+
+function deps(over = {}) {
+  const calls = []
+  const c = (tool) => ({ id: 'c', tool, messages: [] })
+  return {
+    calls,
+    startChat: async (r) => { calls.push(['start', r]); return c(r.tool) },
+    setChatSkill: async (r) => { calls.push(['skill', r]); return c('claude') },
+    postChatMessage: async (k, r) => { calls.push(['post', k, r]); return c(r.tool) },
+    ...over,
+  }
+}
+const input = { skillKey: 's', tool: 'claude', model: 'sonnet', idempotencyKey: 'k1' }
+
+test('launch without conversation starts it with skill, tool and model, then posts', async () => {
+  const d = deps()
+  await el.launchElaboration(d, { chat: null }, input)
+  assert.deepEqual(d.calls.map((x) => x[0]), ['start', 'post'])
+  assert.deepEqual(d.calls[0][1], { skill_key: 's', tool: 'claude', model: 'sonnet' })
+  assert.equal(d.calls[1][1], 'k1')
+  assert.equal(d.calls[1][2].content_md, el.firstElaborationMessage)
+})
+
+test('launch with a conversation only sets the skill', async () => {
+  const d = deps()
+  await el.launchElaboration(d, { chat: { id: 'c' } }, input)
+  assert.deepEqual(d.calls.map((x) => x[0]), ['skill', 'post'])
+  assert.deepEqual(d.calls[0][1], { skill_key: 's' })
+})
+
+test('a retry after a failed post does not open another conversation', async () => {
+  let fail = true
+  const d = deps({ postChatMessage: async (k, r) => { d.calls.push(['post', k, r]); if (fail) { fail = false; throw new Error('x') } return { id: 'c' } } })
+  const state = { chat: null }
+  await assert.rejects(el.launchElaboration(d, state, input))
+  await el.launchElaboration(d, state, input)
+  assert.deepEqual(d.calls.map((x) => x[0]), ['start', 'post', 'post'])
+  assert.equal(d.calls[1][1], d.calls[2][1])
+})
+
+test('a failed startChat is retried with startChat', async () => {
+  let fail = true
+  const d = deps({ startChat: async (r) => { d.calls.push(['start', r]); if (fail) { fail = false; throw new Error('x') } return { id: 'c' } } })
+  const state = { chat: null }
+  await assert.rejects(el.launchElaboration(d, state, input))
+  await el.launchElaboration(d, state, input)
+  assert.deepEqual(d.calls.map((x) => x[0]), ['start', 'start', 'post'])
+})
+
+test('a failed setChatSkill is retried; a successful one is not repeated', async () => {
+  let fail = true
+  const d = deps({ setChatSkill: async (r) => { d.calls.push(['skill', r]); if (fail) { fail = false; throw new Error('x') } return { id: 'c' } } })
+  const state = { chat: { id: 'c' } }
+  await assert.rejects(el.launchElaboration(d, state, input))
+  assert.equal(state.skillKey, undefined)
+  await el.launchElaboration(d, state, input)
+  await el.launchElaboration(d, state, input)
+  assert.deepEqual(d.calls.map((x) => x[0]), ['skill', 'skill', 'post', 'post'])
+})
+
+test('a skill changed before a retry is sent again', async () => {
+  let fail = true
+  const d = deps({ postChatMessage: async (k, r) => { d.calls.push(['post', k, r]); if (fail) { fail = false; throw new Error('x') } return { id: 'c' } } })
+  const state = { chat: null }
+  await assert.rejects(el.launchElaboration(d, state, input))
+  await el.launchElaboration(d, state, { ...input, skillKey: 'other' })
+  assert.deepEqual(d.calls.map((x) => x[0]), ['start', 'post', 'skill', 'post'])
+  assert.deepEqual(d.calls[2][1], { skill_key: 'other' })
+})

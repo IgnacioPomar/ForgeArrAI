@@ -182,3 +182,15 @@ test('sin error de guardado el estado queda como lo dejó la recarga', () => {
   assert.equal(ep.errorFor(failed, 's1', ''), failed)
   assert.equal(ep.errorFor(failed, 's1', '').error, 'recarga caída')
 })
+
+import * as skillMod from '../src/elaborationSkill.ts'
+
+test('launch is blocked for unpublished or missing skills', () => {
+  const opts = [{ key: 'a', label: 'A', disabled: false }, { key: 'b', label: 'B', disabled: true }]
+  assert.equal(skillMod.skillLaunchBlock(opts, 'a'), '')
+  assert.match(skillMod.skillLaunchBlock(opts, 'b'), /no está publicada/)
+  assert.match(skillMod.skillLaunchBlock(opts, ''), /Elige/)
+  assert.match(skillMod.skillLaunchBlock([], 'a'), /ninguna skill/)
+  assert.equal(skillMod.launchableKey(opts, 'b'), 'a')
+  assert.equal(skillMod.launchableKey(opts, 'a'), 'a')
+})
