@@ -72,3 +72,9 @@ export const canEditStory = (i: { status: string; readOnly?: boolean; busy?: boo
 
 // Link of the new-story screen for a notebook.
 export const newStoryLink = (spaceId?: string) => ({ path: '/stories/new', query: spaceId ? { space: spaceId } : {} })
+
+// Whether a version can be restored: it is not the current one, the story is
+// open and no elaboration turn is running. Restoring only adds a new version.
+export function canRestoreVersion(i: { status: string; version: number; current: number; readOnly?: boolean; busy?: boolean; activeElaboration?: boolean }): boolean {
+  return i.version !== i.current && !blockedReason(i)
+}

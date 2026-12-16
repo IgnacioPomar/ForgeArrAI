@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { blockedReason, canEditStory, newStoryLink, proposedVersions, saveStory, stateOf } from '../src/storyWrite.ts'
+import { blockedReason, canEditStory, canRestoreVersion, newStoryLink, proposedVersions, saveStory, stateOf } from '../src/storyWrite.ts'
 
 // Records every call; `fail` names the call that throws once.
 function deps(fail = '') {
@@ -107,4 +107,14 @@ test('canEditStory: open and idle only', () => {
 test('newStoryLink carries ?space= only when there is a notebook', () => {
   assert.deepEqual(newStoryLink('e1'), { path: '/stories/new', query: { space: 'e1' } })
   assert.deepEqual(newStoryLink(''), { path: '/stories/new', query: {} })
+})
+
+test('restoring is offered for an older version of an open story, outside a turn', () => {
+  const open = { status: 'DRAFT', version: 1, current: 3 }
+  assert.equal(canRestoreVersion(open), true)
+  assert.equal(canRestoreVersion({ ...open, version: 3 }), false)
+  assert.equal(canRestoreVersion({ ...open, status: 'APPROVED' }), false)
+  assert.equal(canRestoreVersion({ ...open, readOnly: true }), false)
+  assert.equal(canRestoreVersion({ ...open, busy: true }), false)
+  assert.equal(canRestoreVersion({ ...open, activeElaboration: true }), false)
 })

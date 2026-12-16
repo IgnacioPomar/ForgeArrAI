@@ -400,7 +400,7 @@ const saveSettings = () => act(async () => {
     />
     <PlanTab v-else-if="tab === 'plan'" :story="story" :trace="trace" @changed="load" @go-calls="goPlanCalls" />
     <template v-else-if="tab === 'story'">
-      <StoryTextTab :story="story" :chat="chat" />
+      <StoryTextTab :story="story" :chat="chat" @changed="load" />
     </template>
     <ExecutionsTab v-else-if="tab === 'tasks'" :story="story" :trace="trace" :task="task" @hosts-pause="executionsHostPause = $event" @task-changed="(t) => { task = t; load() }" :focus="executionFocus" @go-plan="selectTab('plan')" />
     <template v-else-if="tab === 'impl_report'">
