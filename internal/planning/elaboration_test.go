@@ -129,7 +129,10 @@ func TestChatPinsTheGlobalPromptAndTurnsRunReadOnly(t *testing.T) {
 
 	view := e.get(story.ID)
 	assert.Equal(t, contracts.StoryDraft, view.Status)
-	assert.Equal(t, 1, view.CurrentVersion, "the story only changes when a draft is applied")
+	assert.Equal(t, 2, view.CurrentVersion, "the proposal became the next version")
+	require.Len(t, view.Versions, 2)
+	require.NotNil(t, chat.Draft.AppliedVersion)
+	assert.Equal(t, 2, *chat.Draft.AppliedVersion)
 	assert.Empty(t, view.Plans, "no planning")
 	for _, r := range view.Runs {
 		assert.Equal(t, contracts.KindElaborate, r.Kind)
@@ -282,9 +285,9 @@ func TestChatSessionIsResumedOnlyForTheSameClaudeModel(t *testing.T) {
 	assert.Contains(t, spec.StatelessPrompt, "first answer")
 
 	// The user edits the draft and the story changes: the resumed turn is told.
-	_, err = e.svc.SaveDraft(e.ctx, story.ID, contracts.SaveDraftRequest{ContentMD: "## Draft edited"})
-	require.NoError(t, err)
 	_, err = e.svc.AddVersion(e.ctx, story.ID, contracts.NewStoryVersionRequest{Body: "Story changed by hand"})
+	require.NoError(t, err)
+	_, err = e.svc.SaveDraft(e.ctx, story.ID, contracts.SaveDraftRequest{ContentMD: "## Draft edited"})
 	require.NoError(t, err)
 	spec, _ = e.turn(story.ID, "third", "sess-A", "third answer", nil)
 	assert.True(t, spec.Resume)
@@ -377,7 +380,7 @@ func TestApplyDraftAddsAVersionWithoutPlanning(t *testing.T) {
 	_, err = e.svc.ApplyDraft(e.ctx, story.ID, "00000000-0000-4000-8000-000000000000", contracts.ApplyDraftRequest{})
 	assert.ErrorIs(t, err, planning.ErrNotFound)
 
-	view, err := e.svc.ApplyDraft(e.ctx, story.ID, draft.ID, contracts.ApplyDraftRequest{ExpectedVersion: 1})
+	view, err := e.svc.ApplyDraft(e.ctx, story.ID, draft.ID, contracts.ApplyDraftRequest{ExpectedVersion: 2})
 	require.NoError(t, err)
 	assert.Equal(t, 2, view.CurrentVersion)
 	assert.Equal(t, contracts.StoryDraft, view.Status)
@@ -595,4 +598,153 @@ func TestFirstTurnCarriesTheInitialNoteAsAQuestionWithoutTitle(t *testing.T) {
 	spec, _ = e.turn(story.ID, "second question", "s-1", "Done.", nil)
 	assert.Contains(t, spec.StatelessPrompt, "Title: CLI", "after the first answer the story is a section again")
 	assert.NotContains(t, spec.StatelessPrompt, "## To answer now\n\n### user\n\nAdd a Sub function")
+}
+
+func TestAIProposalsBecomeVersionsAndTheNextTurnStartsFromThem(t *testing.T) {
+	e := setupElab(t)
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{Model: "claude-haiku-5-5"})
+	require.NoError(t, err)
+
+	e.turn(story.ID, "one", "s", "a1", ptrStr("# V2"))
+	spec, chat := e.turn(story.ID, "two", "s", "a2", ptrStr("# V3"))
+	assert.True(t, spec.Resume)
+	assert.NotContains(t, spec.Prompt, "The story changed", "its own proposal is not news to the session")
+	assert.NotContains(t, spec.Prompt, "# V2")
+	assert.Equal(t, 3, chat.StoryVersion)
+	view := e.get(story.ID)
+	assert.Equal(t, 3, view.CurrentVersion)
+	require.Len(t, view.Versions, 3)
+	assert.Equal(t, "Add a Sub function and a CLI.", view.Versions[0].Body)
+	assert.Equal(t, "# V2", view.Versions[1].Body)
+	assert.Equal(t, "# V3", view.Versions[2].Body)
+	assert.Equal(t, contracts.StoryDraft, view.Status)
+	assert.Empty(t, view.Plans)
+	assert.Len(t, view.Runs, 2, "no round started")
+
+	// The same text, or no text, adds no version and leaves the draft unapplied.
+	e.turn(story.ID, "three", "s", "a3", ptrStr("# V3"))
+	e.turn(story.ID, "four", "s", "a4", nil)
+	view = e.get(story.ID)
+	assert.Equal(t, 3, view.CurrentVersion)
+	assert.Len(t, view.Versions, 3)
+
+	// A hand edit after the proposal is what the next turn receives.
+	_, err = e.svc.AddVersion(e.ctx, story.ID, contracts.NewStoryVersionRequest{Body: "Story by hand"})
+	require.NoError(t, err)
+	spec, _ = e.turn(story.ID, "five", "s", "a5", nil)
+	assert.True(t, spec.Resume)
+	assert.Contains(t, spec.Prompt, "The story changed")
+	assert.Contains(t, spec.Prompt, "Story by hand")
+}
+
+func TestAddVersionIsRefusedWhileATurnRuns(t *testing.T) {
+	e := setupElab(t)
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
+	require.NoError(t, err)
+	_, err = e.svc.PostMessage(e.ctx, story.ID, "", contracts.PostChatMessageRequest{ContentMD: "go"})
+	require.NoError(t, err)
+	_, err = e.svc.AddVersion(e.ctx, story.ID, contracts.NewStoryVersionRequest{Body: "by hand"})
+	assert.ErrorIs(t, err, planning.ErrConflict)
+}
+
+func TestStatelessPromptCarriesTheOpenQuestionsOfEarlierAnswers(t *testing.T) {
+	e := setupElab(t)
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
+	require.NoError(t, err)
+	_, err = e.svc.PostMessage(e.ctx, story.ID, "", contracts.PostChatMessageRequest{ContentMD: "q"})
+	require.NoError(t, err)
+	lease, _ := e.claimTurn()
+	out := elabOutput("", "reply", nil)
+	out.Result.Classification.OpenQuestions = []string{"Which CLI flags?", "Which module?"}
+	e.publish(lease, out)
+	spec, _ := e.turn(story.ID, "next", "", "r2", nil)
+	assert.Contains(t, spec.StatelessPrompt, "1. Which CLI flags?")
+	assert.Contains(t, spec.StatelessPrompt, "2. Which module?")
+}
+
+func TestProposalEqualToTheCurrentTextAddsNoVersionNorApplies(t *testing.T) {
+	e := setupElab(t)
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
+	require.NoError(t, err)
+	// Same text plus trailing whitespace: nothing changed.
+	_, chat := e.turn(story.ID, "same", "s", "ok", ptrStr("Add a Sub function and a CLI.\n\n"))
+	assert.Equal(t, 1, e.get(story.ID).CurrentVersion)
+	require.NotNil(t, chat.Draft)
+	assert.Nil(t, chat.Draft.AppliedVersion)
+
+	// The current version ends in a newline; the same text trimmed adds nothing either.
+	_, err = e.pool.Exec(e.ctx, `UPDATE story_versions SET body_md = body_md || E'\n' WHERE story_id = $1`, story.ID)
+	require.NoError(t, err)
+	e.tick()
+	_, chat = e.turn(story.ID, "again", "s", "ok", ptrStr("Add a Sub function and a CLI."))
+	assert.Equal(t, 1, e.get(story.ID).CurrentVersion)
+	assert.Nil(t, chat.Draft.AppliedVersion)
+}
+
+func TestProposalOnAClosedStoryCreatesNoVersion(t *testing.T) {
+	e := setupElab(t)
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{})
+	require.NoError(t, err)
+	_, err = e.svc.PostMessage(e.ctx, story.ID, "", contracts.PostChatMessageRequest{ContentMD: "go"})
+	require.NoError(t, err)
+	lease, _ := e.claimTurn()
+	_, err = e.pool.Exec(e.ctx, `UPDATE stories SET status = $2 WHERE id = $1`, story.ID, contracts.StoryCancelled)
+	require.NoError(t, err)
+	e.publish(lease, elabOutput("s", "late", ptrStr("# Late")))
+	view := e.get(story.ID)
+	assert.Equal(t, 1, view.CurrentVersion)
+	assert.Len(t, view.Versions, 1)
+	chat, err := e.svc.GetChat(e.ctx, story.ID)
+	require.NoError(t, err)
+	require.NotNil(t, chat.Draft)
+	assert.Nil(t, chat.Draft.AppliedVersion)
+}
+
+func TestManualDraftOlderThanTheCurrentVersionIsNotCarried(t *testing.T) {
+	e := setupElab(t)
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{Model: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	e.turn(story.ID, "first", "s", "a1", nil)
+
+	e.tick()
+	_, err = e.svc.SaveDraft(e.ctx, story.ID, contracts.SaveDraftRequest{ContentMD: "## Stale manual draft"})
+	require.NoError(t, err)
+	e.tick()
+	_, err = e.svc.AddVersion(e.ctx, story.ID, contracts.NewStoryVersionRequest{Body: "Newer story"})
+	require.NoError(t, err)
+	e.tick()
+
+	spec, _ := e.turn(story.ID, "second", "s", "a2", nil)
+	assert.True(t, spec.Resume)
+	assert.NotContains(t, spec.Prompt, "Stale manual draft", "a draft without Draft cannot be reported as changed")
+	assert.NotContains(t, spec.StatelessPrompt, "Stale manual draft")
+	assert.Contains(t, spec.Prompt, "Newer story")
+}
+
+func TestHandEditRightAfterAnAppliedProposalIsReportedToTheSession(t *testing.T) {
+	e := setupElab(t)
+	story := e.story(5)
+	_, err := e.svc.StartChat(e.ctx, story.ID, contracts.StartChatRequest{Model: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	e.turn(story.ID, "first", "s", "a1", ptrStr("# V2"))
+	e.tick()
+	_, err = e.svc.AddVersion(e.ctx, story.ID, contracts.NewStoryVersionRequest{Body: "Hand edit"})
+	require.NoError(t, err)
+	spec, _ := e.turn(story.ID, "second", "s", "a2", nil)
+	assert.True(t, spec.Resume)
+	assert.Contains(t, spec.Prompt, "The story changed")
+	assert.Contains(t, spec.Prompt, "Hand edit")
+}
+
+// tick moves the service clock to the real time, a little later than before:
+// the queue runs on the real clock, so it cannot go ahead of it.
+func (e *env) tick() {
+	time.Sleep(3 * time.Millisecond)
+	e.now = time.Now()
 }
